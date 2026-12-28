@@ -238,7 +238,7 @@ type GenerationInfo struct {
 // ChunkOverlap derives the SplitOptions.Overlap rune count from
 // maxInputChars: 15% of the chunk size, so consecutive chunks share enough
 // context for the anchor/window logic to bridge a run split mid-message.
-// Open and vectorGeneration (cmd/agentsview/embeddings.go) both call this so
+// Open and VectorGeneration (internal/cli/vectors/embeddings.go) both call this so
 // the split behavior and its fingerprint can never drift apart.
 func ChunkOverlap(maxInputChars int) int {
 	return maxInputChars * 15 / 100

@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"context"
@@ -72,7 +72,7 @@ func TestExtractSchedulerBurstOfNotifyProducesExactlyOnePass(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
-		s := newExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
+		s := NewExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
 		go s.Run(t.Context())
 		defer s.Stop()
 
@@ -105,9 +105,9 @@ func TestExtractSchedulerNotifiesDownstreamAfterEveryStartedPass(t *testing.T) {
 		},
 		{started: true},
 	}}
-	s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
 	var notified int
-	s.onPassFinished = func() { notified++ }
+	s.OnPassFinished = func() { notified++ }
 
 	started, ok, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
 	assert.False(t, started)
@@ -132,7 +132,7 @@ func TestExtractSchedulerNotifiesDownstreamAfterEveryStartedPass(t *testing.T) {
 func TestExtractSchedulerBackstopTickRunsFullPass(t *testing.T) {
 	t.Parallel()
 	mgr := &fakePassManager{}
-	s := newExtractScheduler(mgr, time.Hour, 20*time.Millisecond, 0, nil)
+	s := NewExtractScheduler(mgr, time.Hour, 20*time.Millisecond, 0, nil)
 	ctx := t.Context()
 	go s.Run(ctx)
 	defer s.Stop()
@@ -151,7 +151,7 @@ func TestExtractSchedulerDroppedBackstopRetriesOnDebouncedPass(t *testing.T) {
 		{started: false}, // backstop tick collides with a running pass
 		{started: true},
 	}}
-	s := newExtractScheduler(mgr, 20*time.Millisecond, 30*time.Millisecond, 0, nil)
+	s := NewExtractScheduler(mgr, 20*time.Millisecond, 30*time.Millisecond, 0, nil)
 	ctx := t.Context()
 	go s.Run(ctx)
 	defer s.Stop()
@@ -171,7 +171,7 @@ func TestExtractSchedulerStopTerminatesRun(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
-		s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+		s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
 		go s.Run(t.Context())
 		done := make(chan struct{})
 		go func() {
@@ -190,7 +190,7 @@ func TestExtractSchedulerStopTerminatesRun(t *testing.T) {
 func TestExtractSchedulerNotifyNeverBlocksWithoutAReader(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s := newExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
+		s := NewExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
 		done := make(chan struct{})
 		go func() {
 			for range 100 {
@@ -211,9 +211,9 @@ func TestExtractTeeEmitterNotifiesScheduler(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
-		s := newExtractScheduler(mgr, 10*time.Millisecond, 0, 0, nil)
+		s := NewExtractScheduler(mgr, 10*time.Millisecond, 0, 0, nil)
 		primary := &recordingEmitter{}
-		tee := extractTeeEmitter{primary: primary, scheduler: s}
+		tee := ExtractTeeEmitter{Primary: primary, Scheduler: s}
 
 		go s.Run(t.Context())
 		defer s.Stop()
@@ -233,7 +233,7 @@ func TestExtractSchedulerCatchupTicksWhenBackstopDisabled(t *testing.T) {
 	// becomes eligible after the quiet period, long after the last debounce
 	// fired. The catchup ticker keeps scanning incrementally.
 	mgr := &fakePassManager{}
-	s := newExtractScheduler(mgr, time.Hour, 0, 20*time.Millisecond, nil)
+	s := NewExtractScheduler(mgr, time.Hour, 0, 20*time.Millisecond, nil)
 	ctx := t.Context()
 	go s.Run(ctx)
 	defer s.Stop()
@@ -252,7 +252,7 @@ func TestExtractSchedulerCatchupTicksWhenBackstopDisabled(t *testing.T) {
 func TestExtractSchedulerBackstopSupersedesCatchup(t *testing.T) {
 	t.Parallel()
 	mgr := &fakePassManager{}
-	s := newExtractScheduler(mgr, time.Hour, 20*time.Millisecond, time.Millisecond, nil)
+	s := NewExtractScheduler(mgr, time.Hour, 20*time.Millisecond, time.Millisecond, nil)
 	ctx := t.Context()
 	go s.Run(ctx)
 	defer s.Stop()
@@ -304,9 +304,9 @@ func TestExtractSchedulerPassHoldsIdleWorkLease(t *testing.T) {
 		}
 		idled := make(chan struct{})
 		tracker := server.NewIdleTracker(50*time.Millisecond, func() { close(idled) })
-		s := newExtractScheduler(mgr, 5*time.Millisecond, 0, 0, tracker)
+		s := NewExtractScheduler(mgr, 5*time.Millisecond, 0, 0, tracker)
 		finished := make(chan struct{}, 2)
-		s.onPassFinished = func() { finished <- struct{}{} }
+		s.OnPassFinished = func() { finished <- struct{}{} }
 		ctx := t.Context()
 		go tracker.Run(ctx)
 		go s.Run(ctx)
@@ -343,7 +343,7 @@ func TestExtractSchedulerStartsNoPassAfterDraining(t *testing.T) {
 		mgr := &fakePassManager{}
 		idled := make(chan struct{})
 		tracker := server.NewIdleTracker(time.Millisecond, func() { close(idled) })
-		s := newExtractScheduler(mgr, 10*time.Millisecond, 0, 0, tracker)
+		s := NewExtractScheduler(mgr, 10*time.Millisecond, 0, 0, tracker)
 		go tracker.Run(t.Context())
 		synctest.Sleep(time.Millisecond)
 		select {
@@ -371,7 +371,7 @@ func TestExtractSchedulerStartupPassSurvivesShortIdleTimeout(t *testing.T) {
 		mgr := &fakePassManager{}
 		idled := make(chan struct{})
 		tracker := server.NewIdleTracker(20*time.Millisecond, func() { close(idled) })
-		s := newExtractScheduler(mgr, 100*time.Millisecond, 0, 0, tracker)
+		s := NewExtractScheduler(mgr, 100*time.Millisecond, 0, 0, tracker)
 		ctx := t.Context()
 		go tracker.Run(ctx)
 		go s.Run(ctx)
@@ -399,7 +399,7 @@ func TestExtractSchedulerCatchupCarriesFailedStartupFullPass(t *testing.T) {
 		{started: true, err: errors.New("model endpoint down")},
 		{started: true},
 	}}
-	s := newExtractScheduler(mgr, 5*time.Millisecond, 0, 40*time.Millisecond, nil)
+	s := NewExtractScheduler(mgr, 5*time.Millisecond, 0, 40*time.Millisecond, nil)
 	go s.Run(t.Context())
 	defer s.Stop()
 
@@ -422,7 +422,7 @@ func TestExtractSchedulerCatchupCarriesFailedStartupFullPass(t *testing.T) {
 func TestExtractSchedulerRunsStartupPass(t *testing.T) {
 	t.Parallel()
 	mgr := &fakePassManager{}
-	s := newExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
+	s := NewExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
 	go s.Run(t.Context())
 	defer s.Stop()
 
@@ -454,10 +454,10 @@ func TestExtractSchedulerReconcilesOnBatteryAndCarriesFullPass(t *testing.T) {
 				mgr, reconciler := &fakePassManager{}, &fakePassManager{}
 				var battery atomic.Bool
 				battery.Store(tc.battery)
-				s := newExtractScheduler(mgr, 30*time.Second, tc.backstop, tc.catchup, nil)
-				s.onBattery, s.onBatteryMgr = battery.Load, reconciler
+				s := NewExtractScheduler(mgr, 30*time.Second, tc.backstop, tc.catchup, nil)
+				s.OnBattery, s.OnBatteryMgr = battery.Load, reconciler
 				var notified atomic.Int32
-				s.onPassFinished = func() { notified.Add(1) }
+				s.OnPassFinished = func() { notified.Add(1) }
 				go s.Run(t.Context())
 				defer s.Stop()
 				synctest.Sleep(100 * time.Second)
@@ -498,8 +498,8 @@ func TestExtractSchedulerBatteryShortBackstopReleasesStartupLease(t *testing.T) 
 		tracker := server.NewIdleTracker(time.Minute, func() { close(idled) })
 		go tracker.Run(ctx)
 		mgr, reconciler := &fakePassManager{}, &fakePassManager{}
-		s := newExtractScheduler(mgr, 30*time.Second, 10*time.Second, 0, tracker)
-		s.onBattery, s.onBatteryMgr = func() bool { return true }, reconciler
+		s := NewExtractScheduler(mgr, 30*time.Second, 10*time.Second, 0, tracker)
+		s.OnBattery, s.OnBatteryMgr = func() bool { return true }, reconciler
 		go s.Run(ctx)
 		defer s.Stop()
 		synctest.Sleep(2 * time.Minute)
@@ -515,7 +515,7 @@ func TestExtractSchedulerBatteryShortBackstopReleasesStartupLease(t *testing.T) 
 
 func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	mgr, reconciler := &fakePassManager{}, &fakePassManager{}
-	s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
 	var callsAtPrepare []int
 	s.beforePass = func(context.Context) (bool, error) {
 		callsAtPrepare = append(callsAtPrepare, mgr.callCount())
@@ -534,7 +534,7 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	t.Run("rearm", func(t *testing.T) {
 		for _, more := range []bool{true, false} {
 			mgr := &fakePassManager{}
-			s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+			s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
 			s.beforePass = func(context.Context) (bool, error) { return more, nil }
 			_, _, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
 			require.NoError(t, err)
@@ -674,15 +674,15 @@ func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	mgr := &fakePassManager{}
 
-	off := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	off := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
 	cfg := config.Config{}
 	cfg.Recall.Extract.QuietPeriod = "30m"
-	assert.Nil(t, enableExtractScan(ctx, off, cfg, database, nil))
+	assert.Nil(t, EnableExtractScan(ctx, off, cfg, database, nil))
 	assert.Nil(t, off.beforePass, "Recall off scans nothing")
 
-	on := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	on := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
 	cfg.Recall.Extract.Enabled = true
-	closeScan := enableExtractScan(ctx, on, cfg, database, nil)
+	closeScan := EnableExtractScan(ctx, on, cfg, database, nil)
 	require.NotNil(t, closeScan, "no sync engine means an ephemeral one")
 	t.Cleanup(closeScan)
 	assert.NotNil(t, on.beforePass)
@@ -705,8 +705,8 @@ func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
 			if tc.databaseUsage {
 				database.SetArchiveContent(config.ArchiveContentUsage)
 			}
-			sched := newExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
-			closeScan := enableExtractScan(t.Context(), sched, cfg, database, nil)
+			sched := NewExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
+			closeScan := EnableExtractScan(t.Context(), sched, cfg, database, nil)
 			if closeScan != nil {
 				t.Cleanup(closeScan)
 			}

@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
@@ -107,7 +108,7 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 		{
 			name: "embedding generations",
 			print: func(w io.Writer) {
-				printGenerationsTable(w, []vector.GenerationInfo{
+				vectors.PrintGenerationsTable(w, []vector.GenerationInfo{
 					{Model: clitest.WideName, Fingerprint: "first"},
 					{Model: "plain", Fingerprint: "second"},
 				})

@@ -407,7 +407,7 @@ func requestHostedContributorRefresh(
 	if err != nil {
 		return err
 	}
-	backend := pgReplica{}
+	backend := postgres.Backend{}
 	if err := backend.ValidateTarget(target.Target); err != nil {
 		return fmt.Errorf("memory session-start: invalid PostgreSQL target: %w", err)
 	}
@@ -449,7 +449,7 @@ func resolveMemoryPGTarget(
 		return config.Config{}, storage.ConfiguredReplica{},
 			fmt.Errorf("memory session-start: loading config: %w", err)
 	}
-	backend := pgReplica{}
+	backend := postgres.Backend{}
 	refs, err := storage.SelectTargets(backend, cfg, targetName, false)
 	if err != nil {
 		return config.Config{}, storage.ConfiguredReplica{},

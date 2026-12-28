@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -260,7 +261,7 @@ func initializeConversationExport(command *cobra.Command) error {
 		}
 		resp, err := api.PostAPIV1ExportConversationsInitializeWithResponse(ctx)
 		if resp != nil && resp.StatusCode != http.StatusOK {
-			return errors.New(daemonErrorMessage(resp.StatusCode, resp.Body))
+			return errors.New(vectors.DaemonErrorMessage(resp.StatusCode, resp.Body))
 		}
 		return err
 	}

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -139,7 +140,7 @@ func buildExtractManager(
 // exists, and nil when none does.
 func setupRecallExtraction(
 	ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker,
-) (*extractScheduler, error) {
+) (*vectors.ExtractScheduler, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil
 	}
@@ -162,8 +163,8 @@ func setupRecallExtraction(
 	// never faster than once a minute) keep scanning so a session whose
 	// quiet period elapses after the last sync still gets extracted.
 	catchup := max(dist.Quiet, time.Minute)
-	return newExtractScheduler(
-		mgr, extractDebounceInterval, backstop, catchup, idle,
+	return vectors.NewExtractScheduler(
+		mgr, vectors.ExtractDebounceInterval, backstop, catchup, idle,
 	), nil
 }
 
@@ -177,7 +178,7 @@ func setupRecallExtraction(
 // default-disabled daemon starts no scheduler.
 func setupExtractReconcileOnly(
 	ctx context.Context, database *db.DB, idle *server.IdleTracker,
-) (*extractScheduler, error) {
+) (*vectors.ExtractScheduler, error) {
 	generations, err := database.ExtractGenerations(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("checking for extraction generations: %w", err)
@@ -191,7 +192,7 @@ func setupExtractReconcileOnly(
 	// short debounce — retraction is cheap and carries no model latency,
 	// unlike extraction's sync-batching debounce — keeps the startup pass
 	// and post-trash retraction prompt.
-	return newExtractScheduler(
+	return vectors.NewExtractScheduler(
 		extract.NewReconciler(database),
 		extractReconcileDebounce, 0, time.Minute, idle,
 	), nil

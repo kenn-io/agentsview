@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"context"
@@ -32,7 +32,7 @@ func replicaVectorUnavailableReason(
 		unavailable, strings.Join(fps, ", "), backend.Name())
 }
 
-// wireReplicaVectorSearch attaches semantic search to store when the local
+// WireReplicaVectorSearch attaches semantic search to store when the local
 // [vector.embeddings] config's fingerprint matches a generation already
 // pushed to the replica. It is the shared startup gate for every replica
 // read surface: `<backend> serve` (which treats the returned error as fatal)
@@ -52,9 +52,9 @@ func replicaVectorUnavailableReason(
 // runs. Changing the local embeddings config changes the fingerprint, which
 // requires restarting the serve (or re-running the CLI command), and that
 // restart re-runs this gate.
-func wireReplicaVectorSearch(
+func WireReplicaVectorSearch(
 	ctx context.Context, appCfg config.Config, backend storage.Replica,
-	store storage.ReplicaStore, label string, warmer *queryWarmer,
+	store storage.ReplicaStore, label string, warmer *QueryWarmer,
 ) error {
 	vectorStore, ok := store.(storage.VectorSearchStore)
 	if !ok {
@@ -74,7 +74,7 @@ func wireReplicaVectorSearch(
 		return nil
 	}
 	if !appCfg.Vector.Enabled && appCfg.DeploymentEmbeddings != nil {
-		adopted, err := adoptReplicaVectorConfig(ctx, appCfg, backend, store)
+		adopted, err := AdoptReplicaVectorConfig(ctx, appCfg, backend, store)
 		if err != nil {
 			reason := err.Error()
 			if hosted {
@@ -98,8 +98,8 @@ func wireReplicaVectorSearch(
 				"'agentsview replica %s push'", backend.DisplayName(), backend.Name()))
 		return nil
 	}
-	gen := vectorGeneration(appCfg.Vector.Embeddings)
-	enc, err := newVectorQueryEncoder(appCfg.Vector.Embeddings, "")
+	gen := VectorGeneration(appCfg.Vector.Embeddings)
+	enc, err := NewVectorQueryEncoder(appCfg.Vector.Embeddings, "")
 	if err != nil {
 		return fmt.Errorf("building query encoder: %w", err)
 	}
@@ -136,23 +136,23 @@ func wireReplicaVectorSearch(
 	return nil
 }
 
-// wireReplicaReadVectorSearchFn is the direct-read service constructors' seam
+// WireReplicaReadVectorSearchFn is the direct-read service constructors' seam
 // for the vector wiring call, overridable in tests that inject fake stores.
-var wireReplicaReadVectorSearchFn = wireReplicaReadVectorSearch
+var WireReplicaReadVectorSearchFn = wireReplicaReadVectorSearch
 
 // wireReplicaReadVectorSearch runs the shared replica vector gate for the CLI
 // direct-read path (`session search --pg --semantic|--hybrid`, `mcp --pg`).
-// It mirrors installDirectVectorSearcher's error semantics on the SQLite
+// It mirrors InstallDirectVectorSearcher's error semantics on the SQLite
 // direct path: wiring failures never fail service construction, because
 // every direct-read command shares this constructor and a vector-side
 // failure must not break unrelated reads. A genuine query failure is logged
 // as a warning and the command continues with semantic search returning
 // db.ErrSemanticUnavailable. Stores that are not replica stores (test fakes
 // injected through the store opener) are left untouched.
-// blockHostedReplicaRead keeps the hosted switch, which retires workstation
+// BlockHostedReplicaRead keeps the hosted switch, which retires workstation
 // derivation, from giving a direct read an encoder. Replica servers own their
 // own encoding and never pass through here.
-func blockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool {
+func BlockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool {
 	vectorStore, ok := store.(storage.VectorSearchStore)
 	if !ok || !cfg.HostedRawMode() {
 		return false
@@ -162,13 +162,13 @@ func blockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool 
 }
 
 func wireReplicaReadVectorSearch(
-	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store, warmer *queryWarmer,
+	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store, warmer *QueryWarmer,
 ) {
 	replicaStore, ok := store.(storage.ReplicaStore)
-	if !ok || blockHostedReplicaRead(cfg, replicaStore) {
+	if !ok || BlockHostedReplicaRead(cfg, replicaStore) {
 		return
 	}
-	if err := wireReplicaVectorSearch(
+	if err := WireReplicaVectorSearch(
 		ctx, cfg, backend, replicaStore, backend.Name()+" read", warmer,
 	); err != nil {
 		log.Printf(

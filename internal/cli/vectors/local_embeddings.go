@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"context"
@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	localEmbeddingEndpoint = embedlocal.Endpoint
-	installLocalEmbeddings = embedlocal.Install
+	LocalEmbeddingEndpoint = embedlocal.Endpoint
+	InstallLocalEmbeddings = embedlocal.Install
 	errLocalModelMissing   = db.NewSemanticUnavailableError("the local model is missing; the next index build downloads it")
 )
 
@@ -27,7 +27,7 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 		return server.Endpoint, nil
 	}
 	opts := embedlocal.Options{Model: model, SkipOllama: server.Local}
-	endpoint, err := localEmbeddingEndpoint(ctx, opts)
+	endpoint, err := LocalEmbeddingEndpoint(ctx, opts)
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
 	}
@@ -43,12 +43,12 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 			return false, errLocalModelMissing
 		}
 	}
-	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: opts.DataDir, Model: model, Confirm: approve, Progress: progress})
+	installation, err := InstallLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: opts.DataDir, Model: model, Confirm: approve, Progress: progress})
 	if err != nil {
 		return "", err
 	}
 	opts.DataDir, opts.Executable = installation.DataDir, installation.Executable
-	return localEmbeddingEndpoint(ctx, opts)
+	return LocalEmbeddingEndpoint(ctx, opts)
 }
 
 // Let a daemon with pending setup own the download and activation.
@@ -105,7 +105,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		deployment := server
 		deployment.Endpoint = endpoint
 		resolved.Servers = map[string]config.VectorEmbeddingsServerConfig{name: deployment}
-		encoder, err := newVectorEncoder(resolved, name, role, retryRateLimits)
+		encoder, err := NewVectorEncoder(resolved, name, role, retryRateLimits)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +140,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return nil
 		}
-		status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
+		status, err := InspectLocalEmbeddings(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
 		if err != nil {
 			return err
 		}
@@ -158,7 +158,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return current.Endpoint(ctx)
 		}
-		endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
+		endpoint, err := LocalEmbeddingEndpoint(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
 		if err != nil {
 			return "", err
 		}

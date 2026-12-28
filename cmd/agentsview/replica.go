@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -84,7 +85,7 @@ type replicaServeExtras interface {
 // replicaVectorPushSource returns the vectors.db push source to attach for
 // this target, or nil when the vector push phase is gated off: the target
 // opts out via push_vectors=false, the caller passed --no-vectors, or
-// [vector] is disabled (newVectorPushSource itself returns nil then). A nil
+// [vector] is disabled (NewVectorPushSource itself returns nil then). A nil
 // source leaves the pusher's vector phase skipped.
 func replicaVectorPushSource(
 	appCfg config.Config, target storage.ConfiguredReplica, cfg ReplicaPushConfig,
@@ -92,7 +93,7 @@ func replicaVectorPushSource(
 	if !target.Target.PushVectors || cfg.NoVectors {
 		return nil
 	}
-	return newVectorPushSource(appCfg)
+	return vectors.NewVectorPushSource(appCfg)
 }
 
 func runReplicaPush(
@@ -626,7 +627,7 @@ func loadReplicaServeConfig(cmd *cobra.Command) (config.Config, string, error) {
 type replicaServeStartup struct {
 	cfg                  config.Config
 	ctx                  context.Context
-	warmer               *queryWarmer
+	warmer               *vectors.QueryWarmer
 	rtOpts               daemonctl.ServeRuntimeOptions
 	srv                  *server.Server
 	cleanup              func()
@@ -682,7 +683,7 @@ func prepareReplicaServeImpl(
 	if len(appCfg.CustomModelPricing) > 0 {
 		store.SetCustomPricing(appCfg.CustomModelPricing)
 	}
-	warmer := newQueryWarmer(ctx)
+	warmer := vectors.NewQueryWarmer(ctx)
 	// Defer store background work (schema maintenance, concurrent index
 	// builds, and usage warm-up) until after HTTP binds and passes readiness.
 	var startStoreBackground func()
@@ -694,7 +695,7 @@ func prepareReplicaServeImpl(
 	var listener net.Listener
 	cleanup := func() {
 		stop()
-		warmer.wait()
+		warmer.Wait()
 		// The server closes the listener when it shuts down; this covers a
 		// startup that fails before serving.
 		if listener != nil {
@@ -709,7 +710,7 @@ func prepareReplicaServeImpl(
 		}
 		cleanupStore()
 	}
-	if err := wireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve", warmer); err != nil {
+	if err := vectors.WireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve", warmer); err != nil {
 		cleanup()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
 	}

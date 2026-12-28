@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/storage"
@@ -16,9 +17,9 @@ func prepareHostedEmbeddings(ctx context.Context, app config.Config, store *post
 	if !app.Vector.Enabled || app.ArchiveContent.UsageOnly() {
 		return nil, nil
 	}
-	gen := vectorGeneration(app.Vector.Embeddings)
+	gen := vectors.VectorGeneration(app.Vector.Embeddings)
 	info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions, Params: gen.Params}
-	encode, err := newVectorEncoder(app.Vector.Embeddings, "", embedconfig.RoleDocument, false)
+	encode, err := vectors.NewVectorEncoder(app.Vector.Embeddings, "", embedconfig.RoleDocument, false)
 	if err != nil {
 		return nil, err
 	}

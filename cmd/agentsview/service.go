@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -38,7 +39,7 @@ var openPGReadStore = func(
 		}
 		return store, func() { _ = store.Close() }, nil
 	}
-	backend := pgReplica{}
+	backend := postgres.Backend{}
 	store, err := backend.OpenStore(ctx, postgres.ReplicaTarget(pgCfg))
 	if err != nil {
 		return nil, nil, err
@@ -70,7 +71,7 @@ func newService(ctx context.Context,
 				"opening db: %w", err,
 			)
 		}
-		closeVectorSearcher := installDirectVectorSearcher(ctx, cfg, d)
+		closeVectorSearcher := vectors.InstallDirectVectorSearcher(ctx, cfg, d)
 		cleanup := func() {
 			if closeVectorSearcher != nil {
 				if cerr := closeVectorSearcher(); cerr != nil {
@@ -95,7 +96,7 @@ func newService(ctx context.Context,
 // to pg push/serve because CLI read commands never mutate PG. Like
 // pg serve, it runs the replica vector gate so `session search --pg
 // --semantic|--hybrid` and `mcp --pg` get the same semantic search
-// the SQLite direct path wires via installDirectVectorSearcher.
+// the SQLite direct path wires via InstallDirectVectorSearcher.
 func newPGReadService(
 	ctx context.Context, cfg config.Config, pgCfg config.PGConfig, keepWarm bool,
 ) (service.SessionService, func(), error) {
@@ -111,14 +112,14 @@ func newPGReadService(
 			priced.SetCustomPricing(cfg.CustomModelPricing)
 		}
 	}
-	var warmer *queryWarmer
+	var warmer *vectors.QueryWarmer
 	if keepWarm {
 		warmCtx, cancel := context.WithCancel(ctx)
-		warmer = newQueryWarmer(warmCtx)
+		warmer = vectors.NewQueryWarmer(warmCtx)
 		closeStore := cleanup
-		cleanup = func() { cancel(); warmer.wait(); closeStore() }
+		cleanup = func() { cancel(); warmer.Wait(); closeStore() }
 	}
-	wireReplicaReadVectorSearchFn(ctx, cfg, pgReplica{}, store, warmer)
+	vectors.WireReplicaReadVectorSearchFn(ctx, cfg, postgres.Backend{}, store, warmer)
 	return service.NewReadOnlyBackend(
 		store, service.WithModelGroups(service.NewModelGroups(cfg.ModelAliases)),
 		service.WithConfiguredDocbank(cfg),

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -616,11 +617,11 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 		want                attempt
 	}{
 		{name: "current", want: attempt{archiveAuditInterval, "audit"}},
-		{name: "battery after startup", pending: true, battery: true, batteryAfterStartup: true, want: attempt{archiveAuditRetryInitial + 3*batteryRecheckInterval, "audit"}},
-		{name: "battery", battery: true, want: attempt{archiveAuditInterval + 3*batteryRecheckInterval, "audit"}},
+		{name: "battery after startup", pending: true, battery: true, batteryAfterStartup: true, want: attempt{archiveAuditRetryInitial + 3*vectors.BatteryRecheckInterval, "audit"}},
+		{name: "battery", battery: true, want: attempt{archiveAuditInterval + 3*vectors.BatteryRecheckInterval, "audit"}},
 		{name: "required on battery", battery: true, stale: true, want: attempt{archiveAuditRetryInitial, "resync-build"}},
-		{name: "required while idle", idle: true, stale: true, want: attempt{archiveAuditRetryInitial + batteryRecheckInterval, "resync-build"}},
-		{name: "idle", idle: true, want: attempt{archiveAuditInterval + batteryRecheckInterval, "audit"}},
+		{name: "required while idle", idle: true, stale: true, want: attempt{archiveAuditRetryInitial + vectors.BatteryRecheckInterval, "resync-build"}},
+		{name: "idle", idle: true, want: attempt{archiveAuditInterval + vectors.BatteryRecheckInterval, "audit"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -673,7 +674,7 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 					if tc.batteryAfterStartup {
 						first = archiveAuditRetryInitial
 					}
-					synctest.Sleep(first + 2*batteryRecheckInterval)
+					synctest.Sleep(first + 2*vectors.BatteryRecheckInterval)
 					synctest.Wait()
 					assert.Empty(t, attempts, "routine audit must wait on battery")
 					if tc.batteryAfterStartup {

@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"maps"
@@ -21,13 +21,13 @@ func assertEmbeddingIdentityCompatibility(
 		name string
 		gen  func(config.VectorEmbeddingsConfig) kitvec.Generation
 	}{
-		{"messages", vectorGeneration},
+		{"messages", VectorGeneration},
 		{"recall", func(c config.VectorEmbeddingsConfig) kitvec.Generation {
-			return recallVectorGeneration(c, "extract-v1")
+			return RecallVectorGeneration(c, "extract-v1")
 		}},
 	} {
 		oldGen, newGen := owner.gen(before), owner.gen(after)
-		newSpace := vectorSpace(after, newGen)
+		newSpace := VectorSpace(after, newGen)
 		matches, err := newSpace.Matches(newGen.Fingerprint())
 		require.NoError(t, err)
 		assert.True(t, matches, "%s must accept its own generation", owner.name)

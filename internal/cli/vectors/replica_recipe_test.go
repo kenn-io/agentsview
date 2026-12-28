@@ -1,4 +1,4 @@
-package main
+package vectors
 
 import (
 	"errors"
@@ -16,7 +16,7 @@ import (
 // publishedRecipe is a generation row as a configured workstation's push
 // publishes it.
 func publishedRecipe() storage.VectorGenerationInfo {
-	gen := vectorGeneration(clitest.PublishedRecipeConfig("published-model"))
+	gen := VectorGeneration(clitest.PublishedRecipeConfig("published-model"))
 	return storage.VectorGenerationInfo{
 		Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
 		Params: maps.Clone(gen.Params),
@@ -28,7 +28,7 @@ func TestAdoptReplicaRecipe(t *testing.T) {
 	cfg := clitest.DeploymentRecipeConfig()
 	gen := publishedRecipe()
 	legacy := storage.VectorGenerationInfo{Fingerprint: "legacy", Model: "old", Dimension: 4}
-	got, err := adoptReplicaVectorConfig(t.Context(), cfg,
+	got, err := AdoptReplicaVectorConfig(t.Context(), cfg,
 		clitest.RecipeProvider{Gens: []storage.VectorGenerationInfo{legacy, gen}}, nil)
 	require.NoError(t, err)
 	assert.True(t, got.Vector.Enabled)
@@ -36,7 +36,7 @@ func TestAdoptReplicaRecipe(t *testing.T) {
 	assert.Equal(t, "passage: ", got.Vector.Embeddings.DocumentPrefix)
 	assert.Equal(t, 8192, got.Vector.Embeddings.MaxInputChars)
 	assert.True(t, got.Vector.Embeddings.RequestDimensions)
-	assert.Equal(t, gen.Fingerprint, vectorGeneration(got.Vector.Embeddings).Fingerprint())
+	assert.Equal(t, gen.Fingerprint, VectorGeneration(got.Vector.Embeddings).Fingerprint())
 	assert.Equal(t, "deployment", got.Vector.Embeddings.ResolvedDefaultServer())
 	assert.Equal(t, *cfg.DeploymentEmbeddings, got.Vector.Embeddings.Servers["deployment"])
 	assert.False(t, cfg.Vector.Enabled, "adoption must not mutate the caller")
@@ -44,7 +44,7 @@ func TestAdoptReplicaRecipe(t *testing.T) {
 
 func TestAdoptReplicaRecipeFailsClosed(t *testing.T) {
 	other := func() storage.VectorGenerationInfo {
-		gen := vectorGeneration(clitest.PublishedRecipeConfig("other-model"))
+		gen := VectorGeneration(clitest.PublishedRecipeConfig("other-model"))
 		return storage.VectorGenerationInfo{
 			Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: 4, Params: gen.Params,
 		}
@@ -84,7 +84,7 @@ func TestAdoptReplicaRecipeFailsClosed(t *testing.T) {
 			if tc.mutate != nil {
 				gens = tc.mutate(gens)
 			}
-			got, err := adoptReplicaVectorConfig(t.Context(), clitest.DeploymentRecipeConfig(),
+			got, err := AdoptReplicaVectorConfig(t.Context(), clitest.DeploymentRecipeConfig(),
 				clitest.RecipeProvider{Gens: gens, ListErr: tc.listErr}, nil)
 			require.ErrorContains(t, err, tc.want)
 			assert.False(t, got.Vector.Enabled)
@@ -99,7 +99,7 @@ func TestDecodeReplicaRecipeRoundTrip(t *testing.T) {
 		{Model: "m", Dimension: 8, MaxInputChars: 2000, InputSuffix: "</s>"},
 		clitest.PublishedRecipeConfig("m"),
 	} {
-		gen := vectorGeneration(c)
+		gen := VectorGeneration(c)
 		got, ok := decodeReplicaRecipe(storage.VectorGenerationInfo{
 			Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
 			Params: gen.Params,

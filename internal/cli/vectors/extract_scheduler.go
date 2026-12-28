@@ -1,6 +1,6 @@
 // ABOUTME: after-sync recall-extraction scheduler — debounces sync signals
 // ABOUTME: into incremental passes and runs periodic full top-up passes.
-package main
+package vectors
 
 import (
 	"context"
@@ -16,14 +16,14 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-// extractDebounceInterval is the quiet period the scheduler waits, after the
+// ExtractDebounceInterval is the quiet period the scheduler waits, after the
 // last sync-completion signal, before running an extraction pass. Sessions
 // only become eligible once the configured quiet period has elapsed since
 // they ended, so this debounce merely batches scan work — it does not gate
 // eligibility.
-const extractDebounceInterval = 30 * time.Second
+const ExtractDebounceInterval = 30 * time.Second
 
-const batteryRecheckInterval = time.Minute
+const BatteryRecheckInterval = time.Minute
 
 // extractScanPage is how many sessions the secret scan before each pass
 // visits, so extraction starts on a large archive without waiting for the
@@ -36,12 +36,12 @@ type extractPassManager interface {
 	TryPass(ctx context.Context, opts extract.PassOptions) (bool, extract.PassResult, error)
 }
 
-// extractScheduler mirrors the embed scheduler's shape for extraction:
+// ExtractScheduler mirrors the embed scheduler's shape for extraction:
 // bursts of Notify calls collapse into one incremental pass after the
 // debounce elapses, and a backstop ticker periodically runs a full pass
 // that revisits done sessions so grown transcripts are topped up.
-type extractScheduler struct {
-	mgr      extractPassManager
+type ExtractScheduler struct {
+	Mgr      extractPassManager
 	debounce time.Duration
 	backstop time.Duration
 	catchup  time.Duration
@@ -49,13 +49,13 @@ type extractScheduler struct {
 	// lease so a detached daemon cannot idle out — cancelling the shared
 	// context — under a long model-backed pass. Nil in foreground mode.
 	idle *server.IdleTracker
-	// onPassFinished is called after every pass that started, even when it
+	// OnPassFinished is called after every pass that started, even when it
 	// returns an error. Extraction commits per session, so a later failure can
 	// still leave downstream recall embeddings stale. Dropped passes do not
 	// call it because they cannot have changed the corpus.
-	onPassFinished func()
-	onBattery      func() bool
-	onBatteryMgr   extractPassManager
+	OnPassFinished func()
+	OnBattery      func() bool
+	OnBatteryMgr   extractPassManager
 	// beforePass prepares sessions for extraction ahead of each pass of mgr,
 	// reporting more when sessions are left for a later pass. Battery passes
 	// skip it.
@@ -66,19 +66,19 @@ type extractScheduler struct {
 	done  chan struct{}
 }
 
-// newExtractScheduler builds a scheduler over mgr. backstop <= 0 disables
+// NewExtractScheduler builds a scheduler over mgr. backstop <= 0 disables
 // the periodic full pass; catchup then supplies the interval for periodic
 // *incremental* passes instead. Without one, a session that ends and sees no
 // further sync activity would never be scanned again once its quiet period
 // elapses — sync-driven debounce passes fire long before it becomes
 // eligible. catchup is ignored while the backstop is enabled, whose full
 // passes are a superset.
-func newExtractScheduler(
+func NewExtractScheduler(
 	mgr extractPassManager, debounce, backstop, catchup time.Duration,
 	idle *server.IdleTracker,
-) *extractScheduler {
-	return &extractScheduler{
-		mgr:      mgr,
+) *ExtractScheduler {
+	return &ExtractScheduler{
+		Mgr:      mgr,
 		debounce: debounce,
 		backstop: backstop,
 		catchup:  catchup,
@@ -92,7 +92,7 @@ func newExtractScheduler(
 // Notify signals that sessions may have changed. It never blocks: dirty has
 // capacity 1, so a burst of calls while Run is busy (or not yet started)
 // coalesces into a single pending signal.
-func (s *extractScheduler) Notify() {
+func (s *ExtractScheduler) Notify() {
 	select {
 	case s.dirty <- struct{}{}:
 	default:
@@ -101,7 +101,7 @@ func (s *extractScheduler) Notify() {
 
 // Stop signals Run to exit and blocks until it has, so a caller that closes
 // the database right after Stop can never race a pass still in flight.
-func (s *extractScheduler) Stop() {
+func (s *ExtractScheduler) Stop() {
 	close(s.stop)
 	<-s.done
 }
@@ -109,7 +109,7 @@ func (s *extractScheduler) Stop() {
 // Run debounces Notify signals into incremental TryPass calls and,
 // independently, runs a full pass on every backstop tick. It returns when
 // ctx is done or Stop is called.
-func (s *extractScheduler) Run(ctx context.Context) {
+func (s *ExtractScheduler) Run(ctx context.Context) {
 	defer close(s.done)
 
 	// The timer starts armed: every daemon lifetime begins with one pass,
@@ -229,18 +229,18 @@ func (s *extractScheduler) Run(ctx context.Context) {
 			}
 		}
 		if recheck {
-			debounceTimer.Reset(batteryRecheckInterval)
+			debounceTimer.Reset(BatteryRecheckInterval)
 		}
 	}
 }
 
 // passManager returns the battery reconciler while on battery power, and the
 // real manager otherwise.
-func (s *extractScheduler) passManager() (bool, extractPassManager) {
-	if s.onBattery != nil && s.onBattery() {
-		return true, s.onBatteryMgr
+func (s *ExtractScheduler) passManager() (bool, extractPassManager) {
+	if s.OnBattery != nil && s.OnBattery() {
+		return true, s.OnBatteryMgr
 	}
-	return false, s.mgr
+	return false, s.Mgr
 }
 
 // tryPassWithLease runs one TryPass under an idle-tracker work lease, so a
@@ -248,7 +248,7 @@ func (s *extractScheduler) passManager() (bool, extractPassManager) {
 // a model-backed pass is in flight. ok is false when the daemon is already
 // draining, in which case no pass was attempted: work started after the
 // idle decision would race the shutdown it triggered.
-func (s *extractScheduler) tryPassWithLease(
+func (s *ExtractScheduler) tryPassWithLease(
 	ctx context.Context, mgr extractPassManager, opts extract.PassOptions,
 ) (started, ok bool, err error) {
 	release, ok := s.idle.BeginWork()
@@ -257,7 +257,7 @@ func (s *extractScheduler) tryPassWithLease(
 	}
 	defer release()
 	more := false
-	if s.beforePass != nil && mgr == s.mgr {
+	if s.beforePass != nil && mgr == s.Mgr {
 		// A failed scan leaves its sessions ineligible, so the pass can
 		// still extract the ones already cleared.
 		var scanErr error
@@ -270,18 +270,18 @@ func (s *extractScheduler) tryPassWithLease(
 		// The next debounced pass scans the next page.
 		s.Notify()
 	}
-	if started && s.onPassFinished != nil {
-		s.onPassFinished()
+	if started && s.OnPassFinished != nil {
+		s.OnPassFinished()
 	}
 	return started, true, err
 }
 
-// enableExtractScan has sched scan Recall's sessions for secrets before each
+// EnableExtractScan has sched scan Recall's sessions for secrets before each
 // pass when Recall is on and the archive holds transcripts. Cleanup passes
 // and usage-only archives scan nothing. Without a sync engine it scans through
 // an ephemeral one, which the returned function closes.
-func enableExtractScan(
-	ctx context.Context, sched *extractScheduler, cfg config.Config,
+func EnableExtractScan(
+	ctx context.Context, sched *ExtractScheduler, cfg config.Config,
 	database *db.DB, engine *sync.Engine,
 ) (closeEngine func()) {
 	if sched == nil || !cfg.Recall.Extract.Enabled || cfg.ArchiveContent.UsageOnly() || database.ArchiveContent().UsageOnly() {
@@ -336,15 +336,15 @@ func fullSecretScan(
 	}
 }
 
-// extractTeeEmitter fans a sync completion out to the wrapped emitter and
+// ExtractTeeEmitter fans a sync completion out to the wrapped emitter and
 // the extraction scheduler. Notify never blocks, so this cannot slow the
 // sync pipeline.
-type extractTeeEmitter struct {
-	primary   sync.Emitter
-	scheduler *extractScheduler
+type ExtractTeeEmitter struct {
+	Primary   sync.Emitter
+	Scheduler *ExtractScheduler
 }
 
-func (t extractTeeEmitter) Emit(scope string) {
-	t.primary.Emit(scope)
-	t.scheduler.Notify()
+func (t ExtractTeeEmitter) Emit(scope string) {
+	t.Primary.Emit(scope)
+	t.Scheduler.Notify()
 }

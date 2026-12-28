@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/requestsign"
@@ -315,7 +316,7 @@ func doInsightRequest(
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		responseBody, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		err := errors.New(daemonErrorMessage(resp.StatusCode, responseBody))
+		err := errors.New(vectors.DaemonErrorMessage(resp.StatusCode, responseBody))
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
 			err = cli.ValidationError(err, "")
 		}
