@@ -30,6 +30,15 @@ linters:
     paths:
       - node_modules/
     rules:
+      # Fixture packages hold code for tests only, like _test.go files.
+      - linters:
+          - forbidigo
+        path: ^internal/cli/\w+test/
+        text: (exec\.Command|http\.(Get|Post|Head|PostForm)|http\.DefaultClient)
+      - linters:
+          - kennlint
+        path: ^internal/cli/\w+test/
+        text: nohttpmux
       # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
       - linters:
           - errcheck

@@ -18,6 +18,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/server"
 
@@ -284,7 +286,7 @@ func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	client, err := apiclient.NewHTTPClient(ts.URL, "", http.DefaultClient)
 	require.NoError(t, err)
 	var later *apiclient.GetAPIV1SearchResp
-	requireReturns(t, "a later reader during the blocked catch-up", func() {
+	clitest.RequireReturns(t, "a later reader during the blocked catch-up", func() {
 		later, err = client.GetAPIV1SearchWithResponse(t.Context(), &apiclient.GetAPIV1SearchRequestOptions{Query: &apiclient.GetAPIV1SearchQuery{Q: "overnight"}})
 	})
 	require.NoError(t, err)
@@ -610,7 +612,7 @@ func TestDaemonSyncChangesOnly(t *testing.T) {
 	t.Cleanup(engine.Close)
 	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, nil, nil)
 	t.Cleanup(ingestion.Stop)
-	tr := transport{URL: serveIngestionArchive(t, cfg, database, engine, ingestion).URL}
+	tr := daemonctl.Transport{URL: serveIngestionArchive(t, cfg, database, engine, ingestion).URL}
 
 	stats, err := runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
@@ -658,7 +660,7 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 		func() (config.Config, error) { return enabled, nil })
 	t.Cleanup(ingestion.Stop)
 	ingestion.OpenWatcherDispatch()
-	tr := transport{URL: serveIngestionArchive(t, startup, database, engine, ingestion).URL}
+	tr := daemonctl.Transport{URL: serveIngestionArchive(t, startup, database, engine, ingestion).URL}
 	_, err := ingestion.ReloadProviders(t.Context())
 	require.NoError(t, err)
 	ingestion.applying.Wait()
@@ -704,7 +706,7 @@ func TestFolderExchangeAfterForegroundSync(t *testing.T) {
 				return artifact.SyncResult{}, nil
 			}
 			ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, d, server.WithArtifactExchangeRunner(exchange))
-			tr := transport{URL: ts.URL}
+			tr := daemonctl.Transport{URL: ts.URL}
 			if tc.remote {
 				failures, err := runDaemonRemoteSync(t.Context(), tr, f.cfg.AuthToken, f.cfg.RemoteHosts, false, true, true, nil)
 				require.NoError(t, err)

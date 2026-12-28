@@ -13,6 +13,9 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -40,7 +43,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
-	tr, err := ensureTransportContext(ctx, &appCfg, transportIntentArchiveWrite, 0)
+	tr, err := daemonctl.EnsureTransport(ctx, &appCfg, daemonctl.IntentArchiveWrite, 0)
 	if err != nil {
 		return err
 	}
@@ -55,11 +58,11 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 	if useDaemonForSync(tr) {
 		stats, err = importViaDaemon(ctx, tr.URL, appCfg.AuthToken, cfg, progress)
 	} else {
-		database, writeLock, openErr := openWriteDB(ctx, appCfg)
+		database, writeLock, openErr := daemonctl.OpenWriteDB(ctx, appCfg)
 		if openErr != nil {
 			return fmt.Errorf("opening database: %w", openErr)
 		}
-		defer closeWriteDB(database, writeLock)
+		defer daemonctl.CloseWriteDB(database, writeLock)
 
 		if err := database.RequireSourceSync(ctx); err != nil {
 			return err
@@ -67,7 +70,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 
 		stats, err = importer.ImportPath(ctx, database, cfg.Type, cfg.Path, filepath.Join(appCfg.DataDir, "assets"), appCfg.InstallationID, timeutil.LocalLocation(), &importer.ImportCallbacks{
 			OnProgress: progress,
-			OnIndexing: reportImportIndexing,
+			OnIndexing: query.ReportImportIndexing,
 		}, cfg.Replace...)
 	}
 
@@ -87,8 +90,6 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 	}
 	return nil
 }
-
-func reportImportIndexing() { fmt.Fprint(os.Stderr, "\rRebuilding search index...   ") }
 
 // Preserve directory checks like "export.zip/." when the service opens the path.
 func absoluteImportPath(path string) (string, error) {
@@ -130,9 +131,9 @@ func importViaDaemon(ctx context.Context, url, token string, cfg ImportConfig, p
 	}
 	defer response.HTTPResponse.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return stats, errors.New(daemonErrorMessage(response.StatusCode, response.Body))
+		return stats, errors.New(vectors.DaemonErrorMessage(response.StatusCode, response.Body))
 	}
-	result, err := consumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
+	result, err := query.ConsumeDaemonPushEvents[importer.ImportStats](response.Stream200, func(p importer.ImportStats) { stats = p; progress(p) })
 	if err == nil {
 		stats = result
 	}

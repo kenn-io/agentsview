@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
@@ -87,7 +89,7 @@ func claudeAIExportFile(t *testing.T, n int) string {
 
 func TestImportSessionsReplace(t *testing.T) {
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	testDataDir(t)
+	clitest.DataDir(t)
 	require.NoError(t, importSessions(t.Context(), ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 2)}))
 	require.NoError(t, importSessions(t.Context(), ImportConfig{
 		Type: "claude-ai", Path: claudeAIExportFile(t, 1), Replace: []string{"claude-ai:replace-001"},
@@ -95,7 +97,7 @@ func TestImportSessionsReplace(t *testing.T) {
 
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
-	database, err := openDB(t.Context(), cfg)
+	database, err := daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	msgs, err := database.GetAllMessages(t.Context(), "claude-ai:replace-001")
@@ -108,7 +110,7 @@ func TestImportSessionsReplace(t *testing.T) {
 }
 
 func TestImportSessionsRejectsReplaceForGeminiApps(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	err := importSessions(t.Context(), ImportConfig{
 		Type: "gemini-apps", Path: filepath.Join(t.TempDir(), "missing.html"),
 		Replace: []string{"x"},
@@ -119,23 +121,10 @@ func TestImportSessionsRejectsReplaceForGeminiApps(t *testing.T) {
 	assert.Empty(t, entries, "the rejection must not create a database")
 }
 
-func isolateParseDiffEnv(t *testing.T) {
-	t.Helper()
-	testDataDir(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	for _, def := range parser.Registry {
-		if def.EnvVar != "" {
-			t.Setenv(def.EnvVar,
-				filepath.Join(home, "agent-dirs", string(def.Type)))
-		}
-	}
-}
-
 func TestParseDiff_UnknownAgentListsSupported(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"archive", "diff", "--agent", "definitely-not-an-agent")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(),
@@ -170,9 +159,9 @@ func TestParseDiff_RejectsAgentsWithoutOnDiskSource(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 
-			_, err := executeCommand(newRootCommand(),
+			_, err := clitest.ExecuteCommand(newRootCommand(),
 				"archive", "diff", "--agent", tc.agent)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), fmt.Sprintf(
@@ -182,9 +171,9 @@ func TestParseDiff_RejectsAgentsWithoutOnDiskSource(t *testing.T) {
 }
 
 func TestParseDiff_RejectsNegativeLimit(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"archive", "diff", "--limit", "-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--limit must be >= 0")
@@ -315,9 +304,9 @@ func TestParseDiffSupportedAgentsIncludesProviderAuthoritativeAgents(t *testing.
 }
 
 func TestParseDiff_EmptyArchiveRunsClean(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "archive", "diff")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "archive", "diff")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Parse diff: 0 files re-parsed (all agents)")
 	assert.Contains(t, out, "Summary")
@@ -328,9 +317,9 @@ func TestParseDiff_EmptyArchiveRunsClean(t *testing.T) {
 }
 
 func TestParseDiff_JSONShape(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "archive", "diff", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "archive", "diff", "--json")
 	require.NoError(t, err)
 
 	var got map[string]any
@@ -348,7 +337,7 @@ func TestParseDiff_JSONShape(t *testing.T) {
 }
 
 func TestDoParseDiff_FailOnChangeFalseOnEmptyArchive(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
 	var buf bytes.Buffer
 	failed := doParseDiff(t.Context(), ParseDiffConfig{
@@ -565,7 +554,7 @@ func TestRenderParseDiffReport_FieldCountOrdering(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_CapAndVerbose(t *testing.T) {
-	// IDs stay at 7 chars so shortID does not truncate them and
+	// IDs stay at 7 chars so ShortID does not truncate them and
 	// each compact line keeps a distinguishable id.
 	var sessions []sync.SessionDiff
 	for i := range parseDiffChangedCap + 5 {
@@ -941,9 +930,9 @@ func TestRenderParseDiffReport_PendingResyncVerbose(t *testing.T) {
 }
 
 func TestParseDiff_JSONSessionsAndDBPath(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "archive", "diff", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "archive", "diff", "--json")
 	require.NoError(t, err)
 
 	var got map[string]jsontext.Value
@@ -971,7 +960,7 @@ func TestDoParseDiff_FailOnChangeDirections(t *testing.T) {
 	// inherited dir from the developer or CI environment cannot be scanned and
 	// trip --fail-on-change with an unrelated parse error. The data dir and
 	// Claude dir is then overridden to the path this test controls.
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
 	require.NotEmpty(t, dataDir)
 	claudeDir := t.TempDir()
@@ -1035,7 +1024,7 @@ func TestDoParseDiff_RacedSessionDoesNotFail(t *testing.T) {
 	// inherited dir from the developer or CI environment cannot be scanned and
 	// trip --fail-on-change with an unrelated parse error. The data dir and
 	// Claude dir are then overridden to the paths this test controls.
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	claudeDir := t.TempDir()
@@ -1103,7 +1092,7 @@ func TestDoParseDiff_UntouchedDriftStillFails(t *testing.T) {
 	// inherited dir from the developer or CI environment cannot be scanned and
 	// trip --fail-on-change with an unrelated parse error. The data dir and
 	// Claude dir are then overridden to the paths this test controls.
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	claudeDir := t.TempDir()

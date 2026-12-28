@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/query"
 )
 
 func TestUsageWindowCivilMidnights(t *testing.T) {
@@ -17,11 +18,11 @@ func TestUsageWindowCivilMidnights(t *testing.T) {
 		t.Run(tc.zone, func(t *testing.T) {
 			loc, err := time.LoadLocation(tc.zone)
 			require.NoError(t, err)
-			start, end, err := resolveCursorUsageWindow(UsageCursorConfig{Since: tc.date, Until: tc.date}, loc)
+			start, end, err := query.ResolveCursorUsageWindow(query.UsageCursorConfig{Since: tc.date, Until: tc.date}, loc)
 			require.NoError(t, err)
 			assert.Equal(t, tc.start, start.Format(time.RFC3339Nano))
 			assert.Equal(t, tc.end, end.Format(time.RFC3339Nano))
-			point, date, err := resolveUsageWindowPoint(tc.date, time.Now(), loc)
+			point, date, err := query.ResolveUsageWindowPoint(tc.date, time.Now(), loc)
 			require.NoError(t, err)
 			assert.Equal(t, tc.date, date)
 			assert.Equal(t, tc.start, point.UTC().Format(time.RFC3339))
@@ -29,6 +30,6 @@ func TestUsageWindowCivilMidnights(t *testing.T) {
 	}
 	loc, err := time.LoadLocation("Pacific/Apia")
 	require.NoError(t, err)
-	_, _, err = resolveCursorUsageWindow(UsageCursorConfig{Since: "2011-12-30", Until: "2011-12-30"}, loc)
+	_, _, err = query.ResolveCursorUsageWindow(query.UsageCursorConfig{Since: "2011-12-30", Until: "2011-12-30"}, loc)
 	require.Error(t, err)
 }

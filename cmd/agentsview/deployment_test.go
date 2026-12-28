@@ -14,7 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/mcpdiscovery"
 )
 
@@ -94,11 +97,11 @@ func TestDeploymentArgs(t *testing.T) {
 	t.Run("empty argv", func(t *testing.T) {
 		isolateDeploymentEnv(t)
 		t.Setenv("AGENTSVIEW_MODE", "pg-serve")
-		got, err := deploymentArgs(nil)
+		got, err := cli.DeploymentArgs(nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"replica", "pg", "serve"}, got)
 		t.Setenv("AGENTSVIEW_MODE", "serve")
-		got, err = deploymentArgs([]string{})
+		got, err = cli.DeploymentArgs([]string{})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"serve"}, got)
 	})
@@ -111,7 +114,7 @@ func TestDeploymentArgsIgnoredWithoutMode(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MODE", *mode)
 		}
 		for _, args := range [][]string{nil, {}, {"--port", "9000"}, {"serve"}, {"--version"}} {
-			got, err := deploymentArgs(args)
+			got, err := cli.DeploymentArgs(args)
 			require.NoError(t, err)
 			assert.Equal(t, args, got)
 		}
@@ -135,7 +138,7 @@ func TestValidateServeConfigDeploymentHostRequiresAuth(t *testing.T) {
 		cfg, err := config.LoadPFlags(parseCommand(t, []string{"serve"}).Flags())
 		require.NoError(t, err)
 		assert.False(t, cfg.HostExplicit)
-		err = validateServeConfig(cfg)
+		err = managedcaddy.ValidateServeConfig(cfg)
 		require.ErrorContains(t, err, "AGENTSVIEW_REQUIRE_AUTH=true")
 		assert.Contains(t, err.Error(), "192.0.2.10")
 	})
@@ -147,7 +150,7 @@ func TestValidateServeConfigDeploymentHostRequiresAuth(t *testing.T) {
 		t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "true")
 		cfg, err := config.LoadPFlags(parseCommand(t, []string{"serve"}).Flags())
 		require.NoError(t, err)
-		require.NoError(t, validateServeConfig(cfg))
+		require.NoError(t, managedcaddy.ValidateServeConfig(cfg))
 	})
 
 	t.Run("explicit host flag", func(t *testing.T) {
@@ -157,7 +160,7 @@ func TestValidateServeConfigDeploymentHostRequiresAuth(t *testing.T) {
 			parseCommand(t, []string{"serve", "--host", "192.0.2.10"}).Flags())
 		require.NoError(t, err)
 		assert.True(t, cfg.HostExplicit)
-		require.NoError(t, validateServeConfig(cfg))
+		require.NoError(t, managedcaddy.ValidateServeConfig(cfg))
 	})
 }
 
@@ -172,12 +175,12 @@ func TestMCPDeploymentTokenDoesNotOpenNetworkBind(t *testing.T) {
 	t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", "http://127.0.0.1:30000/v1")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[vector]\nenabled=false\n"), 0o600))
 
-	cmd := newMCPCommand()
+	cmd := agenttools.NewMCPCommand()
 	cmd.SetContext(t.Context())
 	require.NoError(t, cmd.ParseFlags([]string{"--http", "0.0.0.0:0"}))
 	require.ErrorContains(t, cmd.RunE(cmd, nil), "--http-allow-insecure")
 
-	cmd = newMCPCommand()
+	cmd = agenttools.NewMCPCommand()
 	ctx, cancel := context.WithCancel(t.Context())
 	cmd.SetContext(ctx)
 	require.NoError(t, cmd.ParseFlags([]string{"--http", "0.0.0.0:0", "--http-allow-insecure"}))
