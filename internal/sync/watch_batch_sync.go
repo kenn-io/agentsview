@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -24,13 +25,13 @@ type WatchBatchSyncer interface {
 
 type ownedWatchBatchSyncer interface {
 	SyncWatchBatchThenRun(
-		context.Context, WatchBatch, *WatchRecoveryScope, func() error,
+		context.Context, filewatch.WatchBatch, *WatchRecoveryScope, func() error,
 	) (SyncStats, error)
 }
 
 // ValidateWatchBatch rejects malformed or ambiguous public watcher scope
 // before any archive work begins.
-func ValidateWatchBatch(batch WatchBatch, recovery *WatchRecoveryScope) error {
+func ValidateWatchBatch(batch filewatch.WatchBatch, recovery *WatchRecoveryScope) error {
 	if len(batch.Paths) == 0 && len(batch.Renames) == 0 &&
 		len(batch.ReconcileRoots) == 0 && !batch.FullSync {
 		return errors.New("watch batch contains no work")
@@ -49,7 +50,7 @@ func ValidateWatchBatch(batch WatchBatch, recovery *WatchRecoveryScope) error {
 		if strings.TrimSpace(rename.Path) == "" {
 			return errors.New("watch batch contains a rename with a blank path")
 		}
-		if rename.ItemType > ItemIsDir {
+		if rename.ItemType > filewatch.ItemIsDir {
 			return fmt.Errorf("watch batch contains invalid rename item type %d", rename.ItemType)
 		}
 	}
@@ -90,97 +91,13 @@ type watchBatchPlan struct {
 	reconcileRoots []string
 	full           bool
 	lostEvents     bool
-	reasons        WatchSyncReasons
-}
-
-type watchBatchApplyError struct {
-	cause     error
-	retry     WatchBatch
-	deferOnly bool
-}
-
-func (e *watchBatchApplyError) Error() string                      { return e.cause.Error() }
-func (e *watchBatchApplyError) Unwrap() error                      { return e.cause }
-func (e *watchBatchApplyError) ReconciliationRetryDeferOnly() bool { return e.deferOnly }
-
-func (e *watchBatchApplyError) WatchRetryBatch() WatchBatch {
-	retry := e.retry
-	retry.Paths = append([]string(nil), retry.Paths...)
-	retry.ReconcileRoots = append([]string(nil), retry.ReconcileRoots...)
-	return retry
-}
-
-func watchBatchErrorWithReasons(err error, reasons WatchSyncReasons) error {
-	if err == nil || reasons == 0 {
-		return err
-	}
-	retryErr, ok := errors.AsType[WatchRetryError](err)
-	if !ok {
-		return err
-	}
-	retry := retryErr.WatchRetryBatch()
-	if retry.Reasons&reasons == reasons {
-		return err
-	}
-	retry.Reasons |= reasons
-	return &watchBatchApplyError{
-		cause: err, retry: retry, deferOnly: watchBatchDeferOnlyError(err),
-	}
-}
-
-func watchBatchDeferOnlyError(err error) bool {
-	if err == nil {
-		return false
-	}
-	pending := []error{err}
-	matched := false
-	for len(pending) > 0 {
-		next := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if next == nil {
-			continue
-		}
-		if _, isApply := next.(interface{ WatchRetryBatch() WatchBatch }); isApply {
-			deferOnly, ok := next.(interface{ ReconciliationRetryDeferOnly() bool })
-			if !ok || !deferOnly.ReconciliationRetryDeferOnly() {
-				return false
-			}
-			matched = true
-			continue
-		}
-		if joined, ok := next.(interface{ Unwrap() []error }); ok {
-			children := joined.Unwrap()
-			if len(children) == 0 {
-				return false
-			}
-			pending = append(pending, children...)
-			continue
-		}
-		if _, hasPaths := next.(interface{ ReconciliationRetryPaths() []string }); hasPaths {
-			deferOnly, ok := next.(interface{ ReconciliationRetryDeferOnly() bool })
-			if !ok || !deferOnly.ReconciliationRetryDeferOnly() {
-				return false
-			}
-			matched = true
-			continue
-		}
-		if wrapped, ok := next.(interface{ Unwrap() error }); ok {
-			cause := wrapped.Unwrap()
-			if cause == nil {
-				return false
-			}
-			pending = append(pending, cause)
-			continue
-		}
-		return false
-	}
-	return matched
+	reasons        filewatch.WatchSyncReasons
 }
 
 func watchBatchReconciliationError(
-	cause error, paths, roots []string, full, lostEvents bool, reasons WatchSyncReasons,
+	cause error, paths, roots []string, full, lostEvents bool, reasons filewatch.WatchSyncReasons,
 ) error {
-	deferOnly := watchBatchDeferOnlyError(cause)
+	deferOnly := filewatch.IsDeferOnly(cause)
 	// When discovery and reconciliation finished cleanly and only deferred
 	// individual sources remain, the lost-events recovery pass is complete.
 	// Keeping LostEvents=true on a defer-only retry would re-enter forced
@@ -216,25 +133,25 @@ func watchBatchReconciliationError(
 	}](cause)
 	overflowed := hasOverflow && overflow.ReconciliationRetryOverflow()
 	if overflowed && len(retryPaths) == 0 && len(retryRoots) == 0 {
-		return &watchBatchApplyError{cause: cause, retry: WatchBatch{
+		return &filewatch.BatchError{Cause: cause, Retry: filewatch.WatchBatch{
 			FullSync: true, LostEvents: retryLostEvents, Reasons: reasons,
-		}, deferOnly: deferOnly}
+		}, DeferOnly: deferOnly}
 	}
 	if len(retryPaths) > 0 || len(retryRoots) > 0 {
-		return &watchBatchApplyError{cause: cause, retry: WatchBatch{
+		return &filewatch.BatchError{Cause: cause, Retry: filewatch.WatchBatch{
 			Paths: retryPaths, ReconcileRoots: retryRoots, LostEvents: retryLostEvents, Reasons: reasons,
-		}, deferOnly: deferOnly}
+		}, DeferOnly: deferOnly}
 	}
 	if full {
-		return &watchBatchApplyError{cause: cause, retry: WatchBatch{
+		return &filewatch.BatchError{Cause: cause, Retry: filewatch.WatchBatch{
 			FullSync: true, LostEvents: retryLostEvents, Reasons: reasons,
-		}, deferOnly: deferOnly}
+		}, DeferOnly: deferOnly}
 	}
-	retry := WatchBatch{FullSync: full, LostEvents: retryLostEvents, Reasons: reasons}
+	retry := filewatch.WatchBatch{FullSync: full, LostEvents: retryLostEvents, Reasons: reasons}
 	if !full && !hasScopedRoots {
 		retry.ReconcileRoots = append([]string(nil), roots...)
 	}
-	return &watchBatchApplyError{cause: cause, retry: retry, deferOnly: deferOnly}
+	return &filewatch.BatchError{Cause: cause, Retry: retry, DeferOnly: deferOnly}
 }
 
 func composeWatchBatchErrors(phases ...error) error {
@@ -250,28 +167,28 @@ func composeWatchBatchErrors(phases ...error) error {
 	if len(present) == 1 {
 		return present[0]
 	}
-	combined := WatchBatch{}
+	combined := filewatch.WatchBatch{}
 	var preparationSet bool
 	allDeferOnly := true
 	causes := make([]error, 0, len(present))
 	for _, phase := range present {
 		causes = append(causes, phase)
-		if !watchBatchDeferOnlyError(phase) {
+		if !filewatch.IsDeferOnly(phase) {
 			allDeferOnly = false
 		}
 		retry, hasRetry := errors.AsType[interface {
 			error
-			interface{ WatchRetryBatch() WatchBatch }
+			interface{ WatchRetryBatch() filewatch.WatchBatch }
 		}](phase)
 		if !hasRetry {
 			continue
 		}
 		batch := retry.WatchRetryBatch()
 		if !preparationSet {
-			combined.preparedRecovery = batch.preparedRecovery
+			combined.PreparedBy = batch.PreparedBy
 			preparationSet = true
-		} else if combined.preparedRecovery != batch.preparedRecovery {
-			combined.preparedRecovery = nil
+		} else if combined.PreparedBy != batch.PreparedBy {
+			combined.PreparedBy = nil
 		}
 		combined.Paths = append(combined.Paths, batch.Paths...)
 		combined.ReconcileRoots = append(combined.ReconcileRoots, batch.ReconcileRoots...)
@@ -281,23 +198,23 @@ func composeWatchBatchErrors(phases ...error) error {
 		combined.Reasons |= batch.Reasons
 	}
 	if combined.FullSync {
-		combined.preparedRecovery = nil
+		combined.PreparedBy = nil
 		combined.Paths = nil
 		combined.ReconcileRoots = nil
 	} else {
 		combined.Paths = watchDeduplicateStrings(combined.Paths)
 		combined.ReconcileRoots = watchDeduplicateStrings(combined.ReconcileRoots)
 	}
-	return &watchBatchApplyError{
-		cause:     errors.Join(causes...),
-		retry:     combined,
-		deferOnly: allDeferOnly,
+	return &filewatch.BatchError{
+		Cause:     errors.Join(causes...),
+		Retry:     combined,
+		DeferOnly: allDeferOnly,
 	}
 }
 
 func planWatchBatch(ctx context.Context,
 	engine WatchBatchSyncer,
-	batch WatchBatch,
+	batch filewatch.WatchBatch,
 	recovery *WatchRecoveryScope,
 	statPath func(string) (os.FileInfo, error),
 ) (watchBatchPlan, error) {
@@ -317,7 +234,7 @@ func planWatchBatch(ctx context.Context,
 	}
 	authoritativePaths := make(map[string]struct{})
 	authoritativeRenames := make(map[renameOwner]struct{})
-	promoteDirectoryRename := func(rename WatchRename) {
+	promoteDirectoryRename := func(rename filewatch.WatchRename) {
 		roots := engine.ReconciliationRootsForAgent(rename.Agent)
 		if rename.Agent == "" || len(roots) == 0 {
 			plan.full = true
@@ -335,14 +252,14 @@ func planWatchBatch(ctx context.Context,
 			continue
 		}
 		switch rename.ItemType {
-		case ItemIsFile:
+		case filewatch.ItemIsFile:
 			plan.paths = watchAppendUniqueString(plan.paths, rename.Path)
-		case ItemIsDir:
+		case filewatch.ItemIsDir:
 			promoteDirectoryRename(rename)
 			authoritativePaths[rename.Path] = struct{}{}
 			authoritativeRenames[owner] = struct{}{}
 			plan.paths = watchRemoveString(plan.paths, rename.Path)
-		case ItemIsUnknown:
+		case filewatch.ItemIsUnknown:
 			info, err := statPath(rename.Path)
 			if err == nil {
 				if info.IsDir() {
@@ -384,10 +301,10 @@ func planWatchBatch(ctx context.Context,
 func ApplyWatchBatch(
 	ctx context.Context,
 	engine WatchBatchSyncer,
-	batch WatchBatch,
+	batch filewatch.WatchBatch,
 	recovery *WatchRecoveryScope,
 ) (err error) {
-	defer func() { err = watchBatchErrorWithReasons(err, batch.Reasons) }()
+	defer func() { err = filewatch.ErrorWithReasons(err, batch.Reasons) }()
 	if err := ValidateWatchBatch(batch, recovery); err != nil {
 		return err
 	}
@@ -401,15 +318,15 @@ func ApplyWatchBatch(
 	}
 	if len(plan.paths) > 0 {
 		if err := engine.SyncPathsContext(ctx, plan.paths); err != nil {
-			if !watchBatchDeferOnlyError(err) {
-				retry := WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
+			if !filewatch.IsDeferOnly(err) {
+				retry := filewatch.WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
 				if !plan.full {
 					retry.Paths = append([]string(nil), plan.paths...)
 					retry.ReconcileRoots = append(
 						[]string(nil), plan.reconcileRoots...,
 					)
 				}
-				return &watchBatchApplyError{cause: err, retry: retry}
+				return &filewatch.BatchError{Cause: err, Retry: retry}
 			}
 			pathErr := watchBatchReconciliationError(
 				err, plan.paths, nil, plan.full, plan.lostEvents, plan.reasons,
@@ -471,7 +388,7 @@ func ApplyWatchBatch(
 // archive state without allowing another sync to enter between those steps.
 func (e *Engine) SyncWatchBatchThenRun(
 	ctx context.Context,
-	batch WatchBatch,
+	batch filewatch.WatchBatch,
 	recovery *WatchRecoveryScope,
 	work func() error,
 ) (stats SyncStats, err error) {
@@ -486,7 +403,7 @@ func (e *Engine) SyncWatchBatchThenRun(
 		kind: "watcher", roots: len(batch.ReconcileRoots), paths: len(batch.Paths),
 		lostEvents: batch.LostEvents, full: batch.FullSync,
 	})
-	if watchBatchAllowsLiveHandoff(batch) && work == nil {
+	if filewatch.AllowsLiveHandoff(batch) && work == nil {
 		e.syncMu.LockLive()
 	} else {
 		e.syncMu.Lock()
@@ -512,22 +429,22 @@ func (e *Engine) SyncWatchBatchThenRun(
 // them after releasing the lock.
 func (e *Engine) applyWatchBatchLocked(
 	ctx context.Context,
-	batch WatchBatch,
+	batch filewatch.WatchBatch,
 	recovery *WatchRecoveryScope,
 	work func() error,
 ) (stats SyncStats, changed bool, err error) {
-	preparation := &recoveryCachePreparation{prepared: batch.preparedRecovery == e && !batch.FullSync && len(batch.Renames) == 0}
+	preparation := &recoveryCachePreparation{prepared: batch.PreparedBy == e && !batch.FullSync && len(batch.Renames) == 0}
 	ctx = context.WithValue(ctx, recoveryCachePreparationKey{}, preparation)
-	var titleRetry WatchBatch
+	var titleRetry filewatch.WatchBatch
 	ctx = context.WithValue(ctx, nativeTitleRetryContextKey{}, &titleRetry)
 	// Nil when a pass drains this batch in place during a live handoff, so the
 	// batch never reports into the suspended pass's diagnostics.
 	op := e.operationDiagnostics.active.Load()
 	defer func() {
 		if len(titleRetry.Paths) > 0 {
-			err = composeWatchBatchErrors(err, &watchBatchApplyError{cause: errors.New("native title reconciliation failed"), retry: titleRetry})
+			err = composeWatchBatchErrors(err, &filewatch.BatchError{Cause: errors.New("native title reconciliation failed"), Retry: titleRetry})
 		}
-		err = watchBatchErrorWithReasons(err, batch.Reasons)
+		err = filewatch.ErrorWithReasons(err, batch.Reasons)
 		e.clearCurrentProgress()
 	}()
 	op.setPhase("planning")
@@ -535,7 +452,7 @@ func (e *Engine) applyWatchBatchLocked(
 		Phase:  PhaseDiscovering,
 		Detail: "Planning watcher batch",
 	})
-	statPath := e.stat
+	statPath := e.writer.Stat
 	if statPath == nil {
 		statPath = os.Stat
 	}
@@ -552,15 +469,15 @@ func (e *Engine) applyWatchBatchLocked(
 		mergeSyncStats(&stats, pathStats)
 		changed = changed || pathStats.hasSessionChanges() || tombstoned > 0
 		if pathErr != nil {
-			if !watchBatchDeferOnlyError(pathErr) {
-				retry := WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
+			if !filewatch.IsDeferOnly(pathErr) {
+				retry := filewatch.WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
 				if !plan.full {
 					retry.Paths = append([]string(nil), plan.paths...)
 					retry.ReconcileRoots = append(
 						[]string(nil), plan.reconcileRoots...,
 					)
 				}
-				return stats, changed, &watchBatchApplyError{cause: pathErr, retry: retry}
+				return stats, changed, &filewatch.BatchError{Cause: pathErr, Retry: retry}
 			}
 			pathPhaseErr = watchBatchReconciliationError(
 				pathErr, plan.paths, nil, plan.full, plan.lostEvents, plan.reasons,
@@ -586,8 +503,8 @@ func (e *Engine) applyWatchBatchLocked(
 			_, localised := parser.IncompleteDiscoveryScopes(reconcileErr)
 			if preparation.prepared && localised && reconcileStats.Failed == 0 &&
 				reconcileStats.Deferred == 0 && !reconcileStats.Aborted {
-				if retry, ok := errors.AsType[*watchBatchApplyError](reconcilePhaseErr); ok && !retry.retry.FullSync {
-					retry.retry.preparedRecovery = e
+				if retry, ok := errors.AsType[*filewatch.BatchError](reconcilePhaseErr); ok && !retry.Retry.FullSync {
+					retry.Retry.PreparedBy = e
 				}
 			}
 		}
@@ -607,7 +524,7 @@ func (e *Engine) applyWatchBatchLocked(
 		// work typically reads or pushes SQLite rows, so settle deferred
 		// signal recomputes first. Without work, a flush would only undo
 		// the debounce: a live watcher batch arrives every few seconds.
-		e.signalSched.flushAllInline(ctx)
+		e.writer.SignalSched.FlushAllInline(ctx)
 		op.setPhase("post_sync")
 		if err := work(); err != nil {
 			return stats, changed, err
@@ -672,4 +589,11 @@ func watchAppendUniqueString(values []string, value string) []string {
 		return values
 	}
 	return append(values, value)
+}
+
+// WatchRecoveryScope is the transport-safe availability snapshot used when a
+// full or rename batch needs authoritative reconciliation.
+type WatchRecoveryScope struct {
+	AvailableRoots []string `json:"available_roots,omitempty"`
+	DeferredRoots  []string `json:"deferred_roots,omitempty"`
 }

@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -520,19 +521,19 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 			} else {
 				replica.beforeExport = func() error { return errors.New("startup vector push failed") }
 			}
-			var loopPush func(context.Context, pushReason, *syncpkg.WatchBatch) error
+			var loopPush func(context.Context, pushReason, *filewatch.WatchBatch) error
 			var recoverPush func()
 			backend := &localArchiveWriteBackend{
 				appCfg: cfg, database: archive,
 				ensurePricing: func(context.Context, *db.DB) error { return nil },
 				watchHooks: &archivePushWatchHooks{
-					newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *syncpkg.WatchBatch) error) (*pushLoop, func()) {
+					newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *filewatch.WatchBatch) error) (*pushLoop, func()) {
 						loopPush = work
 						push := work
 						if notReady {
 							// Watcher dispatch opens before the startup push,
 							// so recovery starts when that push returns.
-							push = func(c context.Context, r pushReason, batch *syncpkg.WatchBatch) error {
+							push = func(c context.Context, r pushReason, batch *filewatch.WatchBatch) error {
 								err := work(c, r, batch)
 								if r == reasonStartup {
 									recoverPush()
@@ -554,7 +555,7 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 						_, err := runPGWatchStartupSync(ctx, engine, full)
 						return true, err
 					},
-					startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
+					startWatcher: func(config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions) (func(), func(), []string) {
 						recoverPush = func() {
 							defer cancel()
 							require.Len(t, replica.options, 1)
@@ -618,17 +619,17 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 	replica := &embedPushReplica{Gens: []storage.VectorGenerationInfo{publishedRecipe()}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var push func(context.Context, pushReason, *syncpkg.WatchBatch) error
+	var push func(context.Context, pushReason, *filewatch.WatchBatch) error
 	var engine *syncpkg.Engine
 	var afterStartup func()
 	backend := &localArchiveWriteBackend{
 		appCfg: cfg, database: archive,
 		ensurePricing: func(context.Context, *db.DB) error { return nil },
 		watchHooks: &archivePushWatchHooks{
-			newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *syncpkg.WatchBatch) error) (*pushLoop, func()) {
+			newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *filewatch.WatchBatch) error) (*pushLoop, func()) {
 				push = work
 				loop, ticker := newPushLoopWithLabel(label, debounce, interval,
-					func(c context.Context, r pushReason, batch *syncpkg.WatchBatch) error {
+					func(c context.Context, r pushReason, batch *filewatch.WatchBatch) error {
 						err := work(c, r, batch)
 						if r == reasonStartup {
 							afterStartup()
@@ -641,7 +642,7 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 				_, err := runPGWatchStartupSync(ctx, engine, full)
 				return false, err
 			},
-			startWatcher: func(_ config.Config, e *syncpkg.Engine, _ syncpkg.WatchCallback, _ syncpkg.WatcherOptions) (func(), func(), []string) {
+			startWatcher: func(_ config.Config, e *syncpkg.Engine, _ filewatch.WatchCallback, _ filewatch.WatcherOptions) (func(), func(), []string) {
 				engine = e
 				// Watcher dispatch opens before the startup push, so the
 				// scenario starts when that push returns.

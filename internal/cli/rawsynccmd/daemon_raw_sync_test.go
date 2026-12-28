@@ -15,11 +15,11 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -290,7 +290,7 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 
 		healthy := filepath.Join(projDir, "sess-retry-2.jsonl")
 		require.NoError(t, worker.runStep(t.Context(), "watch batch", func(workCtx context.Context) error {
-			return rt.worker.HandleBatch(workCtx, syncpkg.WatchBatch{Paths: []string{healthy}})
+			return rt.worker.HandleBatch(workCtx, filewatch.WatchBatch{Paths: []string{healthy}})
 		}))
 		assert.Equal(t, "capture skipped rejected sources", board.Snapshot().LastError)
 

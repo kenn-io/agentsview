@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
@@ -132,6 +133,6 @@ func TestSourceFreshnessSnapshotProviderSelection(t *testing.T) {
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	ctx := t.Context()
-	require.Nil(t, sourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentVibe}})))
-	require.NotNil(t, sourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentClaude}})))
+	require.Nil(t, sourcefile.SourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentVibe}})))
+	require.NotNil(t, sourcefile.SourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentClaude}})))
 }

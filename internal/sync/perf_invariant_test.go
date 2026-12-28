@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -193,8 +194,8 @@ func TestSourceHashSkipMutationWorkIsArchiveCardinalityIndependent(t *testing.T)
 			engine.InjectSkipCache(entries)
 
 			const base = "/archive/session-00000.jsonl?source_hash="
-			insertWork := engine.cacheSkip(base+"new", 2)
-			removeWork := engine.clearSkip(t.Context(), base+"new")
+			insertWork := engine.writer.CacheSkip(base+"new", 2)
+			removeWork := engine.files.ClearSkip(t.Context(), base+"new")
 
 			assert.Len(t, engine.SnapshotSkipCache(), cacheSize-1)
 			observed[cacheSize] = workCounts{
@@ -429,14 +430,14 @@ func TestWarmFullSyncDoesNotRehashClaudeArchive(t *testing.T) {
 
 			var mu gosync.Mutex
 			reads := 0
-			restore := computeFileHashPrefix
-			computeFileHashPrefix = func(path string, size int64) (string, error) {
+			restore := sourcefile.FreshnessHashPrefix
+			sourcefile.FreshnessHashPrefix = func(path string, size int64) (string, error) {
 				mu.Lock()
 				reads++
 				mu.Unlock()
 				return restore(path, size)
 			}
-			t.Cleanup(func() { computeFileHashPrefix = restore })
+			t.Cleanup(func() { sourcefile.FreshnessHashPrefix = restore })
 
 			// Each pass leaves the archive untouched on disk. The first warm
 			// pass may content-verify once to earn verified-source trust; every

@@ -18,9 +18,11 @@ import (
 	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const ingestionWaitBudget = 2 * time.Second
@@ -55,7 +57,7 @@ type daemonIngestion struct {
 	// syncInterval is shared by every watcher generation, so a shorter
 	// interval requested by the server survives provider reloads. While
 	// nothing holds it, the watcher syncs at the background interval.
-	syncInterval agentsync.IntervalOverride
+	syncInterval filewatch.IntervalOverride
 	// attached drains configured archive sources after an idle pause.
 	attached *archivesource.Manager
 	// rawSync uploads from the same session folders. Nil when it is off.
@@ -70,7 +72,7 @@ type daemonIngestion struct {
 	mu              sync.Mutex
 	watchers        *ingestionWatchers
 	watchersStarted bool
-	pendingRetries  []agentsync.WatchBatch
+	pendingRetries  []filewatch.WatchBatch
 	dispatchOpen    bool
 	live            *liveActivity
 	stopped         bool
@@ -115,7 +117,7 @@ type ingestionWatchers struct {
 	stopWatcher   func()
 	openDispatch  func()
 	pauseDispatch func()
-	queueRetry    func(agentsync.WatchBatch)
+	queueRetry    func(filewatch.WatchBatch)
 	flushPending  func(context.Context) error
 	flushRetry    func(context.Context) error
 	poller        *sharedUnwatchedPollCoordinator
@@ -210,7 +212,7 @@ func (d *daemonIngestion) StartWatchers() {
 		if !d.skipStartupCatchup {
 			if d.dispatchOpen {
 				if watchers.queueRetry != nil {
-					watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+					watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
 				}
 			} else {
 				d.catchupOnOpen = true
@@ -233,7 +235,7 @@ func (d *daemonIngestion) SkipDeferredWatcherCatchup() {
 
 // SyncIntervalOverride returns the override that can shorten the minimum
 // interval between watcher-triggered syncs.
-func (d *daemonIngestion) SyncIntervalOverride() *agentsync.IntervalOverride {
+func (d *daemonIngestion) SyncIntervalOverride() *filewatch.IntervalOverride {
 	return &d.syncInterval
 }
 
@@ -252,7 +254,7 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	if d.catchupOnOpen && !d.skipStartupCatchup && d.watchers != nil {
 		d.catchupOnOpen = false
 		if d.watchers.queueRetry != nil {
-			d.watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+			d.watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
 		}
 	}
 	if !d.paused && d.watchers != nil {
@@ -284,14 +286,14 @@ func (d *daemonIngestion) QueueRestoredSession(ctx context.Context, id string) {
 		// a symlinked session file or queue a missing source for deletion.
 		info, err := os.Lstat(path)
 		if err == nil && info.Mode().IsRegular() {
-			d.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{path}})
+			d.QueueWatchRetry(filewatch.WatchBatch{Paths: []string{path}})
 		}
 		return
 	}
 }
 
 // QueueWatchRetry hands a batch to the current watcher's retry queue.
-func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) bool {
+func (d *daemonIngestion) QueueWatchRetry(batch filewatch.WatchBatch) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for {
@@ -556,7 +558,7 @@ func (d *daemonIngestion) extendReadHoldLocked() {
 	if d.readHoldTimer != nil {
 		return
 	}
-	d.readHoldRelease = d.syncInterval.Hold(agentsync.LiveInterval)
+	d.readHoldRelease = d.syncInterval.Hold(filewatch.LiveInterval)
 	d.readHoldTimer = time.AfterFunc(d.readHold, d.expireReadHold)
 }
 
@@ -845,12 +847,12 @@ func (d *daemonIngestion) applySaved() {
 			// Full batches probe available roots at dispatch, including missing
 			// provider subtrees and overlapping configured directories.
 			if watchers.queueRetry != nil {
-				watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+				watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
 			}
 		}
 		if !flushOld {
 			if watchers.queueRetry != nil {
-				watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+				watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
 			}
 		}
 		d.installWatchersLocked(watchers, oldLive != nil)
@@ -865,7 +867,7 @@ func (d *daemonIngestion) applySaved() {
 	if old != nil {
 		if flushOld {
 			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
-				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true})
+				d.QueueWatchRetry(filewatch.WatchBatch{FullSync: true})
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}
@@ -927,7 +929,7 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 	poller := newUnwatchedPollCoordinator(d.ctx, d.engine, d.idleTracker, d.collectionGap)
 	watcher := startFileWatcher(
 		cfg, cfg.BackgroundSyncFloor(), d.engine, d.syncWatchBatch,
-		agentsync.WatcherOptions{
+		filewatch.WatcherOptions{
 			MinIntervalOverride: &d.syncInterval,
 			// A client that is watching gets sync_interval from the settings
 			// this generation was built with. A sync_interval of zero means
@@ -942,7 +944,7 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 					Key: "watcher-fallback", Scopes: scopes,
 				})
 			},
-			OnPollingRequired: func(obligation agentsync.PollingObligation) error {
+			OnPollingRequired: func(obligation filewatch.PollingObligation) error {
 				return poller.AddObligation(syncObligationToPoller(obligation))
 			},
 			OnPollingReleased: poller.RemoveObligation,
@@ -960,7 +962,7 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 }
 
 func (d *daemonIngestion) syncWatchBatch(
-	ctx context.Context, batch agentsync.WatchBatch,
+	ctx context.Context, batch filewatch.WatchBatch,
 ) error {
 	d.mu.Lock()
 	completesStartupCatchup := batch.StartupCatchup ||
@@ -999,14 +1001,14 @@ func (d *daemonIngestion) syncWatchBatch(
 
 type startupCatchupRetryError struct {
 	cause error
-	retry agentsync.WatchBatch
+	retry filewatch.WatchBatch
 }
 
 func (e startupCatchupRetryError) Error() string { return e.cause.Error() }
 
 func (e startupCatchupRetryError) Unwrap() error { return e.cause }
 
-func (e startupCatchupRetryError) WatchRetryBatch() agentsync.WatchBatch {
+func (e startupCatchupRetryError) WatchRetryBatch() filewatch.WatchBatch {
 	retry := e.retry
 	retry.Paths = append([]string(nil), retry.Paths...)
 	retry.ReconcileRoots = append([]string(nil), retry.ReconcileRoots...)
@@ -1022,7 +1024,7 @@ func (e startupCatchupRetryError) ReconciliationRetryDeferOnly() bool {
 }
 
 func startupCatchupRetry(err error) error {
-	retryErr, ok := errors.AsType[agentsync.WatchRetryError](err)
+	retryErr, ok := errors.AsType[filewatch.WatchRetryError](err)
 	if !ok {
 		return err
 	}
@@ -1031,8 +1033,8 @@ func startupCatchupRetry(err error) error {
 	return startupCatchupRetryError{cause: err, retry: retry}
 }
 
-func engineSourceConfig(cfg config.Config) agentsync.SourceConfig {
-	return agentsync.SourceConfig{
+func engineSourceConfig(cfg config.Config) sessionwrite.SourceConfig {
+	return sessionwrite.SourceConfig{
 		AgentDirs:        cfg.AgentDirs,
 		SourceMachines:   cfg.SourceMachines,
 		SourceIdentities: cfg.SourceIdentities,

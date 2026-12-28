@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -1476,17 +1477,17 @@ func TestWorkerFileRetryReleasesStartupConsumers(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
 			var admitted bool
-			var retries []sync.WatchBatch
+			var retries []filewatch.WatchBatch
 			engineCfg := sync.EngineConfig{OnStartupReconciled: func(stats sync.SyncStats, err error) {
 				admitted = err == nil && stats.ProcessingCompleteOrRetrying()
 			}}
 			if queued {
-				engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { retries = append(retries, batch); return true }
+				engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }
 			}
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			defer engine.Close()
 			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
-				return workerResult{Status: "failed", Failed: 1, OnlyFileFailures: true, DiscoveryComplete: true, FileRetry: sync.WatchBatch{Paths: []string{"failed"}}}, &workerReportedError{detail: "file failed"}
+				return workerResult{Status: "failed", Failed: 1, OnlyFileFailures: true, DiscoveryComplete: true, FileRetry: filewatch.WatchBatch{Paths: []string{"failed"}}}, &workerReportedError{detail: "file failed"}
 			})
 			defer restore()
 			stats, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
