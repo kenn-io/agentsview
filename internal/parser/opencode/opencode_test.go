@@ -2163,7 +2163,7 @@ func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
 
 // TestListOpenCodeSessionWatermarkMeta pins the bounded changed-path listing:
 // on a composite-capable container it carries only the session-row watermark
-// (session and project time_updated, never child times) with no digest, so
+// (session.time_updated) with no digest, so
 // listing every session touches no message or part rows.
 func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 	t.Parallel()
@@ -2181,8 +2181,7 @@ func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 		"prt_1", "msg_1", "ses_wm", 1700000000000, 1700099999000,
 		`{"type":"text","text":"hi"}`,
 	)
-	// Project row above the session row: the watermark is MAX(session,
-	// project). Child rows sit above both and must NOT be reflected.
+	// Both the project and children have newer timestamps than the session.
 	_, err := db.ExecContext(t.Context(),
 		"UPDATE project SET time_updated = ? WHERE id = ?",
 		1700000070000, "prj_1",
@@ -2199,8 +2198,8 @@ func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 	assert.True(t, m.WatermarkOnly, "composite container must list watermark-only")
 	assert.True(t, m.CompositeMtime)
 	assert.Empty(t, m.ChildDigest, "watermark listing must not resolve the child digest")
-	assert.Equal(t, int64(1700000070000)*1_000_000, m.FileMtime,
-		"watermark must be MAX(session, project) and exclude child times")
+	assert.Equal(t, int64(1700000060000)*1_000_000, m.FileMtime,
+		"watermark must exclude project and child times")
 }
 
 // TestOpenCodeChildDigestMetadataWatermarkNS pins the digest round-trip the
