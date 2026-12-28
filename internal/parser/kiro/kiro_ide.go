@@ -12,6 +12,7 @@ import (
 
 	"github.com/pmezard/go-difflib/difflib"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // kiroIDEChat is the top-level structure of a .chat file.
@@ -560,27 +561,30 @@ func kiroIDEResolveAssistant(
 			}
 		case "create":
 			if a.Input.File != "" {
-				m := map[string]string{"file": a.Input.File}
+				var members [][2]string
 				if a.Input.ModifiedContent != "" {
-					m["content"] = a.Input.ModifiedContent
+					members = append(members, [2]string{"content", a.Input.ModifiedContent})
 				}
-				inputJSON, _ := json.Marshal(m, json.Deterministic(true))
+				members = append(members, [2]string{"file", a.Input.File})
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
 					ToolUseID: a.ActionID,
 					ToolName:  "Write",
 					Category:  "Write",
-					InputJSON: string(inputJSON),
+					InputJSON: stringutil.JSONObject(members...),
 					FilePath:  a.Input.File,
 				})
 			}
 		case "readCode":
 			if a.Input.File != "" {
-				inputJSON, _ := json.Marshal(a.Input)
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
 					ToolUseID: a.ActionID,
 					ToolName:  "readCode",
 					Category:  "Read",
-					InputJSON: string(inputJSON),
+					InputJSON: stringutil.JSONObject(
+						[2]string{"file", a.Input.File},
+						[2]string{"originalContent", a.Input.OriginalContent},
+						[2]string{"modifiedContent", a.Input.ModifiedContent},
+					),
 				})
 			}
 		}
@@ -592,10 +596,7 @@ func kiroIDEResolveAssistant(
 // "diff" (unified diff string) from a replace action's input.
 func kiroIDEComputeDiff(input kiroIDEActionInput) string {
 	if input.OriginalContent == "" && input.ModifiedContent == "" {
-		j, _ := json.Marshal(map[string]string{
-			"file": input.File,
-		}, json.Deterministic(true))
-		return string(j)
+		return stringutil.JSONObject([2]string{"file", input.File})
 	}
 
 	diff := difflib.UnifiedDiff{
@@ -607,17 +608,10 @@ func kiroIDEComputeDiff(input kiroIDEActionInput) string {
 	}
 	text, err := difflib.GetUnifiedDiffString(diff)
 	if err != nil || text == "" {
-		j, _ := json.Marshal(map[string]string{
-			"file": input.File,
-		}, json.Deterministic(true))
-		return string(j)
+		return stringutil.JSONObject([2]string{"file", input.File})
 	}
 
-	j, _ := json.Marshal(map[string]string{
-		"file": input.File,
-		"diff": text,
-	}, json.Deterministic(true))
-	return string(j)
+	return stringutil.JSONObject([2]string{"diff", text}, [2]string{"file", input.File})
 }
 
 // kiroIDEProjectFromPath resolves the project name for a Kiro

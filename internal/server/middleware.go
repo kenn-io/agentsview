@@ -1,10 +1,11 @@
 package server
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"time"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // jsonError is the standard JSON error response.
@@ -19,14 +20,13 @@ func timeoutErrorBody(
 	if operation == "" {
 		operation = "request"
 	}
-	msgBytes, _ := json.Marshal(jsonError{
-		Error: "request timed out",
-		Detail: fmt.Sprintf(
+	return stringutil.JSONObject(
+		[2]string{"error", "request timed out"},
+		[2]string{"detail", fmt.Sprintf(
 			"%s did not finish writing a response within the %s write timeout; the request or backing store is likely too slow. Retry, narrow the query, or raise --write-timeout if this request is expected to run longer.",
 			operation, timeout,
-		),
-	})
-	return string(msgBytes)
+		)},
+	)
 }
 
 // withTimeout applies a write timeout to standard handlers.

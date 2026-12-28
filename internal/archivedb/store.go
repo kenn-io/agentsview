@@ -17,7 +17,7 @@ import (
 type Store interface {
 	// Cursor pagination.
 	SetCursorSecret(secret []byte)
-	EncodeCursor(c db.SessionCursor) string
+	EncodeCursor(c db.SessionCursor) (string, error)
 	DecodeCursor(s string) (db.SessionCursor, error)
 
 	// Sessions.

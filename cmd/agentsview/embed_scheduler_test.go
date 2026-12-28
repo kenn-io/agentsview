@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -2042,9 +2043,7 @@ func TestVectorServingCloseCancelsAPIStartedRecallBuild(t *testing.T) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		// Best-effort: once Close cancels the build, the client has already
-		// aborted this request and the write fails with a dead connection.
-		_ = json.MarshalWrite(w, map[string]any{"data": data})
+		testutil.RespondJSON(t, w, map[string]any{"data": data})
 	}))
 	t.Cleanup(stub.Close)
 
