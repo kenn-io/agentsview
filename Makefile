@@ -94,7 +94,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build tidy clean install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci lint-golangci-windows nilaway nilaway-golangci-build tidy clean install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -661,6 +661,11 @@ lint-ci: lint-config-check lint-sql lint-golangci-ci nilaway
 lint-golangci-ci: pricing-snapshot ensure-embed-dir nilaway-golangci-build
 	$(CUSTOM_GCL) run ./...
 
+# Lint the Windows build of the code on Linux. SQLite needs a C compiler that
+# targets Windows; Debian and Ubuntu package it as gcc-mingw-w64-x86-64-win32.
+lint-golangci-windows: pricing-snapshot ensure-embed-dir nilaway-golangci-build
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc $(CUSTOM_GCL) run ./...
+
 .PHONY: lint-config-check lint-sql lint-huma
 lint-sql:
 	$(KIT_TOOL) kennlint sql internal/db/schema.sql
@@ -796,6 +801,7 @@ help:
 	@echo "  lint           - Run golangci-lint and NilAway (auto-fix golangci issues)"
 	@echo "  lint-ci        - Run golangci-lint and NilAway (no fix, for CI)"
 	@echo "  lint-golangci  - Run golangci-lint with auto-fix"
+	@echo "  lint-golangci-windows - Lint the Windows build on Linux (needs MinGW)"
 	@echo "  nilaway        - Run NilAway through custom golangci-lint"
 	@echo "  tidy           - Tidy go.mod"
 	@echo ""
