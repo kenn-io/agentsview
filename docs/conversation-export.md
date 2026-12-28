@@ -500,12 +500,16 @@ For Claude Code and Codex, a session that starts in `app` and runs
   each relative path from the starting directory and from the directories named
   by `cd`, `pushd`, and `-C`. For example, `cd ../tools/bin && cat ../lib/x` can
   list both `tools/lib` and `lib` if both are repositories.
-- Missing entries come from paths that use variables other than `$HOME`, command
-  output, wildcards, braces, or spaces, such as `$DIR/x`, `../pay*/x`, or
-  `"../my lib/x"`. AgentsView also misses bare names such as `ls payments`, paths
-  joined to a short option such as `-I../payments`, files a script opens itself,
-  and relative paths that depend on a `cd` in an earlier tool call or follow
-  several `cd`s in one command.
+- Entries can be missing when the part of a path that names the repository
+  contains a variable other than `$HOME`, command output, a wildcard, braces, or
+  a space, as in `$DIR/x`, `../pay*/x`, or `"../my lib/x"`. Later parts of the
+  path don't matter: `cat ../payments/*.go` still lists `payments`. So does
+  `DIR=../payments; cat $DIR/x`, because the command also contains the full path.
+- AgentsView also misses bare names such as `ls payments`, paths joined to a
+  short option such as `-I../payments`, files a script opens itself, network
+  shares such as `//server/share` or `\\server\share`, and relative paths that
+  depend on a `cd` in an earlier tool call. It tries at most eight directories
+  per command, so it can miss relative paths that follow more than three `cd`s.
 - AgentsView doesn't read text typed into a running shell, such as Codex
   `write_stdin` input, or commands you enter with `!`.
 - Upgrading adds these entries to existing sessions only if their transcript
