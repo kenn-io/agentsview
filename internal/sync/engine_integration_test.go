@@ -17533,7 +17533,6 @@ func TestSyncSingleSessionWriteFailureKeepsFormerChildUntilRetry(t *testing.T) {
 	require.NoError(t, env.Engine.SyncSingleSession("agent-orcha"))
 	assert.Equal(t, "agent-orchb", parentSessionIDOf(t, env, "agent-kid"),
 		"the retried rewrite removes the edge and repairs the child")
-
 }
 
 func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T) {

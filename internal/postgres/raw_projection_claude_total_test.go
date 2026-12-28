@@ -47,10 +47,14 @@ func TestRawTranscriptPrefixClaudeOutputCorrectionExtendsCorrectedCapture(t *tes
 			TotalOutputTokens: 465, HasTotalOutputTokens: true,
 		},
 		Messages: []db.Message{
-			{Ordinal: 0, Role: "assistant", Content: "part", HasOutputTokens: true,
-				OutputTokens: 460, ClaudeMessageID: "msg-a", ClaudeRequestID: "req-1"},
-			{Ordinal: 1, Role: "assistant", Content: "all", HasOutputTokens: true,
-				OutputTokens: 465, ClaudeMessageID: "msg-a", ClaudeRequestID: "req-1"},
+			{
+				Ordinal: 0, Role: "assistant", Content: "part", HasOutputTokens: true,
+				OutputTokens: 460, ClaudeMessageID: "msg-a", ClaudeRequestID: "req-1",
+			},
+			{
+				Ordinal: 1, Role: "assistant", Content: "all", HasOutputTokens: true,
+				OutputTokens: 465, ClaudeMessageID: "msg-a", ClaudeRequestID: "req-1",
+			},
 		},
 	}
 	old := corrected
