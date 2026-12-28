@@ -8013,7 +8013,7 @@ func (db *DB) MirrorPushCutoff(ctx context.Context) (string, error) {
 		if err := db.lockWriterCtx(ctx); err != nil {
 			return "", err
 		}
-		if !db.writerClosed.Load() {
+		if !db.WriterClosed() {
 			cutoff := time.Now().UTC().Format(mirrorWindowBoundLayout)
 			db.Mu.Unlock()
 			return cutoff, nil
@@ -8072,7 +8072,7 @@ func (db *DB) BeginCacheWrite(ctx context.Context) (*sql.Tx, func(), error) {
 func (db *DB) WaitForWriter(ctx context.Context) error {
 	start := time.Now()
 	announced := false
-	for db.writerClosed.Load() {
+	for db.WriterClosed() {
 		if !announced && time.Since(start) >= writerHandoffNoticeAfter {
 			announced = true
 			log.Printf("waiting for a local sync to finish before writing the archive")

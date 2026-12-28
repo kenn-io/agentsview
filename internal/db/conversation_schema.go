@@ -206,7 +206,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	}
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
-	if db.writerClosed.Load() {
+	if db.WriterClosed() {
 		if ok, err := ready(); err != nil || ok {
 			return false, err
 		}

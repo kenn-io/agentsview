@@ -322,7 +322,7 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle)
 			return struct{}{}, err
 		}
 		defer db.Mu.Unlock()
-		if db.writerClosed.Load() {
+		if db.WriterClosed() {
 			return struct{}{}, ErrWriterClosed
 		}
 		return struct{}{}, fn(db.Writer())

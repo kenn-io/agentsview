@@ -129,7 +129,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				return false, err
 			}
 			defer db.Mu.Unlock()
-			if db.writerClosed.Load() {
+			if db.WriterClosed() {
 				return false, ErrWriterClosed
 			}
 			w := db.Writer()

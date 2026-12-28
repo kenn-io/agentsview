@@ -222,7 +222,7 @@ func TestResyncOrphanCopyLeavesLegacySnapshotGapEligibleForBackfill(
 	assert.Equal(t, 2, copied)
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
-	snapshots, err := destination.listSessionProjectIdentitySnapshots(
+	snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"known-orphan", "legacy-orphan", "live"},
 	)
 	require.NoError(t, err)
@@ -289,7 +289,7 @@ func TestVersion76ResyncRejectsLegacyProjectIdentitySnapshots(t *testing.T) {
 	assert.Equal(t, 1, copied)
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
-	snapshots, err := destination.listSessionProjectIdentitySnapshots(
+	snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"live", "orphan"},
 	)
 	require.NoError(t, err)
@@ -329,7 +329,7 @@ func TestResyncTrashedCopyLeavesLegacySnapshotGapEligibleForBackfill(
 	assert.Len(t, copied, 1)
 	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
-	snapshots, err := destination.listSessionProjectIdentitySnapshots(
+	snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"legacy-trashed"},
 	)
 	require.NoError(t, err)
@@ -465,7 +465,7 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 			}
 			require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
 			require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-			snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+			snapshots, err := destination.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
 			require.NoError(t, err)
 			if tc.linked {
 				assert.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)

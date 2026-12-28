@@ -171,7 +171,7 @@ func TestSessionProjectIdentitySnapshotPreservesFirstRootKeyUntilRemoteEvidence(
 			SessionID: "root-snapshot", Project: "app", Machine: "local",
 			RootPath: "/first/app", ObservedAt: firstObservedAt,
 		}))
-	first, err := d.listSessionProjectIdentitySnapshots(
+	first, err := d.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"root-snapshot"},
 	)
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestSessionProjectIdentitySnapshotPreservesFirstRootKeyUntilRemoteEvidence(
 			SessionID: "root-snapshot", Project: "app", Machine: "local",
 			RootPath: "/later/app", ObservedAt: firstObservedAt.Add(time.Hour),
 		}))
-	afterRoot, err := d.listSessionProjectIdentitySnapshots(
+	afterRoot, err := d.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"root-snapshot"},
 	)
 	require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestSessionProjectIdentitySnapshotPreservesFirstRootKeyUntilRemoteEvidence(
 			RootPath: "/later/app", GitRemote: "https://example.com/example/app.git",
 			ObservedAt: firstObservedAt.Add(2 * time.Hour),
 		}))
-	afterRemote, err := d.listSessionProjectIdentitySnapshots(
+	afterRemote, err := d.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"root-snapshot"},
 	)
 	require.NoError(t, err)
@@ -223,7 +223,7 @@ func TestSessionProjectIdentitySnapshotPreservesFirstRootKeyUntilRemoteEvidence(
 			RemoteResolution: export.ProjectResolutionAmbiguous,
 			ObservedAt:       firstObservedAt.Add(time.Hour),
 		}))
-	afterAmbiguous, err := d.listSessionProjectIdentitySnapshots(
+	afterAmbiguous, err := d.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"ambiguous-snapshot"},
 	)
 	require.NoError(t, err)
@@ -1062,7 +1062,7 @@ func TestExplicitSnapshotProjectCorrectsOnlyLegacyProjectLabel(t *testing.T) {
 			existing.ObservedAt = recordedAt
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, existing))
 
-			beforeByID, err := d.listSessionProjectIdentitySnapshots(
+			beforeByID, err := d.ListSessionProjectIdentitySnapshotsByID(
 				ctx, []string{sessionID},
 			)
 			require.NoError(t, err)
@@ -1078,7 +1078,7 @@ func TestExplicitSnapshotProjectCorrectsOnlyLegacyProjectLabel(t *testing.T) {
 				ctx, incoming, "parser-source",
 			))
 
-			afterByID, err := d.listSessionProjectIdentitySnapshots(
+			afterByID, err := d.ListSessionProjectIdentitySnapshotsByID(
 				ctx, []string{sessionID},
 			)
 			require.NoError(t, err)
@@ -1090,7 +1090,7 @@ func TestExplicitSnapshotProjectCorrectsOnlyLegacyProjectLabel(t *testing.T) {
 				"explicit correction must preserve all immutable evidence fields")
 
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, incoming))
-			legacyByID, err := d.listSessionProjectIdentitySnapshots(
+			legacyByID, err := d.ListSessionProjectIdentitySnapshotsByID(
 				ctx, []string{sessionID},
 			)
 			require.NoError(t, err)

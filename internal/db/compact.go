@@ -391,7 +391,7 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if db.writerClosed.Load() {
+	if db.WriterClosed() {
 		return result, ErrWriterClosed
 	}
 	// Refuse an active sync before estimating or pruning, then acquire the
@@ -453,7 +453,7 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 	}
 	op.report("paused", 0, 0)
 	defer func() {
-		if !db.writerClosed.Load() {
+		if !db.WriterClosed() {
 			op.report("resumed", 0, 0)
 		} else if err != nil {
 			err = fmt.Errorf("%w: %w", ErrCompactRecoveryRequired, err)
@@ -507,7 +507,7 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 			fmt.Errorf("record committed archive compaction: %w", err), op)
 	}
 	// Commit point: the compacted archive is authoritative from here on.
-	db.writerClosed.Store(false)
+	db.AcceptWrites()
 
 	return nil
 }
@@ -830,7 +830,7 @@ func (db *DB) settleCompactAbort(primary error, op *compactOperation) error {
 	if berr := compactManifestSettled(op.manifestPath); berr != nil {
 		return errors.Join(err, berr)
 	}
-	db.writerClosed.Store(false)
+	db.AcceptWrites()
 	return err
 }
 
@@ -981,7 +981,7 @@ func (db *DB) cleanupCommittedCompact(op *compactOperation) {
 // one deliberately kept the barrier up (an uncertain on-disk state awaiting
 // startup recovery), nothing may write and nothing is restarted.
 func (db *DB) restoreCompactServices() {
-	if db.writerClosed.Load() || db.RawWriter() == nil {
+	if db.WriterClosed() || db.RawWriter() == nil {
 		return
 	}
 	db.startWALCheckpointLoop()

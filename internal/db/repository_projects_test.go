@@ -47,7 +47,7 @@ func TestRepositoryProjectUpgradeOnOpen(t *testing.T) {
 			before, err := d.GetAllMessages(ctx, "old")
 			require.NoError(t, err)
 			require.Len(t, before, 1)
-			snapshots, err := d.listSessionProjectIdentitySnapshots(ctx, []string{"old", "assigned", "mapped"})
+			snapshots, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"old", "assigned", "mapped"})
 			require.NoError(t, err)
 			if archiveOnly {
 				require.NoError(t, d.EnableArchiveOnly(ctx))
@@ -79,7 +79,7 @@ func TestRepositoryProjectUpgradeOnOpen(t *testing.T) {
 			after, err := upgraded.GetAllMessages(ctx, "old")
 			require.NoError(t, err)
 			assert.Equal(t, before, after, "upgrade preserves transcripts and message identities without source files")
-			afterSnapshots, err := upgraded.listSessionProjectIdentitySnapshots(ctx, []string{"old", "assigned", "mapped"})
+			afterSnapshots, err := upgraded.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"old", "assigned", "mapped"})
 			require.NoError(t, err)
 			assert.Equal(t, snapshots, afterSnapshots)
 			require.NoError(t, upgraded.Close())
@@ -164,7 +164,7 @@ func TestRepositoryProjectAttribution(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "sample", got.Project)
-	snapshots, err := d.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+	snapshots, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
 	require.NoError(t, err)
 	assert.Equal(t, "sample_root_package", snapshots[s.ID].Project, "keep the producer's project evidence")
 
@@ -254,7 +254,7 @@ func TestRepositoryProjectAttributionPreservesKnownCheckoutOnReparse(t *testing.
 				obs.RepositoryPath = "/workspace/checkout_alias"
 				obs.WorktreeRelationship = relationship
 				require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
-				before, err := d.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+				before, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
 				require.NoError(t, err)
 
 				// A later parse still records the remote, but the checkout is gone.
@@ -272,7 +272,7 @@ func TestRepositoryProjectAttributionPreservesKnownCheckoutOnReparse(t *testing.
 				got, err := d.GetSessionFull(ctx, s.ID)
 				require.NoError(t, err)
 				assert.Equal(t, "checkout_alias", got.Project)
-				after, err := d.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+				after, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
 				require.NoError(t, err)
 				assert.Equal(t, before, after, "keep the known checkout evidence")
 				repair, err := d.RepairRepositoryProjects(ctx, "")
@@ -350,7 +350,7 @@ func TestRepositoryProjectRepairPreservesContentAndRebuild(t *testing.T) {
 	got, err = rebuilt.GetSessionFull(ctx, s.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "sample", got.Project)
-	snapshots, err := rebuilt.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+	snapshots, err := rebuilt.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
 	require.NoError(t, err)
 	assert.Equal(t, "pr123", snapshots[s.ID].Project)
 }

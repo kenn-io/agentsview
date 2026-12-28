@@ -10207,7 +10207,7 @@ func TestCopySessionMetadataPreservesFirstConclusiveSessionSnapshot(t *testing.T
 		}), "insert fresh snapshot")
 
 	requireNoError(t, fresh.CopySessionMetadataFrom(t.Context(), oldPath), "copy")
-	snapshots, err := fresh.listSessionProjectIdentitySnapshots(
+	snapshots, err := fresh.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"session-a"},
 	)
 	requireNoError(t, err, "list snapshots")
@@ -10242,7 +10242,7 @@ func TestCopySessionMetadataPreservesHistoricalUnknownSessionSnapshot(t *testing
 		}), "insert fresh resolved snapshot")
 
 	requireNoError(t, fresh.CopySessionMetadataFrom(t.Context(), oldPath), "copy")
-	snapshots, err := fresh.listSessionProjectIdentitySnapshots(
+	snapshots, err := fresh.ListSessionProjectIdentitySnapshotsByID(
 		ctx, []string{"session-a"},
 	)
 	requireNoError(t, err, "list snapshots")

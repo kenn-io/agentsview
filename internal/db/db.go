@@ -6517,6 +6517,9 @@ func (db *DB) WriterClosed() bool {
 	return db.writerClosed.Load()
 }
 
+// AcceptWrites lifts the barrier that WriterClosed reports.
+func (db *DB) AcceptWrites() { db.writerClosed.Store(false) }
+
 // Update executes fn within a write lock and transaction.
 // The transaction is committed if fn returns nil, rolled back
 // otherwise. It stops waiting for the lock when ctx ends.

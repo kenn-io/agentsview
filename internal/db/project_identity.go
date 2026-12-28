@@ -2126,14 +2126,6 @@ func listProjectIdentityObservationsChunk(
 	return out, nil
 }
 
-func (db *DB) listSessionProjectIdentitySnapshots(
-	ctx context.Context,
-	sessionIDs []string,
-) (map[string]export.ProjectIdentityObservation, error) {
-	return db.listSessionProjectIdentitySnapshotsFrom(
-		ctx, db.Reader(), sessionIDs)
-}
-
 // ListSessionProjectIdentitySnapshotsByID returns the durable source identity
 // for the requested sessions. The result is keyed by session ID and omits IDs
 // without a snapshot.
@@ -2141,7 +2133,7 @@ func (db *DB) ListSessionProjectIdentitySnapshotsByID(
 	ctx context.Context,
 	sessionIDs []string,
 ) (map[string]export.ProjectIdentityObservation, error) {
-	return db.listSessionProjectIdentitySnapshots(ctx, sessionIDs)
+	return db.listSessionProjectIdentitySnapshotsFrom(ctx, db.Reader(), sessionIDs)
 }
 
 type ExportArchiveIdentity struct {

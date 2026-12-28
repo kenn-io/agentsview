@@ -653,7 +653,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		defer db.Mu.Unlock()
-		if db.writerClosed.Load() {
+		if db.WriterClosed() {
 			return false, ErrWriterClosed
 		}
 		tx, err := db.Writer().BeginTx(ctx, nil)
