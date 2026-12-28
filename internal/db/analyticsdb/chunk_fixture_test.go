@@ -13,8 +13,8 @@ const chunkedAnalyticsFixtureSessionCount = db.MaxSQLVars + 1
 
 var chunkedAnalyticsFixture = coretest.Fixture{Name: "chunked-analytics", Seed: seedChunkedAnalyticsFixture}
 
-func seedChunkedAnalyticsFixture(t testing.TB, d *db.DB) {
-	t.Helper()
+func seedChunkedAnalyticsFixture(tb testing.TB, d *db.DB) {
+	tb.Helper()
 
 	const startedAt = "2024-06-01T09:00:00Z"
 	const endedAt = "2024-06-01T09:01:00Z"
@@ -53,10 +53,10 @@ func seedChunkedAnalyticsFixture(t testing.TB, d *db.DB) {
 			},
 		})
 	}
-	result, err := d.WriteSessionBatchAtomic(t.Context(), writes)
-	require.NoError(t, err, "WriteSessionBatchAtomic chunked fixture")
-	require.Equal(t, chunkedAnalyticsFixtureSessionCount,
+	result, err := d.WriteSessionBatchAtomic(tb.Context(), writes)
+	require.NoError(tb, err, "WriteSessionBatchAtomic chunked fixture")
+	require.Equal(tb, chunkedAnalyticsFixtureSessionCount,
 		result.WrittenSessions, "WrittenSessions")
-	require.Equal(t, 2*chunkedAnalyticsFixtureSessionCount,
+	require.Equal(tb, 2*chunkedAnalyticsFixtureSessionCount,
 		result.WrittenMessages, "WrittenMessages")
 }

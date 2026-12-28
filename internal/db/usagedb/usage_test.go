@@ -300,10 +300,10 @@ func TestUsageDailyEmptyProjectsMapExcludesUnrelatedObservations(t *testing.T) {
 	assert.Empty(t, result.Projects)
 }
 
-func seedDailyUsageFixture(t testing.TB, d *db.DB) {
-	t.Helper()
+func seedDailyUsageFixture(tb testing.TB, d *db.DB) {
+	tb.Helper()
 
-	require.NoError(t, New(d).UpsertModelPricing([]db.ModelPricing{
+	require.NoError(tb, New(d).UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("2.0"),
 			OutputPerMTok: money.MustParseDollars("10.0"),
@@ -326,11 +326,11 @@ func seedDailyUsageFixture(t testing.TB, d *db.DB) {
 	}
 	for i, c := range combos {
 		sid := "usage-fixture-" + strconv.Itoa(i)
-		coretest.InsertSession(t, d, sid, c.project, func(s *db.Session) {
+		coretest.InsertSession(tb, d, sid, c.project, func(s *db.Session) {
 			s.Agent = c.agent
 			s.StartedAt = coretest.Ptr("2024-06-15T10:00:00Z")
 		})
-		coretest.InsertMessages(t, d,
+		coretest.InsertMessages(tb, d,
 			db.Message{
 				SessionID:  sid,
 				Ordinal:    0,
@@ -350,11 +350,11 @@ func seedDailyUsageFixture(t testing.TB, d *db.DB) {
 		)
 	}
 
-	coretest.InsertSession(t, d, "usage-fixture-no-price", "proj-unknown", func(s *db.Session) {
+	coretest.InsertSession(tb, d, "usage-fixture-no-price", "proj-unknown", func(s *db.Session) {
 		s.Agent = "claude"
 		s.StartedAt = coretest.Ptr("2024-07-15T10:00:00Z")
 	})
-	coretest.InsertMessages(t, d, db.Message{
+	coretest.InsertMessages(tb, d, db.Message{
 		SessionID:  "usage-fixture-no-price",
 		Ordinal:    0,
 		Role:       "assistant",
