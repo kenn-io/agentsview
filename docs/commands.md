@@ -3002,6 +3002,9 @@ to replace a different MCP entry. Setup leaves other MCP entries intact.
 `--check` makes no changes, `--print`
 shows the MCP commands to run by hand, and `--mcp=false` installs or checks
 the skill without inspecting or changing the MCP entry.
+If a variable setup forwards to Codex is set, `--print` shows no Codex command,
+because Codex's CLI can't forward variables by name; run
+`agentsview agent setup --agent codex` instead.
 
 The SessionStart hook refreshes memory and links runs to their launching
 session on Linux and Windows. Parent linking on macOS is unverified. Codex
@@ -3030,6 +3033,22 @@ Codex then asks you to trust hooks again. To use a remote
 archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
+
+For Codex, setup saves the data folder when `AGENTSVIEW_DATA_DIR` is set.
+Rerunning setup without it keeps the saved folder. To go back to the default,
+rerun setup with `AGENTSVIEW_DATA_DIR=~/.agentsview`.
+
+Codex forwards server, PostgreSQL, and embeddings settings even if you first
+set them after setup. Setup saves only their names, never their values.
+Rerun setup to forward new `PG_` variables set in your shell, such as
+`PG_PASSWORD`. If your PostgreSQL URL refers to a
+variable with another name, add that name to `env_vars` in the `agentsview`
+entry of Codex's `config.toml`; setup keeps it.
+
+Codex opened without a shell, such as from a desktop icon, has none of these
+variables. To use a server there, save it under
+[`[remote]`](/docs/configuration/#default-remote-reads) in AgentsView's
+`config.toml`.
 
 ______________________________________________________________________
 

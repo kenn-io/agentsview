@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -19,6 +21,7 @@ import (
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 )
 
@@ -142,7 +145,13 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	if !withMCP {
 		return []agentsetup.Item{skill, hooks}, nil
 	}
-	mcp := setupMCP(agent)
+	server := agentsviewMCPServer()
+	if agent == "codex" {
+		if server.Env, server.EnvVars, err = codexMCPEnv(); err != nil {
+			return nil, err
+		}
+	}
+	mcp := agentsetup.MCP(agent, "agentsview", server)
 	checkMCP := mcp.Check
 	mcp.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		status, err := checkMCP(ctx)
@@ -167,7 +176,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	installMCP := mcp.Install
 	mcp.Install = func(ctx context.Context) error {
 		if force {
-			return forceMCP(ctx, agentmcp.Agent(agent), installMCP)
+			return forceMCP(ctx, agentmcp.Agent(agent), server, installMCP)
 		}
 		own, err := ownMCPEntry(agentmcp.Agent(agent))
 		if err != nil {
@@ -274,10 +283,6 @@ func sameFile(a, b string) bool {
 
 var SetupHooks = agentsetup.Hooks
 
-func setupMCP(agent string) agentsetup.Item {
-	return agentsetup.MCP(agent, "agentsview", agentsviewMCPServer())
-}
-
 // setupMCPArgs lists the arguments of every MCP entry setup has written. The
 // first is what setup writes now: the full tool set, since Claude Code and
 // Codex load tool definitions on demand. The second is the memory profile that
@@ -289,6 +294,45 @@ func agentsviewMCPServer() agentmcp.Server {
 	return agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
 }
 
+// Codex can start with a different server or database than setup did.
+// Include connection and embedding settings even when they're unset at setup.
+var codexConnectionVars = []string{
+	"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
+	"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
+	"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL", "AGENTSVIEW_PG_SCHEMA", "AGENTSVIEW_PG_ALLOW_INSECURE",
+	"AGENTSVIEW_MODE", "AGENTSVIEW_AUTH_TOKEN", "AGENTSVIEW_AUTH_TOKEN_FILE",
+	"AGENTSVIEW_SIGNING_URL", "AGENTSVIEW_SIGNING_KEY_ID", "AGENTSVIEW_SIGNING_KEY_FILE",
+	"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_EMBEDDINGS_API_KEY",
+	"AGENTSVIEW_EMBEDDINGS_API_KEY_FILE", "AGENTSVIEW_EMBEDDINGS_BATCH_SIZE",
+	"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGTARGETSESSIONATTRS",
+	"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGSSLPASSWORD",
+	"PGSSLCERTMODE", "PGSSLSNI", "PGSSLNEGOTIATION", "PGCHANNELBINDING", "PGREQUIREAUTH",
+	"PGAPPNAME", "PGCONNECT_TIMEOUT", "PGTZ", "PGOPTIONS", "PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION",
+}
+
+var codexPGEnvName = regexp.MustCompile(`^PG_[A-Za-z0-9_]*$`)
+
+// codexMCPEnv returns what the Codex entry needs to read the archive this shell
+// reads, since Codex starts MCP servers with a short list of variables. It
+// saves the data folder by path and connection settings by name only.
+func codexMCPEnv() (map[string]string, []string, error) {
+	names := slices.Clone(codexConnectionVars)
+	for _, item := range os.Environ() {
+		name, value, _ := strings.Cut(item, "=")
+		if value != "" && codexPGEnvName.MatchString(name) {
+			names = append(names, name)
+		}
+	}
+	if os.Getenv("AGENTSVIEW_DATA_DIR") == "" && os.Getenv("AGENT_VIEWER_DATA_DIR") == "" {
+		return nil, names, nil
+	}
+	dir, err := config.ResolveDataDir()
+	if err == nil {
+		dir, err = filepath.Abs(dir)
+	}
+	return map[string]string{"AGENTSVIEW_DATA_DIR": dir}, names, err
+}
+
 func agentsviewMCPServerRunning(command string) agentmcp.Server {
 	return agentmcp.Server{Command: command, Args: slices.Clone(setupMCPArgs[0])}
 }
@@ -296,7 +340,7 @@ func agentsviewMCPServerRunning(command string) agentmcp.Server {
 // forceMCP takes over a different agentsview entry. An entry with arguments
 // setup wrote is recorded as ours first, so the update keeps the settings the
 // user added to it. Any other entry is replaced.
-func forceMCP(ctx context.Context, agent agentmcp.Agent, install func(context.Context) error) error {
+func forceMCP(ctx context.Context, agent agentmcp.Agent, server agentmcp.Server, install func(context.Context) error) error {
 	if own := setupMCPEntry(agent); own.Command != "" {
 		_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: own})
 		if err == nil {
@@ -306,7 +350,7 @@ func forceMCP(ctx context.Context, agent agentmcp.Agent, install func(context.Co
 			return err
 		}
 	}
-	_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: agentsviewMCPServer(), ReplaceForeign: true})
+	_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: server, ReplaceForeign: true})
 	return err
 }
 
