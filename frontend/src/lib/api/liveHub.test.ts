@@ -49,6 +49,50 @@ describe("shared live stream", () => {
     vi.useRealTimers();
   });
 
+  it("reports closed across failed retries and resumes updates for the open session", () => {
+    const hub = new LiveHub();
+    const archive = { postMessage: vi.fn() };
+    const session = { postMessage: vi.fn() };
+    hub.batch(() => {
+      hub.update(archive, request());
+      hub.update(session, request("a"));
+    });
+    sources[0]!.emit("open");
+    sources[0]!.emit("session_ready", "a");
+    for (let i = 0; i < 5; i++) sources[0]!.emit("error");
+    expect(archive.postMessage).toHaveBeenLastCalledWith({ type: "closed" });
+
+    vi.advanceTimersByTime(60_000);
+    hub.leave(archive);
+    const fresh = { postMessage: vi.fn() };
+    hub.update(fresh, request());
+    sources[1]!.emit("error");
+    expect(sources[1]!.closed).toBe(false);
+    expect(fresh.postMessage).toHaveBeenLastCalledWith({ type: "error" });
+    for (let i = 0; i < 4; i++) sources[1]!.emit("error");
+    expect(fresh.postMessage).toHaveBeenLastCalledWith({ type: "closed" });
+
+    vi.advanceTimersByTime(60_000);
+    hub.leave(fresh);
+    hub.update(archive, request());
+    sources[2]!.emit("open");
+    sources[2]!.emit("session_ready", "a");
+    sources[2]!.emit("session_updated", "a");
+    expect(session.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "session_updated", data: "a" }),
+    );
+    hub.close();
+  });
+
+  it("reports permanent failure when the server has never accepted a stream", () => {
+    const hub = new LiveHub();
+    const archive = { postMessage: vi.fn() };
+    hub.update(archive, request());
+    for (let i = 0; i < 5; i++) sources[0]!.emit("error");
+    expect(archive.postMessage).toHaveBeenLastCalledWith({ type: "permanent_failure" });
+    hub.close();
+  });
+
   it("retries readiness when the latest child refresh failed", () => {
     const hub = new LiveHub();
     const a = { postMessage: vi.fn() };
@@ -456,29 +500,6 @@ describe("shared live stream", () => {
       hub.close();
     },
   );
-
-  it("reports permanent failure when a fresh stream never connects after recovery is exhausted", () => {
-    const hub = new LiveHub();
-    const archive = { postMessage: vi.fn() };
-    const session = { postMessage: vi.fn() };
-    hub.update(archive, request());
-    sources[0]!.emit("open");
-    sources[0]!.emit("error");
-    hub.update(session, request("a"));
-    vi.advanceTimersByTime(250);
-    for (let i = 0; i < 5; i++) sources[1]!.emit("error");
-    expect(archive.postMessage).toHaveBeenLastCalledWith({ type: "closed" });
-
-    hub.leave(archive);
-    const fresh = { postMessage: vi.fn() };
-    hub.update(fresh, request());
-    sources[2]!.emit("error");
-    expect(sources[2]!.closed).toBe(false);
-    expect(fresh.postMessage).toHaveBeenLastCalledWith({ type: "error" });
-    for (let i = 0; i < 4; i++) sources[2]!.emit("error");
-    expect(fresh.postMessage).toHaveBeenLastCalledWith({ type: "permanent_failure" });
-    hub.close();
-  });
 
   it("keeps a stream for a duplicate session leaving and shrinks it when the last leaves", () => {
     const hub = new LiveHub();
