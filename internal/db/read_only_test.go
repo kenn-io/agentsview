@@ -26,8 +26,7 @@ func createClosedTestDB(
 	seed func(*DB),
 ) string {
 	t.Helper()
-	d, err := openCopiedTestDB(t, path)
-	require.NoError(t, err)
+	d := testDBAtPath(t, path, "closed test db")
 	if seed != nil {
 		seed(d)
 	}

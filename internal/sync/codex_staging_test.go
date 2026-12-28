@@ -414,7 +414,7 @@ func TestCodexEngineStagedSyncParity(t *testing.T) {
 	)
 	sessionID := "codex:" + uuid
 
-	assert.Zero(t, stagedDB.MessagesLoadCount(),
+	assert.Zero(t, stagedDB.MessagesLoads.Load(),
 		"staged sync leaves friction to backfill instead of reloading history")
 	_, err = stagedEngine.BackfillFriction(t.Context())
 	require.NoError(t, err)

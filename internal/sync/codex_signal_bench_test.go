@@ -94,7 +94,7 @@ func benchCodexQuietAppendSignals(b *testing.B, turns int) {
 		)
 	}
 
-	loadsBefore := database.MessagesLoadCount()
+	loadsBefore := database.MessagesLoads.Load()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := range b.N {
@@ -107,7 +107,7 @@ func benchCodexQuietAppendSignals(b *testing.B, turns int) {
 		}
 	}
 	b.StopTimer()
-	require.Equal(b, loadsBefore, database.MessagesLoadCount(),
+	require.Equal(b, loadsBefore, database.MessagesLoads.Load(),
 		"the maintained quiet append must never call GetAllMessages")
 
 	sess, err := database.GetSessionFull(

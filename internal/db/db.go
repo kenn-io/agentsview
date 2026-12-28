@@ -422,10 +422,10 @@ type DB struct {
 	recallSearcher       RecallVectorSearcher
 	vectorUnavailableErr error
 
-	// messagesLoadCount counts GetAllMessages calls. Tests use it to gate
+	// MessagesLoads counts GetAllMessages calls. Tests use it to gate
 	// the incremental signal path: a maintained delta must not load
 	// session history.
-	messagesLoadCount atomic.Int64
+	MessagesLoads atomic.Int64
 
 	cjkFTSUnavailableLog sync.Once
 
@@ -444,12 +444,6 @@ type DB struct {
 	usageSourceIdentityMu sync.Mutex
 	// usageSourceDatabaseID holds the external source identity from the latest capture.
 	usageSourceDatabaseID atomic.Pointer[string]
-}
-
-// MessagesLoadCount returns the total number of GetAllMessages calls the
-// database has served. Monotonic; used by the incremental-path gates.
-func (db *DB) MessagesLoadCount() int64 {
-	return db.messagesLoadCount.Load()
 }
 
 // BeginReadTx borrows a guarded reader connection for a coherent read.

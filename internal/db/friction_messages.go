@@ -50,7 +50,7 @@ func (db *DB) GetFrictionMessages(ctx context.Context, sessionID string) (msgs [
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	db.messagesLoadCount.Add(1)
+	db.MessagesLoads.Add(1)
 	msgs, err = allMessagesWithQuerier(ctx, tx, sessionID, selectTranscriptMessageCols)
 	if err != nil {
 		return nil, false, err

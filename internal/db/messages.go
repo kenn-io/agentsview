@@ -856,7 +856,7 @@ func roleFilterClause(roles []string) (string, []any) {
 func (db *DB) GetAllMessages(
 	ctx context.Context, sessionID string,
 ) ([]Message, error) {
-	db.messagesLoadCount.Add(1)
+	db.MessagesLoads.Add(1)
 	return allMessagesWithQuerier(ctx, db.Reader(), sessionID, selectMessageCols)
 }
 
