@@ -53,6 +53,7 @@ func ParentOfSession(t *testing.T, d *db.DB, id string) string {
 	t.Helper()
 	s, err := d.GetSession(t.Context(), id)
 	RequireNoError(t, err, "GetSession "+id)
+	require.NotNil(t, s, "GetSession %s", id)
 	require.NotNil(t, s.ParentSessionID, "%s parent must be set", id)
 	return *s.ParentSessionID
 }
