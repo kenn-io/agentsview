@@ -67,9 +67,10 @@ func reconcileCompactedArchive(
 		// policy does not make every message look new.
 		stored := compactionKeys(candidate.Session, archived, options, copiesInFront)
 		source := compactionKeys(candidate.Session, fresh, options, copiesInFront)
-		kept := source[last+1:]
+		kept, keptKeys := fresh[last+1:], source[last+1:]
 		if usageOnly {
-			kept = slices.DeleteFunc(slices.Clone(kept), func(key string) bool { return !strings.HasPrefix(key, assistantKey) })
+			kept = slices.DeleteFunc(slices.Clone(kept), func(m db.Message) bool { return m.Role != "assistant" })
+			keptKeys = compactionKeys(candidate.Session, kept, options, copiesInFront)
 		}
 		segment := history.lastMark + 1
 		frozen = archived
@@ -77,7 +78,7 @@ func reconcileCompactedArchive(
 			start = unsyncedCopies(stored, segment, source[:last])
 		} else {
 			start = min(last, history.firstNew(stored, source))
-			frozen = archived[:len(archived)-repeatedRun(stored[segment:], kept)]
+			frozen = archived[:len(archived)-repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)]
 		}
 		live = fresh[start:]
 	}
@@ -122,13 +123,13 @@ func reconcileCompactedArchive(
 		if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, merged); err != nil {
 			return HistoryResult{}, err
 		}
-		// Forge can report totals for a session whose messages have no usage.
-		if !candidate.Session.HasTotalOutputTokens {
-			candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens = reported.TotalOutputTokens, reported.HasTotalOutputTokens
-		}
-		if !candidate.Session.HasPeakContextTokens {
-			candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens = reported.PeakContextTokens, reported.HasPeakContextTokens
-		}
+		// Forge can report more than its messages hold, and the archive can hold
+		// more than Forge reports.
+		session := &candidate.Session
+		session.TotalOutputTokens = max(session.TotalOutputTokens, reported.TotalOutputTokens)
+		session.HasTotalOutputTokens = session.HasTotalOutputTokens || reported.HasTotalOutputTokens
+		session.PeakContextTokens = max(session.PeakContextTokens, reported.PeakContextTokens)
+		session.HasPeakContextTokens = session.HasPeakContextTokens || reported.HasPeakContextTokens
 	}
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
 }
@@ -326,15 +327,30 @@ func isRepeat(run, segment []string) bool {
 	}))
 }
 
-// repeatedRun returns how many messages at the end of segment the kept messages
-// begin with.
-func repeatedRun(segment, kept []string) int {
-	for n := min(len(segment), len(kept)); n > 0; n-- {
-		if run := segment[len(segment)-n:]; slices.Equal(run, kept[:n]) && isRepeat(run, segment) {
+// maxRepeatedRun limits the search for a repeated run. Agents keep far fewer
+// messages. An uploaded session could hold any number of equal ones.
+const maxRepeatedRun = 1000
+
+// repeatedRun returns how many messages at the end of the archive the kept
+// messages begin with. The source must hold all that the archive has of them,
+// because its messages take their place.
+func repeatedRun(archived, kept []db.Message, archivedKeys, keptKeys []string) int {
+	for n := min(len(archived), len(kept), maxRepeatedRun); n > 0; n-- {
+		start := len(archived) - n
+		if run := archivedKeys[start:]; slices.Equal(run, keptKeys[:n]) && isRepeat(run, archivedKeys) &&
+			slices.EqualFunc(archived[start:], kept[:n], holdsArchived) {
 			return n
 		}
 	}
 	return 0
+}
+
+// holdsArchived reports whether the source has the reasoning and usage of an
+// archived message with the same text. Forge adds the last removed reasoning to
+// the first reply it keeps.
+func holdsArchived(archived, fresh db.Message) bool {
+	return strings.Contains(db.SanitizeUTF8(fresh.ThinkingText), db.SanitizeUTF8(archived.ThinkingText)) &&
+		usagefacts.ParseTokenUsage(string(archived.TokenUsage)) == usagefacts.ParseTokenUsage(string(fresh.TokenUsage))
 }
 
 // unsyncedCopies returns where the copies in front of a CodeWhale summary go on
@@ -342,7 +358,7 @@ func repeatedRun(segment, kept []string) int {
 // prompts, and then every message from some point on. So the copies reach the
 // end of the archive, or they hold replies that no sync has seen.
 func unsyncedCopies(stored []string, segment int, copies []string) int {
-	current := stored[segment:]
+	current := stored[max(segment, len(stored)-maxRepeatedRun):]
 	for from := range copies {
 		if from > 0 && !isOlderPrompt(stored, copies[from-1]) {
 			break

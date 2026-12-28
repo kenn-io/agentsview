@@ -105,6 +105,12 @@ func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
 			want:  []string{"p1", "a1", "p2", "a2", "s1", "p2", "a2 again"}, output: 30,
 		},
 		{
+			name:  "a repeated turn with other reasoning keeps both",
+			prior: []db.Message{user("p1"), reply("a1", 10), user("continue"), thinking(reply("Done.", 20), "one")},
+			fresh: []db.Message{user("p1"), summary("s1", 30), user("continue"), thinking(reply("Done.", 20), "two")},
+			want:  []string{"p1", "a1", "continue", "[Thinking]\none\n[/Thinking]\nDone.", "s1", "continue", "[Thinking]\ntwo\n[/Thinking]\nDone."}, output: 50,
+		},
+		{
 			name:  "an older copy of the source keeps the later summary",
 			prior: []db.Message{user("p1"), reply("a1", 10), summary("s1", 0), user("p2"), reply("a2", 20), summary("s2", 0)},
 			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2")},
@@ -412,11 +418,14 @@ func TestReconcileProviderHistoryForgeUsageOnlyMixedSummaries(t *testing.T) {
 
 func TestReconcileProviderHistoryForgeKeepsReportedTotals(t *testing.T) {
 	t.Parallel()
-	// Forge reports session totals even when no message has usage.
+	// Forge reports session totals even when messages have no usage.
 	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
 		Session: db.Session{ID: "forge:one", Agent: "forge", TotalOutputTokens: 42, HasTotalOutputTokens: true, PeakContextTokens: 7, HasPeakContextTokens: true},
 		Messages: []db.Message{
-			{Role: "user", Content: "p1"}, {Role: "system", Content: "s1", IsSystem: true, IsCompactBoundary: true}, {Role: "assistant", Content: "a2"},
+			{Role: "user", Content: "p1"},
+			{Role: "system", Content: "s1", IsSystem: true, IsCompactBoundary: true},
+			{Role: "assistant", Content: "a2"},
+			{Role: "assistant", Content: "a3", OutputTokens: 10, HasOutputTokens: true, TokenUsage: []byte(`{"output_tokens":10}`)},
 		},
 		Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
 	}, &ingest.PriorSession{Messages: []db.Message{{Role: "user", Content: "p1"}, {Role: "assistant", Content: "a1"}}}, ingest.ContentOptions{})

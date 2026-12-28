@@ -55,7 +55,11 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 							output = 0
 						}
 						spent += output
-						source = append(source, compactionRow("user", prompt, 0), compactionRow("assistant", answer, output))
+						reply := compactionRow("assistant", answer, output)
+						if random.IntN(2) == 0 {
+							reply.HasThinking, reply.ThinkingText = true, fmt.Sprintf("reasoning %d.", step)
+						}
+						source = append(source, compactionRow("user", prompt, 0), reply)
 					case n < 7: // A compaction.
 						summaries++
 						text := fmt.Sprintf("summary %d", summaries)
@@ -85,7 +89,7 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 						total, texts := 0, map[string]bool{}
 						for _, m := range archive {
 							total += m.OutputTokens
-							texts[m.Content] = true
+							texts[m.Content], texts[m.ThinkingText] = true, true
 						}
 						require.Equal(t, spent, total, "seed %d step %d: tokens", seed, step)
 						if policy.UsageOnly() {
@@ -93,6 +97,9 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 						}
 						for _, m := range source {
 							seen[m.Content] = true
+							if m.ThinkingText != "" {
+								seen[m.ThinkingText] = true
+							}
 						}
 						for _, m := range archive {
 							require.False(t, m.IsCompactBoundary && m.Content == "", "seed %d step %d: blank summary", seed, step)
