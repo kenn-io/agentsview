@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -670,9 +671,9 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "child answer", timestamp),
 	)), 0o600))
 	database, _ := openTestWriteDB(t, cfg)
-	var retry sync.WatchBatch
+	var retry filewatch.WatchBatch
 	engineCfg := workerEngineConfig(cfg)
-	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { retry = batch; return true }
+	engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retry = batch; return true }
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
 	t.Cleanup(engine.Close)
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -725,14 +726,14 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 			require.Equal(t, 1, result.Deferred)
 			assert.Empty(t, result.Error, "a startup whose only open work is queued retries has no error")
 			database, _ := openTestWriteDB(t, cfg)
-			var retries []sync.WatchBatch
+			var retries []filewatch.WatchBatch
 			engineCfg := workerEngineConfig(cfg)
-			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { retries = append(retries, batch); return true }
+			engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			t.Cleanup(engine.Close)
 			completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(result),
 				engine.RetainSubagentLinkRetry, engine,
-				func(batch sync.WatchBatch) bool { retries = append(retries, batch); return true }, engine.RecordStartupReconciled)
+				func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }, engine.RecordStartupReconciled)
 			assert.True(t, engine.StartupReconciled())
 			require.NotEmpty(t, retries)
 			assert.Contains(t, retries[0].Paths, childPath)
@@ -1156,9 +1157,9 @@ func TestStartupWorkerQueuesUnreadableFile(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
 		return err
 	}))
-	var batches []sync.WatchBatch
+	var batches []filewatch.WatchBatch
 	ecfg := workerEngineConfig(cfg)
-	ecfg.OnRebuildDeferred = func(b sync.WatchBatch) bool { batches = append(batches, b); return true }
+	ecfg.OnRebuildDeferred = func(b filewatch.WatchBatch) bool { batches = append(batches, b); return true }
 	engine := sync.NewEngine(t.Context(), database, ecfg)
 	defer engine.Close()
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -1191,7 +1192,7 @@ func TestStartupWorkerQueuesUnreadableFile(t *testing.T) {
 	assert.False(t, pending, "the daemon may clear the marker after retaining the retry")
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), stats,
 		engine.RetainSubagentLinkRetry, engine,
-		func(b sync.WatchBatch) bool { batches = append(batches, b); return true },
+		func(b filewatch.WatchBatch) bool { batches = append(batches, b); return true },
 		func(s sync.SyncStats, e error) { t.Logf("recorded gapErr=%v", e); engine.RecordStartupReconciled(s, e) })
 	assert.True(t, engine.StartupReconciled(), "startup_pending must clear when only a separately retried file failed")
 

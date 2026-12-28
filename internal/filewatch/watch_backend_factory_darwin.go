@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package sync
+package filewatch
 
 import (
 	"errors"
@@ -203,7 +203,7 @@ type darwinWatchBackend struct {
 	latency        time.Duration
 	excludes       []string
 
-	events        chan backendEvent
+	events        chan BackendEvent
 	errors        chan error
 	stop          chan struct{}
 	done          chan struct{}
@@ -253,7 +253,7 @@ type darwinWatchBackend struct {
 	fallbackRecoveryFailed atomic.Bool
 	nativeOpen             atomic.Bool
 	fallbackEventsMu       sync.Mutex
-	fallbackEvents         map[backendEvent]struct{}
+	fallbackEvents         map[BackendEvent]struct{}
 	fallbackEventBytes     int
 	fallbackEventsFull     bool
 	nativeDrops            boundedCounter
@@ -291,7 +291,7 @@ func (b *darwinWatchBackend) shouldEnumerateCreatedSubtree(root, path string) bo
 	return ok && owner.recursive && owner.logicalPath == filepath.Clean(root)
 }
 
-func newWatchBackend(excludes []string) (watchBackend, error) {
+func newWatchBackend(excludes []string) (Backend, error) {
 	return newDarwinWatchBackend(excludes, darwinFSEventsLatency)
 }
 
@@ -314,7 +314,7 @@ func newDarwinWatchBackend(
 		queue:          queue,
 		latency:        latency,
 		excludes:       normalizeExcludePatterns(excludes),
-		events:         make(chan backendEvent),
+		events:         make(chan BackendEvent),
 		errors:         make(chan error),
 		stop:           make(chan struct{}),
 		done:           make(chan struct{}),
@@ -338,13 +338,13 @@ func newDarwinWatchBackend(
 	backend.addAncestor = backend.observeAncestor
 	backend.removeAncestor = backend.unobserveAncestor
 	backend.startShallow = shallowWatcher.Start
-	backend.fallbackEvents = make(map[backendEvent]struct{})
+	backend.fallbackEvents = make(map[BackendEvent]struct{})
 	backend.nativeOpen.Store(true)
 	backend.roots.Store(&darwinRootSnapshot{})
 	return backend, nil
 }
 
-func (b *darwinWatchBackend) Events() <-chan backendEvent { return b.events }
+func (b *darwinWatchBackend) Events() <-chan BackendEvent { return b.events }
 func (b *darwinWatchBackend) Errors() <-chan error        { return b.errors }
 
 func (b *darwinWatchBackend) bindEventSink(sink directBackendEventSink) {
@@ -674,7 +674,7 @@ func (b *darwinWatchBackend) consumeFSEvents(
 		})
 		return
 	}
-	sink.TryAccumulate(func(add func(backendEvent) bool) bool {
+	sink.TryAccumulate(func(add func(BackendEvent) bool) bool {
 		meaningful := false
 		snapshot := b.roots.Load()
 		for _, event := range events {
@@ -687,7 +687,7 @@ func (b *darwinWatchBackend) consumeFSEvents(
 			if !ok || !owner.recursive || owner.logicalPath != registration.logicalPath {
 				continue
 			}
-			if translated.Op&backendOpReconcileRootChange == 0 &&
+			if translated.Op&BackendOpReconcileRootChange == 0 &&
 				(shouldExcludeForRoot(b.excludes, translated.Path, owner.logicalPath) ||
 					watchDepthShouldDropEvent(
 						translated.Path,
@@ -704,7 +704,7 @@ func (b *darwinWatchBackend) consumeFSEvents(
 			// exclusions and schedule redundant root scans. Authoritative
 			// RootChanged events already map to reconciliation and remain intact.
 			if translated.Path == owner.logicalPath &&
-				translated.Op&backendOpReconcileRootChange == 0 {
+				translated.Op&BackendOpReconcileRootChange == 0 {
 				continue
 			}
 			translated.Root = owner.logicalPath
@@ -808,7 +808,7 @@ func nativeDeliveryRequestsFallback(events []fsevents.Event) bool {
 // translateFSEvent maps a native FSEvents delivery to a backend event. Drop
 // and rescan flags never reach translation: consumeFSEvents diverts them to
 // fallback via nativeDeliveryRequestsFallback before translating.
-func translateFSEvent(root string, event fsevents.Event) (backendEvent, bool) {
+func translateFSEvent(root string, event fsevents.Event) (BackendEvent, bool) {
 	flags := event.Flags
 	itemType := backendItemUnknown
 	switch {
@@ -818,31 +818,31 @@ func translateFSEvent(root string, event fsevents.Event) (backendEvent, bool) {
 		itemType = backendItemDirectory
 	}
 	if flags&fseventFlagRootChanged != 0 {
-		return backendEvent{
+		return BackendEvent{
 			Path:     filepath.Clean(event.Path),
 			Root:     filepath.Clean(root),
-			Op:       backendOpReconcileRootChange,
+			Op:       BackendOpReconcileRootChange,
 			ItemType: itemType,
 		}, true
 	}
 
-	var op backendOp
+	var op BackendOp
 	if flags&fseventFlagItemCreated != 0 {
-		op |= backendOpCreate
+		op |= BackendOpCreate
 	}
 	if flags&fseventFlagItemModified != 0 {
-		op |= backendOpWrite
+		op |= BackendOpWrite
 	}
 	if flags&fseventFlagItemRemoved != 0 {
-		op |= backendOpRemove
+		op |= BackendOpRemove
 	}
 	if flags&fseventFlagItemRenamed != 0 {
-		op |= backendOpRename
+		op |= BackendOpRename
 	}
-	if op == backendOpUnknown {
-		return backendEvent{}, false
+	if op == BackendOpUnknown {
+		return BackendEvent{}, false
 	}
-	return backendEvent{
+	return BackendEvent{
 		Path:     filepath.Clean(event.Path),
 		Root:     filepath.Clean(root),
 		Op:       op,
@@ -1339,9 +1339,9 @@ func (b *darwinWatchBackend) openFallbackDispatch() {
 	b.fallbackEventsMu.Lock()
 	sink := b.sink
 	if sink != nil && (b.fallbackEventsFull || len(b.fallbackEvents) > 0) {
-		sink.TryAccumulate(func(add func(backendEvent) bool) bool {
+		sink.TryAccumulate(func(add func(BackendEvent) bool) bool {
 			if b.fallbackEventsFull {
-				add(backendEvent{Op: backendOpFullSync, Reasons: watchReasonFallbackBuffer})
+				add(BackendEvent{Op: BackendOpFullSync, Reasons: watchReasonFallbackBuffer})
 				return true
 			}
 			for event := range b.fallbackEvents {
@@ -1850,8 +1850,8 @@ func (b *darwinWatchBackend) resetRetryLocked(state *darwinLogicalRoot) {
 // the watcher. The resulting scope reconciliation is authoritative, so the
 // component-creation event itself does not need a second dispatch.
 func (b *darwinWatchBackend) handleShallowEvent(
-	event backendEvent,
-) (backendEvent, bool) {
+	event BackendEvent,
+) (BackendEvent, bool) {
 	snapshot := b.roots.Load()
 	owner, ok := snapshot.mostSpecificRoot(event.Path)
 	if ok {
@@ -1865,7 +1865,7 @@ func (b *darwinWatchBackend) handleShallowEvent(
 	// lifecycle recovery. The marking runs before fallback collection:
 	// buffered events replay without passing through here again, so
 	// deferring it would lose the signal.
-	if event.Op&backendOpFullSync != 0 {
+	if event.Op&BackendOpFullSync != 0 {
 		for _, root := range snapshot.activeRoots() {
 			if !root.recursive && root.state != nil {
 				root.state.signal.Or(darwinRootSignalLoss)
@@ -1873,47 +1873,47 @@ func (b *darwinWatchBackend) handleShallowEvent(
 		}
 		b.signalLifecycle()
 		if b.collectFallbackEvent(event) {
-			return backendEvent{}, false
+			return BackendEvent{}, false
 		}
 		return event, true
 	}
 	if b.collectFallbackEvent(event) {
-		return backendEvent{}, false
+		return BackendEvent{}, false
 	}
 	if b.fallbackPhaseValue() == darwinFallbackOpen {
 		if !ok {
-			return backendEvent{}, false
+			return BackendEvent{}, false
 		}
 		return event, true
 	}
 	if ok && !owner.recursive && event.Path == owner.logicalPath &&
-		event.Op&(backendOpRemove|backendOpRename) != 0 && owner.state != nil {
+		event.Op&(BackendOpRemove|BackendOpRename) != 0 && owner.state != nil {
 		owner.state.signal.Or(darwinRootSignalLoss)
 	}
 	b.signalLifecycle()
 	if !ok || owner.recursive ||
 		(owner.state != nil && !owner.state.isOpen(owner.generation)) {
-		return backendEvent{}, false
+		return BackendEvent{}, false
 	}
 	return event, true
 }
 
-func (b *darwinWatchBackend) collectFallbackEvent(event backendEvent) bool {
+func (b *darwinWatchBackend) collectFallbackEvent(event BackendEvent) bool {
 	b.fallbackEventsMu.Lock()
 	defer b.fallbackEventsMu.Unlock()
 	phase := b.fallbackPhaseValue()
 	if phase != darwinFallbackCollecting && phase != darwinFallbackReconciling {
 		return false
 	}
-	if b.fallbackEventsFull || event.Op == backendOpUnknown {
+	if b.fallbackEventsFull || event.Op == BackendOpUnknown {
 		return true
 	}
 	if _, exists := b.fallbackEvents[event]; exists {
 		return true
 	}
 	bytes := len(event.Path) + len(event.Root)
-	if len(b.fallbackEvents)+1 > defaultWatchBatchMaxEntries ||
-		b.fallbackEventBytes+bytes > defaultWatchBatchMaxPathBytes {
+	if len(b.fallbackEvents)+1 > DefaultMaxEntries ||
+		b.fallbackEventBytes+bytes > DefaultMaxPathBytes {
 		clear(b.fallbackEvents)
 		b.fallbackEventBytes = 0
 		b.fallbackEventsFull = true
@@ -2075,7 +2075,7 @@ func (b *darwinWatchBackend) accumulateReconcile(
 	if sink == nil {
 		return
 	}
-	sink.TryAccumulate(func(add func(backendEvent) bool) bool {
+	sink.TryAccumulate(func(add func(BackendEvent) bool) bool {
 		meaningful := false
 		seen := make(map[string]struct{}, len(scopes))
 		for _, scope := range scopes {
@@ -2088,8 +2088,8 @@ func (b *darwinWatchBackend) accumulateReconcile(
 			}
 			seen[root] = struct{}{}
 			meaningful = true
-			if !add(backendEvent{
-				Root: root, Op: backendOpReconcileRootChange, Lifecycle: token,
+			if !add(BackendEvent{
+				Root: root, Op: BackendOpReconcileRootChange, Lifecycle: token,
 			}) {
 				return true
 			}

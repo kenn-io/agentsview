@@ -1,4 +1,4 @@
-package sync
+package filewatch
 
 import (
 	"path/filepath"
@@ -140,23 +140,25 @@ const (
 	backendItemDirectory
 )
 
-type backendOp uint8
+// BackendOp is a set of changes that one backend event reports.
+type BackendOp uint8
 
-const backendOpUnknown backendOp = 0
+const BackendOpUnknown BackendOp = 0
 
 const (
-	backendOpCreate backendOp = 1 << iota
-	backendOpWrite
-	backendOpRemove
-	backendOpRename
-	backendOpReconcileRootChange
-	backendOpFullSync
+	BackendOpCreate BackendOp = 1 << iota
+	BackendOpWrite
+	BackendOpRemove
+	BackendOpRename
+	BackendOpReconcileRootChange
+	BackendOpFullSync
 )
 
-type backendEvent struct {
+// BackendEvent is one file change that a backend reports.
+type BackendEvent struct {
 	Path      string
 	Root      string
-	Op        backendOp
+	Op        BackendOp
 	ItemType  backendItemType
 	Lifecycle backendLifecycleToken
 	Reasons   WatchSyncReasons
@@ -173,8 +175,9 @@ type backendLifecycleToken struct {
 
 func (t backendLifecycleToken) valid() bool { return t.gate != nil }
 
-type watchBackend interface {
-	Events() <-chan backendEvent
+// Backend delivers file events for the roots added to it.
+type Backend interface {
+	Events() <-chan BackendEvent
 	Errors() <-chan error
 	AddRecursive(root string, budget int) RecursiveWatchResult
 	AddShallow(root string) error
@@ -191,7 +194,7 @@ type watchBackend interface {
 // Control workers use RetainAuthoritative when the marker must carry a durable
 // lifecycle acknowledgement token.
 type directBackendEventSink interface {
-	TryAccumulate(func(add func(backendEvent) bool) bool) bool
+	TryAccumulate(func(add func(BackendEvent) bool) bool) bool
 	RetainAuthoritative(backendLifecycleToken, WatchSyncReasons)
 }
 

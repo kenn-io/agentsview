@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -35,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func openTestDB(tb testing.TB) *db.DB {
@@ -4266,7 +4268,7 @@ func TestStartupReconciledCallbackRunsOnceAfterSyncLockRelease(t *testing.T) {
 
 	stats := engine.SyncAll(t.Context(), nil)
 	assert.False(t, stats.Aborted)
-	requireReceiveWithin(t, callbackDone, time.Second)
+	testutil.RequireReceiveWithin(t, callbackDone, time.Second)
 	engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, int32(1), calls.Load())
 }
@@ -12808,8 +12810,8 @@ func TestInlineStartupQueuesFailedFileRetry(t *testing.T) {
 			}
 			failedPath := fixture.sources[7].Key
 			fixture.provider.faults = map[string]*streamingFault{failedPath: {action: "fail"}}
-			var batches []WatchBatch
-			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+			var batches []filewatch.WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch filewatch.WatchBatch) bool {
 				batches = append(batches, batch)
 				return true
 			}
@@ -12836,9 +12838,9 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
 			database, root, sources, deferredPath, provider, engine := fixture.database, fixture.root, fixture.sources, fixture.deferredPath, fixture.provider, fixture.engine
 			outcome := provider.parseOutcomes[deferredPath]
-			var retry WatchBatch
+			var retry filewatch.WatchBatch
 			if fault == "none" {
-				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
+				engine.onRebuildDeferred = func(batch filewatch.WatchBatch) bool { retry = batch; return true }
 			} else if fault != "recovered deferred" {
 				outcome.Results[0].DataVersion = parser.DataVersionCurrent
 			}
@@ -12869,7 +12871,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			case "recovered deferred":
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
-				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
+				engine.onRebuildDeferred = func(batch filewatch.WatchBatch) bool { retry = batch; return true }
 				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":
 				_, err := os.Stat(sources[9].Key)
@@ -12988,7 +12990,7 @@ func TestInlineStartupQueueRejectionKeepsPending(t *testing.T) {
 			fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
 			fixture.provider.faults = map[string]*streamingFault{fixture.sources[7].Key: {action: "fail"}}
 			if tc.watcher {
-				fixture.engine.onRebuildDeferred = func(WatchBatch) bool { return tc.accept }
+				fixture.engine.onRebuildDeferred = func(filewatch.WatchBatch) bool { return tc.accept }
 			}
 			require.NoError(t, fixture.database.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
@@ -13010,8 +13012,8 @@ func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
 	for _, accept := range []bool{true, false} {
 		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
 			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-			var batches []WatchBatch
-			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+			var batches []filewatch.WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch filewatch.WatchBatch) bool {
 				batches = append(batches, batch)
 				return accept
 			}

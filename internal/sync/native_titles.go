@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/qoder"
@@ -179,7 +180,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					failedStores[store] = true
 					stats.RecordFailed()
 					// Stores outside watched roots are retried by the next sync.
-					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
+					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*filewatch.WatchBatch); ok && !source.outsideWatchedRoots {
 						retry.Paths = watchAppendUniqueString(retry.Paths, store)
 					}
 					sourceset.InvalidateSQLiteTitles(store)

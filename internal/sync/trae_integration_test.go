@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -299,7 +300,7 @@ func TestWatchBatchTraeMissingContainerPreservesArchive(t *testing.T) {
 	require.Zero(t, initial.Failed)
 	require.NoError(t, os.Remove(path))
 
-	err := ApplyWatchBatch(t.Context(), engine, WatchBatch{
+	err := ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{
 		Paths: []string{path, path + "-wal"},
 	}, nil)
 	require.NoError(t, err)

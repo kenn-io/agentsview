@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
@@ -130,9 +132,9 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 	require.NoError(t, os.Remove(path))
 
-	sink := newWatchEventSink(32, 4096)
+	sink := filewatch.NewEventSink(32, 4096)
 	done := make(chan error, 1)
-	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{path}}, done: done})
+	sink.OfferFlush(&filewatch.FlushWork{Batch: filewatch.WatchBatch{Paths: []string{path}}, Done: done})
 	ctx := context.WithValue(withHandoffPass(t.Context()), liveDrainKey{}, &liveDrain{sink: sink})
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
@@ -149,9 +151,9 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 		return os.Lstat(path)
 	}
 	require.True(t, engine.handoffLive(ctx))
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.NoError(t, testutil.RequireReceiveWithin(t, done, 10*time.Second))
 	require.True(t, checked, "the drained batch must check the missing source")
-	requireReceiveWithin(t, live, 10*time.Second)
+	testutil.RequireReceiveWithin(t, live, 10*time.Second)
 }
 
 func TestYieldedTombstoneWithholdsMissingAggregateMember(t *testing.T) {

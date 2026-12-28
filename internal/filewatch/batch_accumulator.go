@@ -1,4 +1,4 @@
-package sync
+package filewatch
 
 // WatchBatchPromotionReason identifies which public accumulator bound forced
 // fine-grained watcher work to become an authoritative full sync.
@@ -8,13 +8,6 @@ const (
 	WatchBatchPromotionEntryLimit WatchBatchPromotionReason = "entry_limit"
 	WatchBatchPromotionByteLimit  WatchBatchPromotionReason = "byte_limit"
 )
-
-// WatchRecoveryScope is the transport-safe availability snapshot used when a
-// full or rename batch needs authoritative reconciliation.
-type WatchRecoveryScope struct {
-	AvailableRoots []string `json:"available_roots,omitempty"`
-	DeferredRoots  []string `json:"deferred_roots,omitempty"`
-}
 
 // WatchBatchAccumulator coalesces public watcher work under the same entry and
 // byte limits as the watcher itself. Backend lifecycle tokens never enter it.
@@ -26,8 +19,8 @@ func NewWatchBatchAccumulator(
 	onPromote func(WatchBatchPromotionReason),
 ) *WatchBatchAccumulator {
 	pending := newPendingWatchBatch(
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
 	pending.onOverflow = onPromote
 	return &WatchBatchAccumulator{pending: pending}
@@ -35,7 +28,7 @@ func NewWatchBatchAccumulator(
 
 func (a *WatchBatchAccumulator) Add(batch WatchBatch) {
 	a.pending.reasons |= batch.Reasons
-	prepared := batch.preparedRecovery
+	prepared := batch.PreparedBy
 	if !a.pending.Empty() && a.pending.preparedRecovery != prepared {
 		prepared = nil
 	}

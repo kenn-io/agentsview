@@ -1,4 +1,4 @@
-package sync
+package filewatch
 
 import (
 	"context"
@@ -17,23 +17,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/stacktest"
 )
 
 const watcherTestTimeout = 5 * time.Second
-
-func requireReceiveWithin[T any](t *testing.T, ch <-chan T, timeout time.Duration) T {
-	t.Helper()
-	select {
-	case value := <-ch:
-		return value
-	case <-time.After(timeout):
-		stacktest.Dump(t)
-		require.FailNow(t, "timed out waiting for channel value")
-		var zero T
-		return zero
-	}
-}
 
 type watcherCall struct {
 	paths []string
@@ -46,6 +34,48 @@ type recordingLifecycleGate struct {
 
 func (g *recordingLifecycleGate) acknowledgeLifecycle(generation uint64) {
 	g.acknowledged <- generation
+}
+
+func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
+	t.Parallel()
+	backend := newFakeWatchBackend()
+	gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
+	calls := make(chan WatchBatch, 2)
+	var attempts atomic.Int32
+	const deferredPath = "/tmp/codex-orphan-fork.jsonl"
+
+	w, err := newWatcherWithBackend(
+		0, 0,
+		func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if attempts.Add(1) == 1 {
+				return &BatchError{
+					Cause:     errors.New("source deferred"),
+					Retry:     WatchBatch{Paths: []string{deferredPath}},
+					DeferOnly: true,
+				}
+			}
+			return nil
+		},
+		backend, 16, 1_000,
+	)
+	require.NoError(t, err)
+	w.Start()
+	t.Cleanup(w.Stop)
+
+	w.eventSink.RetainAuthoritative(backendLifecycleToken{gate: gate, generation: 7}, 0)
+
+	first := receiveWatchBatch(t, calls)
+	assert.True(t, first.FullSync)
+	select {
+	case gen := <-gate.acknowledged:
+		assert.Equal(t, uint64(7), gen)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "timed out waiting for defer-only lifecycle acknowledgement")
+	}
+	second := receiveWatchBatch(t, calls)
+	assert.Equal(t, []string{deferredPath}, second.Paths)
+	assert.Empty(t, second.lifecycleTokens, "acknowledged lifecycle token must not stay on path retry")
 }
 
 func TestWatcherAcknowledgesLifecycleOnlyAfterSuccessfulReconciliation(t *testing.T) {
@@ -75,21 +105,21 @@ func TestWatcherAcknowledgesLifecycleOnlyAfterSuccessfulReconciliation(t *testin
 	// for it, so a failed assertion ends the test instead of hanging it.
 	t.Cleanup(release)
 
-	backend.sendBackendEvent(t, backendEvent{
-		Path: "/sync", Root: "/sync", Op: backendOpReconcileRootChange,
+	backend.sendBackendEvent(t, BackendEvent{
+		Path: "/sync", Root: "/sync", Op: BackendOpReconcileRootChange,
 		Lifecycle: backendLifecycleToken{gate: gate, generation: 7},
 	})
-	first := requireReceiveWithin(t, calls, time.Second)
+	first := testutil.RequireReceiveWithin(t, calls, time.Second)
 	assert.Equal(t, []string{"/sync"}, first.ReconcileRoots)
 	select {
 	case generation := <-gate.acknowledged:
 		require.Fail(t, "failed reconciliation acknowledged lifecycle", generation)
 	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the failed reconciliation must not acknowledge the lifecycle
 	}
-	second := requireReceiveWithin(t, calls, time.Second)
+	second := testutil.RequireReceiveWithin(t, calls, time.Second)
 	assert.Equal(t, []string{"/sync"}, second.ReconcileRoots)
 	release()
-	assert.Equal(t, uint64(7), requireReceiveWithin(t, gate.acknowledged, time.Second))
+	assert.Equal(t, uint64(7), testutil.RequireReceiveWithin(t, gate.acknowledged, time.Second))
 }
 
 func TestWatcherLifecycleCollectsBeforeDispatchOpens(t *testing.T) {
@@ -122,7 +152,7 @@ func TestWatcherLifecycleCollectsBeforeDispatchOpens(t *testing.T) {
 		"collecting must not invoke the callback")
 
 	w.OpenDispatch()
-	batch := requireReceiveWithin(t, calls, time.Second)
+	batch := testutil.RequireReceiveWithin(t, calls, time.Second)
 	assert.True(t, batch.FullSync,
 		"bounded startup accumulation must retain an authoritative marker")
 }
@@ -191,7 +221,7 @@ func TestWatcherLifecycleDispatchingDeliversNewEvents(t *testing.T) {
 	t.Cleanup(w.Stop)
 
 	backend.sendEvent(t, "/sessions/live.jsonl")
-	batch := requireReceiveWithin(t, calls, time.Second)
+	batch := testutil.RequireReceiveWithin(t, calls, time.Second)
 	assert.Equal(t, []string{"/sessions/live.jsonl"}, batch.Paths)
 }
 
@@ -221,7 +251,7 @@ func TestWatcherLifecycleStoppedRejectsCollectionAndDispatch(t *testing.T) {
 }
 
 type fakeWatchBackend struct {
-	events           chan backendEvent
+	events           chan BackendEvent
 	errors           chan error
 	started          chan struct{}
 	stopped          chan struct{}
@@ -239,14 +269,14 @@ type fakeWatchBackend struct {
 
 func newFakeWatchBackend() *fakeWatchBackend {
 	return &fakeWatchBackend{
-		events:  make(chan backendEvent),
+		events:  make(chan BackendEvent),
 		errors:  make(chan error),
 		started: make(chan struct{}),
 		stopped: make(chan struct{}),
 	}
 }
 
-func (b *fakeWatchBackend) Events() <-chan backendEvent { return b.events }
+func (b *fakeWatchBackend) Events() <-chan BackendEvent { return b.events }
 func (b *fakeWatchBackend) Errors() <-chan error        { return b.errors }
 func (b *fakeWatchBackend) AddRecursive(root string, budget int) RecursiveWatchResult {
 	b.recursiveRoots = append(b.recursiveRoots, root)
@@ -324,10 +354,10 @@ func TestWatcherRegisterRootsPreservesCompleteLogicalPlanBeforeStart(t *testing.
 
 func (b *fakeWatchBackend) sendEvent(t *testing.T, path string) {
 	t.Helper()
-	b.sendBackendEvent(t, backendEvent{Path: path, Op: backendOpWrite})
+	b.sendBackendEvent(t, BackendEvent{Path: path, Op: BackendOpWrite})
 }
 
-func (b *fakeWatchBackend) sendBackendEvent(t *testing.T, event backendEvent) {
+func (b *fakeWatchBackend) sendBackendEvent(t *testing.T, event BackendEvent) {
 	t.Helper()
 	select {
 	case b.events <- event:
@@ -347,8 +377,8 @@ func (b *fakeWatchBackend) sendError(t *testing.T, err error) {
 	}
 }
 
-func newLiveWatcherWithBackend(batchDelay, minInterval time.Duration, onChange WatchCallback, backend watchBackend, maxEntries, maxPathBytes int) (*Watcher, error) {
-	return newWatcherWithBackendOptions(batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes, WatcherOptions{LivePathHandoffs: true})
+func newLiveWatcherWithBackend(batchDelay, minInterval time.Duration, onChange WatchCallback, backend Backend, maxEntries, maxPathBytes int) (*Watcher, error) {
+	return NewWatcherWithBackendOptions(batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes, WatcherOptions{LivePathHandoffs: true})
 }
 
 func startFakeWatcherWithLimits(
@@ -549,7 +579,7 @@ func TestWatchBatchAccumulatorReportsEntryAndBytePromotion(t *testing.T) {
 		{
 			name: "entry limit",
 			add: func(accumulator *WatchBatchAccumulator) {
-				paths := make([]string, defaultWatchBatchMaxEntries+1)
+				paths := make([]string, DefaultMaxEntries+1)
 				for i := range paths {
 					paths[i] = fmt.Sprintf("/sessions/%05d", i)
 				}
@@ -562,7 +592,7 @@ func TestWatchBatchAccumulatorReportsEntryAndBytePromotion(t *testing.T) {
 			name: "byte limit",
 			add: func(accumulator *WatchBatchAccumulator) {
 				accumulator.Add(WatchBatch{Paths: []string{
-					"/sessions/" + strings.Repeat("a", defaultWatchBatchMaxPathBytes),
+					"/sessions/" + strings.Repeat("a", DefaultMaxPathBytes),
 				}})
 			},
 			wantReason:  WatchBatchPromotionByteLimit,
@@ -732,14 +762,14 @@ func TestPendingWatchBatchRootCountOverflowEmitsOnlyFullSync(t *testing.T) {
 
 func TestWatchEventSinkCountsOnlyCapacityOverflowAsOverflow(t *testing.T) {
 	t.Parallel()
-	sink := newWatchEventSink(1, 1024)
-	sink.Add(backendEvent{Op: backendOpFullSync})
+	sink := NewEventSink(1, 1024)
+	sink.Add(BackendEvent{Op: BackendOpFullSync})
 	assert.Zero(t, sink.overflows.Load(), "authoritative reconciliation is not overflow")
 	_, ok := sink.Take(nil)
 	require.True(t, ok)
 
-	sink.Add(backendEvent{Path: "first", Op: backendOpWrite})
-	sink.Add(backendEvent{Path: "second", Op: backendOpWrite})
+	sink.Add(BackendEvent{Path: "first", Op: BackendOpWrite})
+	sink.Add(BackendEvent{Path: "second", Op: BackendOpWrite})
 	assert.Equal(t, uint32(1), sink.overflows.Load())
 }
 
@@ -748,8 +778,8 @@ func TestPendingWatchBatchFullSyncPreservesLifecycleMarkers(t *testing.T) {
 	gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 	token := backendLifecycleToken{gate: gate, generation: 9}
 	pending := newPendingWatchBatch(2, 1024)
-	pending.AddBackendEvent(backendEvent{
-		Root: "/sync", Op: backendOpReconcileRootChange, Lifecycle: token,
+	pending.AddBackendEvent(BackendEvent{
+		Root: "/sync", Op: BackendOpReconcileRootChange, Lifecycle: token,
 	})
 
 	pending.AddFullSync()
@@ -768,8 +798,8 @@ func TestPendingWatchBatchFullSyncRetainsLaterLifecycleMarkers(t *testing.T) {
 	pending := newPendingWatchBatch(2, 1024)
 	pending.AddFullSync()
 
-	pending.AddBackendEvent(backendEvent{
-		Root: "/sync", Op: backendOpReconcileRootChange, Lifecycle: token,
+	pending.AddBackendEvent(BackendEvent{
+		Root: "/sync", Op: BackendOpReconcileRootChange, Lifecycle: token,
 	})
 	batch, ok := pending.Take()
 
@@ -785,7 +815,7 @@ func TestWatchEventSinkRetainsConcurrentAuthoritativeLifecycleMarkers(t *testing
 	secondGate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 	first := backendLifecycleToken{gate: firstGate, generation: 11}
 	second := backendLifecycleToken{gate: secondGate, generation: 12}
-	sink := newWatchEventSink(2, 1024)
+	sink := NewEventSink(2, 1024)
 
 	sink.RetainAuthoritative(first, 0)
 	sink.RetainAuthoritative(second, 0)
@@ -799,9 +829,9 @@ func TestWatchEventSinkRetainsConcurrentAuthoritativeLifecycleMarkers(t *testing
 
 func TestWatchEventSinkFullSyncRetryKeepsFreshPathsQueued(t *testing.T) {
 	t.Parallel()
-	sink := newWatchEventSink(8, 1024)
+	sink := NewEventSink(8, 1024)
 	sink.RetainRetry(WatchBatch{FullSync: true})
-	sink.Add(backendEvent{Path: "/outer/fresh.jsonl", Op: backendOpWrite})
+	sink.Add(BackendEvent{Path: "/outer/fresh.jsonl", Op: BackendOpWrite})
 
 	batch, ok := sink.Take(nil)
 	require.True(t, ok)
@@ -813,7 +843,7 @@ func TestWatchEventSinkFullSyncRetryKeepsFreshPathsQueued(t *testing.T) {
 
 func TestWatchEventSinkDispatchConsumesImmediateWake(t *testing.T) {
 	t.Parallel()
-	sink := newWatchEventSink(8, 1024)
+	sink := NewEventSink(8, 1024)
 	sink.RetainRetryImmediate(WatchBatch{Paths: []string{"/retry"}})
 
 	batch, ok := sink.Take(nil)
@@ -825,9 +855,9 @@ func TestWatchEventSinkDispatchConsumesImmediateWake(t *testing.T) {
 
 func TestWatchEventSinkEmptyImmediateWakeDoesNotLeak(t *testing.T) {
 	t.Parallel()
-	sink := newWatchEventSink(8, 1024)
+	sink := NewEventSink(8, 1024)
 	sink.MarkImmediate()
-	sink.Add(backendEvent{Path: "/ordinary", Op: backendOpWrite})
+	sink.Add(BackendEvent{Path: "/ordinary", Op: BackendOpWrite})
 	assert.False(t, sink.immediatePending())
 
 	sink.RetainRetry(WatchBatch{Paths: []string{"/retry"}})
@@ -1033,14 +1063,14 @@ func TestWatcherDeferredPathRetryPreservesConcurrentReconcileRoot(t *testing.T) 
 			if callbackCount.Add(1) == 1 {
 				close(started)
 				<-release
-				return &watchBatchApplyError{
-					cause: errors.New("deferred path"),
-					retry: WatchBatch{Paths: []string{"/sessions/deferred.jsonl"}},
+				return &BatchError{
+					Cause: errors.New("deferred path"),
+					Retry: WatchBatch{Paths: []string{"/sessions/deferred.jsonl"}},
 				}
 			}
 			return nil
 		},
-		backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		backend, DefaultMaxEntries, DefaultMaxPathBytes,
 	)
 	require.NoError(t, err)
 	w.Start()
@@ -1059,8 +1089,8 @@ func TestWatcherDeferredPathRetryPreservesConcurrentReconcileRoot(t *testing.T) 
 	case <-time.After(watcherTestTimeout):
 		require.FailNow(t, "timed out waiting for deferred callback")
 	}
-	backend.sendBackendEvent(t, backendEvent{
-		Path: "/sessions", Root: "/sessions", Op: backendOpReconcileRootChange,
+	backend.sendBackendEvent(t, BackendEvent{
+		Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 	})
 	close(release)
 	first := receiveWatchBatch(t, calls)
@@ -1158,10 +1188,10 @@ func TestWatcherCarriesRenameAndRootMetadata(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path:     "/sessions/renamed",
 		Root:     "/sessions",
-		Op:       backendOpRename,
+		Op:       BackendOpRename,
 		ItemType: backendItemDirectory,
 	})
 	renameBatch := receiveWatchBatch(t, calls)
@@ -1181,8 +1211,8 @@ func TestWatcherCarriesRenameAndRootMetadata(t *testing.T) {
 	}, renameBatch.Renames)
 	assert.Empty(t, renameBatch.Paths)
 
-	backend.sendBackendEvent(t, backendEvent{
-		Path: "/sessions", Root: "/sessions", Op: backendOpReconcileRootChange,
+	backend.sendBackendEvent(t, BackendEvent{
+		Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 	})
 	reconcileBatch := receiveWatchBatch(t, calls)
 	assert.Equal(t, []string{"/sessions"}, reconcileBatch.ReconcileRoots)
@@ -1211,10 +1241,10 @@ func TestWatcherDiscoversPrepopulatedCreatedDirectory(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path:     created,
 		Root:     root,
-		Op:       backendOpCreate,
+		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
 	})
 
@@ -1249,9 +1279,9 @@ func TestWatcherCreatedDirectoryDiscoveryHonorsBackendExclusions(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path: created, Root: root,
-		Op:       backendOpCreate,
+		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
 	})
 
@@ -1303,9 +1333,9 @@ func TestWatcherCreatedDirectoryDiscoveryOverflowReconcilesOwningRoot(t *testing
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path: created, Root: root,
-		Op:       backendOpCreate,
+		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
 	})
 
@@ -1339,9 +1369,9 @@ func TestWatcherCreatedDirectoryVisitOverflowReconcilesOwningRoot(t *testing.T) 
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path: created, Root: root,
-		Op:       backendOpCreate,
+		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
 	})
 
@@ -1385,9 +1415,9 @@ func TestWatcherStopInterruptsCreatedDirectoryTraversal(t *testing.T) {
 	require.NoError(t, err)
 	w.Start()
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path: created, Root: root,
-		Op:       backendOpCreate,
+		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
 	})
 	select {
@@ -1443,8 +1473,8 @@ func TestWatcherRetriesFailedReconciliationMarker(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
-		Path: "/sessions", Root: "/sessions", Op: backendOpReconcileRootChange,
+	backend.sendBackendEvent(t, BackendEvent{
+		Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 	})
 	first := receiveWatchBatch(t, calls)
 	second := receiveWatchBatch(t, calls)
@@ -1525,14 +1555,14 @@ func TestWatcherRetryFloorStartsWhenFailedCallbackCompletes(t *testing.T) {
 		w.Start()
 		t.Cleanup(w.Stop)
 
-		backend.sendBackendEvent(t, backendEvent{
-			Path: "/sessions", Root: "/sessions", Op: backendOpReconcileRootChange,
+		backend.sendBackendEvent(t, BackendEvent{
+			Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 		})
-		requireReceiveWithin(t, firstStarted, time.Second)
+		testutil.RequireReceiveWithin(t, firstStarted, time.Second)
 		time.Sleep(retryFloor + 10*time.Millisecond)
 		close(releaseFirst)
-		completedAt := requireReceiveWithin(t, firstCompleted, time.Second)
-		retriedAt := requireReceiveWithin(t, secondStarted, time.Second)
+		completedAt := testutil.RequireReceiveWithin(t, firstCompleted, time.Second)
+		retriedAt := testutil.RequireReceiveWithin(t, secondStarted, time.Second)
 
 		assert.GreaterOrEqual(t, retriedAt.Sub(completedAt), retryFloor,
 			"a slow failure must not make its retry immediately eligible")
@@ -1588,7 +1618,7 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 			}
 			var got []observed
 			for range 8 {
-				c := requireReceiveWithin(t, calls, time.Second)
+				c := testutil.RequireReceiveWithin(t, calls, time.Second)
 				got = append(got, observed{
 					at:       c.at,
 					retained: slices.Contains(c.batch.Paths, retainedPath),
@@ -1630,22 +1660,22 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 			require.NoError(t, err)
 			w.Start()
 			defer w.Stop()
-			backend.sendBackendEvent(t, backendEvent{
-				Path: root, Root: root, Op: backendOpReconcileRootChange,
+			backend.sendBackendEvent(t, BackendEvent{
+				Path: root, Root: root, Op: BackendOpReconcileRootChange,
 			})
 			for range 6 {
-				requireReceiveWithin(t, calls, 3*time.Minute)
+				testutil.RequireReceiveWithin(t, calls, 3*time.Minute)
 				synctest.Wait()
 			}
 			time.Sleep(time.Second)
 			writtenAt := time.Now()
 			project := filepath.Join(root, "new-project")
 			path := filepath.Join(project, "new-session.jsonl")
-			backend.sendBackendEvent(t, backendEvent{
-				Path: project, Root: root, Op: backendOpCreate, ItemType: backendItemDirectory,
+			backend.sendBackendEvent(t, BackendEvent{
+				Path: project, Root: root, Op: BackendOpCreate, ItemType: backendItemDirectory,
 			})
 			backend.sendEvent(t, path)
-			batch := requireReceiveWithin(t, calls, 3*time.Minute)
+			batch := testutil.RequireReceiveWithin(t, calls, 3*time.Minute)
 			assert.Contains(t, batch.Paths, path)
 			assert.Equal(t, []string{root}, batch.ReconcileRoots, "failed discovery remains retryable")
 			assert.Equal(t, 5*time.Second, time.Since(writtenAt),
@@ -1695,7 +1725,7 @@ func TestWatcherRecurringFreshFailuresDoNotPostponeOlderRetry(t *testing.T) {
 		backend.sendEvent(t, olderPath)
 		var olderAt []time.Duration
 		for len(olderAt) < 4 {
-			c := requireReceiveWithin(t, calls, time.Minute)
+			c := testutil.RequireReceiveWithin(t, calls, time.Minute)
 			if c.older {
 				olderAt = append(olderAt, c.at)
 			}
@@ -1761,8 +1791,8 @@ func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
 				if attempt == 1 {
 					go func() {
 						time.Sleep(time.Millisecond)
-						watcher.eventSink.TryAccumulate(func(add func(backendEvent) bool) bool {
-							return add(backendEvent{Path: "/ordinary", Op: backendOpWrite})
+						watcher.eventSink.TryAccumulate(func(add func(BackendEvent) bool) bool {
+							return add(BackendEvent{Path: "/ordinary", Op: BackendOpWrite})
 						})
 					}()
 				}
@@ -1780,7 +1810,7 @@ func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
 		synctest.Wait()
 		observed := make([]time.Time, 0, 4)
 		for range 4 {
-			observed = append(observed, requireReceiveWithin(t, starts, time.Second))
+			observed = append(observed, testutil.RequireReceiveWithin(t, starts, time.Second))
 		}
 		assert.Equal(t, 20*time.Millisecond, observed[1].Sub(observed[0]))
 		assert.Equal(t, 40*time.Millisecond, observed[2].Sub(observed[1]))
@@ -1821,14 +1851,14 @@ func TestWatcherImmediateWakeDuringFailedCallbackBypassesBackoff(t *testing.T) {
 		defer w.Stop()
 
 		backend.sendEvent(t, "/initial")
-		requireReceiveWithin(t, starts, time.Second)
-		requireReceiveWithin(t, started, time.Second)
-		second := requireReceiveWithin(t, starts, time.Second)
+		testutil.RequireReceiveWithin(t, starts, time.Second)
+		testutil.RequireReceiveWithin(t, started, time.Second)
+		second := testutil.RequireReceiveWithin(t, starts, time.Second)
 		w.QueueRetryBatch(WatchBatch{Paths: []string{"/immediate"}})
 		synctest.Wait()
 		assert.True(t, watcher.eventSink.immediatePending())
 		close(release)
-		third := requireReceiveWithin(t, starts, time.Second)
+		third := testutil.RequireReceiveWithin(t, starts, time.Second)
 
 		assert.GreaterOrEqual(t, third.Sub(second), 20*time.Millisecond)
 		assert.Less(t, third.Sub(second), 40*time.Millisecond,
@@ -1872,7 +1902,7 @@ func TestWatcherSuccessfulCallbackWithConcurrentEventsKeepsBatchDelay(t *testing
 				backend.sendEvent(t, filepath.Join(root, "event-0.jsonl"))
 				var previous time.Time
 				for i := range 4 {
-					at := requireReceiveWithin(t, starts, time.Second)
+					at := testutil.RequireReceiveWithin(t, starts, time.Second)
 					batch := receiveWatchBatch(t, calls)
 					assert.Equal(t, []string{filepath.Join(root, fmt.Sprintf("event-%d.jsonl", i))}, batch.Paths)
 					if i > 0 {
@@ -1925,9 +1955,9 @@ func TestWatcherDoesNotReplayKnownFileRenameOnCallbackError(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path: "/sessions/a.jsonl", Root: "/sessions",
-		Op: backendOpRename, ItemType: backendItemFile,
+		Op: BackendOpRename, ItemType: backendItemFile,
 	})
 	require.Eventually(t, func() bool { return attempts.Load() == 1 },
 		watcherTestTimeout, 5*time.Millisecond)
@@ -1956,9 +1986,9 @@ func TestWatcherMixedFileRenameErrorRetriesOnlyRootMarker(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path: "/sessions/a.jsonl", Root: "/sessions",
-		Op:       backendOpRename | backendOpReconcileRootChange,
+		Op:       BackendOpRename | BackendOpReconcileRootChange,
 		ItemType: backendItemFile,
 	})
 	first := receiveWatchBatch(t, calls)
@@ -1993,9 +2023,9 @@ func TestWatcherDirectoryRenameErrorRetriesFullSync(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{
+	backend.sendBackendEvent(t, BackendEvent{
 		Path: "/sessions/renamed", Root: "/sessions",
-		Op: backendOpRename, ItemType: backendItemDirectory,
+		Op: BackendOpRename, ItemType: backendItemDirectory,
 	})
 	first := receiveWatchBatch(t, calls)
 	second := receiveWatchBatch(t, calls)
@@ -2035,7 +2065,7 @@ func TestWatcherPreservesLostEventsWhenFullRetryNarrowsToRoots(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, backendEvent{Op: backendOpFullSync})
+	backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync})
 	first := receiveWatchBatch(t, calls)
 	second := receiveWatchBatch(t, calls)
 
@@ -2077,11 +2107,11 @@ func TestWatcherPreservesLostEventsWhenAmbiguousRenameRetryPromotesToFullSync(t 
 		w.Start()
 		t.Cleanup(w.Stop)
 
-		backend.sendBackendEvent(t, backendEvent{Op: backendOpFullSync})
+		backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync})
 		first := receiveWatchBatch(t, calls)
-		backend.sendBackendEvent(t, backendEvent{
+		backend.sendBackendEvent(t, BackendEvent{
 			Path: "/sessions/renamed", Root: "/sessions",
-			Op: backendOpRename, ItemType: backendItemUnknown,
+			Op: BackendOpRename, ItemType: backendItemUnknown,
 		})
 		// Keep the pending rename and retained retry on the same clock tick.
 		synctest.Wait()
@@ -2134,9 +2164,9 @@ func TestWatcherUsesCallbackReconciliationScopeForRetry(t *testing.T) {
 			w.Start()
 			t.Cleanup(w.Stop)
 
-			backend.sendBackendEvent(t, backendEvent{
+			backend.sendBackendEvent(t, BackendEvent{
 				Path: "/sessions/renamed", Root: "/sessions",
-				Op:       backendOpRename | backendOpReconcileRootChange,
+				Op:       BackendOpRename | BackendOpReconcileRootChange,
 				ItemType: backendItemUnknown,
 			})
 			first := receiveWatchBatch(t, calls)
@@ -2359,7 +2389,7 @@ func TestWatcherLifecycleStartFailureReturnsErrorAndDegradesRegisteredScopes(t *
 	startErr := errors.New("start failed")
 	backend.startErr = startErr
 	degraded := make(chan []string, 1)
-	w, err := newWatcherWithBackendOptions(
+	w, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil }, backend, 8, 1_000,
 		WatcherOptions{OnCoverageDegraded: func(roots []string) error {
 			degraded <- append([]string(nil), roots...)
@@ -2377,7 +2407,7 @@ func TestWatcherLifecycleStartFailureReturnsErrorAndDegradesRegisteredScopes(t *
 	err = w.Start()
 	require.ErrorIs(t, err, startErr)
 	assert.Equal(t, []string{"/scope-a", "/scope-b"},
-		requireReceiveWithin(t, degraded, time.Second))
+		testutil.RequireReceiveWithin(t, degraded, time.Second))
 	select {
 	case <-backend.stopped:
 	case <-time.After(watcherTestTimeout):
@@ -2704,7 +2734,7 @@ func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
 		receiveWatchBatch(t, calls)
 		releasePrimary()
 		synctest.Wait()
-		backend.sendBackendEvent(t, backendEvent{Path: "/ordered", Op: backendOpRename})
+		backend.sendBackendEvent(t, BackendEvent{Path: "/ordered", Op: BackendOpRename})
 		backend.sendEvent(t, "/fresh")
 		synctest.Wait()
 		select {
@@ -2822,12 +2852,12 @@ func TestWatcherInPlaceDrainWaitsForMinInterval(t *testing.T) {
 		backend.sendEvent(t, "/third")
 		time.Sleep(time.Hour - time.Second)
 		synctest.Wait()
-		_, ok := w.eventSink.takeReleasedPaths()
+		_, ok := w.eventSink.TakeReleasedPaths()
 		require.False(t, ok, "pass took pending paths before the minimum interval")
 
 		time.Sleep(time.Second)
 		synctest.Wait()
-		batch, ok := w.eventSink.takeReleasedPaths()
+		batch, ok := w.eventSink.TakeReleasedPaths()
 		require.True(t, ok, "pass could not take pending paths once they were due")
 		assert.Equal(t, []string{"/third"}, batch.Paths)
 		assert.GreaterOrEqual(t, time.Since(secondaryAt), time.Hour)
@@ -2837,19 +2867,19 @@ func TestWatcherInPlaceDrainWaitsForMinInterval(t *testing.T) {
 func TestLiveReleaseEndsWhenPendingWorkIsTaken(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		take func(*watchEventSink)
+		take func(*EventSink)
 	}{
-		{"flush", func(s *watchEventSink) { s.TakePending(nil) }},
-		{"callback", func(s *watchEventSink) { s.TakePathsOnly() }},
-		{"revoked", (*watchEventSink).revokeLive},
+		{"flush", func(s *EventSink) { s.TakePending(nil) }},
+		{"callback", func(s *EventSink) { s.TakePathsOnly() }},
+		{"revoked", (*EventSink).revokeLive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sink := newWatchEventSink(32, 4096)
-			sink.Add(backendEvent{Path: "/released", Op: backendOpWrite})
+			sink := NewEventSink(32, 4096)
+			sink.Add(BackendEvent{Path: "/released", Op: BackendOpWrite})
 			require.True(t, sink.releaseLive())
 			tc.take(sink)
-			sink.Add(backendEvent{Path: "/later", Op: backendOpWrite})
-			_, ok := sink.takeReleasedPaths()
+			sink.Add(BackendEvent{Path: "/later", Op: BackendOpWrite})
+			_, ok := sink.TakeReleasedPaths()
 			assert.False(t, ok, "a path that arrived after the released work was taken must wait for its own release")
 		})
 	}
@@ -2859,10 +2889,10 @@ func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		enabled bool
-		event   backendEvent
+		event   BackendEvent
 	}{
-		{"disabled", false, backendEvent{Path: "/next", Op: backendOpWrite}},
-		{"rename", true, backendEvent{Path: "/next", Op: backendOpRename}},
+		{"disabled", false, BackendEvent{Path: "/next", Op: BackendOpWrite}},
+		{"rename", true, BackendEvent{Path: "/next", Op: BackendOpRename}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -2928,14 +2958,14 @@ func TestFlushPendingUsesFreedLiveCallback(t *testing.T) {
 		receiveWatchBatch(t, calls)
 		backend.sendEvent(t, "/secondary")
 		receiveWatchBatch(t, calls)
-		w.eventSink.Add(backendEvent{Path: "/flushed", Op: backendOpWrite})
+		w.eventSink.Add(BackendEvent{Path: "/flushed", Op: BackendOpWrite})
 		flushed := make(chan error, 1)
 		go func() { flushed <- w.FlushPending(t.Context()) }()
 		synctest.Wait()
 		releaseSecondary()
 		assert.Equal(t, []string{"/flushed"}, receiveWatchBatch(t, calls).Paths)
 		releasePrimary()
-		require.NoError(t, requireReceiveWithin(t, flushed, watcherTestTimeout))
+		require.NoError(t, testutil.RequireReceiveWithin(t, flushed, watcherTestTimeout))
 	})
 }
 
@@ -2971,13 +3001,13 @@ func TestWatcherDueRetryWaitsForFreshIndependentPaths(t *testing.T) {
 		t.Cleanup(w.Stop)
 		backend.sendEvent(t, "/initial")
 		<-started
-		w.eventSink.Add(backendEvent{Path: "/fresh/file", Op: backendOpWrite})
+		w.eventSink.Add(BackendEvent{Path: "/fresh/file", Op: BackendOpWrite})
 		w.eventSink.pending.AddReconcileRoot("/other")
 		close(release)
-		first := requireReceiveWithin(t, calls, time.Second)
+		first := testutil.RequireReceiveWithin(t, calls, time.Second)
 		assert.Equal(t, []string{"/fresh/file"}, first.Paths)
 		require.Empty(t, first.ReconcileRoots)
-		second := requireReceiveWithin(t, calls, time.Second)
+		second := testutil.RequireReceiveWithin(t, calls, time.Second)
 		assert.Contains(t, second.ReconcileRoots, "/retry")
 		assert.Contains(t, second.ReconcileRoots, "/other")
 	})

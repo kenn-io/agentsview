@@ -472,8 +472,7 @@ func (e *Engine) resyncBuildLocked(
 		contributorEngine.deferredNativeTitles = deferredTitles
 		contributorEngine.forceFullParse = contributor.ForceParse ||
 			contributor.ForceFullParseAfterCache
-		contributorEngine.forceFullParseAllowsCache =
-			contributor.ForceFullParseAfterCache && !contributor.ForceParse
+		contributorEngine.forceFullParseAllowsCache = contributor.ForceFullParseAfterCache && !contributor.ForceParse
 		contributorProgress := func(p Progress) {
 			if contributor.Progress != nil {
 				p = contributor.Progress(p)

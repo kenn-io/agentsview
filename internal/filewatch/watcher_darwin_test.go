@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package sync
+package filewatch
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/fsevents"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,24 +47,24 @@ func TestFSEventsFlagMapping(t *testing.T) {
 	tests := []struct {
 		name     string
 		flags    uint32
-		want     backendEvent
+		want     BackendEvent
 		relevant bool
 		fallback bool
 	}{
-		{name: "ItemCreated", flags: itemCreated, want: backendEvent{Path: path, Root: root, Op: backendOpCreate}, relevant: true},
-		{name: "ItemModified", flags: itemModified, want: backendEvent{Path: path, Root: root, Op: backendOpWrite}, relevant: true},
-		{name: "ItemRemoved", flags: itemRemoved, want: backendEvent{Path: path, Root: root, Op: backendOpRemove}, relevant: true},
-		{name: "ItemRenamed", flags: itemRenamed, want: backendEvent{Path: path, Root: root, Op: backendOpRename}, relevant: true},
-		{name: "ItemIsFile", flags: itemRenamed | itemIsFile, want: backendEvent{Path: path, Root: root, Op: backendOpRename, ItemType: backendItemFile}, relevant: true},
-		{name: "ItemIsDir", flags: itemRenamed | itemIsDir, want: backendEvent{Path: path, Root: root, Op: backendOpRename, ItemType: backendItemDirectory}, relevant: true},
-		{name: "RootChanged", flags: rootChanged, want: backendEvent{Path: path, Root: root, Op: backendOpReconcileRootChange}, relevant: true},
+		{name: "ItemCreated", flags: itemCreated, want: BackendEvent{Path: path, Root: root, Op: BackendOpCreate}, relevant: true},
+		{name: "ItemModified", flags: itemModified, want: BackendEvent{Path: path, Root: root, Op: BackendOpWrite}, relevant: true},
+		{name: "ItemRemoved", flags: itemRemoved, want: BackendEvent{Path: path, Root: root, Op: BackendOpRemove}, relevant: true},
+		{name: "ItemRenamed", flags: itemRenamed, want: BackendEvent{Path: path, Root: root, Op: BackendOpRename}, relevant: true},
+		{name: "ItemIsFile", flags: itemRenamed | itemIsFile, want: BackendEvent{Path: path, Root: root, Op: BackendOpRename, ItemType: backendItemFile}, relevant: true},
+		{name: "ItemIsDir", flags: itemRenamed | itemIsDir, want: BackendEvent{Path: path, Root: root, Op: BackendOpRename, ItemType: backendItemDirectory}, relevant: true},
+		{name: "RootChanged", flags: rootChanged, want: BackendEvent{Path: path, Root: root, Op: BackendOpReconcileRootChange}, relevant: true},
 		{name: "MustScanSubDirs", flags: mustScanSubDirs, fallback: true},
 		{name: "UserDropped", flags: userDropped, fallback: true},
 		{name: "KernelDropped", flags: kernelDropped, fallback: true},
 		{name: "EventIdsWrapped", flags: eventIDsWrapped, fallback: true},
 		{name: "dropped with operation", flags: userDropped | itemCreated | itemIsFile, fallback: true},
 		{name: "metadata only", flags: inodeMetaMod, relevant: false},
-		{name: "metadata with operation", flags: inodeMetaMod | itemCreated | itemIsFile, want: backendEvent{Path: path, Root: root, Op: backendOpCreate, ItemType: backendItemFile}, relevant: true},
+		{name: "metadata with operation", flags: inodeMetaMod | itemCreated | itemIsFile, want: BackendEvent{Path: path, Root: root, Op: BackendOpCreate, ItemType: backendItemFile}, relevant: true},
 	}
 
 	for _, tc := range tests {
@@ -117,21 +118,21 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 	t.Cleanup(watcher.Stop)
 	t.Cleanup(unblockConsumer)
 
-	require.True(t, backend.emit([]backendEvent{{
+	require.True(t, backend.emit([]BackendEvent{{
 		Path: "/sessions/first.jsonl",
 		Root: "/sessions",
-		Op:   backendOpWrite,
+		Op:   BackendOpWrite,
 	}}))
-	requireReceiveWithin(t, consumerEntered, time.Second)
+	testutil.RequireReceiveWithin(t, consumerEntered, time.Second)
 
 	const eventCount = maxEntries + 4
 	padding := strings.Repeat("x", 256)
-	events := make([]backendEvent, 0, eventCount)
+	events := make([]BackendEvent, 0, eventCount)
 	for i := range eventCount {
-		events = append(events, backendEvent{
+		events = append(events, BackendEvent{
 			Path: fmt.Sprintf("/sessions/%05d-%s.jsonl", i, padding),
 			Root: "/sessions",
-			Op:   backendOpWrite,
+			Op:   BackendOpWrite,
 		})
 	}
 
@@ -139,7 +140,7 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 	go func() {
 		nativeReturned <- backend.emit(events)
 	}()
-	assert.True(t, requireReceiveWithin(t, nativeReturned, time.Second),
+	assert.True(t, testutil.RequireReceiveWithin(t, nativeReturned, time.Second),
 		"native sink must acquire the idle pending accumulator")
 
 	func() {
@@ -153,14 +154,14 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 		assert.LessOrEqual(t, pending.pathBytes, maxPathBytes)
 	}()
 
-	first := requireReceiveWithin(t, batches, time.Second)
+	first := testutil.RequireReceiveWithin(t, batches, time.Second)
 	assert.Equal(t, WatchBatch{
 		Paths:          []string{"/sessions/first.jsonl"},
 		Renames:        []WatchRename{},
 		ReconcileRoots: []string{},
 	}, first)
 	unblockConsumer()
-	second := requireReceiveWithin(t, batches, time.Second)
+	second := testutil.RequireReceiveWithin(t, batches, time.Second)
 	assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonPendingBytes}, second)
 	assert.Never(t, func() bool { return len(batches) != 0 }, 100*time.Millisecond, 10*time.Millisecond)
 }
@@ -176,8 +177,8 @@ func TestDarwinWatcherNativeSinkContentionUsesBoundedHandoff(t *testing.T) {
 			return nil
 		},
 		backend,
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
 	require.NoError(t, err)
 	watcher.Start()
@@ -186,13 +187,13 @@ func TestDarwinWatcherNativeSinkContentionUsesBoundedHandoff(t *testing.T) {
 	watcher.eventSink.mu.Lock()
 	nativeReturned := make(chan bool, 1)
 	go func() {
-		nativeReturned <- backend.emit([]backendEvent{{
+		nativeReturned <- backend.emit([]BackendEvent{{
 			Path: "/sessions/contended.jsonl",
 			Root: "/sessions",
-			Op:   backendOpWrite,
+			Op:   BackendOpWrite,
 		}})
 	}()
-	assert.True(t, requireReceiveWithin(t, nativeReturned, time.Second),
+	assert.True(t, testutil.RequireReceiveWithin(t, nativeReturned, time.Second),
 		"a contended callback must not wait for accumulator ownership")
 	watcher.eventSink.mu.Unlock()
 
@@ -201,7 +202,7 @@ func TestDarwinWatcherNativeSinkContentionUsesBoundedHandoff(t *testing.T) {
 		Renames:        []WatchRename{},
 		ReconcileRoots: []string{},
 	},
-		requireReceiveWithin(t, batches, time.Second))
+		testutil.RequireReceiveWithin(t, batches, time.Second))
 	assert.Zero(t, watcher.eventSink.overflows.Load(),
 		"ordinary consumer mutex contention is not a capacity overflow")
 }
@@ -219,27 +220,27 @@ func TestDarwinWatcherMeaningfulNativeDeliveryAdvancesShallowTimer(t *testing.T)
 				return nil
 			},
 			backend,
-			defaultWatchBatchMaxEntries,
-			defaultWatchBatchMaxPathBytes,
+			DefaultMaxEntries,
+			DefaultMaxPathBytes,
 		)
 		require.NoError(t, err)
 		watcher.Start()
 		t.Cleanup(watcher.Stop)
 
-		backend.sendShallow(t, backendEvent{
+		backend.sendShallow(t, BackendEvent{
 			Path: "/sessions/shallow.jsonl",
 			Root: "/sessions",
-			Op:   backendOpWrite,
+			Op:   BackendOpWrite,
 		})
 		synctest.Wait()
 		nativeAt := time.Now()
-		require.True(t, backend.emit([]backendEvent{{
+		require.True(t, backend.emit([]BackendEvent{{
 			Path: "/sessions/native.jsonl",
 			Root: "/sessions",
-			Op:   backendOpWrite,
+			Op:   BackendOpWrite,
 		}}))
 
-		batch := requireReceiveWithin(t, batches, 150*time.Millisecond)
+		batch := testutil.RequireReceiveWithin(t, batches, 150*time.Millisecond)
 		assert.ElementsMatch(t, []string{
 			"/sessions/shallow.jsonl",
 			"/sessions/native.jsonl",
@@ -249,17 +250,17 @@ func TestDarwinWatcherMeaningfulNativeDeliveryAdvancesShallowTimer(t *testing.T)
 }
 
 func TestWatchEventSinkFilteredNativeDeliveryDoesNotWakePendingShallow(t *testing.T) {
-	sink := newWatchEventSink(
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+	sink := NewEventSink(
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
-	sink.Add(backendEvent{
+	sink.Add(BackendEvent{
 		Path: "/sessions/shallow.jsonl",
 		Root: "/sessions",
-		Op:   backendOpWrite,
+		Op:   BackendOpWrite,
 	})
 
-	require.True(t, sink.TryAccumulate(func(func(backendEvent) bool) bool {
+	require.True(t, sink.TryAccumulate(func(func(BackendEvent) bool) bool {
 		return false
 	}))
 	select {
@@ -282,18 +283,18 @@ func TestDarwinWatcherFilteredNativeDeliveryPreservesShallowTimer(t *testing.T) 
 				return nil
 			},
 			backend,
-			defaultWatchBatchMaxEntries,
-			defaultWatchBatchMaxPathBytes,
+			DefaultMaxEntries,
+			DefaultMaxPathBytes,
 		)
 		require.NoError(t, err)
 		watcher.Start()
 		t.Cleanup(watcher.Stop)
 
 		queuedAt := time.Now()
-		backend.sendShallow(t, backendEvent{
+		backend.sendShallow(t, BackendEvent{
 			Path: "/sessions/shallow.jsonl",
 			Root: "/sessions",
-			Op:   backendOpWrite,
+			Op:   BackendOpWrite,
 		})
 		synctest.Wait()
 		require.True(t, backend.emitFiltered())
@@ -303,7 +304,7 @@ func TestDarwinWatcherFilteredNativeDeliveryPreservesShallowTimer(t *testing.T) 
 			require.Fail(t, "filtered native delivery advanced the shallow timer")
 		case <-time.After(80 * time.Millisecond):
 		}
-		dispatchedAt := requireReceiveWithin(t, dispatched, 250*time.Millisecond)
+		dispatchedAt := testutil.RequireReceiveWithin(t, dispatched, 250*time.Millisecond)
 		assert.GreaterOrEqual(t, dispatchedAt.Sub(queuedAt), 140*time.Millisecond)
 	})
 }
@@ -323,8 +324,8 @@ func TestDarwinWatcherFileLifecycleAndNativeLatency(t *testing.T) {
 			return nil
 		},
 		backend,
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)
@@ -631,11 +632,11 @@ func TestDarwinWatcherLostShallowEventsInvalidateRoots(t *testing.T) {
 
 	polling := make(chan PollingObligation, 4)
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{
 			OnPollingRequired: func(obligation PollingObligation) error {
 				polling <- obligation
@@ -658,7 +659,7 @@ func TestDarwinWatcherLostShallowEventsInvalidateRoots(t *testing.T) {
 	}, []fsevents.Event{{Flags: fseventFlagMustScanSubDirs}})
 
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
-	obligation := requireReceiveWithin(t, polling, 5*time.Second)
+	obligation := testutil.RequireReceiveWithin(t, polling, 5*time.Second)
 	assert.Equal(t, root, obligation.Key,
 		"dropped shallow events must move the shallow root through loss recovery")
 }
@@ -673,7 +674,7 @@ func TestDarwinHandleShallowFullSyncDuringFallbackMarksShallowRootsLost(t *testi
 		darwinFallbackCollecting, darwinFallbackReconciling,
 	} {
 		backend := &darwinWatchBackend{
-			fallbackEvents: make(map[backendEvent]struct{}),
+			fallbackEvents: make(map[BackendEvent]struct{}),
 		}
 		state := &darwinLogicalRoot{}
 		root := t.TempDir()
@@ -684,7 +685,7 @@ func TestDarwinHandleShallowFullSyncDuringFallbackMarksShallowRootsLost(t *testi
 		}}})
 		backend.fallbackPhase.Store(uint32(phase))
 
-		marker := backendEvent{Op: backendOpFullSync}
+		marker := BackendEvent{Op: BackendOpFullSync}
 		_, dispatch := backend.handleShallowEvent(marker)
 
 		assert.False(t, dispatch,
@@ -774,18 +775,18 @@ func TestDarwinWatcherMostSpecificRecursiveRootOwnsRename(t *testing.T) {
 
 	assert.True(t, sink.meaningful)
 	assert.Equal(t, 1, sink.added)
-	assert.Equal(t, backendEvent{
-		Path: renamedPath, Root: nested, Op: backendOpRename, ItemType: backendItemFile,
+	assert.Equal(t, BackendEvent{
+		Path: renamedPath, Root: nested, Op: BackendOpRename, ItemType: backendItemFile,
 	}, sink.event)
 }
 
 type recordingDirectSink struct {
-	events     []backendEvent
+	events     []BackendEvent
 	meaningful bool
 }
 
-func (s *recordingDirectSink) TryAccumulate(fn func(func(backendEvent) bool) bool) bool {
-	s.meaningful = fn(func(ev backendEvent) bool {
+func (s *recordingDirectSink) TryAccumulate(fn func(func(BackendEvent) bool) bool) bool {
+	s.meaningful = fn(func(ev BackendEvent) bool {
 		s.events = append(s.events, ev)
 		return true
 	})
@@ -907,8 +908,8 @@ func TestDarwinWatcherNestedShallowRootDoesNotShadowRecursiveStream(t *testing.T
 
 	assert.True(t, sink.meaningful)
 	assert.Equal(t, 1, sink.added)
-	assert.Equal(t, backendEvent{
-		Path: changedPath, Root: parent, Op: backendOpWrite, ItemType: backendItemFile,
+	assert.Equal(t, BackendEvent{
+		Path: changedPath, Root: parent, Op: BackendOpWrite, ItemType: backendItemFile,
 	}, sink.event)
 }
 
@@ -956,7 +957,7 @@ func newDarwinLifecycleTestWatcher(
 	backend.removeAncestor = removeTrace
 	watcher, err := newWatcherWithBackend(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
-		backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		backend, DefaultMaxEntries, DefaultMaxPathBytes,
 	)
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)
@@ -1074,9 +1075,9 @@ func TestDarwinWatcherPendingRootRetriesWithoutNativeShallowDelivery(t *testing.
 	}}, results)
 	watcher.Start()
 
-	requireReceiveWithin(t, missingChecked, time.Second)
+	testutil.RequireReceiveWithin(t, missingChecked, time.Second)
 	require.NoError(t, os.MkdirAll(root, 0o700))
-	requireReceiveWithin(t, streamStarted, time.Second)
+	testutil.RequireReceiveWithin(t, streamStarted, time.Second)
 	batch := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.ReconcileRoots, ancestor)
 	})
@@ -1096,8 +1097,8 @@ func TestDarwinWatcherMissingIntermediateMovesCoverageBeforeRelease(t *testing.T
 	}}, 10)
 	require.NoError(t, os.Mkdir(intermediate, 0o700))
 
-	_, dispatch := backend.handleShallowEvent(backendEvent{
-		Path: intermediate, Op: backendOpCreate, ItemType: backendItemDirectory,
+	_, dispatch := backend.handleShallowEvent(BackendEvent{
+		Path: intermediate, Op: BackendOpCreate, ItemType: backendItemDirectory,
 	})
 	backend.processLifecycleSignals()
 
@@ -1124,8 +1125,8 @@ func TestDarwinWatcherMissingRootStartsCollectingBeforeReleaseAndDispatch(t *tes
 	setDarwinLifecycleRunningForTest(t, backend)
 	require.NoError(t, os.Mkdir(root, 0o700))
 
-	_, dispatch := backend.handleShallowEvent(backendEvent{
-		Path: root, Op: backendOpCreate, ItemType: backendItemDirectory,
+	_, dispatch := backend.handleShallowEvent(BackendEvent{
+		Path: root, Op: BackendOpCreate, ItemType: backendItemDirectory,
 	})
 	backend.processLifecycleSignals()
 
@@ -1154,12 +1155,12 @@ func TestDarwinWatcherHybridHandoffRetainsWritesFromEveryPhase(t *testing.T) {
 	backend.newStream = func(streamRoot string, _ func([]fsevents.Event)) (darwinStream, error) {
 		return &handoffRecordingStream{
 			start: func() {
-				watcher.eventSink.Add(backendEvent{Path: paths[0], Root: streamRoot, Op: backendOpWrite})
+				watcher.eventSink.Add(BackendEvent{Path: paths[0], Root: streamRoot, Op: BackendOpWrite})
 			},
 		}, nil
 	}
 	backend.removeAncestor = func(path string) error {
-		watcher.eventSink.Add(backendEvent{Path: paths[1], Root: root, Op: backendOpWrite})
+		watcher.eventSink.Add(BackendEvent{Path: paths[1], Root: root, Op: BackendOpWrite})
 		return nil
 	}
 	watcher.RegisterRoots([]WatchRoot{{
@@ -1169,8 +1170,8 @@ func TestDarwinWatcherHybridHandoffRetainsWritesFromEveryPhase(t *testing.T) {
 	setDarwinLifecycleRunningForTest(t, backend)
 	require.NoError(t, os.Mkdir(root, 0o700))
 
-	backend.handleShallowEvent(backendEvent{
-		Path: root, Op: backendOpCreate, ItemType: backendItemDirectory,
+	backend.handleShallowEvent(BackendEvent{
+		Path: root, Op: BackendOpCreate, ItemType: backendItemDirectory,
 	})
 	backend.processLifecycleSignals()
 
@@ -1212,8 +1213,8 @@ func TestDarwinWatcherRootDeletionBridgesTeardownAndRecreation(t *testing.T) {
 		state: backend.logical[root], generation: backend.logical[root].generation,
 	}, []fsevents.Event{{Path: root, Flags: fseventFlagRootChanged}})
 	backend.processLifecycleSignals()
-	requireReceiveWithin(t, closed, time.Second)
-	requireReceiveWithin(t, watcher.eventSink.wake, time.Second)
+	testutil.RequireReceiveWithin(t, closed, time.Second)
+	testutil.RequireReceiveWithin(t, watcher.eventSink.wake, time.Second)
 	batch, ok := watcher.eventSink.Take(watcher.agentsForRoot)
 	require.True(t, ok)
 	assert.Equal(t, []string{ancestor}, batch.ReconcileRoots,
@@ -1227,8 +1228,8 @@ func TestDarwinWatcherRootDeletionBridgesTeardownAndRecreation(t *testing.T) {
 	backend.processLifecycleSignals()
 
 	require.NoError(t, os.Mkdir(root, 0o700))
-	backend.handleShallowEvent(backendEvent{
-		Path: root, Op: backendOpCreate, ItemType: backendItemDirectory,
+	backend.handleShallowEvent(BackendEvent{
+		Path: root, Op: BackendOpCreate, ItemType: backendItemDirectory,
 	})
 	backend.processLifecycleSignals()
 	batch, ok = watcher.eventSink.Take(watcher.agentsForRoot)
@@ -1252,13 +1253,13 @@ func TestDarwinWatcherRootDeletionHandoffRetainsWrites(t *testing.T) {
 		filepath.Join(root, "during-stream-close.jsonl"),
 	}
 	backend.addAncestor = func(string) error {
-		watcher.eventSink.Add(backendEvent{Path: paths[0], Root: root, Op: backendOpWrite})
+		watcher.eventSink.Add(BackendEvent{Path: paths[0], Root: root, Op: BackendOpWrite})
 		return nil
 	}
 	closed := make(chan struct{})
 	backend.newStream = func(string, func([]fsevents.Event)) (darwinStream, error) {
 		return &handoffRecordingStream{close: func() {
-			watcher.eventSink.Add(backendEvent{Path: paths[1], Root: root, Op: backendOpWrite})
+			watcher.eventSink.Add(BackendEvent{Path: paths[1], Root: root, Op: BackendOpWrite})
 			close(closed)
 		}}, nil
 	}
@@ -1274,8 +1275,8 @@ func TestDarwinWatcherRootDeletionHandoffRetainsWrites(t *testing.T) {
 		state: backend.logical[root], generation: backend.logical[root].generation,
 	}, []fsevents.Event{{Path: root, Flags: fseventFlagRootChanged}})
 	backend.processLifecycleSignals()
-	requireReceiveWithin(t, closed, time.Second)
-	requireReceiveWithin(t, watcher.eventSink.wake, time.Second)
+	testutil.RequireReceiveWithin(t, closed, time.Second)
+	testutil.RequireReceiveWithin(t, watcher.eventSink.wake, time.Second)
 	batch, ok := watcher.eventSink.Take(watcher.agentsForRoot)
 	require.True(t, ok)
 	assert.ElementsMatch(t, paths, batch.Paths)
@@ -1518,8 +1519,8 @@ func TestDarwinWatcherHybridTransitionDoesNotSuppressOtherShallowRootEvent(t *te
 	}, results)
 	require.NoError(t, os.Mkdir(pending, 0o700))
 
-	event, dispatch := backend.handleShallowEvent(backendEvent{
-		Path: pending, Op: backendOpCreate, ItemType: backendItemDirectory,
+	event, dispatch := backend.handleShallowEvent(BackendEvent{
+		Path: pending, Op: BackendOpCreate, ItemType: backendItemDirectory,
 	})
 
 	assert.True(t, dispatch, "root B lifecycle work must not consume root A's ordinary event")
@@ -1559,7 +1560,7 @@ func TestDarwinWatcherCollectingGateWaitsForSuccessfulReconciliation(t *testing.
 			}
 			return nil
 		},
-		backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		backend, DefaultMaxEntries, DefaultMaxPathBytes,
 	)
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)
@@ -1575,21 +1576,21 @@ func TestDarwinWatcherCollectingGateWaitsForSuccessfulReconciliation(t *testing.
 	}, results[0])
 	watcher.Start()
 	require.NoError(t, os.Mkdir(root, 0o700))
-	backend.handleShallowEvent(backendEvent{
-		Path: root, Op: backendOpCreate, ItemType: backendItemDirectory,
+	backend.handleShallowEvent(BackendEvent{
+		Path: root, Op: BackendOpCreate, ItemType: backendItemDirectory,
 	})
-	requireReceiveWithin(t, firstEntered, time.Second)
+	testutil.RequireReceiveWithin(t, firstEntered, time.Second)
 
 	path := filepath.Join(root, "during-collecting.jsonl")
 	nativeSink([]fsevents.Event{{Path: path, Flags: fseventFlagItemModified | fseventFlagItemIsFile}})
 	unblockFirst()
-	_ = requireReceiveWithin(t, calls, time.Second)
-	second := requireReceiveWithin(t, calls, time.Second)
+	_ = testutil.RequireReceiveWithin(t, calls, time.Second)
+	second := testutil.RequireReceiveWithin(t, calls, time.Second)
 	assert.Empty(t, second.Paths,
 		"ordinary paths must remain gated while exact reconciliation is retrying")
 	assert.Equal(t, []string{ancestor}, second.ReconcileRoots)
 	unblockSuccess()
-	requireReceiveWithin(t, successReturned, time.Second)
+	testutil.RequireReceiveWithin(t, successReturned, time.Second)
 }
 
 func TestDarwinWatcherRootChangedABAReplacesRecursiveCoverageAfterTombstone(t *testing.T) {
@@ -1610,15 +1611,15 @@ func TestDarwinWatcherRootChangedABAReplacesRecursiveCoverageAfterTombstone(t *t
 		Scopes: []WatchScope{{Agent: "agent-a", SyncDir: ancestor}},
 	}}, 10)
 	require.Equal(t, RecursiveWatchResult{Watched: 1}, results[0])
-	initialSink := requireReceiveWithin(t, sinks, time.Second)
+	initialSink := testutil.RequireReceiveWithin(t, sinks, time.Second)
 	watcher.Start()
 
 	initialSink([]fsevents.Event{{Path: root, Flags: fseventFlagRootChanged}})
-	requireReceiveWithin(t, closed, time.Second)
+	testutil.RequireReceiveWithin(t, closed, time.Second)
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.ReconcileRoots, ancestor)
 	})
-	replacementSink := requireReceiveWithin(t, sinks, time.Second)
+	replacementSink := testutil.RequireReceiveWithin(t, sinks, time.Second)
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.ReconcileRoots, ancestor)
 	})
@@ -1654,8 +1655,8 @@ func TestDarwinWatcherShallowRenameABAReplacesCoverage(t *testing.T) {
 	initialGeneration := backend.logical[root].generation
 	watcher.Start()
 
-	backend.handleShallowEvent(backendEvent{
-		Path: root, Root: root, Op: backendOpRename, ItemType: backendItemDirectory,
+	backend.handleShallowEvent(BackendEvent{
+		Path: root, Root: root, Op: BackendOpRename, ItemType: backendItemDirectory,
 	})
 
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
@@ -1706,11 +1707,11 @@ func TestDarwinWatcherRuntimeStreamAcquisitionFailureFallsBack(t *testing.T) {
 				return stream, nil
 			}
 			batches := make(chan WatchBatch, 8)
-			watcher, err := newWatcherWithBackendOptions(
+			watcher, err := NewWatcherWithBackendOptions(
 				0, 0, func(_ context.Context, batch WatchBatch) error {
 					batches <- batch
 					return nil
-				}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+				}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 				WatcherOptions{OnCoverageDegraded: func([]string) error { return nil }},
 			)
 			require.NoError(t, err)
@@ -1766,11 +1767,11 @@ func TestDarwinWatcherFallbackRecoversNativeStreamsAndReleasesPolling(t *testing
 	polling := make(chan PollingObligation, 2)
 	released := make(chan string, 1)
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{
 			OnCoverageDegraded: func(roots []string) error {
 				scopes := make([]PollingScope, len(roots))
@@ -1808,13 +1809,13 @@ func TestDarwinWatcherFallbackRecoversNativeStreamsAndReleasesPolling(t *testing
 		Key:    darwinFallbackPollingObligationKey(root),
 		Scopes: []PollingScope{{Agent: "agent-a", Root: root}},
 		Probe:  root,
-	}, requireReceiveWithin(t, polling, time.Second))
+	}, testutil.RequireReceiveWithin(t, polling, time.Second))
 	fallback := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
 	assert.Equal(t, watchReasonFallbackStarted|watchReasonNativeDrop, fallback.Reasons)
 	recovery := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
 	assert.Equal(t, watchReasonNativeRecovery, recovery.Reasons)
 	assert.Equal(t, darwinFallbackPollingObligationKey(root),
-		requireReceiveWithin(t, released, time.Second))
+		testutil.RequireReceiveWithin(t, released, time.Second))
 	require.Eventually(t, func() bool {
 		return backend.fallbackPhaseValue() == darwinFallbackInactive &&
 			darwinFallbackReason(backend.fallbackReason.Load()) == darwinFallbackReasonNone
@@ -1854,11 +1855,11 @@ func TestDarwinWatcherFallbackKeepsPollingUntilNativeRetrySucceeds(t *testing.T)
 	polling := make(chan PollingObligation, 1)
 	released := make(chan string, 1)
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{
 			OnPollingRequired: func(obligation PollingObligation) error {
 				polling <- obligation
@@ -1884,9 +1885,9 @@ func TestDarwinWatcherFallbackKeepsPollingUntilNativeRetrySucceeds(t *testing.T)
 		Key:    darwinFallbackPollingObligationKey(root),
 		Scopes: []PollingScope{{Root: root}},
 		Probe:  root,
-	}, requireReceiveWithin(t, polling, time.Second))
+	}, testutil.RequireReceiveWithin(t, polling, time.Second))
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
-	requireReceiveWithin(t, failedRecovery, time.Second)
+	testutil.RequireReceiveWithin(t, failedRecovery, time.Second)
 	select {
 	case key := <-released:
 		require.Fail(t, "polling released after failed native recovery", key)
@@ -1894,7 +1895,7 @@ func TestDarwinWatcherFallbackKeepsPollingUntilNativeRetrySucceeds(t *testing.T)
 	}
 
 	assert.Equal(t, darwinFallbackPollingObligationKey(root),
-		requireReceiveWithin(t, released, time.Second))
+		testutil.RequireReceiveWithin(t, released, time.Second))
 	require.Eventually(t, func() bool {
 		return backend.fallbackPhaseValue() == darwinFallbackInactive
 	}, time.Second, time.Millisecond)
@@ -1921,11 +1922,11 @@ func TestDarwinWatcherStopDuringRecoveryReleaseDoesNotPanic(t *testing.T) {
 	releaseEntered := make(chan struct{})
 	var releaseCalls atomic.Int32
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{
 			OnPollingRequired: func(PollingObligation) error { return nil },
 			OnPollingReleased: func(string) error {
@@ -1950,14 +1951,14 @@ func TestDarwinWatcherStopDuringRecoveryReleaseDoesNotPanic(t *testing.T) {
 
 	backend.requestFallback(darwinFallbackNativeDrop)
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
-	requireReceiveWithin(t, releaseEntered, 30*time.Second)
+	testutil.RequireReceiveWithin(t, releaseEntered, 30*time.Second)
 
 	stopDone := make(chan struct{})
 	go func() {
 		watcher.Stop()
 		close(stopDone)
 	}()
-	requireReceiveWithin(t, stopDone, 30*time.Second)
+	testutil.RequireReceiveWithin(t, stopDone, 30*time.Second)
 }
 
 func TestDarwinWatcherFallbackTransfersMissingRootPollingBeforeRecovery(t *testing.T) {
@@ -1976,11 +1977,11 @@ func TestDarwinWatcherFallbackTransfersMissingRootPollingBeforeRecovery(t *testi
 	polling := make(chan PollingObligation, 4)
 	released := make(chan string, 4)
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{
 			OnPollingRequired: func(obligation PollingObligation) error {
 				polling <- obligation
@@ -2015,21 +2016,21 @@ func TestDarwinWatcherFallbackTransfersMissingRootPollingBeforeRecovery(t *testi
 		Key:    darwinFallbackPollingObligationKey(missing),
 		Scopes: []PollingScope{{Root: missing}},
 		Probe:  missing,
-	}, requireReceiveWithin(t, polling, time.Second),
+	}, testutil.RequireReceiveWithin(t, polling, time.Second),
 		"each watch plan owns its own fallback obligation probed on its path")
 	assert.Equal(t, PollingObligation{
 		Key:    darwinFallbackPollingObligationKey(present),
 		Scopes: []PollingScope{{Root: present}},
 		Probe:  present,
-	}, requireReceiveWithin(t, polling, time.Second))
+	}, testutil.RequireReceiveWithin(t, polling, time.Second))
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
 	assert.Equal(t, PollingObligation{Key: missing, Scopes: []PollingScope{{Root: missing}}, Probe: missing},
-		requireReceiveWithin(t, polling, time.Second),
+		testutil.RequireReceiveWithin(t, polling, time.Second),
 		"the skipped root must own polling before generic fallback polling is released")
 	assert.Equal(t, darwinFallbackPollingObligationKey(missing),
-		requireReceiveWithin(t, released, time.Second))
+		testutil.RequireReceiveWithin(t, released, time.Second))
 	assert.Equal(t, darwinFallbackPollingObligationKey(present),
-		requireReceiveWithin(t, released, time.Second))
+		testutil.RequireReceiveWithin(t, released, time.Second))
 	require.Eventually(t, func() bool {
 		backend.mu.Lock()
 		defer backend.mu.Unlock()
@@ -2040,7 +2041,7 @@ func TestDarwinWatcherFallbackTransfersMissingRootPollingBeforeRecovery(t *testi
 
 	require.NoError(t, os.Mkdir(missing, 0o700))
 	backend.signalLifecycle()
-	assert.Equal(t, missing, requireReceiveWithin(t, released, time.Second),
+	assert.Equal(t, missing, testutil.RequireReceiveWithin(t, released, time.Second),
 		"native activation releases the transferred root-specific polling obligation")
 }
 
@@ -2058,9 +2059,9 @@ func TestDarwinWatcherStartupCreateFailureSelectsRecursiveFallbackOnce(t *testin
 		creates.Add(1)
 		return nil, errors.New("stream create unavailable")
 	}
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil }, backend,
-		defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes, WatcherOptions{},
+		DefaultMaxEntries, DefaultMaxPathBytes, WatcherOptions{},
 	)
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)
@@ -2101,11 +2102,11 @@ func TestDarwinWatcherStartupFallbackRetainsMissingShallowRootLifecycle(t *testi
 	}
 	polling := make(chan PollingObligation, 1)
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnPollingRequired: func(obligation PollingObligation) error {
 			polling <- obligation
 			return nil
@@ -2130,7 +2131,7 @@ func TestDarwinWatcherStartupFallbackRetainsMissingShallowRootLifecycle(t *testi
 	assert.Equal(t, 1, backend.ancestors[parent],
 		"startup fallback must retain the missing shallow root's ancestor watch")
 	require.NoError(t, watcher.Start())
-	requireReceiveWithin(t, polling, time.Second)
+	testutil.RequireReceiveWithin(t, polling, time.Second)
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
 
 	require.NoError(t, os.Mkdir(missingShallow, 0o700))
@@ -2145,13 +2146,13 @@ func TestDarwinWatcherStartupFallbackRetainsMissingShallowRootLifecycle(t *testi
 	changed := filepath.Join(missingShallow, "session.jsonl")
 	sent := make(chan struct{})
 	go func() {
-		backend.shallowWatcher.events <- backendEvent{Path: changed, Op: backendOpWrite}
+		backend.shallowWatcher.events <- BackendEvent{Path: changed, Op: BackendOpWrite}
 		close(sent)
 	}()
 	batch := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.Paths, changed)
 	})
-	requireReceiveWithin(t, sent, time.Second)
+	testutil.RequireReceiveWithin(t, sent, time.Second)
 	assert.Contains(t, batch.Paths, changed)
 }
 
@@ -2165,11 +2166,11 @@ func TestDarwinWatcherStartupStreamStartFailureFallsBack(t *testing.T) {
 		return &retryDarwinStream{startErr: errors.New("stream start unavailable")}, nil
 	}
 	batches := make(chan WatchBatch, 2)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnCoverageDegraded: func([]string) error { return nil }},
 	)
 	require.NoError(t, err)
@@ -2203,9 +2204,9 @@ func TestDarwinWatcherStartupFallbackShallowFailurePollsEveryScope(t *testing.T)
 		return &failingStartStream{err: errors.New("shallow FSEvents unavailable")}, nil
 	}
 	coverage := make(chan []string, 1)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil }, backend,
-		defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnCoverageDegraded: func(roots []string) error {
 			coverage <- append([]string(nil), roots...)
 			return nil
@@ -2224,7 +2225,7 @@ func TestDarwinWatcherStartupFallbackShallowFailurePollsEveryScope(t *testing.T)
 
 	watcher.Start()
 	assert.ElementsMatch(t, []string{root, shallow},
-		requireReceiveWithin(t, coverage, time.Second))
+		testutil.RequireReceiveWithin(t, coverage, time.Second))
 	require.Eventually(t, func() bool {
 		return backend.fallbackPhaseValue() == darwinFallbackOpen
 	}, time.Second, time.Millisecond)
@@ -2262,8 +2263,8 @@ func TestDarwinWatcherRuntimeFallbackOrdersCoverageAndRetainsReconciliation(t *t
 				nativeSink = sink
 				return &handoffRecordingStream{close: func() {
 					order <- "invalidate"
-					_, dispatch := backend.handleShallowEvent(backendEvent{
-						Path: afterInvalidation, Op: backendOpWrite,
+					_, dispatch := backend.handleShallowEvent(BackendEvent{
+						Path: afterInvalidation, Op: BackendOpWrite,
 					})
 					invalidationDispatch <- dispatch
 					close(closed)
@@ -2277,7 +2278,7 @@ func TestDarwinWatcherRuntimeFallbackOrdersCoverageAndRetainsReconciliation(t *t
 			var releaseRetryOnce sync.Once
 			allowRetry := func() { releaseRetryOnce.Do(func() { close(releaseRetry) }) }
 			var attempts atomic.Int32
-			watcher, err := newWatcherWithBackendOptions(
+			watcher, err := NewWatcherWithBackendOptions(
 				0, time.Millisecond,
 				func(_ context.Context, batch WatchBatch) error {
 					batches <- batch
@@ -2287,8 +2288,8 @@ func TestDarwinWatcherRuntimeFallbackOrdersCoverageAndRetainsReconciliation(t *t
 					order <- "reconcile"
 					attempt := attempts.Add(1)
 					if attempt == 1 {
-						_, dispatch := backend.handleShallowEvent(backendEvent{
-							Path: duringReconcile, Op: backendOpWrite,
+						_, dispatch := backend.handleShallowEvent(BackendEvent{
+							Path: duringReconcile, Op: BackendOpWrite,
 						})
 						reconcileDispatch <- dispatch
 						close(firstReconcile)
@@ -2298,7 +2299,7 @@ func TestDarwinWatcherRuntimeFallbackOrdersCoverageAndRetainsReconciliation(t *t
 					<-releaseRetry
 					return nil
 				},
-				backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+				backend, DefaultMaxEntries, DefaultMaxPathBytes,
 				WatcherOptions{OnCoverageDegraded: func(roots []string) error {
 					coverageCalls.Add(1)
 					order <- "poll"
@@ -2324,13 +2325,13 @@ func TestDarwinWatcherRuntimeFallbackOrdersCoverageAndRetainsReconciliation(t *t
 			})
 
 			backend.requestFallback(darwinFallbackNativeDrop)
-			requireReceiveWithin(t, firstReconcile, time.Second)
-			requireReceiveWithin(t, closed, time.Second)
-			assert.False(t, requireReceiveWithin(t, invalidationDispatch, time.Second))
-			assert.False(t, requireReceiveWithin(t, reconcileDispatch, time.Second))
+			testutil.RequireReceiveWithin(t, firstReconcile, time.Second)
+			testutil.RequireReceiveWithin(t, closed, time.Second)
+			assert.False(t, testutil.RequireReceiveWithin(t, invalidationDispatch, time.Second))
+			assert.False(t, testutil.RequireReceiveWithin(t, reconcileDispatch, time.Second))
 			// Batch delivery precedes the attempt counter update. Wait for the
 			// retry callback itself so a fast receiver cannot discard its batch.
-			retry := requireReceiveWithin(t, retryStarted, time.Second)
+			retry := testutil.RequireReceiveWithin(t, retryStarted, time.Second)
 			assert.True(t, retry.FullSync)
 			assert.Equal(t, darwinFallbackReconciling, backend.fallbackPhaseValue())
 			assert.Equal(t, int32(2), attempts.Load())
@@ -2352,7 +2353,7 @@ func TestDarwinWatcherRuntimeFallbackOrdersCoverageAndRetainsReconciliation(t *t
 
 			gotOrder := make([]string, 0, 4)
 			for len(gotOrder) < 4 {
-				gotOrder = append(gotOrder, requireReceiveWithin(t, order, time.Second))
+				gotOrder = append(gotOrder, testutil.RequireReceiveWithin(t, order, time.Second))
 			}
 			assert.Equal(t, []string{"poll", "invalidate", "reconcile", "reconcile"}, gotOrder)
 		})
@@ -2363,16 +2364,16 @@ func TestDarwinWatcherFallbackLifecycleTokenSurvivesSinkContention(t *testing.T)
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
 	t.Cleanup(backend.Stop)
-	sink := newWatchEventSink(
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+	sink := NewEventSink(
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
 	backend.bindEventSink(sink)
 
 	sink.mu.Lock()
 	backend.beginFallbackReconciliation()
-	nativeAccepted := sink.TryAccumulate(func(add func(backendEvent) bool) bool {
-		return add(backendEvent{Path: "/native.jsonl", Op: backendOpWrite})
+	nativeAccepted := sink.TryAccumulate(func(add func(BackendEvent) bool) bool {
+		return add(BackendEvent{Path: "/native.jsonl", Op: BackendOpWrite})
 	})
 	sink.mu.Unlock()
 
@@ -2402,9 +2403,9 @@ func TestDarwinWatcherRuntimeFallbackWaitsForPollingRegistration(t *testing.T) {
 	unblockPolling := sync.OnceFunc(func() { close(allowPolling) })
 	coverageCalls := make(chan []string, 2)
 	var attempts atomic.Int32
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil }, backend,
-		defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnCoverageDegraded: func(roots []string) error {
 			coverageCalls <- append([]string(nil), roots...)
 			if attempts.Add(1) == 1 {
@@ -2427,15 +2428,15 @@ func TestDarwinWatcherRuntimeFallbackWaitsForPollingRegistration(t *testing.T) {
 	watcher.Start()
 
 	backend.requestFallback(darwinFallbackNativeDrop)
-	assert.Equal(t, []string{root}, requireReceiveWithin(t, coverageCalls, time.Second))
-	assert.Equal(t, []string{root}, requireReceiveWithin(t, coverageCalls, time.Second))
+	assert.Equal(t, []string{root}, testutil.RequireReceiveWithin(t, coverageCalls, time.Second))
+	assert.Equal(t, []string{root}, testutil.RequireReceiveWithin(t, coverageCalls, time.Second))
 	select {
 	case <-invalidated:
 		require.FailNow(t, "FSEvents invalidated before polling owned the uncovered root")
 	default:
 	}
 	unblockPolling()
-	requireReceiveWithin(t, invalidated, time.Second)
+	testutil.RequireReceiveWithin(t, invalidated, time.Second)
 	assert.Equal(t, int32(2), attempts.Load())
 }
 
@@ -2487,7 +2488,7 @@ func TestDarwinWatcherNativeDropReconcilesOnlyThatRoot(t *testing.T) {
 	// can require the first to precede the second.
 	order := make(chan string, 256)
 	var trustRevocations atomic.Int32
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			if len(batch.ReconcileRoots) > 0 {
 				select {
@@ -2497,7 +2498,7 @@ func TestDarwinWatcherNativeDropReconcilesOnlyThatRoot(t *testing.T) {
 			}
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{
 			OnNativeEventsLost: func() {
 				trustRevocations.Add(1)
@@ -2550,14 +2551,14 @@ func TestDarwinWatcherNativeDropReconcilesOnlyThatRoot(t *testing.T) {
 		sinkFor(dropped)([]fsevents.Event{{Flags: fseventFlagMustScanSubDirs}})
 		close(returned)
 	}()
-	requireReceiveWithin(t, returned, 5*time.Second)
+	testutil.RequireReceiveWithin(t, returned, 5*time.Second)
 	reconcile := collect(func(batch WatchBatch) bool { return len(batch.ReconcileRoots) > 0 })
 	assert.Equal(t, []string{dropped}, reconcile.ReconcileRoots,
 		"a drop reconciles only the root whose stream lost events")
 	assert.False(t, reconcile.FullSync, "a single-root drop must not become a full rescan")
 	assert.False(t, reconcile.LostEvents,
 		"a single-root drop must not clear archive-wide freshness caches")
-	assert.Equal(t, "trust", requireReceiveWithin(t, order, 5*time.Second),
+	assert.Equal(t, "trust", testutil.RequireReceiveWithin(t, order, 5*time.Second),
 		"event-dependent trust must be revoked before the root is reconciled")
 
 	// A storm of drops on the same root.
@@ -2660,9 +2661,9 @@ func TestDarwinWatcherNativeDropRecoversHiddenRootLoss(t *testing.T) {
 			}
 			polling := make(chan PollingObligation, 8)
 			released := make(chan string, 8)
-			watcher, err := newWatcherWithBackendOptions(
+			watcher, err := NewWatcherWithBackendOptions(
 				0, 0, func(context.Context, WatchBatch) error { return nil },
-				backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+				backend, DefaultMaxEntries, DefaultMaxPathBytes,
 				WatcherOptions{
 					OnPollingRequired: func(obligation PollingObligation) error {
 						polling <- obligation
@@ -2696,7 +2697,7 @@ func TestDarwinWatcherNativeDropRecoversHiddenRootLoss(t *testing.T) {
 			sinksMu.Unlock()
 			sink([]fsevents.Event{{Flags: fseventFlagMustScanSubDirs}})
 
-			obligation := requireReceiveWithin(t, polling, 5*time.Second)
+			obligation := testutil.RequireReceiveWithin(t, polling, 5*time.Second)
 			assert.Equal(t, dropped, obligation.Key,
 				"only the root whose loss the drop hid may move to polling")
 			require.Eventually(t, func() bool {
@@ -2704,7 +2705,7 @@ func TestDarwinWatcherNativeDropRecoversHiddenRootLoss(t *testing.T) {
 				return closedDropped == 1
 			}, 5*time.Second, time.Millisecond)
 			if tc.recovers {
-				assert.Equal(t, dropped, requireReceiveWithin(t, released, 5*time.Second))
+				assert.Equal(t, dropped, testutil.RequireReceiveWithin(t, released, 5*time.Second))
 				createdDropped, _ := counts(dropped)
 				assert.Equal(t, 2, createdDropped,
 					"the replaced root must get a stream on its new directory")
@@ -2738,11 +2739,11 @@ func TestDarwinWatcherShallowStartFailureFallbackPollsBeforeInvalidation(t *test
 		}}, nil
 	}
 	batches := make(chan WatchBatch, 2)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnCoverageDegraded: func(roots []string) error {
 			coverage <- append([]string(nil), roots...)
 			pollingOwned.Store(true)
@@ -2764,9 +2765,9 @@ func TestDarwinWatcherShallowStartFailureFallbackPollsBeforeInvalidation(t *test
 	watcher.Start()
 
 	require.NotNil(t, nativeSink)
-	assert.Equal(t, []string{root, shallow}, requireReceiveWithin(t, coverage, time.Second))
-	requireReceiveWithin(t, invalidated, time.Second)
-	assert.True(t, requireReceiveWithin(t, invalidatedWithPolling, time.Second))
+	assert.Equal(t, []string{root, shallow}, testutil.RequireReceiveWithin(t, coverage, time.Second))
+	testutil.RequireReceiveWithin(t, invalidated, time.Second)
+	assert.True(t, testutil.RequireReceiveWithin(t, invalidatedWithPolling, time.Second))
 	batch := waitForDarwinBatch(t, batches, func(batch WatchBatch) bool { return batch.FullSync })
 	assert.Equal(t, "fallback_started,shallow_start_failed", batch.Reasons.String())
 	require.Eventually(t, func() bool {
@@ -2795,11 +2796,11 @@ func TestDarwinWatcherLifecycleFailureFallsBackToPolling(t *testing.T) {
 	backend.removeAncestor = func(string) error { return nil }
 	coverage := make(chan []string, 1)
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnCoverageDegraded: func(roots []string) error {
 			coverage <- append([]string(nil), roots...)
 			return nil
@@ -2820,7 +2821,7 @@ func TestDarwinWatcherLifecycleFailureFallsBackToPolling(t *testing.T) {
 	require.NoError(t, os.Mkdir(intermediate, 0o700))
 	watcher.Start()
 
-	assert.Equal(t, []string{ancestor}, requireReceiveWithin(t, coverage, time.Second))
+	assert.Equal(t, []string{ancestor}, testutil.RequireReceiveWithin(t, coverage, time.Second))
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return batch.FullSync
 	})
@@ -2846,9 +2847,9 @@ func TestDarwinWatcherShallowLifecycleFailureFallbackPollsScope(t *testing.T) {
 	}
 	backend.removeAncestor = func(string) error { return nil }
 	coverage := make(chan []string, 1)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil }, backend,
-		defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnCoverageDegraded: func(roots []string) error {
 			coverage <- append([]string(nil), roots...)
 			return nil
@@ -2867,7 +2868,7 @@ func TestDarwinWatcherShallowLifecycleFailureFallbackPollsScope(t *testing.T) {
 	require.NoError(t, os.Mkdir(intermediate, 0o700))
 	backend.signalLifecycle()
 
-	assert.Equal(t, []string{ancestor}, requireReceiveWithin(t, coverage, time.Second))
+	assert.Equal(t, []string{ancestor}, testutil.RequireReceiveWithin(t, coverage, time.Second))
 }
 
 func TestDarwinWatcherMissingRecursiveSymlinkStaysPolled(t *testing.T) {
@@ -2885,11 +2886,11 @@ func TestDarwinWatcherMissingRecursiveSymlinkStaysPolled(t *testing.T) {
 	}
 	required := make(chan PollingObligation, 1)
 	batches := make(chan WatchBatch, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnPollingRequired: func(obligation PollingObligation) error {
 			required <- obligation
 			return nil
@@ -2915,13 +2916,13 @@ func TestDarwinWatcherMissingRecursiveSymlinkStaysPolled(t *testing.T) {
 	}
 	watcher.Start()
 	backend.signalLifecycle()
-	require.NoError(t, requireReceiveWithin(t, symlinkResult, time.Second))
+	require.NoError(t, testutil.RequireReceiveWithin(t, symlinkResult, time.Second))
 
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.ReconcileRoots, ancestor)
 	})
 	assert.Equal(t, PollingObligation{Key: root, Scopes: []PollingScope{{Agent: "agent-a", Root: ancestor}}, Probe: root},
-		requireReceiveWithin(t, required, time.Second))
+		testutil.RequireReceiveWithin(t, required, time.Second))
 	require.True(t, firstRootInspection.Load())
 	backend.mu.Lock()
 	phase := backend.logical[root].phase
@@ -2941,11 +2942,11 @@ func TestDarwinWatcherMissingShallowSymlinkActivatesAndRestoresCoverage(t *testi
 	backend.retryMax = 5 * time.Millisecond
 	restored := make(chan []string, 1)
 	batches := make(chan WatchBatch, 4)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(_ context.Context, batch WatchBatch) error {
 			batches <- batch
 			return nil
-		}, backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		}, backend, DefaultMaxEntries, DefaultMaxPathBytes,
 		WatcherOptions{OnPollingReleased: func(key string) error {
 			restored <- []string{key}
 			return nil
@@ -2967,7 +2968,7 @@ func TestDarwinWatcherMissingShallowSymlinkActivatesAndRestoresCoverage(t *testi
 	waitForDarwinBatch(t, batches, func(batch WatchBatch) bool {
 		return slices.Contains(batch.ReconcileRoots, ancestor)
 	})
-	assert.Equal(t, []string{root}, requireReceiveWithin(t, restored, time.Second))
+	assert.Equal(t, []string{root}, testutil.RequireReceiveWithin(t, restored, time.Second))
 	require.Eventually(t, func() bool {
 		backend.mu.Lock()
 		defer backend.mu.Unlock()
@@ -3013,8 +3014,8 @@ func TestDarwinWatcherPendingLossWinsOverActivationAcknowledgement(t *testing.T)
 	assert.Equal(t, darwinRootLossCollecting, state.phase)
 	assert.False(t, state.active)
 	assert.Equal(t, PollingObligation{Key: root, Scopes: []PollingScope{{Agent: "agent-a", Root: ancestor}}, Probe: root},
-		requireReceiveWithin(t, required, time.Second))
-	requireReceiveWithin(t, closed, time.Second)
+		testutil.RequireReceiveWithin(t, required, time.Second))
+	testutil.RequireReceiveWithin(t, closed, time.Second)
 }
 
 type handoffRecordingStream struct {
@@ -3037,21 +3038,21 @@ func (s *handoffRecordingStream) Close() error {
 }
 
 type darwinDirectTestBackend struct {
-	events chan backendEvent
+	events chan BackendEvent
 	errors chan error
 	sink   directBackendEventSink
 }
 
 type stopAfterOneDirectSink struct {
 	added      int
-	event      backendEvent
+	event      BackendEvent
 	meaningful bool
 }
 
 func (s *stopAfterOneDirectSink) TryAccumulate(
-	accumulate func(func(backendEvent) bool) bool,
+	accumulate func(func(BackendEvent) bool) bool,
 ) bool {
-	s.meaningful = accumulate(func(event backendEvent) bool {
+	s.meaningful = accumulate(func(event BackendEvent) bool {
 		s.added++
 		s.event = event
 		return false
@@ -3061,18 +3062,18 @@ func (s *stopAfterOneDirectSink) TryAccumulate(
 
 func (s *stopAfterOneDirectSink) RetainAuthoritative(token backendLifecycleToken, reasons WatchSyncReasons) {
 	s.added++
-	s.event = backendEvent{Op: backendOpFullSync, Lifecycle: token, Reasons: reasons}
+	s.event = BackendEvent{Op: BackendOpFullSync, Lifecycle: token, Reasons: reasons}
 	s.meaningful = true
 }
 
 func newDarwinDirectTestBackend() *darwinDirectTestBackend {
 	return &darwinDirectTestBackend{
-		events: make(chan backendEvent),
+		events: make(chan BackendEvent),
 		errors: make(chan error),
 	}
 }
 
-func (b *darwinDirectTestBackend) Events() <-chan backendEvent { return b.events }
+func (b *darwinDirectTestBackend) Events() <-chan BackendEvent { return b.events }
 func (b *darwinDirectTestBackend) Errors() <-chan error        { return b.errors }
 func (b *darwinDirectTestBackend) AddRecursive(string, int) RecursiveWatchResult {
 	return RecursiveWatchResult{}
@@ -3086,8 +3087,8 @@ func (b *darwinDirectTestBackend) bindEventSink(sink directBackendEventSink) {
 	b.sink = sink
 }
 
-func (b *darwinDirectTestBackend) emit(events []backendEvent) bool {
-	return b.sink.TryAccumulate(func(add func(backendEvent) bool) bool {
+func (b *darwinDirectTestBackend) emit(events []BackendEvent) bool {
+	return b.sink.TryAccumulate(func(add func(BackendEvent) bool) bool {
 		for _, event := range events {
 			if !add(event) {
 				return true
@@ -3098,19 +3099,19 @@ func (b *darwinDirectTestBackend) emit(events []backendEvent) bool {
 }
 
 func (b *darwinDirectTestBackend) emitFiltered() bool {
-	return b.sink.TryAccumulate(func(func(backendEvent) bool) bool {
+	return b.sink.TryAccumulate(func(func(BackendEvent) bool) bool {
 		return false
 	})
 }
 
-func (b *darwinDirectTestBackend) sendShallow(t *testing.T, event backendEvent) {
+func (b *darwinDirectTestBackend) sendShallow(t *testing.T, event BackendEvent) {
 	t.Helper()
 	sent := make(chan struct{})
 	go func() {
 		b.events <- event
 		close(sent)
 	}()
-	requireReceiveWithin(t, sent, time.Second)
+	testutil.RequireReceiveWithin(t, sent, time.Second)
 }
 
 func newDarwinTestWatcher(
@@ -3144,8 +3145,8 @@ func newDarwinTestWatcherWithBackend(
 			return nil
 		},
 		backend,
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)

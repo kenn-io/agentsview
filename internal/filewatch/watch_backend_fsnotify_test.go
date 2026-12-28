@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package sync
+package filewatch
 
 import (
 	"bytes"
@@ -24,6 +24,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -39,7 +40,7 @@ func bindRuntimePollingRecorder(t *testing.T, backend *fsnotifyBackend) (*[]Poll
 	t.Helper()
 	var added []PollingObligation
 	var released []string
-	backend.events = make(chan backendEvent, 16)
+	backend.events = make(chan BackendEvent, 16)
 	backend.bindPollingOwnership(func(obligation PollingObligation) error {
 		added = append(added, obligation)
 		return nil
@@ -186,7 +187,7 @@ func TestFSNotifyBackendRuntimeFailureWithoutPollingCallback(t *testing.T) {
 	require.NoError(t, os.Mkdir(folder, 0o755))
 	backend.watchOps = &failPathWatchOps{watchOps: backend.watchOps, failPath: folder, err: os.ErrPermission}
 	backend.watchCreatedPath(folder)
-	require.ErrorIs(t, requireReceiveWithin(t, backend.Errors(), time.Second), os.ErrPermission)
+	require.ErrorIs(t, testutil.RequireReceiveWithin(t, backend.Errors(), time.Second), os.ErrPermission)
 	assert.Empty(t, backend.errors)
 }
 
@@ -295,7 +296,7 @@ func TestFSNotifyBackendRuntimeFolderRecovery(t *testing.T) {
 			assert.Equal(t, 1, ops.addCount(a))
 			if recovery == "release error" {
 				assert.Empty(t, *released)
-				require.ErrorIs(t, requireReceiveWithin(t, backend.Errors(), time.Second), releaseErr)
+				require.ErrorIs(t, testutil.RequireReceiveWithin(t, backend.Errors(), time.Second), releaseErr)
 				assert.Len(t, backend.runtimeRoots[root].folders, 2)
 				failRelease = false
 			}
@@ -352,6 +353,13 @@ func TestFSNotifyBackendRuntimeFolderRetryBackoffSchedule(t *testing.T) {
 	assert.Empty(t, *released)
 }
 
+func writeProjectFile(t *testing.T, root, project, name string) {
+	t.Helper()
+	path := filepath.Join(root, project, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
+}
+
 func TestFSNotifyBackendFolderPollingReconcilesOnlyFailedSubtree(t *testing.T) {
 	for _, phase := range []string{"startup", "runtime"} {
 		t.Run(phase, func(t *testing.T) {
@@ -359,7 +367,7 @@ func TestFSNotifyBackendFolderPollingReconcilesOnlyFailedSubtree(t *testing.T) {
 			root := filepath.Clean(t.TempDir())
 			folder := filepath.Join(root, "failed")
 			sibling := filepath.Join(root, "sibling")
-			writeClaudeProjectSession(t, root, "sibling", "sibling-session")
+			writeProjectFile(t, root, "sibling", "sibling-session.jsonl")
 			backend.setWatchRootPlan([]WatchRoot{{Path: root, Scopes: []WatchScope{
 				{Agent: "claude", SyncDir: root},
 				{Agent: "cursor", SyncDir: sibling},
@@ -370,7 +378,7 @@ func TestFSNotifyBackendFolderPollingReconcilesOnlyFailedSubtree(t *testing.T) {
 			if phase == "runtime" {
 				require.NoError(t, backend.AddRecursive(root, 8).Err)
 			}
-			writeClaudeProjectSession(t, root, "failed", "failed-session")
+			writeProjectFile(t, root, "failed", "failed-session.jsonl")
 			if phase == "startup" {
 				result := backend.AddRecursive(root, 8)
 				require.NoError(t, result.Err)
@@ -444,7 +452,7 @@ func requireFailedRuntimeFolder(t *testing.T, backend *fsnotifyBackend, root str
 	backend.watchCreatedPath(folder)
 	if overflow {
 		require.True(t, backend.forwardNativeError(fsnotify.ErrEventOverflow))
-		assert.Equal(t, backendOpFullSync, (<-backend.events).Op)
+		assert.Equal(t, BackendOpFullSync, (<-backend.events).Op)
 	}
 	return folder
 }
@@ -498,9 +506,9 @@ func TestFSNotifyBackendRuntimeRetryTimerReleasesPolling(t *testing.T) {
 		})
 		require.NoError(t, backend.Start())
 		input <- fsnotify.Event{Name: folder, Op: fsnotify.Create}
-		assert.Equal(t, backendOpCreate, requireReceiveWithin(t, backend.Events(), time.Second).Op)
+		assert.Equal(t, BackendOpCreate, testutil.RequireReceiveWithin(t, backend.Events(), time.Second).Op)
 		synctest.Wait()
-		assert.Equal(t, runtimeFolderPollingKey(root, folder), requireReceiveWithin(t, added, time.Second).Key)
+		assert.Equal(t, runtimeFolderPollingKey(root, folder), testutil.RequireReceiveWithin(t, added, time.Second).Key)
 		oldAttempts := ops.attemptCount(folder)
 		time.Sleep(9 * time.Second)
 		synctest.Wait()
@@ -517,8 +525,8 @@ func TestFSNotifyBackendRuntimeRetryTimerReleasesPolling(t *testing.T) {
 		require.NoError(t, os.Mkdir(fresh, 0o755))
 		ops.setFail(fresh, os.ErrPermission)
 		input <- fsnotify.Event{Name: fresh, Op: fsnotify.Create}
-		assert.Equal(t, backendOpCreate, requireReceiveWithin(t, backend.Events(), time.Second).Op)
-		assert.Equal(t, runtimeFolderPollingKey(root, fresh), requireReceiveWithin(t, added, time.Second).Key)
+		assert.Equal(t, BackendOpCreate, testutil.RequireReceiveWithin(t, backend.Events(), time.Second).Op)
+		assert.Equal(t, runtimeFolderPollingKey(root, fresh), testutil.RequireReceiveWithin(t, added, time.Second).Key)
 		ops.setFail(fresh, nil)
 		time.Sleep(9 * time.Second)
 		synctest.Wait()
@@ -527,7 +535,7 @@ func TestFSNotifyBackendRuntimeRetryTimerReleasesPolling(t *testing.T) {
 		time.Sleep(time.Second)
 		synctest.Wait()
 		// The release callback owns provider-scoped reconciliation before dropping polling.
-		assert.Equal(t, runtimeFolderPollingKey(root, fresh), requireReceiveWithin(t, released, time.Second))
+		assert.Equal(t, runtimeFolderPollingKey(root, fresh), testutil.RequireReceiveWithin(t, released, time.Second))
 		assert.Equal(t, 1, ops.addCount(fresh))
 		assert.Equal(t, oldAttempts, ops.attemptCount(folder),
 			"the new folder's timer must preserve the earlier folder's backoff")
@@ -536,7 +544,7 @@ func TestFSNotifyBackendRuntimeRetryTimerReleasesPolling(t *testing.T) {
 		ops.setFail(folder, nil)
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
-		assert.Equal(t, runtimeFolderPollingKey(root, folder), requireReceiveWithin(t, released, time.Second))
+		assert.Equal(t, runtimeFolderPollingKey(root, folder), testutil.RequireReceiveWithin(t, released, time.Second))
 		assert.Empty(t, backend.events)
 	})
 }
@@ -550,7 +558,7 @@ func TestFSNotifyBackendOverflowRequestsLostEventRecovery(t *testing.T) {
 	errorInput <- fsnotify.ErrEventOverflow
 
 	pending := newPendingWatchBatch(8, 1_000)
-	event := requireReceiveWithin(t, backend.Events(), time.Second)
+	event := testutil.RequireReceiveWithin(t, backend.Events(), time.Second)
 	pending.AddBackendEvent(event)
 	batch, ok := pending.Take()
 
@@ -763,7 +771,7 @@ func TestFSNotifyBackendExcludesExistingLockFileEvents(t *testing.T) {
 			Op:   op,
 		})
 		assert.False(t, relevant, "lock event should be ignored for op %v", op)
-		assert.Equal(t, backendEvent{}, event)
+		assert.Equal(t, BackendEvent{}, event)
 	}
 
 	event, relevant := backend.translateEvent(fsnotify.Event{
@@ -772,7 +780,7 @@ func TestFSNotifyBackendExcludesExistingLockFileEvents(t *testing.T) {
 	})
 	assert.True(t, relevant)
 	assert.Equal(t, filepath.Clean(normalPath), event.Path)
-	assert.Equal(t, backendOpWrite, event.Op)
+	assert.Equal(t, BackendOpWrite, event.Op)
 }
 
 type blockingRemoveWatchOps struct {
@@ -810,7 +818,7 @@ func TestFSNotifyBackendRuntimeBudgetDegradesExactScopesToPolling(t *testing.T) 
 	root := t.TempDir()
 	syncDir := filepath.Join(root, "logical-sessions")
 	polling := make(chan PollingObligation, 8)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
 		backend, 8, 1_000,
 		WatcherOptions{OnPollingRequired: func(obligation PollingObligation) error {
@@ -833,15 +841,15 @@ func TestFSNotifyBackendRuntimeBudgetDegradesExactScopesToPolling(t *testing.T) 
 
 	created := filepath.Join(root, "created-after-startup")
 	require.NoError(t, os.Mkdir(created, 0o755))
-	waitForBackendEvent(t, backend.Events(), created, backendOpCreate)
-	obligation := requireReceiveWithin(t, polling, time.Second)
+	waitForBackendEvent(t, backend.Events(), created, BackendOpCreate)
+	obligation := testutil.RequireReceiveWithin(t, polling, time.Second)
 	assert.NotEmpty(t, obligation.Key)
 	assert.Equal(t, []PollingScope{{Agent: "claude", Root: syncDir}}, obligation.Scopes)
 	assert.NotContains(t, backend.watcher.WatchList(), created)
 	for i := range 4 {
 		folder := filepath.Join(root, fmt.Sprintf("folder-%d", i))
 		require.NoError(t, os.Mkdir(folder, 0o755))
-		waitForBackendEvent(t, backend.Events(), folder, backendOpCreate)
+		waitForBackendEvent(t, backend.Events(), folder, BackendOpCreate)
 		backend.watchCreatedPath(folder)
 	}
 	backend.Stop()
@@ -866,11 +874,11 @@ func TestFSNotifyBackendRuntimeDirectoryChurnReclaimsWatchBudget(t *testing.T) {
 	created := filepath.Join(root, "recreated")
 	for iteration := range 2 {
 		require.NoError(t, os.Mkdir(created, 0o755))
-		waitForBackendEvent(t, backend.Events(), created, backendOpCreate)
+		waitForBackendEvent(t, backend.Events(), created, BackendOpCreate)
 		assert.Contains(t, backend.watcher.WatchList(), created)
 
 		require.NoError(t, os.Remove(created))
-		waitForBackendEvent(t, backend.Events(), created, backendOpRemove|backendOpRename)
+		waitForBackendEvent(t, backend.Events(), created, BackendOpRemove|BackendOpRename)
 		assert.NotContains(t, backend.watcher.WatchList(), created)
 		backend.watchMu.Lock()
 		_, retained := backend.watchOwners[created]
@@ -893,7 +901,7 @@ func TestFSNotifyBackendRootLossTransfersExactScopeToPolling(t *testing.T) {
 	require.NoError(t, os.Mkdir(child, 0o755))
 	syncDir := filepath.Join(root, "logical-sessions")
 	polling := make(chan PollingObligation, 1)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
 		backend, 8, 1_000,
 		WatcherOptions{OnPollingRequired: func(obligation PollingObligation) error {
@@ -926,7 +934,7 @@ func TestFSNotifyBackendRootLossTransfersExactScopeToPolling(t *testing.T) {
 	})
 	require.True(t, relevant)
 	assert.Equal(t, backendItemDirectory, event.ItemType)
-	obligation := requireReceiveWithin(t, polling, time.Second)
+	obligation := testutil.RequireReceiveWithin(t, polling, time.Second)
 	assert.Equal(t, "fsnotify-runtime:"+root, obligation.Key)
 	assert.Equal(t, []PollingScope{{Agent: "claude", Root: syncDir}}, obligation.Scopes)
 	assert.Empty(t, backend.watcher.WatchList())
@@ -934,10 +942,10 @@ func TestFSNotifyBackendRootLossTransfersExactScopeToPolling(t *testing.T) {
 
 func waitForBackendEvent(
 	t *testing.T,
-	events <-chan backendEvent,
+	events <-chan BackendEvent,
 	path string,
-	wantOp backendOp,
-) backendEvent {
+	wantOp BackendOp,
+) BackendEvent {
 	t.Helper()
 	deadline := time.NewTimer(time.Second)
 	defer deadline.Stop()
@@ -960,7 +968,7 @@ func TestFSNotifyBackendRuntimeAddFailureDegradesExactScopesToPolling(t *testing
 	root := t.TempDir()
 	syncDir := filepath.Join(root, "logical-sessions")
 	polling := make(chan PollingObligation, 1)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
 		backend, 8, 1_000,
 		WatcherOptions{OnPollingRequired: func(obligation PollingObligation) error {
@@ -984,7 +992,7 @@ func TestFSNotifyBackendRuntimeAddFailureDegradesExactScopesToPolling(t *testing
 	itemType, excluded := backend.watchCreatedPath(created)
 	assert.Equal(t, backendItemDirectory, itemType)
 	assert.False(t, excluded)
-	obligation := requireReceiveWithin(t, polling, time.Second)
+	obligation := testutil.RequireReceiveWithin(t, polling, time.Second)
 	assert.Equal(t, []PollingScope{{Agent: "claude", Root: syncDir}}, obligation.Scopes)
 	assert.NotContains(t, backend.watcher.WatchList(), created)
 }
@@ -998,7 +1006,7 @@ func TestFSNotifyBackendRuntimeDegradationPreservesOverlappingRootScopes(t *test
 	parentScope := filepath.Join(parent, "parent-sessions")
 	nestedScope := filepath.Join(parent, "nested-sessions")
 	polling := make(chan PollingObligation, 2)
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
 		backend, 8, 1_000,
 		WatcherOptions{OnPollingRequired: func(obligation PollingObligation) error {
@@ -1031,8 +1039,8 @@ func TestFSNotifyBackendRuntimeDegradationPreservesOverlappingRootScopes(t *test
 	itemType, excluded := backend.watchCreatedPath(created)
 	assert.Equal(t, backendItemDirectory, itemType)
 	assert.False(t, excluded)
-	first := requireReceiveWithin(t, polling, time.Second)
-	second := requireReceiveWithin(t, polling, time.Second)
+	first := testutil.RequireReceiveWithin(t, polling, time.Second)
+	second := testutil.RequireReceiveWithin(t, polling, time.Second)
 	obligations := map[string][]PollingScope{
 		first.Key:  first.Scopes,
 		second.Key: second.Scopes,
@@ -1069,7 +1077,7 @@ func TestFSNotifyBackendRuntimeCreateRecursivelyWatchesMovedSubtree(t *testing.T
 		select {
 		case event := <-backend.Events():
 			if filepath.Clean(event.Path) == filepath.Clean(deepFile) {
-				assert.NotEqual(t, backendOpUnknown, event.Op)
+				assert.NotEqual(t, BackendOpUnknown, event.Op)
 				return
 			}
 		case <-deadline.C:
@@ -1128,7 +1136,7 @@ func TestFSNotifyBackendConcurrentAddWaitsForRemoveOwnershipDecision(t *testing.
 }
 
 func assertBackendPathNotEmitted(
-	t *testing.T, events <-chan backendEvent, path string, duration time.Duration,
+	t *testing.T, events <-chan BackendEvent, path string, duration time.Duration,
 ) {
 	t.Helper()
 	deadline := time.NewTimer(duration)
@@ -1328,12 +1336,12 @@ func TestFSNotifyBackendRemoveDuringBatchDoesNotDeadlockEventLoop(t *testing.T) 
 		{Name: file, Op: fsnotify.Write},
 	}
 
-	first := requireReceiveWithin(t, backend.Events(), 2*time.Second)
+	first := testutil.RequireReceiveWithin(t, backend.Events(), 2*time.Second)
 	assert.Equal(t, sub, first.Path)
-	assert.Equal(t, backendOpRemove, first.Op)
-	second := requireReceiveWithin(t, backend.Events(), 2*time.Second)
+	assert.Equal(t, BackendOpRemove, first.Op)
+	second := testutil.RequireReceiveWithin(t, backend.Events(), 2*time.Second)
 	assert.Equal(t, file, second.Path)
-	assert.Equal(t, backendOpWrite, second.Op)
+	assert.Equal(t, BackendOpWrite, second.Op)
 
 	stopped := make(chan struct{})
 	go func() {
@@ -1381,9 +1389,9 @@ func TestFSNotifyBackendEventBeforeStartDoesNotBlockRegistration(t *testing.T) {
 	}
 
 	require.NoError(t, backend.Start())
-	event := requireReceiveWithin(t, backend.Events(), 2*time.Second)
+	event := testutil.RequireReceiveWithin(t, backend.Events(), 2*time.Second)
 	assert.Equal(t, file, event.Path)
-	assert.Equal(t, backendOpWrite, event.Op)
+	assert.Equal(t, BackendOpWrite, event.Op)
 }
 
 // Overflow drops raw native events before their watch-maintenance side
@@ -1406,9 +1414,9 @@ func TestFSNotifyBackendOverflowTransfersRecursiveRootsToPolling(t *testing.T) {
 
 	errorInput <- fsnotify.ErrEventOverflow
 
-	batch := requireReceiveWithin(t, backend.Events(), 2*time.Second)
-	assert.Equal(t, backendOpFullSync, batch.Op)
-	obligation := requireReceiveWithin(t, obligations, 2*time.Second)
+	batch := testutil.RequireReceiveWithin(t, backend.Events(), 2*time.Second)
+	assert.Equal(t, BackendOpFullSync, batch.Op)
+	obligation := testutil.RequireReceiveWithin(t, obligations, 2*time.Second)
 	assert.Equal(t, "fsnotify-runtime:"+root, obligation.Key)
 }
 
@@ -1494,9 +1502,9 @@ func TestFSNotifyBackendOverflowReinstallsShallowWatches(t *testing.T) {
 
 	errorInput <- fsnotify.ErrEventOverflow
 
-	event := requireReceiveWithin(t, backend.Events(), 2*time.Second)
-	assert.Equal(t, backendOpFullSync, event.Op)
-	obligation := requireReceiveWithin(t, obligations, 2*time.Second)
+	event := testutil.RequireReceiveWithin(t, backend.Events(), 2*time.Second)
+	assert.Equal(t, BackendOpFullSync, event.Op)
+	obligation := testutil.RequireReceiveWithin(t, obligations, 2*time.Second)
 	assert.Equal(t, "fsnotify-runtime:"+lost, obligation.Key)
 	assert.Empty(t, released, "a registered shallow root must retain fallback polling")
 	assert.Equal(t, 2, ops.addCount(kept),
@@ -1572,7 +1580,7 @@ func TestFSNotifyBackendQueueOverflowRequestsFullSync(t *testing.T) {
 	for !sawFullSync {
 		select {
 		case event := <-backend.Events():
-			sawFullSync = event.Op == backendOpFullSync
+			sawFullSync = event.Op == BackendOpFullSync
 		case <-deadline:
 			require.FailNow(t, "queue overflow did not request a full sync")
 		}

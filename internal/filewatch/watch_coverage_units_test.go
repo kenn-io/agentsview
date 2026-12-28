@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package sync
+package filewatch
 
 import (
 	"context"
@@ -25,7 +25,7 @@ func TestRegisterRootsChargesSharedNativeWatchesOnce(t *testing.T) {
 	sibling := filepath.Join(parent, "sibling")
 	require.NoError(t, os.Mkdir(sibling, 0o755))
 
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
 		backend, 8, 1_000, WatcherOptions{},
 	)
@@ -62,7 +62,7 @@ func TestRegisterRootsReusesNativeWatchesAfterTheBudgetIsSpent(t *testing.T) {
 	nested := filepath.Join(parent, "nested")
 	require.NoError(t, os.Mkdir(nested, 0o755))
 
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
 		backend, 8, 1_000, WatcherOptions{},
 	)
@@ -98,7 +98,7 @@ func TestRegisterRootsAlwaysWatchesARecursiveRootItself(t *testing.T) {
 	sharedChild := filepath.Join(shared, "child")
 	require.NoError(t, os.Mkdir(sharedChild, 0o755))
 
-	watcher, err := newWatcherWithBackendOptions(
+	watcher, err := NewWatcherWithBackendOptions(
 		0, 0, func(context.Context, WatchBatch) error { return nil },
 		backend, 8, 1_000, WatcherOptions{},
 	)

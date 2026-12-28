@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package sync
+package filewatch
 
 import (
 	"errors"
@@ -29,10 +29,10 @@ type darwinShallowWatcher struct {
 	started  bool
 	stopped  bool
 	streams  map[string]darwinStream
-	pending  []backendEvent
+	pending  []BackendEvent
 	overflow bool
 
-	events chan backendEvent
+	events chan BackendEvent
 	wake   chan struct{}
 	stop   chan struct{}
 	done   chan struct{}
@@ -53,14 +53,14 @@ func newDarwinShallowWatcher(
 		newStream: newStream,
 		excludes:  excludes,
 		streams:   make(map[string]darwinStream),
-		events:    make(chan backendEvent),
+		events:    make(chan BackendEvent),
 		wake:      make(chan struct{}, 1),
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
 	}
 }
 
-func (w *darwinShallowWatcher) Events() <-chan backendEvent { return w.events }
+func (w *darwinShallowWatcher) Events() <-chan BackendEvent { return w.events }
 
 // AddShallow starts watching root's direct children. Streams added before
 // Start begin delivering when Start runs.
@@ -183,7 +183,7 @@ func (w *darwinShallowWatcher) consume(root darwinShallowRoot, events []fsevents
 		w.queueFullSync()
 		return
 	}
-	translated := make([]backendEvent, 0, len(events))
+	translated := make([]BackendEvent, 0, len(events))
 	for _, event := range events {
 		path := logicalFSEventPath(darwinWatchRoot{
 			logicalPath: root.logicalPath, nativePath: root.nativePath,
@@ -201,7 +201,7 @@ func (w *darwinShallowWatcher) consume(root darwinShallowRoot, events []fsevents
 		w.mu.Unlock()
 		return
 	}
-	if len(w.pending)+len(translated) > defaultWatchBatchMaxEntries {
+	if len(w.pending)+len(translated) > DefaultMaxEntries {
 		w.pending = nil
 		w.overflow = true
 	} else {
@@ -242,7 +242,7 @@ func (w *darwinShallowWatcher) forward() {
 		w.mu.Lock()
 		batch := w.pending
 		if w.overflow {
-			batch = []backendEvent{{Op: backendOpFullSync}}
+			batch = []BackendEvent{{Op: BackendOpFullSync}}
 		}
 		w.pending = nil
 		w.overflow = false
@@ -265,32 +265,32 @@ func (w *darwinShallowWatcher) forward() {
 func translateShallowFSEvent(
 	root, path string,
 	flags fsevents.EventFlags,
-) (backendEvent, bool) {
+) (BackendEvent, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 	if flags&fseventFlagRootChanged != 0 {
-		return backendEvent{
-			Path: root, Root: root, Op: backendOpRemove,
+		return BackendEvent{
+			Path: root, Root: root, Op: BackendOpRemove,
 			ItemType: backendItemDirectory,
 		}, true
 	}
 	if path == root {
-		var op backendOp
+		var op BackendOp
 		if flags&fseventFlagItemRemoved != 0 {
-			op |= backendOpRemove
+			op |= BackendOpRemove
 		}
 		if flags&fseventFlagItemRenamed != 0 {
-			op |= backendOpRename
+			op |= BackendOpRename
 		}
-		if op == backendOpUnknown {
-			return backendEvent{}, false
+		if op == BackendOpUnknown {
+			return BackendEvent{}, false
 		}
-		return backendEvent{
+		return BackendEvent{
 			Path: root, Root: root, Op: op, ItemType: backendItemDirectory,
 		}, true
 	}
 	if filepath.Dir(path) != root {
-		return backendEvent{}, false
+		return BackendEvent{}, false
 	}
 	return translateFSEvent(root, fsevents.Event{Path: path, Flags: flags})
 }

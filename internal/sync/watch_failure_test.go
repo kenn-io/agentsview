@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -81,10 +82,10 @@ func newFilesystemDiscoveryEngine(t *testing.T, root string) (*Engine, *db.DB) {
 	return engine, database
 }
 
-func partialDiscoveryRetry(t *testing.T, err error) WatchBatch {
+func partialDiscoveryRetry(t *testing.T, err error) filewatch.WatchBatch {
 	t.Helper()
 	require.ErrorIs(t, err, os.ErrNotExist)
-	retry, ok := callbackRetryBatch(err)
+	retry, ok := filewatch.RetryBatch(err)
 	require.True(t, ok, "inaccessible discovery must retain retry coverage")
 	return retry
 }
@@ -729,6 +730,15 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 		"an independent completed scope must baseline its admitted source")
 }
 
+// assertPreparedRetry checks that a retry covers only the failed subtree, not
+// its healthy siblings, and that the engine can reuse the caches it cleared.
+func assertPreparedRetry(t *testing.T, engine *Engine, failed string, retry filewatch.WatchBatch) {
+	t.Helper()
+	assert.Same(t, engine, retry.PreparedBy)
+	retry.PreparedBy = nil
+	assert.EqualExportedValues(t, filewatch.WatchBatch{ReconcileRoots: []string{failed}, LostEvents: true}, retry)
+}
+
 func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions#branch")
@@ -750,7 +760,7 @@ func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	removedPath := link + "#removed.jsonl"
 	require.NoError(t, os.WriteFile(removedPath, []byte(`{"id":"removed","text":"removed source"}`), 0o600))
 	engine, database := newFilesystemDiscoveryEngine(t, root)
-	require.NoError(t, ApplyWatchBatch(t.Context(), engine, WatchBatch{ReconcileRoots: []string{root}}, nil))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil))
 	before, err := database.GetSessionFull(t.Context(), "linked")
 	require.NoError(t, err)
 	require.NotNil(t, before)
@@ -760,10 +770,9 @@ func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	require.NoError(t, os.Remove(removedPath))
 	require.NoError(t, os.Rename(target, parked))
 	recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
-	err = ApplyWatchBatch(t.Context(), engine, WatchBatch{FullSync: true, LostEvents: true}, recovery)
+	err = ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
 	retry := partialDiscoveryRetry(t, err)
-	assert.EqualExportedValues(t, WatchBatch{ReconcileRoots: []string{link}, LostEvents: true}, retry,
-		"a failed subtree must not retain the healthy sibling in its retry scope")
+	assertPreparedRetry(t, engine, link, retry)
 	removed, err := database.GetSessionFull(t.Context(), "removed")
 	require.NoError(t, err)
 	assertSourceMissingState(t, removed)
@@ -771,7 +780,7 @@ func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	require.NoError(t, os.WriteFile(healthyPath, []byte(
 		`{"id":"healthy","text":"healthy after"}`,
 	), 0o600))
-	require.NoError(t, ApplyWatchBatch(t.Context(), engine, WatchBatch{Paths: []string{healthyPath}}, nil))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{Paths: []string{healthyPath}}, nil))
 	assert.Equal(t, []string{"healthy after"}, partialDiscoverySessionContents(t, database, "healthy"))
 	err = ApplyWatchBatch(t.Context(), engine, retry, recovery)
 	retry = partialDiscoveryRetry(t, err)
@@ -792,7 +801,7 @@ func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	assert.Equal(t, new(filepath.Join(link, "linked.jsonl")), restored.FilePath)
 
 	require.NoError(t, os.Remove(linkedPath))
-	require.NoError(t, ApplyWatchBatch(t.Context(), engine, WatchBatch{ReconcileRoots: []string{link}}, nil))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{link}}, nil))
 	missing, err := database.GetSessionFull(t.Context(), "linked")
 	require.NoError(t, err)
 	assertSourceMissingState(t, missing)
@@ -816,7 +825,7 @@ func TestWatchDiscoveryFailurePreservesSessionsWithRelativeRoot(t *testing.T) {
 		`{"id":"removed","text":"removed source"}`,
 	), 0o600))
 	engine, database := newFilesystemDiscoveryEngine(t, root)
-	require.NoError(t, ApplyWatchBatch(t.Context(), engine, WatchBatch{ReconcileRoots: []string{root}}, nil))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil))
 	before, err := database.GetSessionFull(t.Context(), "linked")
 	require.NoError(t, err)
 	require.NotNil(t, before)
@@ -826,7 +835,7 @@ func TestWatchDiscoveryFailurePreservesSessionsWithRelativeRoot(t *testing.T) {
 	require.NoError(t, os.Rename(target, parked))
 	require.NoError(t, os.Remove(removed))
 	recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
-	err = ApplyWatchBatch(t.Context(), engine, WatchBatch{FullSync: true, LostEvents: true}, recovery)
+	err = ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
 	retry := partialDiscoveryRetry(t, err)
 	preserved, err := database.GetSessionFull(t.Context(), "linked")
 	require.NoError(t, err)
@@ -871,10 +880,10 @@ func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) 
 					require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 				}
 				engine, database := newFilesystemDiscoveryEngine(t, root)
-				require.NoError(t, ApplyWatchBatch(t.Context(), engine, WatchBatch{ReconcileRoots: []string{root}}, nil))
+				require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil))
 				require.NoError(t, os.Rename(target, target+"-unavailable"))
 				recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
-				err := ApplyWatchBatch(t.Context(), engine, WatchBatch{FullSync: true, LostEvents: true}, recovery)
+				err := ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
 				retry := partialDiscoveryRetry(t, err)
 
 				siblingTarget := filepath.Join(t.TempDir(), "target")
@@ -888,7 +897,7 @@ func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) 
 				for range 3 {
 					err = ApplyWatchBatch(t.Context(), engine, retry, recovery)
 					retry = partialDiscoveryRetry(t, err)
-					assert.EqualExportedValues(t, WatchBatch{ReconcileRoots: []string{link}, LostEvents: true}, retry)
+					assertPreparedRetry(t, engine, link, retry)
 					unrequested, getErr := database.GetSession(t.Context(), "new")
 					require.NoError(t, getErr)
 					assert.Nil(t, unrequested, "a retry must not import newly created sessions outside its scope")
@@ -900,9 +909,9 @@ func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) 
 				require.NoError(t, err)
 				assert.Nil(t, unrequested)
 
-				err = ApplyWatchBatch(t.Context(), engine, WatchBatch{ReconcileRoots: []string{healthy}}, nil)
+				err = ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{healthy}}, nil)
 				siblingRetry := partialDiscoveryRetry(t, err)
-				assert.Equal(t, WatchBatch{ReconcileRoots: []string{siblingLink}}, siblingRetry)
+				assert.Equal(t, filewatch.WatchBatch{ReconcileRoots: []string{siblingLink}}, siblingRetry)
 				assert.Equal(t, []string{"fresh sibling"}, partialDiscoverySessionContents(t, database, "new"))
 				require.NoError(t, os.Rename(siblingTarget+"-unavailable", siblingTarget))
 				require.NoError(t, ApplyWatchBatch(t.Context(), engine, siblingRetry, nil))
@@ -931,7 +940,7 @@ func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
 			}
 			engine, _ := newFilesystemDiscoveryEngine(t, root)
 			recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
-			err := ApplyWatchBatch(t.Context(), engine, WatchBatch{FullSync: true, LostEvents: true}, recovery)
+			err := ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
 			retry := partialDiscoveryRetry(t, err)
 			if tc.name == "replacement engine" {
 				engine, _ = newFilesystemDiscoveryEngine(t, root)
@@ -941,16 +950,16 @@ func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
 			before := engine.SnapshotSkipCache()
 			switch tc.name {
 			case "watcher retry":
-				sink := newWatchEventSink(defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes)
+				sink := filewatch.NewEventSink(filewatch.DefaultMaxEntries, filewatch.DefaultMaxPathBytes)
 				sink.RetainRetry(retry)
 				var ok bool
 				retry, ok = sink.Take(nil)
 				require.True(t, ok)
 			case "accumulated retry", "fresh loss":
-				accumulator := NewWatchBatchAccumulator(nil)
+				accumulator := filewatch.NewWatchBatchAccumulator(nil)
 				accumulator.Add(retry)
 				if tc.name == "fresh loss" {
-					accumulator.Add(WatchBatch{FullSync: true, LostEvents: true})
+					accumulator.Add(filewatch.WatchBatch{FullSync: true, LostEvents: true})
 				}
 				var ok bool
 				retry, ok = accumulator.Take()
@@ -958,7 +967,7 @@ func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
 			case "transport":
 				encoded, err := json.Marshal(retry)
 				require.NoError(t, err)
-				retry = WatchBatch{}
+				retry = filewatch.WatchBatch{}
 				require.NoError(t, json.Unmarshal(encoded, &retry))
 			}
 			err = ApplyWatchBatch(t.Context(), engine, retry, recovery)

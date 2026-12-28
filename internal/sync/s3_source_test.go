@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -1411,7 +1412,7 @@ func TestS3FetchErrorDoesNotCacheSkipOrQueueLocalRetry(t *testing.T) {
 	stats := e.collectAndBatch(t.Context(), jobs, 1, 1, nil, syncWriteDefault)
 	assert.Equal(t, 1, stats.Failed)
 	assert.False(t, stats.OnlyFileFailures())
-	assert.Equal(t, WatchBatch{}, stats.FileRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{}, stats.FileRetryBatch())
 }
 
 func TestDedupeClaudeS3IncludesSourceMachine(t *testing.T) {

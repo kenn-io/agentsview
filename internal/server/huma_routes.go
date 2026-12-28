@@ -211,8 +211,9 @@ func isLocalhostContext(ctx context.Context) bool {
 // another package. Clients depend on the names, so they do not follow the Go
 // package.
 var schemaPrefixes = map[string]string{
-	"launch":  "",
-	"publish": "",
+	"launch":    "",
+	"filewatch": "Sync",
+	"publish":   "",
 }
 
 func agentsViewSchemaNamer(t reflect.Type, hint string) string {

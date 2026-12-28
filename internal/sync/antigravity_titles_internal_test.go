@@ -14,9 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type antigravityTitleQuerySpy struct {
@@ -127,7 +129,7 @@ func TestQoderTitleStoreOutsideWatchedRootsDoesNotRetry(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
 	require.NoError(t, os.WriteFile(store, []byte("not a database"), 0o600))
-	stats, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{Paths: []string{filepath.Join(root, "unrelated")}}, nil, nil)
+	stats, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{Paths: []string{filepath.Join(root, "unrelated")}}, nil, nil)
 	assert.Equal(t, 1, stats.Failed)
 	require.NoError(t, err, "an external Qoder store must not schedule a watch retry")
 	require.NoError(t, os.Remove(store))
@@ -179,10 +181,10 @@ func TestNativeTitleFailureDoesNotRetryOtherAgents(t *testing.T) {
 				spy := &antigravityTitleQuerySpy{Store: archive, reader: archive}
 				engine.archiveStore = spy
 				engine.deferredNativeTitles = make(map[string]*string)
-				calls := make(chan WatchBatch, 2)
+				calls := make(chan filewatch.WatchBatch, 2)
 				switch mode {
 				case "watcher", "watcher-read":
-					watcher, err := newWatcherWithBackend(0, 20*time.Millisecond, func(ctx context.Context, batch WatchBatch) error {
+					watcher, err := newWatcherWithBackend(0, 20*time.Millisecond, func(ctx context.Context, batch filewatch.WatchBatch) error {
 						err := ApplyWatchBatch(ctx, engine, batch, nil)
 						calls <- batch
 						return err
@@ -190,8 +192,8 @@ func TestNativeTitleFailureDoesNotRetryOtherAgents(t *testing.T) {
 					require.NoError(t, err)
 					watcher.Start()
 					defer watcher.Stop()
-					watcher.QueueRetryBatch(WatchBatch{Paths: []string{claudePath, store}})
-					requireReceiveWithin(t, calls, time.Second)
+					watcher.QueueRetryBatch(filewatch.WatchBatch{Paths: []string{claudePath, store}})
+					testutil.RequireReceiveWithin(t, calls, time.Second)
 					synctest.Wait()
 				case "plan":
 					plan, err := engine.PlanChangedPathsContext(t.Context(), []string{store})
@@ -232,7 +234,7 @@ func TestNativeTitleFailureDoesNotRetryOtherAgents(t *testing.T) {
 				if mode == "watcher" || mode == "watcher-read" {
 					time.Sleep(20 * time.Millisecond)
 					synctest.Wait()
-					retry := requireReceiveWithin(t, calls, time.Second)
+					retry := testutil.RequireReceiveWithin(t, calls, time.Second)
 					assert.Equal(t, []string{store}, retry.Paths)
 					assert.Empty(t, retry.ReconcileRoots)
 					assert.False(t, retry.FullSync)
@@ -370,7 +372,7 @@ func TestAntigravitySummaryReadFailureRetriesWatchBatchWhenTitlesSucceed(t *test
 			}
 
 			stats, err := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{store}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{store}}, nil, nil,
 			)
 			require.Error(t, err, "transient metadata-read failure must schedule a watcher retry even when title reads succeed")
 			assert.Equal(t, 0, stats.Synced)
@@ -380,7 +382,7 @@ func TestAntigravitySummaryReadFailureRetriesWatchBatchWhenTitlesSucceed(t *test
 
 			retryErr, ok := errors.AsType[interface {
 				error
-				WatchRetryBatch() WatchBatch
+				WatchRetryBatch() filewatch.WatchBatch
 			}](err)
 			require.True(t, ok)
 			retry := retryErr.WatchRetryBatch()

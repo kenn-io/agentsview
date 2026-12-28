@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -169,7 +170,7 @@ func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
 	ctx context.Context,
 	failedStores []string,
 ) {
-	retry, hasRetry := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch)
+	retry, hasRetry := ctx.Value(nativeTitleRetryContextKey{}).(*filewatch.WatchBatch)
 	for _, store := range failedStores {
 		delete(e.appliedNativeTitles, store)
 		sourceset.InvalidateSQLiteTitles(store)

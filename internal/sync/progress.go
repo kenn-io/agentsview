@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -778,28 +779,28 @@ func countNoun(n int, one, many string) string {
 
 // DeferredRetryBatch retains exact paths when possible and falls back to a
 // full reconciliation when the bounded path list overflowed.
-func (s *SyncStats) DeferredRetryBatch() WatchBatch {
+func (s *SyncStats) DeferredRetryBatch() filewatch.WatchBatch {
 	if s.Deferred == 0 {
-		return WatchBatch{}
+		return filewatch.WatchBatch{}
 	}
 	if s.deferredRetryOverflow || len(s.deferredRetryPaths) == 0 {
-		return WatchBatch{FullSync: true}
+		return filewatch.WatchBatch{FullSync: true}
 	}
-	return WatchBatch{Paths: append([]string(nil), s.deferredRetryPaths...)}
+	return filewatch.WatchBatch{Paths: append([]string(nil), s.deferredRetryPaths...)}
 }
 
 // FileRetryBatch retains failed source paths with the same bounds as deferred work.
-func (s *SyncStats) FileRetryBatch() WatchBatch {
+func (s *SyncStats) FileRetryBatch() filewatch.WatchBatch {
 	if s.fileFailures == 0 && len(s.fileRetryPaths) == 0 && !s.fileRetryOverflow {
-		return WatchBatch{}
+		return filewatch.WatchBatch{}
 	}
 	if s.fileRetryOverflow || len(s.fileRetryPaths) == 0 {
-		return WatchBatch{FullSync: true}
+		return filewatch.WatchBatch{FullSync: true}
 	}
-	return WatchBatch{Paths: append([]string(nil), s.fileRetryPaths...)}
+	return filewatch.WatchBatch{Paths: append([]string(nil), s.fileRetryPaths...)}
 }
 
-func (s *SyncStats) SetFileRetryBatch(batch WatchBatch) {
+func (s *SyncStats) SetFileRetryBatch(batch filewatch.WatchBatch) {
 	s.fileRetryPaths = append([]string(nil), batch.Paths...)
 	s.fileRetryOverflow = batch.FullSync
 }
@@ -817,7 +818,7 @@ func (s *SyncStats) retainFailedPath(path string) {
 }
 
 // SetDeferredRetryBatch restores retry state received from a rebuild worker.
-func (s *SyncStats) SetDeferredRetryBatch(count int, batch WatchBatch) {
+func (s *SyncStats) SetDeferredRetryBatch(count int, batch filewatch.WatchBatch) {
 	s.Deferred = count
 	s.deferredRetryPaths = append([]string(nil), batch.Paths...)
 	s.deferredRetryOverflow = batch.FullSync

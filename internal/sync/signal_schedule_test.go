@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -784,7 +785,7 @@ func TestWatchBatchLeavesDeferredSignalsToTimer(t *testing.T) {
 	apply := func(work func() error) {
 		t.Helper()
 		_, err := fx.engine.SyncWatchBatchThenRun(t.Context(),
-			WatchBatch{Paths: []string{path}}, nil, work)
+			filewatch.WatchBatch{Paths: []string{path}}, nil, work)
 		require.NoError(t, err)
 	}
 
