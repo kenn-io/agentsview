@@ -3,10 +3,7 @@ import { watchEvents, type DataChangedEvent } from "../api/client.js";
 
 type Listener = (e: DataChangedEvent) => void;
 
-// How often the store checks whether a closed EventSource can be
-// rebuilt. Long-lived subscribers (e.g. the sessions store) never
-// resubscribe, so without this self-heal a circuit-breaker close
-// would leave them permanently detached from live events.
+// Long-lived subscribers need a new stream if EventSource stops reconnecting.
 export const EVENTS_STORE_HEAL_INTERVAL_MS = 60_000;
 
 class EventsStore {
@@ -16,14 +13,6 @@ class EventsStore {
   // each unsubscribe only removes its own entry.
   private listeners = new Map<symbol, Listener>();
   private healTimer: ReturnType<typeof setInterval> | null = null;
-  // Sticky flag. When watchEvents reports a permanent failure
-  // (circuit breaker tripped without the EventSource ever reaching
-  // OPEN — typical of PG serve mode's 503 but also possible for
-  // false positives: slow startup, tunnel handshake, transient
-  // network issue at mount time), stop rebuilding the connection.
-  // Clear the flag when the stream recovers, the subscriber set
-  // empties, or the tab becomes visible again.
-  private permanentlyFailed = false;
   private available = false;
   private visibilityHandlerInstalled = false;
   private resolveStartup!: () => void;
@@ -101,44 +90,17 @@ class EventsStore {
     if (typeof document !== "undefined" && document.hidden) {
       return;
     }
-    // Don't retry once watchEvents has told us the endpoint is
-    // permanently unavailable. The safety-net polls on each view
-    // still keep data fresh in that mode.
-    if (this.permanentlyFailed) return;
-    // watchEvents trips a circuit breaker and calls es.close() on
-    // repeated errors; the store's cached handle then points at a
-    // CLOSED EventSource. Treat that as "not open" and build a
-    // fresh connection so existing/new subscribers can recover
-    // once the endpoint starts serving again.
-    //
-    // EventSource.CLOSED === 2 per the HTML spec. Using the literal
-    // here avoids referencing the EventSource global, which isn't
-    // defined in every test environment (e.g. sessions tests mock
-    // watchEvents directly without stubbing EventSource).
     const CLOSED = 2;
     if (this.es !== null && this.es.readyState !== CLOSED) {
       return;
     }
     this.es?.close();
-    this.es = watchEvents(
-      (e) => {
-        for (const fn of this.listeners.values()) fn(e);
-      },
-      {
-        onPermanentFailure: () => {
-          this.permanentlyFailed = true;
-          if (this.healTimer !== null) {
-            clearInterval(this.healTimer);
-            this.healTimer = null;
-          }
-        },
-      },
-    );
+    this.es = watchEvents((e) => {
+      for (const fn of this.listeners.values()) fn(e);
+    });
     const es = this.es;
     es.addEventListener("events_ready", () => {
       if (this.es !== es) return;
-      this.permanentlyFailed = false;
-      this.ensureHealTimer();
       for (const fn of this.listeners.values()) fn({ scope: "sync" });
       this.settleStartup();
     });
@@ -152,49 +114,14 @@ class EventsStore {
       clearInterval(this.healTimer);
       this.healTimer = null;
     }
-    // Reset permanent-failure state when the subscriber set empties.
-    // A fresh round of subscribers may succeed if the backend state
-    // has changed (e.g., the user navigated pages, a sidebar opened
-    // fresh, or the server was restarted between subscriptions).
-    this.permanentlyFailed = false;
   }
 
-  // ensureHealTimer starts a periodic check that rebuilds the
-  // shared EventSource when it has been closed by the circuit
-  // breaker but listeners are still registered. Without it, a
-  // transient outage that trips the breaker would leave long-lived
-  // subscribers stuck until the page reloads. Permanent failures
-  // (endpoint never reached OPEN) disable the timer via
-  // permanentlyFailed so this never becomes a retry storm against
-  // a known-dead endpoint like PG serve's 503.
   private ensureHealTimer() {
     if (!this.available) return;
     if (this.healTimer !== null) return;
-    if (this.permanentlyFailed) return;
-    this.healTimer = setInterval(() => {
-      if (this.listeners.size === 0 || this.permanentlyFailed) {
-        if (this.healTimer !== null) {
-          clearInterval(this.healTimer);
-          this.healTimer = null;
-        }
-        return;
-      }
-      const CLOSED = 2;
-      if (this.es !== null && this.es.readyState === CLOSED) {
-        this.es.close();
-        this.es = null;
-        this.ensureOpen();
-      }
-    }, EVENTS_STORE_HEAL_INTERVAL_MS);
+    this.healTimer = setInterval(() => this.ensureOpen(), EVENTS_STORE_HEAL_INTERVAL_MS);
   }
 
-  // installVisibilityHandler wires a one-time document listener
-  // that gives permanently-failed SSE one more retry when the user
-  // refocuses the tab. This absorbs false-positive "permanent"
-  // classifications (slow startup, tunnel handshake, transient
-  // network hiccup at mount time) without running a periodic
-  // retry storm in the background. Installed lazily on first
-  // subscribe so module import has no global side effect.
   private installVisibilityHandler() {
     if (this.visibilityHandlerInstalled) return;
     if (typeof document === "undefined" || typeof document.addEventListener !== "function") {
@@ -207,7 +134,6 @@ class EventsStore {
         this.close();
         return;
       }
-      this.permanentlyFailed = false;
       this.ensureOpen();
       this.ensureHealTimer();
     });

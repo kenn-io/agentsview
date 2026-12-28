@@ -854,7 +854,12 @@ describe("live event payloads", () => {
   let port!: MessagePort;
   beforeEach(() => {
     class Worker {
-      port = { start() {}, postMessage() {}, onmessage: null } as unknown as MessagePort;
+      port = {
+        start() {},
+        close() {},
+        postMessage() {},
+        onmessage: null,
+      } as unknown as MessagePort;
       constructor() {
         port = this.port;
       }
@@ -870,7 +875,7 @@ describe("live event payloads", () => {
   it("returns a refresh receipt to the shared worker", async () => {
     const postMessage = vi.fn();
     class Worker {
-      port = { start() {}, postMessage, onmessage: null } as unknown as MessagePort;
+      port = { start() {}, close() {}, postMessage, onmessage: null } as unknown as MessagePort;
       constructor() {
         port = this.port;
       }
@@ -891,13 +896,11 @@ describe("live event payloads", () => {
     source.close();
   });
 
-  it.each(["closed", "permanent_failure"])("exposes %s as a closed stream", async (type) => {
+  it("marks the stream closed when the hub stops retrying", async () => {
     const { watchEvents } = await import("./client.js");
-    const onPermanentFailure = vi.fn();
-    const source = watchEvents(() => {}, { onPermanentFailure });
-    port.onmessage?.(new MessageEvent("message", { data: { type } }));
+    const source = watchEvents(() => {});
+    port.onmessage?.(new MessageEvent("message", { data: { type: "closed" } }));
     expect(source.readyState).toBe(2);
-    expect(onPermanentFailure).toHaveBeenCalledTimes(type === "permanent_failure" ? 1 : 0);
     source.close();
   });
 
@@ -913,7 +916,7 @@ describe("live event payloads", () => {
     vi.stubGlobal("BroadcastChannel", Channel);
     let worker!: Worker;
     class Worker {
-      port = { start() {}, postMessage() {}, onmessage: null };
+      port = { start() {}, close() {}, postMessage() {}, onmessage: null };
       onerror: ((event: Event) => void) | null = null;
       constructor() {
         worker = this;
@@ -959,8 +962,9 @@ describe("live event payloads", () => {
 
   it("refreshes the pinned server token on storage changes and page return", async () => {
     const postMessage = vi.fn();
+    const close = vi.fn();
     class Worker {
-      port = { start() {}, postMessage, onmessage: null };
+      port = { start() {}, close, postMessage, onmessage: null };
     }
     vi.stubGlobal("SharedWorker", Worker);
     localStorage.setItem("agentsview-server-url", "https://example.test");
@@ -978,12 +982,15 @@ describe("live event payloads", () => {
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ token: "new-token" }));
     window.dispatchEvent(new Event("pagehide"));
     expect(postMessage).toHaveBeenLastCalledWith("leave");
+    expect(close).not.toHaveBeenCalled();
     localStorage.setItem("agentsview-auth-token::https://example.test", "latest-token");
     window.dispatchEvent(new Event("pageshow"));
     expect(postMessage).toHaveBeenLastCalledWith(
       expect.objectContaining({ token: "latest-token" }),
     );
     source.close();
+    expect(postMessage).toHaveBeenLastCalledWith("leave");
+    expect(close).toHaveBeenCalledOnce();
     const count = postMessage.mock.calls.length;
     window.dispatchEvent(new Event("storage"));
     expect(postMessage).toHaveBeenCalledTimes(count);

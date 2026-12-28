@@ -17,7 +17,6 @@ import (
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type SyncStats struct {
 	SessionsSynced       int              `json:"sessions_synced"`
 	SessionsTotal        int              `json:"sessions_total"`

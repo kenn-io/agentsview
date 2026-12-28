@@ -92,6 +92,24 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	assert.Equal(t, []string{"lib"}, syncfixture.TouchLabels(msgs[0].ToolCalls[1]))
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, syncfixture.TouchLabels(msgs[0].ToolCalls[3]))
+	session := db.Session{Agent: "claude", Machine: "local", Cwd: filepath.Join(root, "app")}
+	for agent, tool := range map[string]db.ToolCall{
+		"claude": {ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cat ./file; cd ../lib; cat ./file"}`},
+		"codex":  {ToolName: "exec_command", Category: "Bash", InputJSON: `{"workdir":"..","cmd":"cat lib/file"}`},
+	} {
+		shellSession := session
+		shellSession.Agent = agent
+		shell := []db.Message{{ToolCalls: []db.ToolCall{tool}}}
+		require.NoError(t, e.Writer.ObserveRepositoryTouches(t.Context(), shellSession, shell))
+		call := shell[0].ToolCalls[0]
+		require.Equal(t, []string{"lib"}, syncfixture.TouchLabels(call), agent)
+		assert.True(t, call.RepositoryTouches[0].Shell, agent)
+	}
+	database.SetArchiveContent(config.ArchiveContentUsage)
+	usage := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cd ../lib"}`}}}}
+	require.NoError(t, e.Writer.ObserveRepositoryTouches(t.Context(), session, usage))
+	assert.Empty(t, usage[0].ToolCalls[0].RepositoryTouches)
+	database.SetArchiveContent(config.ArchiveContentFull)
 	foreign := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: `{"path":"app"}`}}}}
 	require.NoError(t, e.Writer.ObserveRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign))
 	assert.Empty(t, foreign[0].ToolCalls[0].RepositoryTouches)
@@ -316,7 +334,9 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"top-level return statement", fmt.Sprintf(`const dir = %q; return await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
 			{"block-scoped const resolves inner and outer separately", fmt.Sprintf(`const dir = %q; { const dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir), []string{"docs", "lib"}, false},
 			{"with body skipped while outer call still extracted", fmt.Sprintf(`with ({ tools: { exec_command() {} } }) { tools.exec_command({ cmd: "pwd", workdir: %q }); } await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir, docsDir), []string{"docs"}, false},
-			// Negative cases: malformed syntax, shadowed/redeclared names, shell text, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.
+			{"shell command", `await tools.shell_command({ command: "git -C lib log" });`, []string{"lib"}, false},
+			{"shell bases", `await tools.exec_command({cmd:"cat ../lib/file",workdir:"app"}); await tools.exec_command({cmd:"cat ../docs/file",cwd:"lib"})`, []string{"app", "lib", "docs"}, false},
+			// Negative cases: malformed syntax, shadowed/redeclared names, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.
 			{"malformed array destructuring", `const [x}`, nil, false},
 			{"malformed destructuring with trailing call rejected", fmt.Sprintf(`const [x} await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir), nil, false},
 			{"malformed object destructuring", `const {x] = value;`, nil, false},
@@ -341,7 +361,6 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"shadowed const by arrow param inside destructuring default", fmt.Sprintf(`const dir = %q; const { x = ((dir) => tools.exec_command({ cmd: "pwd", workdir: dir }))(%q) } = {};`, libDir, docsDir), nil, false},
 			{"shadowed const by let", fmt.Sprintf(`const dir = %q; { let dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
 			{"shadowed const by hoisted var", fmt.Sprintf(`const dir = %q; async function run() { { var dir = %q; } await tools.exec_command({ cmd: "pwd", workdir: dir }); } await run();`, libDir, docsDir), nil, false},
-			{"shell cd text ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "cd %s && ls" });`, libDir), nil, false},
 			{"commented call ignored", fmt.Sprintf(`// await tools.exec_command({ workdir: %q });`, libDir), nil, false},
 			{"interpolated template inside repo ignored", fmt.Sprintf("await tools.exec_command({ cmd: \"ls\", workdir: `%s/${sub}` });", filepath.ToSlash(libDir)), nil, false},
 			{"concatenated literal inside repo ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "ls", workdir: %q + "/sub" });`, libDir), nil, false},

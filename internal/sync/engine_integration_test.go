@@ -4971,7 +4971,7 @@ func TestSyncEngineProgress(t *testing.T) {
 	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
 	forge.AddConversation(
 		t, "progress-forge", "Forge Progress",
-		syncenv.ForgeTestContext("Forge prompt.", "Forge answer."),
+		syncenv.ForgeTestContext(t, "Forge prompt.", "Forge answer."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":100,"output_tokens":10,"cached_input_tokens":20}`,

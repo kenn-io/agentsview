@@ -242,8 +242,8 @@ func (h *HostedStore) openCursor(token string, r hostedRevision) (string, error)
 
 // Public cursor helpers accept public coordinates only; physical cursor work
 // stays inside ListSessions/GetSidebarSessionIndex.
-func (h *HostedStore) EncodeCursor(c db.SessionCursor) string {
-	token, err := hostedRead(context.Background(), h, func(h *HostedStore, r hostedRevision) (string, error) {
+func (h *HostedStore) EncodeCursor(c db.SessionCursor) (string, error) {
+	return hostedRead(context.Background(), h, func(h *HostedStore, r hostedRevision) (string, error) {
 		id, err := h.resolve(context.Background(), c.ID)
 		if err != nil {
 			return "", err
@@ -253,12 +253,12 @@ func (h *HostedStore) EncodeCursor(c db.SessionCursor) string {
 		}
 		physical := c
 		physical.ID = id.SessionID
-		return h.sealCursor(h.physical.EncodeCursor(physical), r)
+		cursor, err := h.physical.EncodeCursor(physical)
+		if err != nil {
+			return "", err
+		}
+		return h.sealCursor(cursor, r)
 	})
-	if err != nil {
-		return ""
-	}
-	return token
 }
 
 func (h *HostedStore) DecodeCursor(token string) (db.SessionCursor, error) {
