@@ -3031,13 +3031,21 @@ archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
 
-Setup saves the absolute path from `AGENTSVIEW_DATA_DIR` (or the legacy
-`AGENT_VIEWER_DATA_DIR`) in the Codex MCP entry. Rerunning setup without either
-variable keeps that path. To restore the default, rerun setup with
-`AGENTSVIEW_DATA_DIR=~/.agentsview`. Setup lists server, database, and sign-in
-variables by name so Codex can pass them along without saving their values.
-If you start Codex outside the shell, save the server under `[remote]` in
-AgentsView's `config.toml`. Claude Code passes along its own environment.
+Setup saves the data folder in the Codex MCP entry when `AGENTSVIEW_DATA_DIR`
+is set. Rerunning setup without it keeps the saved folder. To go back to the
+default, rerun setup with `AGENTSVIEW_DATA_DIR=~/.agentsview`.
+
+Setup also lists the server, database, and sign-in variables that Codex passes
+to AgentsView. It saves their names, never their values. The list includes any
+`${VAR}` names in the PostgreSQL URL in AgentsView's `config.toml`. If those
+names change, rerun setup with the same `AGENTSVIEW_DATA_DIR`. Claude Code
+passes its own environment, so its entry needs none of this.
+
+Codex started outside a shell, such as from a desktop icon, has none of these
+variables. To use a server there, save it under
+[`[remote]`](/docs/configuration/#default-remote-reads) in AgentsView's
+`config.toml`. To read from PostgreSQL, you still need to start Codex from a
+shell that sets `AGENTSVIEW_MEMORY_PG`.
 
 ______________________________________________________________________
 
