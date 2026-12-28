@@ -13506,7 +13506,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok, parser.AgentQwenPaw:
+		case parser.AgentGrok, parser.AgentQwenPaw, parser.AgentForge, parser.AgentDeepSeekTUI:
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -14031,10 +14031,12 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
+		if agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
+			return hasCompactBoundary(pw.msgs)
+		}
 		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
-			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary }))
+			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary || hasCompactBoundary(pw.msgs))
 	}
 
 	prepWorkers := 1
@@ -14251,6 +14253,10 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 	}, agent)
 }
 
+func hasCompactBoundary(messages []parser.ParsedMessage) bool {
+	return slices.ContainsFunc(messages, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })
+}
+
 func shouldReplaceFullParseMessages(
 	pw pendingWrite, forceReplace, stale, revivingSourceMissing bool,
 ) bool {
@@ -14304,6 +14310,9 @@ func shouldReplaceFullParseMessages(
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
 		pw.sess.Agent == parser.AgentCommandCode ||
+		// A CodeWhale compaction shortens the source. Its archived messages
+		// are merged back first, so appending by ordinal would lose new ones.
+		(pw.sess.Agent == parser.AgentDeepSeekTUI && hasCompactBoundary(pw.msgs)) ||
 		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
 		// projection from ReconcileProviderHistory: summary-only refreshes and
 		// compacted snapshots merge retained archive rows, while complete
