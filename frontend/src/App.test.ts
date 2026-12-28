@@ -779,7 +779,7 @@ describe("App session URL date state", () => {
       start: () => void;
     };
     class Worker {
-      port = { onmessage: null, postMessage: vi.fn(), start() {} };
+      port = { onmessage: null, postMessage: vi.fn(), start() {}, close() {} };
       constructor() {
         port = this.port;
       }

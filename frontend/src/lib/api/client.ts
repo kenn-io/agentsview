@@ -195,7 +195,10 @@ function connectLive(session?: string): LiveSource {
       send({ ...request });
     };
     worker.port.onmessage = (event: MessageEvent<LiveFrame>) => receive(event.data);
-    send = (value) => worker.port.postMessage(value === "close" ? "leave" : value);
+    send = (value) => {
+      worker.port.postMessage(value === "close" ? "leave" : value);
+      if (value === "close") worker.port.close();
+    };
     worker.port.start();
   } else send = joinBroadcast(base, receive);
   const onPageHide = () => send("leave");

@@ -464,8 +464,6 @@ class SyncStore {
         this.closeSessionStream();
       } else if (!this.watchEventSource || this.watchEventSource.readyState === 2) {
         open();
-        // A rejected reconnect, such as a deleted session's 404, never sends session_ready.
-        void onUpdate();
       }
     };
     document.addEventListener("visibilitychange", this.watchVisibilityHandler);
