@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -8,14 +8,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, tc := range []struct {
 		id, agent, entrypoint, prompt, kind, relationship string
 		parent                                            *string
@@ -23,15 +24,15 @@ func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
 		{"plain", "codex", "", "Explain this function.", "non-interactive", "", nil},
 		{"script", "codex", "", "You are a code reviewer. Review this change.", "non-interactive", "", nil},
 		{"claude-panel", "claude", "sdk-cli", "You are a code reviewer. Review this change.", "", "subagent", nil},
-		{"child", "codex", "", "Explain this function.", "non-interactive", "", Ptr("plain")},
+		{"child", "codex", "", "Explain this function.", "non-interactive", "", coretest.Ptr("plain")},
 		{"fork", "codex", "", "Explain this function.", "non-interactive", "fork", nil},
 		{"review", "codex", "", "Explain this function.", "roborev", "", nil},
 		{"claude-roborev", "claude", "roborev", "# UX review\nCheck the CLI output.", "", "", nil},
 	} {
-		insertSession(t, d, tc.id, "project-a", func(s *Session) {
+		coretest.InsertSession(t, d, tc.id, "project-a", func(s *db.Session) {
 			s.Agent = tc.agent
 			s.Entrypoint = tc.entrypoint
-			s.FirstMessage = Ptr(tc.prompt)
+			s.FirstMessage = coretest.Ptr(tc.prompt)
 			s.SessionKind = tc.kind
 			s.RelationshipType = tc.relationship
 			s.ParentSessionID = tc.parent
@@ -48,11 +49,11 @@ func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.Writer().Exec(t.Context(), `UPDATE sessions SET is_automated = 0 WHERE id = 'claude-roborev'`)
 	require.NoError(t, err)
-	_, err = d.Writer().Exec(t.Context(), `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(t.Context(), `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, db.ClassifierHashKey)
 	require.NoError(t, err)
 	path := d.Path()
 	require.NoError(t, d.Close())
-	reopened, err := Open(t.Context(), path)
+	reopened, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	for _, tc := range []struct {
@@ -90,7 +91,7 @@ func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
 	_, err = reopened.Writer().Exec(t.Context(), `UPDATE sessions SET relationship_type = '' WHERE id = 'plain'`)
 	require.NoError(t, err)
 	require.NoError(t, reopened.Close())
-	reopened, err = Open(t.Context(), path)
+	reopened, err = db.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer reopened.Close()
 	stored, err := reopened.GetSession(t.Context(), "plain")
@@ -100,38 +101,38 @@ func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
 }
 
 func TestBackfillReconcilesClaudePanelBidirectionally(t *testing.T) {
-	t.Cleanup(func() { SetUserAutomationPrefixes(nil) })
+	t.Cleanup(func() { db.SetUserAutomationPrefixes(nil) })
 
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "root", "project-a")
-	insertSession(t, d, "ux-review", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "root", "project-a")
+	coretest.InsertSession(t, d, "ux-review", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
 		s.RelationshipType = "subagent"
-		s.FirstMessage = Ptr("# UX review\nCheck the CLI output.")
+		s.FirstMessage = coretest.Ptr("# UX review\nCheck the CLI output.")
 		s.UserMessageCount = 1
 	})
-	insertSession(t, d, "snapshot-review", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "snapshot-review", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
 		s.RelationshipType = "subagent"
-		s.FirstMessage = Ptr(`Read the complete task prompt from "/repo/.roborev/roborev-snapshot-1/prompt.md" and carry out its instructions.`)
+		s.FirstMessage = coretest.Ptr(`Read the complete task prompt from "/repo/.roborev/roborev-snapshot-1/prompt.md" and carry out its instructions.`)
 		s.UserMessageCount = 1
 	})
-	insertSession(t, d, "agent-task", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "agent-task", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
-		s.ParentSessionID = Ptr("root")
+		s.ParentSessionID = coretest.Ptr("root")
 		s.RelationshipType = "subagent"
-		s.FirstMessage = Ptr("You are a code reviewer. Review this change.")
+		s.FirstMessage = coretest.Ptr("You are a code reviewer. Review this change.")
 		s.UserMessageCount = 1
 	})
-	insertSession(t, d, "launched-review", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "launched-review", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
 		s.RelationshipType = "subagent"
-		s.FirstMessage = Ptr("You are a code reviewer. Review this change.")
+		s.FirstMessage = coretest.Ptr("You are a code reviewer. Review this change.")
 		s.UserMessageCount = 1
 	})
 
@@ -163,11 +164,11 @@ func TestBackfillReconcilesClaudePanelBidirectionally(t *testing.T) {
 	assert.Equal(t, "subagent", launched.RelationshipType)
 
 	// Adding a user prefix flips ux-review to automated and clears subagent.
-	SetUserAutomationPrefixes([]string{"# UX review"})
+	db.SetUserAutomationPrefixes([]string{"# UX review"})
 	path := d.Path()
 	require.NoError(t, d.Close())
 
-	reopened, err := Open(ctx, path)
+	reopened, err := db.Open(ctx, path)
 	require.NoError(t, err)
 	ux, err = reopened.GetSession(ctx, "ux-review")
 	require.NoError(t, err)
@@ -190,9 +191,9 @@ func TestBackfillReconcilesClaudePanelBidirectionally(t *testing.T) {
 	assert.Empty(t, launched.RelationshipType, "clearing external parent restores automated status")
 
 	// Removing the user prefix restores ux-review to subagent using stored parser_relationship_type.
-	SetUserAutomationPrefixes(nil)
+	db.SetUserAutomationPrefixes(nil)
 	require.NoError(t, reopened.Close())
-	reopened, err = Open(ctx, path)
+	reopened, err = db.Open(ctx, path)
 	require.NoError(t, err)
 	defer reopened.Close()
 	ux, err = reopened.GetSession(ctx, "ux-review")
@@ -203,26 +204,26 @@ func TestBackfillReconcilesClaudePanelBidirectionally(t *testing.T) {
 
 func TestBackfillReconcilesUsageOnlyParentlessWorkers(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, d, "legacy-panel", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "legacy-panel", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
 		s.RelationshipType = "subagent"
 		s.IsAutomated = true
 		s.UserMessageCount = 1
 	})
-	insertSession(t, d, "legacy-roborev", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "legacy-roborev", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "roborev"
 		s.UserMessageCount = 2
 	})
-	insertSession(t, d, "prompt-automated", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "prompt-automated", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.IsAutomated = true
 		s.UserMessageCount = 1
 	})
-	insertSession(t, d, "legacy-muse", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "legacy-muse", "project-a", func(s *db.Session) {
 		s.Agent = "muse-personal"
 		s.SessionKind = parser.SessionKindMuseBackground
 		s.UserMessageCount = 2
@@ -235,12 +236,12 @@ func TestBackfillReconcilesUsageOnlyParentlessWorkers(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 0 WHERE id = 'legacy-muse'`)
 	require.NoError(t, err)
-	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, db.ClassifierHashKey)
 	require.NoError(t, err)
 	path := d.Path()
 	require.NoError(t, d.Close())
 
-	reopened, err := OpenWithArchiveContent(ctx, path, config.ArchiveContentUsage)
+	reopened, err := db.OpenWithArchiveContent(ctx, path, config.ArchiveContentUsage)
 	require.NoError(t, err)
 	defer reopened.Close()
 	stored, err := reopened.GetSession(ctx, "legacy-panel")
@@ -269,7 +270,7 @@ func TestBackfillReconcilesUsageOnlyParentlessWorkers(t *testing.T) {
 
 func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
 		id, sourceID string
@@ -285,9 +286,9 @@ func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) 
 			VALUES (?, 'local', 'project-a', 'claude', 'sdk-cli', ?, 'subagent', 1, 1, 0)`, tc.id, tc.sourceID)
 		require.NoError(t, err)
 	}
-	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET relationship_inferred = 1 WHERE `+legacyRelationshipInferredSQL)
+	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET relationship_inferred = 1 WHERE `+db.LegacyRelationshipInferredSQLForTest)
 	require.NoError(t, err)
-	require.NoError(t, reconcileParentlessWorkers(ctx, d.Writer(), false))
+	require.NoError(t, db.ReconcileParentlessWorkersForTest(ctx, d.Writer(), false))
 
 	for id, wantRel := range map[string]string{
 		"origin~agent-sub1":  "subagent",
@@ -302,11 +303,11 @@ func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) 
 		assert.Equal(t, wantRel, sess.RelationshipType, id)
 	}
 
-	assert.True(t, SessionRelationshipInferred(Session{
+	assert.True(t, db.SessionRelationshipInferred(db.Session{
 		ID: "agent-host~panel-2", SourceSessionID: "agent-host~panel-2",
 		Agent: "claude", Entrypoint: "sdk-cli", RelationshipType: "subagent",
 	}), "origin prefix starting with agent- does not mask a normal session")
-	assert.False(t, SessionRelationshipInferred(Session{
+	assert.False(t, db.SessionRelationshipInferred(db.Session{
 		ID: "raw-row-child", SourceSessionID: "agent-sub2",
 		Agent: "claude", Entrypoint: "sdk-cli", RelationshipType: "subagent",
 	}), "native agent-* source_session_id protects renamed sessions")
@@ -314,18 +315,18 @@ func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) 
 
 func TestIncrementalAppendPreservesRoborevTag(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "review", "project-a", func(s *Session) {
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "review", "project-a", func(s *db.Session) {
 		s.Agent = "codex"
 		s.SessionKind = parser.SessionKindRoborev
-		s.FirstMessage = Ptr("Inspect this change.")
+		s.FirstMessage = coretest.Ptr("Inspect this change.")
 		s.MessageCount = 1
 		s.UserMessageCount = 1
 	})
-	insertMessages(t, d, Message{SessionID: "review", Ordinal: 0, Role: "user", Content: "Inspect this change."})
-	_, err := d.WriteSessionIncremental(t.Context(), "review", []Message{
+	coretest.InsertMessages(t, d, db.Message{SessionID: "review", Ordinal: 0, Role: "user", Content: "Inspect this change."})
+	_, err := d.WriteSessionIncremental(t.Context(), "review", []db.Message{
 		{SessionID: "review", Ordinal: 1, Role: "user", Content: "Explain the finding."},
-	}, IncrementalSessionUpdate{MsgCount: 2, UserMsgCount: 2, NextOrdinal: 2})
+	}, db.IncrementalSessionUpdate{MsgCount: 2, UserMsgCount: 2, NextOrdinal: 2})
 	require.NoError(t, err)
 	stored, err := d.GetSession(t.Context(), "review")
 	require.NoError(t, err)
@@ -334,8 +335,8 @@ func TestIncrementalAppendPreservesRoborevTag(t *testing.T) {
 }
 
 func TestAutomationVerdictFromPrefix(t *testing.T) {
-	SetUserAutomationPrefixes([]string{"Custom automation:"})
-	t.Cleanup(func() { SetUserAutomationPrefixes(nil) })
+	db.SetUserAutomationPrefixes([]string{"Custom automation:"})
+	t.Cleanup(func() { db.SetUserAutomationPrefixes(nil) })
 
 	tests := []struct {
 		name           string
@@ -379,7 +380,7 @@ func TestAutomationVerdictFromPrefix(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			matched, conclusive := AutomationVerdictFromPrefix(
+			matched, conclusive := db.AutomationVerdictFromPrefix(
 				[]byte(tt.prefix), tt.fullByteLength,
 			)
 			assert.Equal(t, tt.wantMatched, matched)
@@ -388,41 +389,41 @@ func TestAutomationVerdictFromPrefix(t *testing.T) {
 	}
 }
 
-func seedMatchingHashAutomationAuditDB(tb testing.TB, largeConclusiveBytes, unresolvedBytes int) *DB {
+func seedMatchingHashAutomationAuditDB(tb testing.TB, largeConclusiveBytes, unresolvedBytes int) *db.DB {
 	tb.Helper()
-	d := testDB(tb)
+	d := coretest.Open(tb)
 	prefixPrompt := "You are a code reviewer." +
 		strings.Repeat("x", largeConclusiveBytes)
-	insertSession(tb, d, "prefix-first-message", "proj", func(s *Session) {
+	coretest.InsertSession(tb, d, "prefix-first-message", "proj", func(s *db.Session) {
 		s.FirstMessage = &prefixPrompt
 		s.UserMessageCount = 1
 	})
 
 	title := "Generated title"
-	insertSession(tb, d, "prefix-first-user", "proj", func(s *Session) {
+	coretest.InsertSession(tb, d, "prefix-first-user", "proj", func(s *db.Session) {
 		s.FirstMessage = &title
 		s.UserMessageCount = 1
 	})
 	require.NoError(tb, d.ReplaceSessionMessages(tb.Context(),
 		"prefix-first-user",
-		[]Message{userMsg("prefix-first-user", 0, prefixPrompt)},
+		[]db.Message{coretest.UserMsg("prefix-first-user", 0, prefixPrompt)},
 	), "store large prefix-matching first user message")
 
 	humanPrompt := strings.Repeat("h", unresolvedBytes)
-	insertSession(tb, d, "large-human", "proj", func(s *Session) {
+	coretest.InsertSession(tb, d, "large-human", "proj", func(s *db.Session) {
 		s.FirstMessage = &humanPrompt
 		s.UserMessageCount = 1
 	})
 
 	lateSubstringPrompt := strings.Repeat("z", unresolvedBytes) +
 		" invoked by roborev to perform this review"
-	insertSession(tb, d, "late-substring", "proj", func(s *Session) {
+	coretest.InsertSession(tb, d, "late-substring", "proj", func(s *db.Session) {
 		s.FirstMessage = &lateSubstringPrompt
 		s.UserMessageCount = 1
 	})
 
 	largeMultiTurn := strings.Repeat("m", largeConclusiveBytes)
-	insertSession(tb, d, "stale-multi-turn", "proj", func(s *Session) {
+	coretest.InsertSession(tb, d, "stale-multi-turn", "proj", func(s *db.Session) {
 		s.FirstMessage = &largeMultiTurn
 		s.UserMessageCount = 2
 	})
@@ -444,7 +445,7 @@ func seedMatchingHashAutomationAuditDB(tb testing.TB, largeConclusiveBytes, unre
 	_, err = d.Writer().Exec(tb.Context(),
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		ClassifierHashKey, ClassifierHash(),
+		db.ClassifierHashKey, db.ClassifierHash(),
 	)
 	require.NoError(tb, err, "stamp current classifier hash")
 	return d
@@ -492,7 +493,7 @@ func BenchmarkBackfillIsAutomatedMatchingHash(b *testing.B) {
 
 func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	seedAutomationAuditRows(t, d, 2000, 64)
 	require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
 	var stale int
@@ -502,12 +503,12 @@ func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 	_, err := d.Writer().Exec(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
 
-	plan := queryPlanOf(t, d, auditAutomatedMatchingHashSQL,
-		automationAuditPrefixBytes, automationAuditPrefixBytes)
+	plan := coretest.QueryPlanOf(t, d, db.AuditAutomatedMatchingHashSQLForTest,
+		db.AutomationAuditPrefixBytesForTest, db.AutomationAuditPrefixBytesForTest)
 	t.Logf("audit plan:\n%s", plan)
 	assert.Contains(t, plan, "idx_sessions_automation_audit")
 	assert.NotContains(t, plan, "SCAN s")
-	plan = queryPlanOf(t, d, clearAutomationAuditSQL)
+	plan = coretest.QueryPlanOf(t, d, db.ClearAutomationAuditSQLForTest)
 	t.Logf("clear plan:\n%s", plan)
 	assert.Contains(t, plan, "idx_sessions_automation_audit")
 	assert.NotContains(t, plan, "SCAN sessions")
@@ -517,31 +518,31 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 	const reviewPrompt = "You are a code reviewer. Review the code."
 	for _, tc := range []struct {
 		name   string
-		change func(*testing.T, *DB)
+		change func(*testing.T, *db.DB)
 	}{
-		{"first message", func(t *testing.T, d *DB) {
+		{"first message", func(t *testing.T, d *db.DB) {
 			t.Helper()
 			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET first_message = ? WHERE id = 'changed'`, reviewPrompt)
 			require.NoError(t, err)
 		}},
-		{"import", func(t *testing.T, d *DB) {
+		{"import", func(t *testing.T, d *db.DB) {
 			t.Helper()
 			_, err := d.Writer().Exec(t.Context(), `
 				INSERT INTO sessions(id, project, agent, first_message, user_message_count, is_automated)
 				VALUES ('imported', 'project-a', 'claude', ?, 1, 0)`, reviewPrompt)
 			require.NoError(t, err)
 		}},
-		{"transcript replacement", func(t *testing.T, d *DB) {
+		{"transcript replacement", func(t *testing.T, d *db.DB) {
 			t.Helper()
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "changed",
-				[]Message{userMsg("changed", 0, "Explain another function.")}))
+				[]db.Message{coretest.UserMsg("changed", 0, "Explain another function.")}))
 			var state int
 			require.NoError(t, d.Writer().QueryRow(t.Context(),
 				`SELECT automation_audit FROM sessions WHERE id = 'changed'`).Scan(&state))
 			assert.Equal(t, 1, state, "transcript replacement invalidates the audit")
 		}},
-		{"automation flag corruption", func(t *testing.T, d *DB) {
+		{"automation flag corruption", func(t *testing.T, d *db.DB) {
 			t.Helper()
 			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET first_message = ? WHERE id = 'changed'`, reviewPrompt)
@@ -556,13 +557,13 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "changed", "project-a", func(s *Session) {
-				s.FirstMessage = Ptr("Explain this function.")
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "changed", "project-a", func(s *db.Session) {
+				s.FirstMessage = coretest.Ptr("Explain this function.")
 				s.UserMessageCount = 1
 			})
 			if tc.name == "transcript replacement" {
-				insertMessages(t, d, userMsg("changed", 0, "Explain this function."))
+				coretest.InsertMessages(t, d, coretest.UserMsg("changed", 0, "Explain this function."))
 			}
 			require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
 			tc.change(t, d)
@@ -587,9 +588,9 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 
 func TestMigration_AutomationAudit(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "legacy", "project-a", func(s *Session) {
-		s.FirstMessage = Ptr("You are a code reviewer. Review the code.")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "legacy", "project-a", func(s *db.Session) {
+		s.FirstMessage = coretest.Ptr("You are a code reviewer. Review the code.")
 		s.UserMessageCount = 1
 	})
 	path := d.Path()
@@ -605,7 +606,7 @@ func TestMigration_AutomationAudit(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	d, err = Open(t.Context(), path)
+	d, err = db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	session, err := d.GetSession(t.Context(), "legacy")
@@ -626,11 +627,11 @@ func TestMigration_AutomationAudit(t *testing.T) {
 
 func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Seed a false negative: single-turn roborev session with
 	// is_automated = 0 (simulates pre-migration data).
-	insertSession(t, d, "missed", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "missed", "proj", func(s *db.Session) {
 		fm := "You are a code reviewer. Review the code."
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -644,7 +645,7 @@ func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 
 	// Seed a stale false positive: multi-turn session that was
 	// previously marked automated under old broad rules.
-	insertSession(t, d, "stale", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "stale", "proj", func(s *db.Session) {
 		fm := "# Fix Request for login flow"
 		s.FirstMessage = &fm
 		s.MessageCount = 10
@@ -658,7 +659,7 @@ func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 	// Clear the marker so the backfill will run.
 	_, err = d.Writer().Exec(t.Context(),
 		"DELETE FROM stats WHERE key = ?",
-		ClassifierHashKey,
+		db.ClassifierHashKey,
 	)
 	require.NoError(t, err, "clear marker")
 
@@ -683,10 +684,10 @@ func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 
 func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Seed a roborev session.
-	insertSession(t, d, "review", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "review", "proj", func(s *db.Session) {
 		fm := "You are a code reviewer. Review the code."
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -696,7 +697,7 @@ func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
 	// Clear the marker and run backfill.
 	_, err := d.Writer().Exec(t.Context(),
 		"DELETE FROM stats WHERE key = ?",
-		ClassifierHashKey,
+		db.ClassifierHashKey,
 	)
 	require.NoError(t, err, "clear marker")
 
@@ -729,10 +730,10 @@ func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
 
 func TestBackfillIsAutomatedRepairsFalseNegativeWithMatchingHash(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "stale-hash", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "stale-hash", "proj", func(s *db.Session) {
 		fm := "You are combining multiple code review outputs into a single GitHub PR comment. Rules follow."
 		s.FirstMessage = &fm
 		s.MessageCount = 2
@@ -746,7 +747,7 @@ func TestBackfillIsAutomatedRepairsFalseNegativeWithMatchingHash(t *testing.T) {
 	_, err = d.Writer().Exec(ctx,
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		ClassifierHashKey, ClassifierHash(),
+		db.ClassifierHashKey, db.ClassifierHash(),
 	)
 	require.NoError(t, err, "stamp current classifier hash")
 
@@ -764,19 +765,19 @@ func TestBackfillIsAutomatedRepairsFalseNegativeWithMatchingHash(t *testing.T) {
 func TestBackfillIsAutomatedUsesFirstUserMessageWhenFirstMessageIsTitle(
 	t *testing.T,
 ) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	title := "Generated review title"
-	insertSession(t, d, "title-review", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "title-review", "proj", func(s *db.Session) {
 		s.FirstMessage = &title
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "title-review", []Message{
-		userMsg("title-review", 0,
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "title-review", []db.Message{
+		coretest.UserMsg("title-review", 0,
 			"You are a code reviewer. Review the code changes shown below."),
-		asstMsg("title-review", 1, "Review complete."),
+		coretest.AsstMsg("title-review", 1, "Review complete."),
 	}), "ReplaceSessionMessages")
 	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET is_automated = 0 WHERE id = 'title-review'",
@@ -798,10 +799,10 @@ func TestBackfillIsAutomatedUsesFirstUserMessageWhenFirstMessageIsTitle(
 func TestOpenRepairsAutomatedFalseNegativeWithMatchingHash(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "open")
 
-	insertSession(t, d, "reload-stale", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "reload-stale", "proj", func(s *db.Session) {
 		fm := "You are combining multiple code review outputs into a single GitHub PR comment. Rules follow."
 		s.FirstMessage = &fm
 		s.MessageCount = 2
@@ -814,12 +815,12 @@ func TestOpenRepairsAutomatedFalseNegativeWithMatchingHash(t *testing.T) {
 	_, err = d.Writer().Exec(t.Context(),
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		ClassifierHashKey, ClassifierHash(),
+		db.ClassifierHashKey, db.ClassifierHash(),
 	)
 	require.NoError(t, err, "stamp current classifier hash")
 	require.NoError(t, d.Close(), "close")
 
-	reopened, err := Open(t.Context(), path)
+	reopened, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "reopen")
 	defer reopened.Close()
 
@@ -836,13 +837,13 @@ func TestOpenRepairsAutomatedFalseNegativeWithMatchingHash(t *testing.T) {
 // is_automated. UpdateSessionIncremental must re-evaluate.
 func TestIncrementalUpdateReclassifiesOnPatternChange(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Simulate a pre-existing single-turn session whose
 	// first_message now matches a classifier pattern but whose
 	// stored is_automated is stale at 0.
-	insertSession(t, d, "changelog-inc", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "changelog-inc", "proj", func(s *db.Session) {
 		fm := "You are generating a changelog for myrepo version 1.0.0."
 		s.FirstMessage = &fm
 		s.MessageCount = 2
@@ -883,10 +884,10 @@ func TestIncrementalUpdateReclassifiesOnPatternChange(t *testing.T) {
 // be cleared even if first_message still matches a pattern.
 func TestIncrementalUpdateClearsWhenCountGrows(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "grew-past-one", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "grew-past-one", "proj", func(s *db.Session) {
 		fm := "You are a code reviewer. Review the code."
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -928,10 +929,10 @@ func TestIncrementalUpdateClearsWhenCountGrows(t *testing.T) {
 // when first_message doesn't match any pattern.
 func TestIncrementalUpdateLeavesNonMatching(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "normal-single", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "normal-single", "proj", func(s *db.Session) {
 		fm := "Fix the login bug please"
 		s.FirstMessage = &fm
 		s.MessageCount = 2
@@ -964,12 +965,12 @@ func TestIncrementalUpdateLeavesNonMatching(t *testing.T) {
 
 func TestBackfillIsAutomatedBumpsLocalModifiedAt(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Seed a single-turn roborev session that the new classifier
 	// will flip to is_automated = 1.
-	insertSession(t, d, "to-flip", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "to-flip", "proj", func(s *db.Session) {
 		fm := "You are a code reviewer. Review the code."
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -992,7 +993,7 @@ func TestBackfillIsAutomatedBumpsLocalModifiedAt(t *testing.T) {
 	// Clear the marker so the backfill runs.
 	_, err = d.Writer().Exec(ctx,
 		"DELETE FROM stats WHERE key = ?",
-		ClassifierHashKey,
+		db.ClassifierHashKey,
 	)
 	require.NoError(t, err, "clear marker")
 
@@ -1018,16 +1019,16 @@ func TestBackfillIsAutomatedBumpsLocalModifiedAt(t *testing.T) {
 // without any manual marker bump.
 func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 	t.Cleanup(func() {
-		SetUserAutomationPrefixes(nil)
-		SetUserAutomationSubstrings(nil)
-		SetUserAutomationExactMatches(nil)
+		db.SetUserAutomationPrefixes(nil)
+		db.SetUserAutomationSubstrings(nil)
+		db.SetUserAutomationExactMatches(nil)
 	})
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	// Seed a session whose first_message would match a
 	// user prefix once added. With the empty user-prefix
 	// list it should be is_automated=0.
-	insertSession(t, d, "essay", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "essay", "proj", func(s *db.Session) {
 		fm := "You are analyzing an essay about epistemology."
 		s.FirstMessage = &fm
 		s.MessageCount = 2
@@ -1042,7 +1043,7 @@ func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 	// Add a user prefix and re-run backfill. The new hash
 	// should not equal the stored hash, so the backfill
 	// runs and flips is_automated to 1.
-	SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
+	db.SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
 	d.Mu.Lock()
 	err = d.BackfillIsAutomatedLocked(ctx, d.Writer())
 	d.Mu.Unlock()
@@ -1078,12 +1079,12 @@ func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 // the old DB but are now stamped under the temp DB's hash.
 func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Seed a single-turn roborev session that should be
 	// is_automated = 1 under the current classifier.
-	insertSession(t, d, "stuck", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "stuck", "proj", func(s *db.Session) {
 		fm := "You are a code reviewer. Review the code."
 		s.FirstMessage = &fm
 		s.MessageCount = 3
@@ -1104,7 +1105,7 @@ func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 	_, err = d.Writer().Exec(ctx,
 		`INSERT INTO stats (key, value) VALUES (?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		ClassifierHashKey, ClassifierHash(),
+		db.ClassifierHashKey, db.ClassifierHash(),
 	)
 	require.NoError(t, err, "stamp current hash")
 
@@ -1122,10 +1123,10 @@ func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 	var stored string
 	err = d.Writer().QueryRow(ctx,
 		`SELECT value FROM stats WHERE key = ?`,
-		ClassifierHashKey,
+		db.ClassifierHashKey,
 	).Scan(&stored)
 	require.NoError(t, err, "read hash after force")
-	assert.Equal(t, ClassifierHash(), stored,
+	assert.Equal(t, db.ClassifierHash(), stored,
 		"stored hash not refreshed after force")
 }
 
@@ -1138,13 +1139,13 @@ func TestAutomationIgnoresToolResultAsFirstPrompt(t *testing.T) {
 			prompt, result = result, prompt
 		}
 		t.Run(name, func(t *testing.T) {
-			database := testDB(t)
-			messages := []Message{
+			database := coretest.Open(t)
+			messages := []db.Message{
 				{SessionID: "orphan", Ordinal: 0, Role: "user", Content: result, SourceSubtype: parser.SourceSubtypeToolResult},
 				{SessionID: "orphan", Ordinal: 1, Role: "user", Content: prompt},
 			}
-			assert.Equal(t, automated, IsAutomatedTranscript(1, messages, nil))
-			require.NoError(t, database.UpsertSession(t.Context(), Session{
+			assert.Equal(t, automated, db.IsAutomatedTranscript(1, messages, nil))
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "orphan", Agent: "codex", Project: "project", Machine: "local", UserMessageCount: 1,
 			}))
 			require.NoError(t, database.InsertMessages(t.Context(), messages))
@@ -1164,59 +1165,59 @@ func TestAutomationIgnoresToolResultAsFirstPrompt(t *testing.T) {
 func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
 	for _, link := range []string{"spawn edge", "launcher"} {
 		t.Run(link, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
-			worker := func(s *Session) {
+			worker := func(s *db.Session) {
 				s.Agent = "codex"
 				s.SessionKind = parser.SessionKindNonInteractive
-				s.FirstMessage = Ptr(`Read the complete task prompt from "/tmp/prompt.md" and carry out its instructions.`)
+				s.FirstMessage = coretest.Ptr(`Read the complete task prompt from "/tmp/prompt.md" and carry out its instructions.`)
 				s.UserMessageCount = 1
 			}
-			insertSession(t, d, "worker", "project-a", worker)
+			coretest.InsertSession(t, d, "worker", "project-a", worker)
 			stored, err := d.GetSession(ctx, "worker")
 			require.NoError(t, err)
 			require.True(t, stored.IsAutomated)
 			require.Empty(t, stored.RelationshipType, "an unlinked automated headless run counts as Automated")
 
 			if link == "spawn edge" {
-				_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{
-					Session:         Session{ID: "parent", Project: "project-a", Machine: defaultMachine, Agent: defaultAgent, MessageCount: 1},
+				_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+					Session:         db.Session{ID: "parent", Project: "project-a", Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent, MessageCount: 1},
 					ReplaceMessages: true,
-					Messages: []Message{{
+					Messages: []db.Message{{
 						SessionID: "parent", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
-						ToolCalls: []ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "worker"}},
+						ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "worker"}},
 					}},
 				}})
 				require.NoError(t, err)
 				_, err = d.LinkSubagentSessionsContext(ctx)
 				require.NoError(t, err)
 			} else {
-				insertSession(t, d, "parent", "project-a")
+				coretest.InsertSession(t, d, "parent", "project-a")
 				_, err = d.SetSessionExternalParent(ctx, "worker", "parent")
 				require.NoError(t, err)
 			}
 			stored, err = d.GetSession(ctx, "worker")
 			require.NoError(t, err)
-			require.Equal(t, Ptr("parent"), stored.ParentSessionID)
+			require.Equal(t, coretest.Ptr("parent"), stored.ParentSessionID)
 			require.Equal(t, "subagent", stored.RelationshipType)
 
 			require.NoError(t, d.DeleteSession(ctx, "parent"))
 			if link == "spawn edge" {
-				_, err = d.Writer().Exec(ctx, ClearDanglingSubagentParentQuery("(?)"), "worker")
+				_, err = d.Writer().Exec(ctx, db.ClearDanglingSubagentParentQuery("(?)"), "worker")
 				require.NoError(t, err)
 			}
 			// A later sync rewrites the worker from its source, which has no parent.
-			insertSession(t, d, "worker", "project-a", worker)
+			coretest.InsertSession(t, d, "worker", "project-a", worker)
 			stored, err = d.GetSession(ctx, "worker")
 			require.NoError(t, err)
 			assert.Nil(t, stored.ParentSessionID)
 			assert.Equal(t, "subagent", stored.RelationshipType, "rewrite after parent deletion")
 
-			_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+			_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, db.ClassifierHashKey)
 			require.NoError(t, err)
 			path := d.Path()
 			require.NoError(t, d.Close())
-			reopened, err := Open(ctx, path)
+			reopened, err := db.Open(ctx, path)
 			require.NoError(t, err)
 			defer reopened.Close()
 			stored, err = reopened.GetSession(ctx, "worker")
@@ -1229,20 +1230,20 @@ func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
 
 func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// 1. Two-message prompt-file review stored before upgrade as non-automated
 	//    with completed/medium outcome and a 100/A health score.
 	reviewPrompt := `Read the complete task prompt from "/tmp/review.md" and follow all instructions.`
-	insertSession(t, d, "review-to-auto", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "review-to-auto", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
-		s.FirstMessage = Ptr(reviewPrompt)
+		s.FirstMessage = coretest.Ptr(reviewPrompt)
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "review-to-auto", Ordinal: 0, Role: "user", Content: reviewPrompt},
 		{SessionID: "review-to-auto", Ordinal: 1, Role: "assistant", Content: "Looks good."},
 	}))
@@ -1256,19 +1257,19 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 		     health_grade = 'A',
 		     quality_signal_version = ?
 		 WHERE id = 'review-to-auto'`,
-		CurrentQualitySignalVersion,
+		db.CurrentQualitySignalVersion,
 	)
 	require.NoError(t, err)
 
 	// 2. Two-message interactive session previously marked automated with
 	//    unknown/low outcome and nil health.
-	insertSession(t, d, "auto-to-human", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "auto-to-human", "project-a", func(s *db.Session) {
 		s.Agent = "codex"
-		s.FirstMessage = Ptr("Explain this function.")
+		s.FirstMessage = coretest.Ptr("Explain this function.")
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "auto-to-human", Ordinal: 0, Role: "user", Content: "Explain this function."},
 		{SessionID: "auto-to-human", Ordinal: 1, Role: "assistant", Content: "It adds two numbers."},
 	}))
@@ -1282,13 +1283,13 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 		     health_grade = NULL,
 		     quality_signal_version = ?
 		 WHERE id = 'auto-to-human'`,
-		CurrentQualitySignalVersion,
+		db.CurrentQualitySignalVersion,
 	)
 	require.NoError(t, err)
 
 	// 3. Row with intentionally empty signals whose metadata flips is_automated
 	//    to true must preserve empty signal fields.
-	insertSession(t, d, "usage-only-empty", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "usage-only-empty", "project-a", func(s *db.Session) {
 		s.Agent = "codex"
 		s.SessionKind = parser.SessionKindRoborev
 		s.MessageCount = 2
@@ -1304,26 +1305,26 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 		     health_grade = NULL,
 		     quality_signal_version = ?
 		 WHERE id = 'usage-only-empty'`,
-		CurrentQualitySignalVersion,
+		db.CurrentQualitySignalVersion,
 	)
 	require.NoError(t, err)
 
 	// 4. A local command after an API error leaves the error visible.
-	insertSession(t, d, "error", "project", func(s *Session) {
+	coretest.InsertSession(t, d, "error", "project", func(s *db.Session) {
 		s.Agent = "claude"
-		s.FirstMessage = Ptr("Explain this function.")
+		s.FirstMessage = coretest.Ptr("Explain this function.")
 		s.MessageCount = 3
 		s.UserMessageCount = 2
 	})
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "error", Ordinal: 0, Role: "user", Content: "Explain this function."},
 		{SessionID: "error", Ordinal: 1, Role: "assistant", Content: "API error: rate limited"},
 		{SessionID: "error", Ordinal: 2, Role: "user", Content: "/exit", SourceSubtype: parser.SourceSubtypeLocalCommand},
 	}))
-	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 1, outcome = 'unknown', ended_with_role = 'assistant', quality_signal_version = ? WHERE id = 'error'`, CurrentQualitySignalVersion)
+	_, err = d.Writer().Exec(ctx, `UPDATE sessions SET is_automated = 1, outcome = 'unknown', ended_with_role = 'assistant', quality_signal_version = ? WHERE id = 'error'`, db.CurrentQualitySignalVersion)
 	require.NoError(t, err)
 
-	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, db.ClassifierHashKey)
 	require.NoError(t, err)
 	require.NoError(t, d.BackfillIsAutomatedLocked(ctx, d.Writer()))
 
@@ -1361,18 +1362,18 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 
 func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	reviewPrompt := `Read the complete task prompt from "/tmp/review.md" and follow all instructions.`
-	insertSession(t, d, "review-retry", "project-a", func(s *Session) {
+	coretest.InsertSession(t, d, "review-retry", "project-a", func(s *db.Session) {
 		s.Agent = "claude"
 		s.Entrypoint = "sdk-cli"
-		s.FirstMessage = Ptr(reviewPrompt)
+		s.FirstMessage = coretest.Ptr(reviewPrompt)
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "review-retry", Ordinal: 0, Role: "user", Content: reviewPrompt},
 		{SessionID: "review-retry", Ordinal: 1, Role: "assistant", Content: "Looks good."},
 	}))
@@ -1386,10 +1387,10 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 		     health_grade = 'A',
 		     quality_signal_version = ?
 		 WHERE id = 'review-retry'`,
-		CurrentQualitySignalVersion,
+		db.CurrentQualitySignalVersion,
 	)
 	require.NoError(t, err)
-	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, db.ClassifierHashKey)
 	require.NoError(t, err)
 
 	// Fail the signal refresh UPDATE once to simulate an interrupted startup
@@ -1426,11 +1427,11 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 
 func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	short := "Implement the following plan:\n\n# Run nightly maintenance"
 	for id, prompt := range map[string]string{"short": short, "pasted": short} {
-		insertSession(t, d, id, "project-a", func(s *Session) {
+		coretest.InsertSession(t, d, id, "project-a", func(s *db.Session) {
 			s.Agent = "claude"
 			s.FirstMessage = &prompt
 			s.UserMessageCount = 1
@@ -1439,11 +1440,11 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 		if id == "pasted" {
 			subtype = ""
 		}
-		require.NoError(t, d.InsertMessages(ctx, []Message{{
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{{
 			SessionID: id, Role: "user", Content: prompt, SourceSubtype: subtype,
 		}}))
 	}
-	automated := func(database *DB, id string) bool {
+	automated := func(database *db.DB, id string) bool {
 		t.Helper()
 		session, err := database.GetSession(ctx, id)
 		require.NoError(t, err)
@@ -1472,44 +1473,50 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	assertAudit("matching-hash audit")
 
 	setStale()
-	_, err := d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	_, err := d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, db.ClassifierHashKey)
 	require.NoError(t, err)
 	backfill()
 	assertAudit("full audit")
 }
 
-func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
-	t.Parallel()
-	const wrapper = "Implement the following plan:"
-	plain := snapshotAutomationPatterns()
-	userSub := "invoked by roborev to perform this review"
-	subRule := automationPatternSnapshot{
-		userSubstrings:     []string{userSub},
-		userSubstringBytes: automationPatternsAsBytes([]string{userSub}),
-	}
-	exactRule := automationPatternSnapshot{userExactMatches: []string{"Warmup"}}
-	withRule := automationPatternSnapshot{
-		userPrefixes:    []string{wrapper},
-		userPrefixBytes: automationPatternsAsBytes([]string{wrapper}),
-	}
-	for _, tc := range []struct {
-		name     string
-		patterns automationPatternSnapshot
-		text     string
-		plan     bool
-		want     bool
-	}{
-		{"wrapper, accepted", plain, wrapper + "\n\n# Do it", true, false},
-		{"user wrapper rule, accepted", withRule, wrapper + "\n\n# Do it", true, true},
-		{"other prefix", plain, "# Fix Request\nx", true, false},
-		{"quoted marker", plain, wrapper + " invoked by roborev to perform this review", true, false},
-		{"exact", plain, "Warmup", true, false},
-		{"user substring rule equal to built-in, accepted", subRule, "x " + userSub, true, true},
-		{"user exact rule equal to built-in, accepted", exactRule, "Warmup", true, true},
-	} {
-		assert.Equal(t, tc.want, tc.patterns.matches(tc.text, tc.plan), tc.name)
-		got, conclusive := tc.patterns.verdictFromPrefix([]byte(tc.text), int64(len(tc.text)), tc.plan)
-		assert.True(t, conclusive, tc.name)
-		assert.Equal(t, tc.want, got, tc.name)
-	}
+func callUpdateSessionIncrementalCompat(
+	t *testing.T,
+	d *db.DB,
+	id string,
+	endedAt *string,
+	msgCount, userMsgCount int,
+	fileSize, fileMtime int64,
+	nextOrdinal int,
+	lastEntryUUID string,
+	totalOutputTokens, peakContextTokens int,
+	hasTotalOutputTokens, hasPeakContextTokens bool,
+) error {
+	t.Helper()
+	return d.UpdateSessionIncremental(t.Context(), id, db.IncrementalSessionUpdate{
+		EndedAt:              endedAt,
+		MsgCount:             msgCount,
+		UserMsgCount:         userMsgCount,
+		FileSize:             fileSize,
+		FileMtime:            fileMtime,
+		NextOrdinal:          nextOrdinal,
+		LastEntryUUID:        lastEntryUUID,
+		TotalOutputTokens:    totalOutputTokens,
+		PeakContextTokens:    peakContextTokens,
+		HasTotalOutputTokens: hasTotalOutputTokens,
+		HasPeakContextTokens: hasPeakContextTokens,
+	})
+}
+
+func seedAutomationAuditRows(tb testing.TB, d *db.DB, sessions, promptBytes int) {
+	tb.Helper()
+	_, err := d.Writer().Exec(tb.Context(), `
+		WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x+1 < ?)
+		INSERT INTO sessions(id, project, agent, first_message, user_message_count)
+		SELECT 'session-'||x, 'project-a', 'claude', ?, 1 FROM n`,
+		sessions, strings.Repeat("x", promptBytes))
+	require.NoError(tb, err)
+	_, err = d.Writer().Exec(tb.Context(), `
+		INSERT INTO messages(session_id, ordinal, role, content)
+		SELECT id, 0, 'user', first_message FROM sessions`)
+	require.NoError(tb, err)
 }

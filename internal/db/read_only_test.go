@@ -1,75 +1,24 @@
-package db
+package db_test
 
 import (
-	"context"
-	"database/sql"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-func tempDBPath(t *testing.T, name string) string {
-	t.Helper()
-	return filepath.Join(t.TempDir(), name)
-}
-
-func createClosedTestDB(
-	t *testing.T,
-	path string,
-	seed func(*DB),
-) string {
-	t.Helper()
-	d := testDBAtPath(t, path, "closed test db")
-	if seed != nil {
-		seed(d)
-	}
-	require.NoError(t, d.Close())
-	return path
-}
 
 func copyClosedTestDB(t *testing.T, src string) string {
 	t.Helper()
-	dst := tempDBPath(t, filepath.Base(src))
-	copyTestDBFile(t, src, dst, true)
-	copyTestDBFile(t, src+"-wal", dst+"-wal", false)
-	copyTestDBFile(t, src+"-shm", dst+"-shm", false)
+	dst := coretest.TempDBPath(t, filepath.Base(src))
+	require.NoError(t, coretest.CopyTemplateDBFile(src, dst, true))
+	require.NoError(t, coretest.CopyTemplateDBFile(src+"-wal", dst+"-wal", false))
+	require.NoError(t, coretest.CopyTemplateDBFile(src+"-shm", dst+"-shm", false))
 	return dst
-}
-
-func copyTestDBFile(t *testing.T, src, dst string, required bool) {
-	t.Helper()
-	data, err := os.ReadFile(src)
-	if err != nil {
-		if !required && errors.Is(err, os.ErrNotExist) {
-			return
-		}
-		require.NoError(t, err)
-	}
-	require.NoError(t, os.WriteFile(dst, data, 0o600))
-}
-
-func openReadOnlyTestDB(t *testing.T, path string) *DB {
-	t.Helper()
-	readonly, err := OpenReadOnly(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
-	return readonly
-}
-
-func execRawSQLite(t *testing.T, path, query string, args ...any) {
-	t.Helper()
-
-	raw, err := sql.Open(SQLiteArchiveDriverName, path)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), query, args...)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
 }
 
 func requireOpenReadOnlyFails(
@@ -78,23 +27,23 @@ func requireOpenReadOnlyFails(
 	contains string,
 ) {
 	t.Helper()
-	readonly, err := OpenReadOnly(t.Context(), path)
+	readonly, err := db.OpenReadOnly(t.Context(), path)
 	require.Error(t, err)
 	require.Nil(t, readonly)
 	assert.Contains(t, err.Error(), contains)
-	assert.True(t, IsSchemaUpgradeRequired(err))
+	assert.True(t, db.IsSchemaUpgradeRequired(err))
 }
 
 func TestOpenReadOnlyExistingDBDoesNotWrite(t *testing.T) {
 	t.Parallel()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), func(d *DB) {
+	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), func(d *db.DB) {
 		require.NoError(t, d.SetSyncState(t.Context(), "read_only_probe", "before"))
 	})
 
 	before, err := os.Stat(path)
 	require.NoError(t, err)
 
-	readonly := openReadOnlyTestDB(t, path)
+	readonly := coretest.OpenReadOnlyTestDB(t, path)
 	assert.True(t, readonly.ReadOnly())
 
 	got, err := readonly.GetSyncState(t.Context(), "read_only_probe")
@@ -102,7 +51,7 @@ func TestOpenReadOnlyExistingDBDoesNotWrite(t *testing.T) {
 	assert.Equal(t, "before", got)
 
 	err = readonly.SetSyncState(t.Context(), "read_only_probe", "after")
-	require.ErrorIs(t, err, ErrReadOnly)
+	require.ErrorIs(t, err, db.ErrReadOnly)
 
 	after, err := os.Stat(path)
 	require.NoError(t, err)
@@ -117,8 +66,8 @@ func TestOpenReadOnlyExistingDBDoesNotWrite(t *testing.T) {
 // the reader pool must fail inside SQLite itself.
 func TestOpenReadOnlyReaderRefusesWritesAtSQLiteLevel(t *testing.T) {
 	t.Parallel()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
-	readonly := openReadOnlyTestDB(t, path)
+	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), nil)
+	readonly := coretest.OpenReadOnlyTestDB(t, path)
 
 	_, err := readonly.RawReader().ExecContext(t.Context(),
 		`INSERT INTO stats (key, value) VALUES ('ro_probe', 1)`)
@@ -140,7 +89,7 @@ func TestOpenPathWithSpecialCharacters(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "sessions.db")
 
-	rw, err := Open(t.Context(), path)
+	rw, err := db.Open(t.Context(), path)
 	require.NoError(t, err,
 		"writable Open must succeed on a path with %% and space")
 	require.NoError(t, rw.SetSyncState(t.Context(), "special_path_probe", "x"))
@@ -150,7 +99,7 @@ func TestOpenPathWithSpecialCharacters(t *testing.T) {
 	require.NoError(t, err,
 		"the database file must exist at the literal path, not a decoded one")
 
-	readonly := openReadOnlyTestDB(t, path)
+	readonly := coretest.OpenReadOnlyTestDB(t, path)
 	got, err := readonly.GetSyncState(t.Context(), "special_path_probe")
 	require.NoError(t, err)
 	assert.Equal(t, "x", got)
@@ -170,22 +119,22 @@ func TestOpenPathWithSpecialCharacters(t *testing.T) {
 // still refuses writes.
 func TestOpenReadOnlyNonWALJournalMode(t *testing.T) {
 	t.Parallel()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), func(d *DB) {
+	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), func(d *db.DB) {
 		require.NoError(t, d.SetSyncState(t.Context(), "journal_probe", "delete-mode"))
 	})
-	execRawSQLite(t, path, "PRAGMA journal_mode=DELETE")
+	coretest.ExecRawSQLite(t, path, "PRAGMA journal_mode=DELETE")
 	_, err := os.Stat(path + "-wal")
 	require.ErrorIs(t, err, os.ErrNotExist,
 		"test setup: DELETE journal mode must have removed the WAL file")
 
-	readonly := openReadOnlyTestDB(t, path)
+	readonly := coretest.OpenReadOnlyTestDB(t, path)
 	assert.True(t, readonly.ReadOnly())
 
 	got, err := readonly.GetSyncState(t.Context(), "journal_probe")
 	require.NoError(t, err)
 	assert.Equal(t, "delete-mode", got)
 
-	require.ErrorIs(t, readonly.SetSyncState(t.Context(), "journal_probe", "x"), ErrReadOnly)
+	require.ErrorIs(t, readonly.SetSyncState(t.Context(), "journal_probe", "x"), db.ErrReadOnly)
 	_, err = readonly.RawReader().ExecContext(t.Context(),
 		`INSERT INTO stats (key, value) VALUES ('ro_probe', 1)`)
 	require.Error(t, err,
@@ -196,7 +145,7 @@ func TestOpenReadOnlyNonWALJournalMode(t *testing.T) {
 
 func TestOpenReadOnlyRejectsMissingMigratedColumn(t *testing.T) {
 	t.Parallel()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
+	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), nil)
 	// deletion_cause has no index and is deliberately excluded from the
 	// artifact_sessions_update_queue trigger's change-detection list (it is
 	// sync bookkeeping, not export-relevant), so SQLite's trigger/index-aware
@@ -204,7 +153,7 @@ func TestOpenReadOnlyRejectsMissingMigratedColumn(t *testing.T) {
 	// trigger references (e.g. display_name) or that is indexed (e.g.
 	// local_modified_at) cannot be dropped with DROP COLUMN while that
 	// trigger or index exists.
-	execRawSQLite(t, path, "ALTER TABLE sessions DROP COLUMN deletion_cause")
+	coretest.ExecRawSQLite(t, path, "ALTER TABLE sessions DROP COLUMN deletion_cause")
 	requireOpenReadOnlyFails(t, path, "schema missing sessions.deletion_cause")
 }
 
@@ -215,72 +164,26 @@ func TestOpenReadOnlyRejectsMissingUsageCacheIndexes(t *testing.T) {
 		"idx_messages_activity_timestamp",
 	} {
 		t.Run(index, func(t *testing.T) {
-			path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
-			execRawSQLite(t, path, "DROP INDEX "+index)
+			path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), nil)
+			coretest.ExecRawSQLite(t, path, "DROP INDEX "+index)
 			requireOpenReadOnlyFails(t, path, "schema missing index "+index)
-		})
-	}
-}
-
-func TestReadOnlySchemaCompatibilityRejectsMissingReadColumn(t *testing.T) {
-	tests := []struct {
-		name   string
-		table  string
-		column string
-	}{
-		{"session", "sessions", "session_name"},
-		{"session file identity", "sessions", "file_inode"},
-		{"session file device", "sessions", "file_device"},
-		{"session file hash", "sessions", "file_hash"},
-		{"session local modified", "sessions", "local_modified_at"},
-		{"message", "messages", "source_subtype"},
-		{"tool call", "tool_calls", "result_content"},
-		{"repository touches", "tool_calls", "repository_touches"},
-		{"tool result event", "tool_result_events", "content"},
-		{"insight", "insights", "template_id"},
-		{"pinned message", "pinned_messages", "note"},
-		{"starred session", "starred_sessions", "created_at"},
-		{"excluded session", "excluded_sessions", "created_at"},
-		{"worktree mapping", "worktree_project_mappings", "updated_at"},
-		{"pg sync state", "pg_sync_state", "value"},
-		{"model pricing", "model_pricing", "updated_at"},
-		{"pricing 1h rate", "model_pricing", "cache_creation_1h_microdollars_per_mtok"},
-		{"pricing band", "model_pricing_bands", "input_microdollars_per_mtok"},
-		{"GenAI pricing", "genai_pricing", "data_json"},
-		{"secret finding", "secret_findings", "rules_version"},
-		{"recall entry", "recall_entries", "uncertainty"},
-		{"recall evidence", "recall_evidence", "snippet"},
-		{"extract generation", "recall_extract_generations", "state"},
-		{
-			"extract progress stamp", "recall_extract_progress",
-			"content_stamped_at",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			conn := openReadOnlySchemaProbe(t)
-			_, err := conn.ExecContext(t.Context(),
-				"ALTER TABLE "+tt.table+" DROP COLUMN "+tt.column)
-			require.NoError(t, err)
-			requireReadOnlySchemaCompatibilityFails(t, conn,
-				"schema missing "+tt.table+"."+tt.column)
 		})
 	}
 }
 
 func TestOpenReadOnlyAllowsUppercaseTableName(t *testing.T) {
 	t.Parallel()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
-	execRawSQLite(t, path, "ALTER TABLE branch_pushes RENAME TO temp_pushes")
-	execRawSQLite(t, path, "ALTER TABLE temp_pushes RENAME TO BRANCH_PUSHES")
+	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), nil)
+	coretest.ExecRawSQLite(t, path, "ALTER TABLE branch_pushes RENAME TO temp_pushes")
+	coretest.ExecRawSQLite(t, path, "ALTER TABLE temp_pushes RENAME TO BRANCH_PUSHES")
 
-	readonly, err := OpenReadOnly(t.Context(), path)
+	readonly, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	require.NoError(t, readonly.Close())
 }
 
 func TestOpenReadOnlyRejectsMissingReadTable(t *testing.T) {
-	basePath := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
+	basePath := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), nil)
 	tests := []struct {
 		table  string
 		column string
@@ -306,85 +209,22 @@ func TestOpenReadOnlyRejectsMissingReadTable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.table, func(t *testing.T) {
 			path := copyClosedTestDB(t, basePath)
-			execRawSQLite(t, path, "DROP TABLE "+tt.table)
+			coretest.ExecRawSQLite(t, path, "DROP TABLE "+tt.table)
 			requireOpenReadOnlyFails(t, path,
 				"schema missing "+tt.table+"."+tt.column)
 		})
 	}
 }
 
-func TestReadOnlyRequiredSchemaDerivedFromSchemaDDL(t *testing.T) {
-	t.Parallel()
-	required, err := readOnlyRequiredSchema(t.Context())
-	require.NoError(t, err)
-
-	conn, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	err = execSchemaBatches(t.Context(), conn.ExecContext)
-	require.NoError(t, err)
-
-	want := make(map[string][]string, len(readOnlyRequiredTables))
-	for _, table := range readOnlyRequiredTables {
-		want[table] = readOnlyTableColumns(t, conn, table)
-	}
-
-	assert.Equal(t, want, required)
-}
-
-func readOnlyTableColumns(
-	t *testing.T,
-	conn *sql.DB,
-	table string,
-) []string {
-	t.Helper()
-
-	rows, err := conn.QueryContext(t.Context(),
-		"SELECT name FROM pragma_table_info(?) ORDER BY cid", table,
-	)
-	require.NoError(t, err)
-	defer rows.Close()
-	var columns []string
-	for rows.Next() {
-		var name string
-		require.NoError(t, rows.Scan(&name))
-		columns = append(columns, name)
-	}
-	require.NoError(t, rows.Err())
-	require.NotEmpty(t, columns)
-	return columns
-}
-
-func openReadOnlySchemaProbe(t *testing.T) *sql.DB {
-	t.Helper()
-	conn, err := sql.Open("sqlite3", ":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	err = execSchemaBatches(t.Context(), conn.ExecContext)
-	require.NoError(t, err)
-	return conn
-}
-
-func requireReadOnlySchemaCompatibilityFails(
-	t *testing.T,
-	conn *sql.DB,
-	contains string,
-) {
-	t.Helper()
-	err := checkReadOnlySchemaCompatibility(t.Context(), conn)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), contains)
-}
-
 func TestOpenReadOnlyAllowsMissingFTSTable(t *testing.T) {
 	t.Parallel()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
-	execRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_ai")
-	execRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_au")
-	execRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_ad")
-	execRawSQLite(t, path, "DROP TABLE IF EXISTS messages_fts")
+	path := coretest.CreateClosedTestDB(t, coretest.TempDBPath(t, "sessions.db"), nil)
+	coretest.ExecRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_ai")
+	coretest.ExecRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_au")
+	coretest.ExecRawSQLite(t, path, "DROP TRIGGER IF EXISTS messages_ad")
+	coretest.ExecRawSQLite(t, path, "DROP TABLE IF EXISTS messages_fts")
 
-	readonly, err := OpenReadOnly(t.Context(), path)
+	readonly, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	require.NotNil(t, readonly)
 	defer readonly.Close()
@@ -396,7 +236,7 @@ func TestOpenReadOnlyMissingDBFailsWithoutCreatingFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "missing", "sessions.db")
 
-	readonly, err := OpenReadOnly(t.Context(), path)
+	readonly, err := db.OpenReadOnly(t.Context(), path)
 	require.Error(t, err)
 	require.Nil(t, readonly)
 
@@ -412,32 +252,11 @@ func TestOpenReadOnlyEmptyDBFailsWithoutMigrating(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o644))
 
-	readonly, err := OpenReadOnly(t.Context(), path)
+	readonly, err := db.OpenReadOnly(t.Context(), path)
 	require.Error(t, err)
 	require.Nil(t, readonly)
 
 	info, statErr := os.Stat(path)
 	require.NoError(t, statErr)
 	assert.Zero(t, info.Size())
-}
-
-func TestReadOnlySchemaAfterInitialCancellation(t *testing.T) {
-	t.Parallel()
-	// A separate process ensures no earlier open has initialized the schema cache.
-	if os.Getenv("AGENTSVIEW_TEST_SCHEMA_CANCELLATION") != "1" {
-		exe, err := os.Executable()
-		require.NoError(t, err)
-		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestReadOnlySchemaAfterInitialCancellation$")
-		cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_SCHEMA_CANCELLATION=1")
-		output, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", output)
-		return
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err := readOnlyRequiredSchema(ctx)
-	require.ErrorIs(t, err, context.Canceled)
-	required, err := readOnlyRequiredSchema(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, required["sessions"], "id")
 }

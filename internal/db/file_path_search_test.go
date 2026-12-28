@@ -1,16 +1,16 @@
-package db
+package db_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestRecentFileActivityMessageUpdatePlan(t *testing.T) {
 	t.Parallel()
-	w := testDB(t).Writer()
+	w := coretest.Open(t).Writer()
 	ctx := t.Context()
 	// Stale statistics can make a session look cheaper than a message.
 	_, err := w.Exec(ctx, `ANALYZE;
@@ -38,62 +38,4 @@ func TestRecentFileActivityMessageUpdatePlan(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	assert.Contains(t, indexes, root, "message update should use idx_tool_calls_message")
-}
-
-// seedEdit inserts a session (project, deleted_at NULL), a message (ordinal,
-// timestamp), and one Edit tool_call (filePath, callIndex) using the real
-// insert paths.
-func seedEdit(
-	t *testing.T, d *DB,
-	project, sessionID string,
-	ordinal, callIndex int,
-	filePath, ts string,
-) {
-	t.Helper()
-	// UpsertSession is idempotent; call for every seedEdit so the same
-	// sessionID can accumulate multiple messages across calls.
-	s := Session{
-		ID:           sessionID,
-		Project:      project,
-		Machine:      defaultMachine,
-		Agent:        defaultAgent,
-		MessageCount: 1,
-	}
-	require.NoError(t, d.UpsertSession(t.Context(), s), "seedEdit upsertSession %s", sessionID)
-
-	msg := Message{
-		SessionID:     sessionID,
-		Ordinal:       ordinal,
-		Role:          "assistant",
-		Content:       "[Edit: " + filePath + "]",
-		ContentLength: 10,
-		Timestamp:     ts,
-		HasToolUse:    true,
-		ToolCalls: []ToolCall{
-			{
-				SessionID: sessionID,
-				ToolName:  "Edit",
-				Category:  "Edit",
-				FilePath:  filePath,
-				CallIndex: callIndex,
-			},
-		},
-	}
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{msg}), "seedEdit insertMessages %s/%d", sessionID, ordinal)
-}
-
-// seedEditTrashed is like seedEdit but marks the session as deleted.
-func seedEditTrashed(
-	t *testing.T, d *DB,
-	project, sessionID string,
-	ordinal, callIndex int,
-	filePath, ts string,
-) {
-	t.Helper()
-	seedEdit(t, d, project, sessionID, ordinal, callIndex, filePath, ts)
-	_, err := d.Writer().Exec(t.Context(),
-		`UPDATE sessions SET deleted_at = ? WHERE id = ?`,
-		time.Now().UTC().Format(time.RFC3339), sessionID,
-	)
-	require.NoError(t, err, "seedEditTrashed mark deleted %s", sessionID)
 }

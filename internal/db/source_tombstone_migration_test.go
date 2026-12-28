@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -8,19 +8,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
 	t.Run("new database", func(t *testing.T) {
-		d := testDB(t)
+		d := coretest.Open(t)
 		assertSourceTombstoneSchema(t, d)
 	})
 
 	t.Run("existing database", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "archive.db")
-		d := testDBAtPath(t, path, "pre-migration archive")
-		insertSession(t, d, "preserved", "project")
-		insertSession(t, d, "legacy-missing", "project")
+		d := coretest.OpenUnmanaged(t, path, "pre-migration archive")
+		coretest.InsertSession(t, d, "preserved", "project")
+		coretest.InsertSession(t, d, "legacy-missing", "project")
 		require.NoError(t, d.Close())
 
 		conn, err := sql.Open("sqlite3", path)
@@ -48,7 +50,7 @@ func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, conn.Close())
 
-		migrated, err := Open(t.Context(), path)
+		migrated, err := db.Open(t.Context(), path)
 		require.NoError(t, err)
 		defer migrated.Close()
 		assertSourceTombstoneSchema(t, migrated)
@@ -65,11 +67,11 @@ func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, legacy,
 			"migration must restore visibility to legacy source-missing rows")
-		assertSessionState(t, migrated, "legacy-missing", false, true)
+		coretest.AssertSessionState(t, migrated, "legacy-missing", false, true)
 	})
 }
 
-func assertSourceTombstoneSchema(t *testing.T, d *DB) {
+func assertSourceTombstoneSchema(t *testing.T, d *db.DB) {
 	t.Helper()
 
 	var freshnessIndex int
@@ -118,19 +120,4 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 	assert.Contains(t, strings.ToLower(strings.Join(strings.Fields(baselineIndexSQL), " ")),
 		"machine, agent, file_path, session_id",
 	)
-}
-
-func assertSessionState(
-	t *testing.T, d *DB, id string, wantDeleted, wantSourceMissing bool,
-) {
-	t.Helper()
-
-	var deletedAt, cause, sourceMissingAt sql.NullString
-	require.NoError(t, d.Reader().QueryRow(t.Context(),
-		"SELECT deleted_at, deletion_cause, source_missing_at "+
-			"FROM sessions WHERE id = ?", id,
-	).Scan(&deletedAt, &cause, &sourceMissingAt))
-	assert.Equal(t, wantDeleted, deletedAt.Valid)
-	assert.False(t, cause.Valid)
-	assert.Equal(t, wantSourceMissing, sourceMissingAt.Valid)
 }
