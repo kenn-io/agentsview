@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -16,7 +17,7 @@ import (
 // skip-cache both sources, not only whichever write used the id last.
 func TestWriteBatchBulkSkipCachesEachExcludedSource(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	dir := t.TempDir()
 	const sessionID = "gemini:shared"
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestSyncAntigravityCLIImplicitEmptyPlaceholderSkippedAndRecovered(t *testing.T) {
@@ -590,7 +591,7 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
 		Machine:   "local",
@@ -601,7 +602,7 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	first := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, first.PlaceholdersDeleted())
 	assert.True(t, first.ChangedArchive())
-	assert.Equal(t, []string{"sessions"}, emitter.got())
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 
 	var merged sync.SyncStats
 	merged.Merge(first)
@@ -612,7 +613,7 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	second := engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, second.PlaceholdersDeleted())
 	assert.False(t, second.ChangedArchive())
-	assert.Equal(t, []string{"sessions"}, emitter.got())
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 }
 
 func encryptSyntheticAntigravityPB(t *testing.T, key []byte, text string) []byte {

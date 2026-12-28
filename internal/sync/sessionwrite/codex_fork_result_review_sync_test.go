@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -16,10 +17,10 @@ func TestCodexForkResultReviewRestoredOrder(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
 			t.Parallel()
-			e, d, childPath, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+			e, d, childPath, _, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-				testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallJSON("exec_command", "", syncenv.CodexForkTime),
 			)
 			a := testjsonl.CodexFunctionCallOutputJSON("call_test", "earlier A", "2026-09-01T10:01:00Z")
 			b := testjsonl.CodexFunctionCallOutputJSON("call_test", "latest B", "2026-09-01T10:02:00Z")
@@ -27,15 +28,15 @@ func TestCodexForkResultReviewRestoredOrder(t *testing.T) {
 			// turn and call then anchor the restored full result sequence.
 			require.NoError(t, os.WriteFile(childPath, []byte(prefix+testjsonl.JoinJSONL(b)), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-			first, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+			first, err := d.GetAllMessages(t.Context(), "codex:"+syncenv.CodexForkChild)
 			require.NoError(t, err)
 			require.Len(t, first, 1)
 			require.Len(t, first[0].ToolCalls, 1)
 			require.Equal(t, "latest B", first[0].ToolCalls[0].ResultContent)
 
 			require.NoError(t, os.WriteFile(childPath, []byte(prefix+testjsonl.JoinJSONL(a, b)), 0o600))
-			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-			restored, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+syncenv.CodexForkChild))
+			restored, err := d.GetAllMessages(t.Context(), "codex:"+syncenv.CodexForkChild)
 			require.NoError(t, err)
 			require.Len(t, restored, 1)
 			require.Len(t, restored[0].ToolCalls, 1)
@@ -49,8 +50,8 @@ func TestCodexForkResultReviewRestoredOrder(t *testing.T) {
 			// A subsequent shortened snapshot must preserve the now established
 			// latest result, even though the result carriers are absent.
 			require.NoError(t, os.WriteFile(childPath, []byte(prefix), 0o600))
-			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-			retained, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+syncenv.CodexForkChild))
+			retained, err := d.GetAllMessages(t.Context(), "codex:"+syncenv.CodexForkChild)
 			require.NoError(t, err)
 			require.Len(t, retained, 1)
 			require.Len(t, retained[0].ToolCalls, 1)
@@ -65,10 +66,10 @@ func TestCodexForkResultReviewSanitizedParticipation(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
 			t.Parallel()
-			e, d, childPath, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+			e, d, childPath, _, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-				testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallJSON("exec_command", "", syncenv.CodexForkTime),
 			)
 			source := prefix + testjsonl.JoinJSONL(
 				testjsonl.CodexFunctionCallOutputJSON("call_test", "older visible output", "2026-09-01T10:01:00Z"),
@@ -76,7 +77,7 @@ func TestCodexForkResultReviewSanitizedParticipation(t *testing.T) {
 			)
 			require.NoError(t, os.WriteFile(childPath, []byte(source), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-			first, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+			first, err := d.GetAllMessages(t.Context(), "codex:"+syncenv.CodexForkChild)
 			require.NoError(t, err)
 			require.Len(t, first, 1)
 			require.Len(t, first[0].ToolCalls, 1)
@@ -92,8 +93,8 @@ func TestCodexForkResultReviewSanitizedParticipation(t *testing.T) {
 			// The call remains in the source but both carriers disappear, so
 			// reconciliation must rebuild from stored sanitized event rows.
 			require.NoError(t, os.WriteFile(childPath, []byte(prefix), 0o600))
-			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-			retained, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+syncenv.CodexForkChild))
+			retained, err := d.GetAllMessages(t.Context(), "codex:"+syncenv.CodexForkChild)
 			require.NoError(t, err)
 			require.Len(t, retained, 1)
 			require.Len(t, retained[0].ToolCalls, 1)

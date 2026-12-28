@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestSyncEngineCursorUnavailableChangedTranscriptPreservesCwd(t *testing.T) {
@@ -193,7 +194,7 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 	}))
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
 
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	filtered := sync.NewEngine(t.Context(), d, sync.EngineConfig{
 		AgentDirs:          map[parser.AgentType][]string{parser.AgentCursor: {root}},
 		Machine:            "local",
@@ -214,9 +215,7 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 	// Removing the workspace changes only its metadata; a partial poll must
 	// still notify clients without scanning unrelated parent links.
 	require.NoError(t, os.RemoveAll(workspace))
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 	stats, _, err = filtered.ReconcileWatchRootsWithStats(
 		t.Context(), []string{root}, false, nil,
 	)
@@ -224,7 +223,7 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 	assert.Zero(t, stats.Synced)
 	assert.NotZero(t, stats.CwdUpdated)
 	assert.Zero(t, filtered.LastReconciliationResult().Metrics.GlobalLinkPasses)
-	assert.Equal(t, []string{"sessions"}, emitter.got())
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 	stored, err = d.GetSession(t.Context(), fullID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)

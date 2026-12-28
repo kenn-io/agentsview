@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -59,7 +60,7 @@ func TestCodexForeignMetadataKeepsSessionsSeparate(t *testing.T) {
 		t.Run(fmt.Sprintf("b_first_%t", bFirst), func(t *testing.T) {
 			t.Parallel()
 			root, pathA, pathB := writeCodexIdentityRollouts(t)
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
 			engine := sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
@@ -121,7 +122,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 							testjsonl.CodexMsgJSON("user", "third thread", ts),
 						))
 					}
-					database := openTestDB(t)
+					database := dbtest.OpenTestDB(t)
 					require.NoError(t, database.UpsertSession(ctx, db.Session{
 						ID: a, Agent: "codex", Project: "project-b", Machine: "local",
 						FilePath: &storedPath, MessageCount: 1,

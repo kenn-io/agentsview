@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -20,7 +21,7 @@ import (
 )
 
 func TestProcessS3SessionNamespacesIDsBySourceMachine(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/shared-id.jsonl"
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
@@ -66,7 +67,7 @@ func TestProcessS3SessionNamespacesIDsBySourceMachine(t *testing.T) {
 }
 
 func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/rollout-2026-06-24T00-00-00-abc.jsonl"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta("2024-01-01T00:00:00Z", "abc", "/repo", "codex").
@@ -126,7 +127,7 @@ func TestProcessS3UnknownOriginOmitsStartFolder(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			oldFetch := FetchS3Object
 			t.Cleanup(func() { FetchS3Object = oldFetch })
 			FetchS3Object = func(got string) (io.ReadCloser, error) {
@@ -150,7 +151,7 @@ func TestProcessS3UnknownOriginOmitsStartFolder(t *testing.T) {
 }
 
 func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/cursor/demo-proj/shared-id.jsonl"
 	content := "user:\nHello from Cursor\nassistant:\nHi there.\n"
 	objectMtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
@@ -207,7 +208,7 @@ func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
 }
 
 func TestProcessS3CursorForceParseBypassesUnchangedSourceShortcut(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/cursor/demo-proj/forced-id.jsonl"
 	content := "user:\nForce this parse\nassistant:\nParsed.\n"
 	size := int64(len(content))
@@ -255,7 +256,7 @@ func TestProcessS3CursorForceParseBypassesUnchangedSourceShortcut(t *testing.T) 
 
 func TestProcessFileS3UnsupportedAgent(t *testing.T) {
 	t.Parallel()
-	e := &Processor{Writer: &sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
+	e := &Processor{Writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t), Machine: "central"}}
 	res := e.Process(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentGrok,
 		Path:        "s3://bucket/laptop/raw/grok/proj/sess.jsonl",
@@ -266,7 +267,7 @@ func TestProcessFileS3UnsupportedAgent(t *testing.T) {
 }
 
 func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const root = "s3://bucket/laptop/raw/codex"
 	const parentID = "11111111-1111-4111-8111-111111111111"
 	const childID = "22222222-2222-4222-8222-222222222222"
@@ -452,7 +453,7 @@ func TestProcessS3CodexForkOfRevertedThreadSkipsReplayedPageTurns(t *testing.T) 
 				}
 				return io.NopCloser(strings.NewReader(content)), nil
 			}
-			e := &Processor{Writer: &sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
+			e := &Processor{Writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t), Machine: "central"}}
 			res := e.Process(t.Context(), parser.DiscoveredFile{
 				Agent: parser.AgentCodex, Path: childPath, Machine: "laptop",
 				SourceSize: int64(len(objects[childPath])), SourceMtime: 1,
@@ -534,7 +535,7 @@ func TestProcessS3CodexForkDownloadsUsageBaseAncestor(t *testing.T) {
 				}
 				return io.NopCloser(strings.NewReader(content)), nil
 			}
-			e := &Processor{Writer: &sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
+			e := &Processor{Writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t), Machine: "central"}}
 			res := e.Process(t.Context(), parser.DiscoveredFile{
 				Agent: parser.AgentCodex, Path: path(childID), Machine: "laptop",
 				SourceSize: int64(len(objects[path(childID)])), SourceMtime: 1,
@@ -554,7 +555,7 @@ func TestProcessS3CodexForkDownloadsUsageBaseAncestor(t *testing.T) {
 }
 
 func TestProcessS3CodexUsesSessionIndex(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
 		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
@@ -595,7 +596,7 @@ func TestProcessS3CodexUsesSessionIndex(t *testing.T) {
 }
 
 func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
 		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
@@ -673,7 +674,7 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 }
 
 func TestProcessS3CodexStoredSkipCachesSessionIndex(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const firstUUID = "11111111-1111-4111-8111-111111111111"
 	const secondUUID = "22222222-2222-4222-8222-222222222222"
 	root := "s3://bucket/laptop/raw/codex"
@@ -773,7 +774,7 @@ func TestProcessS3CodexStoredSkipCachesSessionIndex(t *testing.T) {
 }
 
 func TestProcessS3CodexClearedSessionIndexTitleBypassesStoredSkip(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
 		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
@@ -848,7 +849,7 @@ func TestProcessS3CodexClearedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 }
 
 func TestProcessS3CodexMissingSessionIndexUsesStoredSkip(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
 		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
@@ -924,7 +925,7 @@ func TestProcessS3CodexMissingSessionIndexUsesStoredSkip(t *testing.T) {
 }
 
 func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-sess/subagents/agent-sub1.jsonl"
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T00:00:00Z", "Do subtask").
@@ -971,7 +972,7 @@ func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
 }
 
 func TestProcessS3CodexRevertPageIsItsOwnSession(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	objects := map[string]string{}
 	var uris []string
@@ -1024,7 +1025,7 @@ func TestProcessS3CodexRevertPageIsItsOwnSession(t *testing.T) {
 }
 
 func TestProcessS3CodexRevertPageUsesThreadIndexTitle(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	pageKey := syncfixture.PaginationThread + "_" + syncfixture.PaginationRollouts[1]
 	path := "s3://bucket/laptop/raw/codex/2026/09/25/" +
 		"rollout-2026-09-25T12-00-00-" + pageKey + ".jsonl"

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
@@ -25,7 +26,7 @@ func TestShouldSkipProviderSourceByDBIgnoresNonCodexFormat(t *testing.T) {
 
 func TestShouldSkipProviderSourceByDBScopesCodexFormatAgent(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID:        "codex:shared",

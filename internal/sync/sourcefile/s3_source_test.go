@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -24,7 +25,7 @@ import (
 func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			e := &Processor{Writer: &sessionwrite.Writer{DB: database, Machine: "central"}}
 			contents := map[string]string{}
 			var files []parser.DiscoveredFile
@@ -103,7 +104,7 @@ func TestProcessS3ChangedSourceFullParseCause(t *testing.T) {
 }
 
 func TestProcessFileS3UsesObjectMetadataToSkipBeforeFetch(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/root/codex/rollout-2026-06-24T00-00-00-" +
 		uuid + ".jsonl"
@@ -154,7 +155,7 @@ func TestProcessFileS3UsesObjectMetadataToSkipBeforeFetch(t *testing.T) {
 }
 
 func TestProcessFileS3SameMetadataDifferentFingerprintFetches(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/fingerprint.jsonl"
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
@@ -205,7 +206,7 @@ func TestProcessFileS3SameMetadataDifferentFingerprintFetches(t *testing.T) {
 }
 
 func TestProcessFileS3ChangedFingerprintReplacesStoredMessages(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/fingerprint-rewrite.jsonl"
 	first := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
@@ -278,7 +279,7 @@ func TestProcessFileS3ChangedFingerprintReplacesStoredMessages(t *testing.T) {
 }
 
 func TestProcessFileS3ChangedFingerprintBypassesMtimeSkipCache(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/cached.jsonl"
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
@@ -318,7 +319,7 @@ func TestProcessFileS3ChangedFingerprintBypassesMtimeSkipCache(t *testing.T) {
 }
 
 func TestProcessFileS3RestoredSessionBypassesSkipCache(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/restored.jsonl"
 	first := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T00:00:00Z", "Before").
@@ -408,7 +409,7 @@ func TestProcessFileS3RestoredSessionBypassesSkipCache(t *testing.T) {
 }
 
 func TestProcessFileS3CodexReparsesStaleProjectBeforeSkip(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
 		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
@@ -466,7 +467,7 @@ func TestProcessFileS3CodexReparsesStaleProjectBeforeSkip(t *testing.T) {
 }
 
 func TestProcessFileS3CodexIndexFetchErrorDoesNotSkip(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
 		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
@@ -534,7 +535,7 @@ func TestProcessFileS3CodexIndexFetchErrorDoesNotSkip(t *testing.T) {
 }
 
 func TestProcessFileS3SameMetadataDifferentURIRewritesSourcePath(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	oldPath := "s3://bucket/laptop/raw/claude/test-proj/path-change.jsonl"
 	newPath := "s3://bucket/laptop/raw/claude-copy/test-proj/path-change.jsonl"
 	content := testjsonl.NewSessionBuilder().
@@ -686,7 +687,7 @@ func TestHydrateS3DiscoveredFileDerivesCursorProject(t *testing.T) {
 	t.Parallel()
 	e := withProcessorSources(&Processor{
 		Writer: &sessionwrite.Writer{
-			DB: openTestDB(t),
+			DB: dbtest.OpenTestDB(t),
 		},
 	}, &sessionwrite.SourceSet{
 		AgentDirs: map[parser.AgentType][]string{
@@ -705,7 +706,7 @@ func TestHydrateS3DiscoveredFileDerivesCursorProject(t *testing.T) {
 
 func TestPickPreferredClaudeDiscoveredFileUsesS3Metadata(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	oldFile := parser.DiscoveredFile{
 		Agent:           parser.AgentClaude,
 		Path:            "s3://bucket/a/test-proj/session.jsonl",
@@ -735,7 +736,7 @@ func TestPickPreferredClaudeDiscoveredFileUsesS3Metadata(t *testing.T) {
 
 func TestClaudeSourceMatchesStoredUsesS3Metadata(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/claude/test-proj/session.jsonl"
 	mtime := time.Date(2026, 6, 24, 13, 5, 0, 0, time.UTC).UnixNano()
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -769,7 +770,7 @@ func TestClaudeSourceMatchesStoredUsesS3Metadata(t *testing.T) {
 // an empty Results slice must not short-circuit the exclusion through.
 func TestParseMaterializedS3SourcePreservesExclusionsWithoutResults(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := &Processor{Writer: &sessionwrite.Writer{DB: database, Machine: "laptop"}}
 
 	dir := t.TempDir()
@@ -799,7 +800,7 @@ func TestParseMaterializedS3SourcePreservesExclusionsWithoutResults(t *testing.T
 // A cached S3 skip for an unchanged Codex rollout must still notice a title
 // change in session_index.jsonl, and must not hide an index read failure.
 func TestProcessFileS3CodexCachedSkipChecksIndexTitle(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
 		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"

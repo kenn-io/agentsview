@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -297,7 +298,7 @@ func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T)
 	for _, id := range []string{dominant, secondary} {
 		archived, err := database.GetSessionFull(t.Context(), "visualstudio-copilot:"+id)
 		require.NoError(t, err)
-		assertSourceMissingState(t, archived)
+		syncfixture.AssertSourceMissingState(t, archived)
 	}
 }
 
@@ -476,7 +477,7 @@ func TestSyncRootsSinceVisualStudioCopilotPollMarksDeletedVS2026SourceMissing(
 
 	full, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, full)
+	syncfixture.AssertSourceMissingState(t, full)
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess, "unwatched polling must preserve the archived session")
@@ -519,7 +520,7 @@ func TestSyncPathsVisualStudioCopilotMarksDeletedVS2026SourceMissing(t *testing.
 
 	full, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, full)
+	syncfixture.AssertSourceMissingState(t, full)
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess,

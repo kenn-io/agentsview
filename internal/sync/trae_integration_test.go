@@ -307,7 +307,7 @@ func TestReconcileTraeCompleteContainerTombstonesRemovedMember(t *testing.T) {
 	assert.NotNil(t, removed, "removed container member must remain browsable")
 	archived, err := database.GetSessionFull(t.Context(), "trae:removed")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 // Legacy Trae workspace stores keep title-only drafts with no messages next to
@@ -377,7 +377,7 @@ func TestSyncTraeLegacyDraftsDoNotFailPasses(t *testing.T) {
 	assert.Nil(t, kept.SourceMissingAt)
 	removed, err := database.GetSessionFull(t.Context(), "trae:removed")
 	require.NoError(t, err)
-	assertSourceMissingState(t, removed)
+	syncfixture.AssertSourceMissingState(t, removed)
 }
 
 func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
@@ -410,7 +410,7 @@ func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
 	assert.NotNil(t, active, "last removed member must remain browsable")
 	archived, err := database.GetSessionFull(t.Context(), "trae:rewrite")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.T) {

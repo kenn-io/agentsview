@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -123,7 +124,7 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	info, err := os.Stat(paths[0])
 	require.NoError(t, err)
 	stage := t.TempDir()
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 		Machine:   "local", Ephemeral: true, StagedCodexParseMinBytes: 1,
 		CodexStagingDir: stage, DisableFilesystemProjectDiscovery: true,

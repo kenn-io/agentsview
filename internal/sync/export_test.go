@@ -6,6 +6,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // CodexExecMigrationKey exposes the pg_sync_state key used to
@@ -53,3 +54,11 @@ func ParseRetentionPressure(e *Engine) <-chan struct{} {
 
 // SetTestActiveDatabase simulates the temporary replacement used during a rebuild.
 func SetTestActiveDatabase(e *Engine, replacement *db.DB) { e.writer.DB = replacement }
+
+// EngineWriter returns the archive writer, so a test can change its settings
+// between syncs.
+func EngineWriter(e *Engine) *sessionwrite.Writer { return e.writer }
+
+// EngineProcessor returns the source processor, so a test can process one
+// source without a sync.
+func EngineProcessor(e *Engine) *sourcefile.Processor { return &e.files }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -74,7 +75,7 @@ func TestRewriteS3ClaudeToolResultLinePreservesUntouchedNumbers(t *testing.T) {
 }
 
 func TestProcessS3ClaudeFetchesPersistedToolResultSidecar(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/tool-results/b123.txt"
@@ -130,7 +131,7 @@ func TestProcessS3ClaudeFetchesPersistedToolResultSidecar(t *testing.T) {
 }
 
 func TestProcessS3IcodemateFetchesPersistedToolResultSidecar(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/icodemate/test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/icodemate/test-proj/" +
 		"parent-session/tool-results/output.txt"
@@ -188,7 +189,7 @@ func TestProcessS3IcodemateFetchesPersistedToolResultSidecar(t *testing.T) {
 }
 
 func TestProcessS3ClaudeMissingSidecarKeepsPersistedPreview(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/tool-results/missing.txt"
@@ -243,7 +244,7 @@ func TestProcessS3ClaudeMissingSidecarKeepsPersistedPreview(t *testing.T) {
 }
 
 func TestProcessS3ClaudeSidecarFetchErrorIsRetryable(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/tool-results/out.txt"
@@ -289,7 +290,7 @@ func TestProcessS3ClaudeSidecarFetchErrorIsRetryable(t *testing.T) {
 }
 
 func TestProcessS3ClaudeHydratedSidecarReplacesStoredPreview(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/tool-results/out.txt"
@@ -376,7 +377,7 @@ func TestProcessS3ClaudeHydratedSidecarReplacesStoredPreview(t *testing.T) {
 func TestProcessS3ClaudeMissingSidecarKeepsStoredHydratedOutput(
 	t *testing.T,
 ) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/tool-results/out.txt"
@@ -457,7 +458,7 @@ func TestProcessS3ClaudeMissingSidecarKeepsStoredHydratedOutput(
 }
 
 func TestProcessS3ClaudeFetchesSidecarFromCustomProjectsRoot(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/tool-results/custom.txt"
@@ -515,7 +516,7 @@ func TestProcessS3ClaudeFetchesSidecarFromCustomProjectsRoot(t *testing.T) {
 func TestProcessS3ClaudeFetchesCustomRootSidecarWithSubagentsInS3Prefix(
 	t *testing.T,
 ) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/archive/subagents/laptop/raw/claude/" +
 		"test-proj/parent-session.jsonl"
 	sidecarPath := "s3://bucket/archive/subagents/laptop/raw/claude/" +
@@ -574,7 +575,7 @@ func TestProcessS3ClaudeFetchesCustomRootSidecarWithSubagentsInS3Prefix(
 func TestProcessS3ClaudeFetchesSubagentLocalPersistedToolResultSidecar(
 	t *testing.T,
 ) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/subagents/agent-sub1.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
@@ -635,7 +636,7 @@ func TestProcessS3ClaudeFetchesSubagentLocalPersistedToolResultSidecar(
 func TestProcessS3ClaudeFetchesParentSidecarWithUnrelatedSubagentsAncestor(
 	t *testing.T,
 ) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/subagents/agent-sub1.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
@@ -696,7 +697,7 @@ func TestProcessS3ClaudeFetchesParentSidecarWithUnrelatedSubagentsAncestor(
 func TestProcessS3ClaudeFetchesNestedSubagentLocalPersistedToolResultSidecar(
 	t *testing.T,
 ) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/subagents/workflows/wf-123/agent-deep.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
@@ -757,7 +758,7 @@ func TestProcessS3ClaudeFetchesNestedSubagentLocalPersistedToolResultSidecar(
 func TestProcessS3ClaudeFetchesSidecarWithUnrelatedToolResultsAncestor(
 	t *testing.T,
 ) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/" +
 		"parent-session/subagents/agent-sub1.jsonl"
 	sidecarPath := "s3://bucket/laptop/raw/claude/test-proj/" +
@@ -842,7 +843,7 @@ func TestHydrateS3ClaudeSubagentMeta(t *testing.T) {
 }
 
 func TestProcessS3ClaudeSubagentReadsMetaTitle(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/parent-sess/subagents/agent-sub1.jsonl"
 	metaPath := "s3://bucket/laptop/raw/claude/test-proj/parent-sess/subagents/agent-sub1.meta.json"
 	content := strings.Join([]string{

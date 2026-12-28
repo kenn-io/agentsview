@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
@@ -30,7 +31,7 @@ import (
 
 func TestClaudeIDFreshnessRejectsSourceMissingState(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	missingPath := filepath.Join(root, "missing.jsonl")
 	userDeletedPath := filepath.Join(root, "user-deleted.jsonl")
@@ -88,7 +89,7 @@ func TestClaudeIDFreshnessRejectsSourceMissingState(t *testing.T) {
 
 func TestForceFullParseBypassesPersistedProviderFreshness(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "session.db#session-1")
 	syncfixture.SeedActiveBaselineSource(t, database, parser.AgentWarp, "session-1", path)
@@ -160,7 +161,7 @@ func (*storedHintScopeProvider) Parse(
 
 func TestProviderForceReplaceRewritesResolvedMultiSessionHintScopes(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	container := filepath.Join(t.TempDir(), "archive")
 	remoteContainer := "host:" + container
 	for _, id := range []string{"remote-a", "remote-b"} {
@@ -231,7 +232,7 @@ func TestWriteBatchBulkDemotesFailedDeclaredMember(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			storedID := tc.idPrefix + "omnigent:failed"
 			controlID := tc.idPrefix + "semantic:control"
 			// Seed the session at the current data version, then fail its
@@ -324,7 +325,7 @@ func protectedPathIdentityRepo(t *testing.T) (home, cwd string) {
 // discovered remote would prove the filesystem was read.
 func TestProjectIdentityObservationSkipsProtectedPathByDefault(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home, cwd := protectedPathIdentityRepo(t)
 	processor := newTestProcessor(t, database, testConfig{Machine: "current-machine"})
 	processor.Writer.Goos = "darwin"
@@ -358,7 +359,7 @@ func TestProjectIdentityObservationSkipsSymlinkedProtectedCwd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the probe classifier walks POSIX paths and symlinks")
 	}
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home, _ := protectedPathIdentityRepo(t)
 	require.NoError(t, os.Symlink(
 		filepath.Join(home, "Documents"), filepath.Join(home, "code"),
@@ -399,7 +400,7 @@ func TestMayProbeLocalPathRefusesAutomountDespiteOptIn(t *testing.T) {
 	}
 	home := t.TempDir()
 	require.NoError(t, os.Symlink("/home", filepath.Join(home, "tohome")))
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		Machine: "current-machine", ScanProtectedPaths: true,
 	})
 	processor.Writer.Goos = "darwin"
@@ -428,7 +429,7 @@ func TestMayProbeLocalPathRefusesAutomountDespiteOptIn(t *testing.T) {
 // Documents and accept the macOS prompt.
 func TestProjectIdentityObservationScansProtectedPathWhenOptedIn(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home, cwd := protectedPathIdentityRepo(t)
 	processor := newTestProcessor(t, database, testConfig{
 		Machine: "current-machine", ScanProtectedPaths: true,
@@ -468,7 +469,7 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			path := filepath.Join(root, "session.jsonl")
 			initial := []byte("initial-record\n")
@@ -582,7 +583,7 @@ func TestProjectIdentityLegacyMappedSnapshotReparsesBeforeIncrementalAppend(
 		machine           = "laptop"
 	)
 	ctx := t.Context()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
 	initial := []byte("initial-record\n")
@@ -683,7 +684,7 @@ func TestProjectIdentityLegacyMappedSnapshotReparsesBeforeIncrementalAppend(
 
 func TestWriteBatchFailedReplacementKeepsSourceMissingSessionRetryable(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := &Processor{Writer: &sessionwrite.Writer{DB: database}}
 	path := filepath.Join(t.TempDir(), "session.json")
 	ts := time.Unix(1700000000, 0).UTC()
@@ -775,7 +776,7 @@ func TestWriteBatchFailedReplacementKeepsSourceMissingSessionRetryable(t *testin
 // the sidecar set or the session never reparses.
 func TestProcessAntigravityWALOnlyUpdateNotSkipped(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	ctx := t.Context()
 
 	root := t.TempDir()
@@ -848,7 +849,7 @@ func TestProcessAntigravityWALOnlyUpdateNotSkipped(t *testing.T) {
 
 func TestProcessAntigravityBrainOnlyUpdateNotSkipped(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	ctx := t.Context()
 
 	root := t.TempDir()
@@ -931,7 +932,7 @@ func TestProcessAntigravityBrainOnlyUpdateNotSkipped(t *testing.T) {
 
 func TestShouldSkipFileWithIDPrefix(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 
 	// Store a session with prefixed ID and file metadata.
 	sess := db.Session{
@@ -977,7 +978,7 @@ func TestShouldSkipFileWithIDPrefix(t *testing.T) {
 
 func TestShouldSkipCodexReparsesStaleProject(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "rollout-2026-06-21T18-59-38-abc.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
 	info, err := os.Stat(path)
@@ -1017,7 +1018,7 @@ func TestShouldSkipCodexReparsesStaleProject(t *testing.T) {
 
 func TestProcessFileSkipCacheReparsesStaleCodexProject(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "rollout-2026-06-21T18-59-38-abc.jsonl")
 	content := testjsonl.JoinJSONL(
@@ -1082,7 +1083,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexProject(t *testing.T) {
 
 func TestProcessFileSkipCacheReparsesStaleCodexDataVersion(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "rollout-2026-06-21T18-59-38-abc.jsonl")
 	content := testjsonl.JoinJSONL(
@@ -1146,7 +1147,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexDataVersion(t *testing.T) {
 
 func TestProcessCodexAppendedStaleProjectDoesFullReparse(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "rollout-2026-06-21T18-59-38-abc.jsonl")
 	initial := testjsonl.JoinJSONL(
@@ -1229,7 +1230,7 @@ func TestProcessCodexAppendedStaleProjectDoesFullReparse(t *testing.T) {
 
 func TestProcessCodexAppendedStaleProjectCarriesForceReplace(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "rollout-2026-06-21T18-59-38-abc.jsonl")
 	initial := testjsonl.JoinJSONL(
@@ -1482,7 +1483,7 @@ func (p *incrementalRequestRecorder) ParseIncremental(
 
 func TestTryProviderIncrementalAppendPassesPersistedSessionID(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(
 		root, "rollout-2024-01-01T00-00-00-abc.jsonl",
@@ -1560,7 +1561,7 @@ func TestTryProviderIncrementalAppendPassesPersistedSessionID(t *testing.T) {
 
 func TestShouldSkipByPathWithRewriter(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 
 	// Store a session with rewritten file path.
 	sess := db.Session{
@@ -1770,7 +1771,7 @@ func TestEngine_ProcessFileProviderDeletedSQLiteSourcesDoNotFail(
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			db := openTestDB(t)
+			db := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			processor := newTestProcessor(t, db, testConfig{
 				AgentDirs: map[parser.AgentType][]string{
@@ -1888,7 +1889,7 @@ func seedCodexRenameCase(t *testing.T, database *db.DB) codexRenameFixture {
 // while staying quiet for an unchanged one.
 func TestCodexIndexSessionNameChangedDetectsTitleRenameBelowStoredMtime(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	f := seedCodexRenameCase(t, database)
 
 	// Control: nothing changed -> no rename reported, so the caller may skip.
@@ -1922,7 +1923,7 @@ func TestCodexIndexSessionNameChangedIgnoresAbsentIndexEntry(t *testing.T) {
 	t.Parallel()
 	t.Run("index file removed", func(t *testing.T) {
 		t.Parallel()
-		database := openTestDB(t)
+		database := dbtest.OpenTestDB(t)
 		f := seedCodexRenameCase(t, database)
 		idxPath := filepath.Join(f.root, parser.CodexSessionIndexFilename)
 		require.NoError(t, os.Remove(idxPath))
@@ -1933,7 +1934,7 @@ func TestCodexIndexSessionNameChangedIgnoresAbsentIndexEntry(t *testing.T) {
 
 	t.Run("index has no entry for this session", func(t *testing.T) {
 		t.Parallel()
-		database := openTestDB(t)
+		database := dbtest.OpenTestDB(t)
 		f := seedCodexRenameCase(t, database)
 		writeCodexIndexForTest(t, f.root,
 			"99999999-8888-7777-6666-555555555555", "Other Session",
@@ -1945,7 +1946,7 @@ func TestCodexIndexSessionNameChangedIgnoresAbsentIndexEntry(t *testing.T) {
 }
 
 func TestCodexStoredNameDiffersPreservesMissingSemantics(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "codex:null-name", Project: "p", Machine: "host", Agent: "codex",
 	}))
@@ -2064,7 +2065,7 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			archive := openTestDB(t)
+			archive := dbtest.OpenTestDB(t)
 			const path = "/data/source"
 			stored := db.VirtualContainerMemberFreshness{Agent: string(tc.agent), Project: "app", MTimeNS: 100, Hash: "digest", DataVersion: db.CurrentDataVersion()}
 			if tc.project != "" {

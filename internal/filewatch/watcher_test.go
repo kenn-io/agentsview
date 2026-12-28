@@ -105,7 +105,7 @@ func TestWatcherAcknowledgesLifecycleOnlyAfterSuccessfulReconciliation(t *testin
 	// for it, so a failed assertion ends the test instead of hanging it.
 	t.Cleanup(release)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: "/sync", Root: "/sync", Op: BackendOpReconcileRootChange,
 		Lifecycle: backendLifecycleToken{gate: gate, generation: 7},
 	})
@@ -250,9 +250,9 @@ func TestWatcherLifecycleStoppedRejectsCollectionAndDispatch(t *testing.T) {
 	}
 }
 
+// fakeWatchBackend records registrations and lifecycle calls.
 type fakeWatchBackend struct {
-	events           chan BackendEvent
-	errors           chan error
+	*testutil.WatchBackend[BackendEvent, RecursiveWatchResult]
 	started          chan struct{}
 	stopped          chan struct{}
 	startErr         error
@@ -269,26 +269,23 @@ type fakeWatchBackend struct {
 
 func newFakeWatchBackend() *fakeWatchBackend {
 	return &fakeWatchBackend{
-		events:  make(chan BackendEvent),
-		errors:  make(chan error),
-		started: make(chan struct{}),
-		stopped: make(chan struct{}),
+		WatchBackend: testutil.NewWatchBackend[BackendEvent](RecursiveWatchResult{Watched: 1}),
+		started:      make(chan struct{}),
+		stopped:      make(chan struct{}),
 	}
 }
 
-func (b *fakeWatchBackend) Events() <-chan BackendEvent { return b.events }
-func (b *fakeWatchBackend) Errors() <-chan error        { return b.errors }
 func (b *fakeWatchBackend) AddRecursive(root string, budget int) RecursiveWatchResult {
 	b.recursiveRoots = append(b.recursiveRoots, root)
 	b.recursiveBudgets = append(b.recursiveBudgets, budget)
-	return RecursiveWatchResult{Watched: 1}
+	return b.WatchBackend.AddRecursive(root, budget)
 }
 
 func (b *fakeWatchBackend) AddShallow(root string) error {
 	b.shallowRoots = append(b.shallowRoots, root)
 	return nil
 }
-func (b *fakeWatchBackend) Remove(string) error { return nil }
+
 func (b *fakeWatchBackend) Start() error {
 	b.startCalls.Add(1)
 	b.startOnce.Do(func() { close(b.started) })
@@ -299,7 +296,6 @@ func (b *fakeWatchBackend) Stop() {
 	b.stopCalls.Add(1)
 	b.stopOnce.Do(func() { close(b.stopped) })
 }
-func (b *fakeWatchBackend) Name() string { return "fake" }
 
 func (b *fakeWatchBackend) includeCreatedSubtreePath(
 	root, path string, _ bool,
@@ -354,27 +350,7 @@ func TestWatcherRegisterRootsPreservesCompleteLogicalPlanBeforeStart(t *testing.
 
 func (b *fakeWatchBackend) sendEvent(t *testing.T, path string) {
 	t.Helper()
-	b.sendBackendEvent(t, BackendEvent{Path: path, Op: BackendOpWrite})
-}
-
-func (b *fakeWatchBackend) sendBackendEvent(t *testing.T, event BackendEvent) {
-	t.Helper()
-	select {
-	case b.events <- event:
-	case <-time.After(watcherTestTimeout):
-		stacktest.Dump(t)
-		require.FailNowf(t, "test failed", "scheduler did not drain backend event for %q", event.Path)
-	}
-}
-
-func (b *fakeWatchBackend) sendError(t *testing.T, err error) {
-	t.Helper()
-	select {
-	case b.errors <- err:
-	case <-time.After(watcherTestTimeout):
-		stacktest.Dump(t)
-		require.FailNowf(t, "test failed", "scheduler did not drain backend error %q", err)
-	}
+	b.SendEvent(t, BackendEvent{Path: path, Op: BackendOpWrite})
 }
 
 func newLiveWatcherWithBackend(batchDelay, minInterval time.Duration, onChange WatchCallback, backend Backend, maxEntries, maxPathBytes int) (*Watcher, error) {
@@ -1089,7 +1065,7 @@ func TestWatcherDeferredPathRetryPreservesConcurrentReconcileRoot(t *testing.T) 
 	case <-time.After(watcherTestTimeout):
 		require.FailNow(t, "timed out waiting for deferred callback")
 	}
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 	})
 	close(release)
@@ -1188,7 +1164,7 @@ func TestWatcherCarriesRenameAndRootMetadata(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path:     "/sessions/renamed",
 		Root:     "/sessions",
 		Op:       BackendOpRename,
@@ -1211,7 +1187,7 @@ func TestWatcherCarriesRenameAndRootMetadata(t *testing.T) {
 	}, renameBatch.Renames)
 	assert.Empty(t, renameBatch.Paths)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 	})
 	reconcileBatch := receiveWatchBatch(t, calls)
@@ -1241,7 +1217,7 @@ func TestWatcherDiscoversPrepopulatedCreatedDirectory(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path:     created,
 		Root:     root,
 		Op:       BackendOpCreate,
@@ -1279,7 +1255,7 @@ func TestWatcherCreatedDirectoryDiscoveryHonorsBackendExclusions(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: created, Root: root,
 		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
@@ -1333,7 +1309,7 @@ func TestWatcherCreatedDirectoryDiscoveryOverflowReconcilesOwningRoot(t *testing
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: created, Root: root,
 		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
@@ -1369,7 +1345,7 @@ func TestWatcherCreatedDirectoryVisitOverflowReconcilesOwningRoot(t *testing.T) 
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: created, Root: root,
 		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
@@ -1415,7 +1391,7 @@ func TestWatcherStopInterruptsCreatedDirectoryTraversal(t *testing.T) {
 	require.NoError(t, err)
 	w.Start()
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: created, Root: root,
 		Op:       BackendOpCreate,
 		ItemType: backendItemDirectory,
@@ -1473,7 +1449,7 @@ func TestWatcherRetriesFailedReconciliationMarker(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 	})
 	first := receiveWatchBatch(t, calls)
@@ -1555,7 +1531,7 @@ func TestWatcherRetryFloorStartsWhenFailedCallbackCompletes(t *testing.T) {
 		w.Start()
 		t.Cleanup(w.Stop)
 
-		backend.sendBackendEvent(t, BackendEvent{
+		backend.SendEvent(t, BackendEvent{
 			Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 		})
 		testutil.RequireReceiveWithin(t, firstStarted, time.Second)
@@ -1660,7 +1636,7 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 			require.NoError(t, err)
 			w.Start()
 			defer w.Stop()
-			backend.sendBackendEvent(t, BackendEvent{
+			backend.SendEvent(t, BackendEvent{
 				Path: root, Root: root, Op: BackendOpReconcileRootChange,
 			})
 			for range 6 {
@@ -1671,7 +1647,7 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 			writtenAt := time.Now()
 			project := filepath.Join(root, "new-project")
 			path := filepath.Join(project, "new-session.jsonl")
-			backend.sendBackendEvent(t, BackendEvent{
+			backend.SendEvent(t, BackendEvent{
 				Path: project, Root: root, Op: BackendOpCreate, ItemType: backendItemDirectory,
 			})
 			backend.sendEvent(t, path)
@@ -1955,7 +1931,7 @@ func TestWatcherDoesNotReplayKnownFileRenameOnCallbackError(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: "/sessions/a.jsonl", Root: "/sessions",
 		Op: BackendOpRename, ItemType: backendItemFile,
 	})
@@ -1986,7 +1962,7 @@ func TestWatcherMixedFileRenameErrorRetriesOnlyRootMarker(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: "/sessions/a.jsonl", Root: "/sessions",
 		Op:       BackendOpRename | BackendOpReconcileRootChange,
 		ItemType: backendItemFile,
@@ -2023,7 +1999,7 @@ func TestWatcherDirectoryRenameErrorRetriesFullSync(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{
+	backend.SendEvent(t, BackendEvent{
 		Path: "/sessions/renamed", Root: "/sessions",
 		Op: BackendOpRename, ItemType: backendItemDirectory,
 	})
@@ -2065,7 +2041,7 @@ func TestWatcherPreservesLostEventsWhenFullRetryNarrowsToRoots(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 
-	backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync})
+	backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync})
 	first := receiveWatchBatch(t, calls)
 	second := receiveWatchBatch(t, calls)
 
@@ -2107,9 +2083,9 @@ func TestWatcherPreservesLostEventsWhenAmbiguousRenameRetryPromotesToFullSync(t 
 		w.Start()
 		t.Cleanup(w.Stop)
 
-		backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync})
+		backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync})
 		first := receiveWatchBatch(t, calls)
-		backend.sendBackendEvent(t, BackendEvent{
+		backend.SendEvent(t, BackendEvent{
 			Path: "/sessions/renamed", Root: "/sessions",
 			Op: BackendOpRename, ItemType: backendItemUnknown,
 		})
@@ -2164,7 +2140,7 @@ func TestWatcherUsesCallbackReconciliationScopeForRetry(t *testing.T) {
 			w.Start()
 			t.Cleanup(w.Stop)
 
-			backend.sendBackendEvent(t, BackendEvent{
+			backend.SendEvent(t, BackendEvent{
 				Path: "/sessions/renamed", Root: "/sessions",
 				Op:       BackendOpRename | BackendOpReconcileRootChange,
 				ItemType: backendItemUnknown,
@@ -2328,7 +2304,7 @@ func TestWatcherSchedulerBackendErrorsRemainDrainable(t *testing.T) {
 
 	// More errors than the event sink holds entries.
 	for i := range 16 {
-		backend.sendError(t, fmt.Errorf("backend error %d", i))
+		backend.SendError(t, fmt.Errorf("backend error %d", i))
 	}
 
 	assert.Zero(t, calls.Load(), "backend errors must not schedule callbacks")
@@ -2734,7 +2710,7 @@ func TestWatcherLiveHandoffsStopAfterPrimary(t *testing.T) {
 		receiveWatchBatch(t, calls)
 		releasePrimary()
 		synctest.Wait()
-		backend.sendBackendEvent(t, BackendEvent{Path: "/ordered", Op: BackendOpRename})
+		backend.SendEvent(t, BackendEvent{Path: "/ordered", Op: BackendOpRename})
 		backend.sendEvent(t, "/fresh")
 		synctest.Wait()
 		select {
@@ -2919,7 +2895,7 @@ func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
 				t.Cleanup(func() { releaseOnce(); w.Stop() })
 				backend.sendEvent(t, "/primary")
 				receiveWatchBatch(t, calls)
-				backend.sendBackendEvent(t, tc.event)
+				backend.SendEvent(t, tc.event)
 				synctest.Wait()
 				select {
 				case batch := <-calls:

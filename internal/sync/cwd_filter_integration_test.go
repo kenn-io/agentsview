@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -712,7 +713,7 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 			syncSource()
 			allowed, err := env.DB.GetSessionFull(t.Context(), allowedID)
 			require.NoError(t, err)
-			assertSourceMissingState(t, allowed)
+			syncfixture.AssertSourceMissingState(t, allowed)
 			disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 			require.NoError(t, err)
 			assert.NotNil(t, disallowed,
@@ -748,7 +749,7 @@ func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 				require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
 				disallowed, err = env.DB.GetSessionFull(t.Context(), disallowedID)
 				require.NoError(t, err)
-				assertSourceMissingState(t, disallowed)
+				syncfixture.AssertSourceMissingState(t, disallowed)
 			}
 		})
 	}
@@ -805,7 +806,7 @@ func TestSyncSingleSessionBaselinesOnlyAdmittedStaleClaudeFork(t *testing.T) {
 	require.NoError(t, env.Engine.SyncSingleSession(parentID))
 	allowed, err := env.DB.GetSessionFull(t.Context(), allowedID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, allowed)
+	syncfixture.AssertSourceMissingState(t, allowed)
 	disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	assert.NotNil(t, disallowed,
@@ -816,7 +817,7 @@ func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 	t *testing.T,
 ) {
 	t.Parallel()
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
 	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -833,9 +834,7 @@ func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 		t, "project", "single-notify.jsonl", content,
 	)
 	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	parentID := "single-notify"
 	staleID := parentID + "-11111111-2222-4333-8444-555555555555"
@@ -856,11 +855,11 @@ func TestSyncSingleSessionEmitsSessionsForStaleClaudeForkTombstone(
 	))
 
 	require.NoError(t, env.Engine.SyncSingleSession(parentID))
-	assert.Equal(t, []string{"messages", "sessions"}, emitter.got(),
+	assert.Equal(t, []string{"messages", "sessions"}, emitter.Scopes(),
 		"single-session fork cleanup must refresh messages and the session index")
 	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestSyncSingleSessionFreshnessSkipReconcilesNarrowedCwdBaselines(
@@ -912,7 +911,7 @@ func TestSyncSingleSessionFreshnessSkipReconcilesNarrowedCwdBaselines(
 
 	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, primary)
+	syncfixture.AssertSourceMissingState(t, primary)
 	rejected, err := env.DB.GetSession(t.Context(), rejectedID)
 	require.NoError(t, err)
 	assert.NotNil(t, rejected,
@@ -960,7 +959,7 @@ func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 	require.Zero(t, second.Failed)
 	allowed, err := env.DB.GetSessionFull(t.Context(), allowedID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, allowed)
+	syncfixture.AssertSourceMissingState(t, allowed)
 	disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	require.NotNil(t, disallowed,
@@ -979,7 +978,7 @@ func TestSyncAllCwdRejectedStaleClaudeForkReturnsToFreshnessSkip(
 	))
 	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, primary)
+	syncfixture.AssertSourceMissingState(t, primary)
 	disallowed, err = env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	assert.NotNil(t, disallowed,
@@ -1039,7 +1038,7 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 	t *testing.T,
 ) {
 	t.Parallel()
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir()}
 	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1065,9 +1064,7 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 	)
 	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced,
 		"the original transcript should seed without writing the replay")
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 	parentID := "audit-replay"
 	staleID := parentID + "-11111111-2222-4333-8444-555555555555"
 	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
@@ -1095,11 +1092,11 @@ func TestReconcileWatchRootsReportsSourceMissingClaudeForkTombstone(
 		"a zero-result replay should not report an ordinary session write")
 	assert.Equal(t, 1, tombstoned,
 		"the audit-facing reconciliation result must report the member tombstone")
-	assert.Equal(t, []string{"sessions"}, emitter.got(),
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 		"member-only reconciliation changes must emit a sessions event")
 	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestWatchReconcilePreservesCwdRejectedForkAfterMixedSourceDeleted(
@@ -1147,7 +1144,7 @@ func TestWatchReconcilePreservesCwdRejectedForkAfterMixedSourceDeleted(
 	))
 	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, primary)
+	syncfixture.AssertSourceMissingState(t, primary)
 	disallowed, err := env.DB.GetSession(t.Context(), disallowedID)
 	require.NoError(t, err)
 	assert.NotNil(t, disallowed,
@@ -1275,7 +1272,7 @@ func TestSyncAllSourceMissingPrimaryWithRejectedForkReturnsToFreshnessSkip(
 
 	primary, err := env.DB.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, primary)
+	syncfixture.AssertSourceMissingState(t, primary)
 	rejected, err := env.DB.GetSession(t.Context(), rejectedID)
 	require.NoError(t, err)
 	assert.NotNil(t, rejected,

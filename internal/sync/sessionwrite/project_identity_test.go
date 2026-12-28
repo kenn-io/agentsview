@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -139,7 +140,7 @@ func TestReadGitCheckout(t *testing.T) {
 
 func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -228,7 +229,7 @@ func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
 	t *testing.T,
 ) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	cwd := filepath.Join(root, "feature-login")
 	_, err := database.CreateWorktreeProjectMapping(
@@ -285,7 +286,7 @@ func TestProjectIdentityFullSessionWriteMappingPreservesParserProjectSnapshot(
 	t *testing.T,
 ) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	cwd := filepath.Join(root, "feature-login")
 	_, err := database.CreateWorktreeProjectMapping(
@@ -351,7 +352,7 @@ func TestProjectIdentityMappedWriteWithEmptyParserProjectOmitsSnapshot(
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			cwd := filepath.Join(root, "unclassified")
 			_, err := database.CreateWorktreeProjectMapping(
@@ -424,7 +425,7 @@ func TestProjectIdentityEmptySourceReparsePreservesExistingSnapshot(
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			cwd := filepath.Join(root, "feature-login")
 			_, err := database.CreateWorktreeProjectMapping(
@@ -503,7 +504,7 @@ func TestProjectIdentityExplicitEmptyDeleteReinsertClearsNewFallback(
 	t *testing.T,
 ) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	cwd := filepath.Join(root, "unclassified")
 	_, err := database.CreateWorktreeProjectMapping(
@@ -567,7 +568,7 @@ func TestProjectIdentityExplicitEmptyDeleteReinsertClearsNewFallback(
 
 func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	e := newTestWriter(t, database, &Writer{Machine: "laptop"})
 	ctx := t.Context()
@@ -605,7 +606,7 @@ func TestProjectIdentityObservationKeepsTrailingSpaceInFolderName(t *testing.T) 
 	}
 	// Windows normalizes trailing spaces on disk, so exercise source spelling
 	// without probing the filesystem there.
-	e := newTestWriter(t, openTestDB(t), &Writer{Machine: "laptop", DisableProjectDiscovery: runtime.GOOS == "windows"})
+	e := newTestWriter(t, dbtest.OpenTestDB(t), &Writer{Machine: "laptop", DisableProjectDiscovery: runtime.GOOS == "windows"})
 	obs, ok := e.projectIdentityObservation(db.Session{ID: "spaced", Project: "spaced", Machine: "laptop", Agent: "codex", Cwd: spaced})
 	require.True(t, ok)
 	assert.Equal(t, spaced, obs.RootPath)
@@ -613,7 +614,7 @@ func TestProjectIdentityObservationKeepsTrailingSpaceInFolderName(t *testing.T) 
 
 func TestProjectIdentityObservationCachesLocalGitDiscovery(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	configPath := filepath.Join(root, ".git", "config")
@@ -656,7 +657,7 @@ func TestProjectIdentitySnapshotsPreferParsedBranchesForSharedWorkingDirectory(
 	t *testing.T,
 ) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -701,7 +702,7 @@ func TestProjectIdentitySnapshotsPreferParsedBranchesForSharedWorkingDirectory(
 
 func TestProjectIdentitySnapshotsDoNotCacheCheckoutHead(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -749,7 +750,7 @@ func TestProjectIdentitySnapshotsDoNotCacheCheckoutHead(t *testing.T) {
 // repo, so if discovery ran anyway the observation would carry its remote.
 func TestProjectIdentityObservationSkipsDiscoveryForRemoteMachine(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -790,7 +791,7 @@ func TestProjectIdentityObservationSkipsDiscoveryForRemoteMachine(t *testing.T) 
 // requires the refused commondir read.
 func TestProjectIdentityObservationSkipsProtectedGitdirTarget(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home := t.TempDir()
 	mainGitDir := filepath.Join(home, "Documents", "main", ".git")
 	worktreeGitDir := filepath.Join(mainGitDir, "worktrees", "wt")
@@ -844,7 +845,7 @@ func TestProjectIdentityObservationSkipsSymlinkedGitDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the probe classifier walks POSIX paths and symlinks")
 	}
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home := t.TempDir()
 	realGit := filepath.Join(home, "Documents", "main", ".git")
 	require.NoError(t, os.MkdirAll(realGit, 0o755))
@@ -889,7 +890,7 @@ func TestProjectIdentityObservationSkipsSymlinkedGitDir(t *testing.T) {
 // directory's config must not be.
 func TestProjectIdentityObservationSkipsProtectedCommonDir(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home := t.TempDir()
 	protectedGit := filepath.Join(home, "Documents", "main", ".git")
 	require.NoError(t, os.MkdirAll(protectedGit, 0o755))
@@ -992,7 +993,7 @@ func TestProjectIdentityObservationSkipsSymlinkedMetadataFiles(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			home := t.TempDir()
 			repo := filepath.Join(home, "src", "repo")
 			gitDir := filepath.Join(repo, ".git")
@@ -1032,7 +1033,7 @@ func TestProjectIdentityObservationSkipsSymlinkedCommondirFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the probe classifier walks POSIX paths and symlinks")
 	}
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home := t.TempDir()
 	gitStore := filepath.Join(home, "gitstore", "wt-git")
 	require.NoError(t, os.MkdirAll(gitStore, 0o755))
@@ -1074,7 +1075,7 @@ func TestProjectIdentityObservationSkipsSymlinkedCommondirFile(t *testing.T) {
 // locations still gets full git identity with the default configuration.
 func TestProjectIdentityObservationScansUnprotectedPath(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	home := t.TempDir()
 	root := filepath.Join(home, "src", "proj")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
@@ -1107,7 +1108,7 @@ func TestProjectIdentityObservationScansUnprotectedPath(t *testing.T) {
 
 func TestProjectIdentityObservationDiscoversForLegacyLocalMachine(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -1151,7 +1152,7 @@ func TestProjectIdentityWriteBatchRejectsNonNativeWindowsDriveGitRemote(t *testi
 	if runtime.GOOS == "windows" {
 		t.Skip("non-Windows guard does not apply on Windows")
 	}
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	base := t.TempDir()
 	t.Chdir(base)
 	root := "C:/repo"
@@ -1193,7 +1194,7 @@ func TestProjectIdentityWriteBatchRejectsNonNativeWindowsDriveGitRemote(t *testi
 
 func TestProjectIdentityRemoteWriteSkipsLiveDiscovery(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, database, &Writer{
 		Machine:  "remote-host",
 		IDPrefix: "remote-host~",
@@ -1227,7 +1228,7 @@ func TestProjectIdentityRemoteWriteSkipsLiveDiscovery(t *testing.T) {
 
 func TestProjectIdentityIncrementalAppendPersistsObservation(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -1354,7 +1355,7 @@ func TestProjectIdentityIncrementalAppendUsesPersistedMappedProject(t *testing.T
 
 func TestProjectIdentityIncrementalRemoteAppendSkipsLiveDiscovery(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	e := newTestWriter(t, database, &Writer{
 		Machine:  "remote-host",
 		IDPrefix: "remote-host~",

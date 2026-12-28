@@ -514,7 +514,7 @@ func TestOpenCodeEphemeralVerificationIsLocal(t *testing.T) {
 			if seeded {
 				state, ok := parser.StatSQLiteContainerState(path)
 				require.True(t, ok)
-				writeEngineContainerVerification(t, archive, path, state, time.Now())
+				syncfixture.WriteSyncState(t, archive, sourcefile.SqliteContainerSyncStatePrefix+path, sourcefile.SqliteContainerVerification{Version: 1, State: state, VerifiedAt: time.Now()})
 			}
 			raw, err := archive.GetSyncState(t.Context(), sourcefile.SqliteContainerSyncStatePrefix+path)
 			require.NoError(t, err)
@@ -662,7 +662,7 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 				childUpdated = 1779012500001
 				now = verifiedAt.Add(30 * time.Second)
 				require.NoError(t, initial.SyncPathsContext(t.Context(), []string{dbPath + "#ses-1"}))
-				record, found := readEngineContainerVerification(t, archive, dbPath)
+				record, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+dbPath)
 				require.True(t, found)
 				assert.True(t, verifiedAt.Equal(record.VerifiedAt), "partial work preserves verification age")
 			}
@@ -671,7 +671,7 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 				childUpdated)
 			require.NoError(t, err)
 			if recovery == "no native identity" {
-				record, found := readEngineContainerVerification(t, archive, dbPath)
+				record, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+dbPath)
 				assert.True(t, found, "complete checks retain history without native identity")
 				assert.Zero(t, record.State)
 				engine := initial
@@ -685,7 +685,7 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 					scans := opencode.OpenCodeContainerChildScans()
 					require.Equal(t, 1, engine.SyncAllSince(t.Context(), now.Add(-10*time.Second), nil).Synced)
 					assert.Equal(t, int64(1), opencode.OpenCodeContainerChildScans()-scans)
-					record, found = readEngineContainerVerification(t, archive, dbPath)
+					record, found = syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+dbPath)
 					require.True(t, found)
 					assert.Zero(t, record.State)
 					assert.True(t, now.Equal(record.VerifiedAt))
@@ -710,7 +710,7 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 				}
 				scans := opencode.OpenCodeContainerChildScans()
 				stats := engine.SyncAllSince(t.Context(), previousStart.Add(-10*time.Second), nil)
-				record, found := readEngineContainerVerification(t, archive, dbPath)
+				record, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+dbPath)
 				require.True(t, found, "discovery failure preserves verification history")
 				if minute == 2 && recovery != "no failure" {
 					require.False(t, stats.ProcessingComplete())
@@ -796,7 +796,7 @@ func TestOpenCodeCheckpointedChildEditReconcilesAcrossRestart(t *testing.T) {
 			assert.Empty(t, matches, "child-only edits wait for the original verification deadline")
 			assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
 			if tc.exact {
-				record, found := readEngineContainerVerification(t, archive, dbPath)
+				record, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+dbPath)
 				require.True(t, found)
 				require.Equal(t, after, record.State)
 				require.True(t, verifiedAt.Equal(record.VerifiedAt))
@@ -898,7 +898,7 @@ func TestOpenCodePartialVerificationRejectsRollbackAcrossRestart(t *testing.T) {
 			engine := NewEngine(t.Context(), archive, cfg)
 			t.Cleanup(engine.Close)
 			require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
-			original, found := readEngineContainerVerification(t, archive, path)
+			original, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+path)
 			require.True(t, found)
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -920,7 +920,7 @@ func TestOpenCodePartialVerificationRejectsRollbackAcrossRestart(t *testing.T) {
 			advanced, ok := parser.StatSQLiteContainerState(path)
 			require.True(t, ok)
 			require.Greater(t, advanced.DBChangeCounter, original.State.DBChangeCounter)
-			record, found := readEngineContainerVerification(t, archive, path)
+			record, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+path)
 			require.True(t, found)
 			assert.Equal(t, original.State, record.State, "partial work cannot authorize skipping untouched members")
 			assert.True(t, original.VerifiedAt.Equal(record.VerifiedAt))
@@ -968,7 +968,7 @@ func TestOpenCodePartialPassConsumesVerification(t *testing.T) {
 			first := NewEngine(t.Context(), archive, cfg)
 			t.Cleanup(first.Close)
 			require.Equal(t, 1, first.SyncAll(t.Context(), nil).Synced)
-			original, found := readEngineContainerVerification(t, archive, path)
+			original, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+path)
 			require.True(t, found)
 			if !classificationFails {
 				_, err := conn.ExecContext(t.Context(), `UPDATE session SET time_updated=time_updated+1; UPDATE part SET data=replace(data, 'original', 'modified'), time_updated=time_updated+1 WHERE id='part-user'`)
@@ -1015,7 +1015,7 @@ func TestOpenCodePartialPassConsumesVerification(t *testing.T) {
 				changed := path
 				require.Error(t, fresh.SyncPathsContext(t.Context(), []string{changed}))
 			}
-			record, found := readEngineContainerVerification(t, archive, path)
+			record, found := syncfixture.ReadSyncState[sourcefile.SqliteContainerVerification](t, archive, sourcefile.SqliteContainerSyncStatePrefix+path)
 			require.True(t, found)
 			assert.True(t, original.VerifiedAt.Equal(record.VerifiedAt))
 			if preparationFails {
