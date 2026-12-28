@@ -797,18 +797,14 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	assert.True(t, info.ModTime().Equal(old), "idle poll rewrote shared memory")
 	require.True(t, pending.IsZero())
 
-	reply := func(id string, at int64) {
-		t.Helper()
-		writer, err := sql.Open("sqlite3", path)
-		require.NoError(t, err)
-		defer writer.Close()
-		seed.DB = writer
-		seed.AddMessage(id, "ses_watch", at, at, `{"role":"assistant"}`)
-		seed.AddPart("p"+id, id, "ses_watch", at, at, `{"type":"text","text":"Reply"}`)
-	}
+	writer, err = sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	seed.DB = writer
 
 	// If the archive watcher got there first, report its update only once.
-	reply("m2", start+1000)
+	seed.AddMessage("m2", "ses_watch", start+1000, start+1000, `{"role":"assistant"}`)
+	seed.AddPart("p2", "m2", "ses_watch", start+1000, start+1000, `{"type":"text","text":"Reply"}`)
 	emitted.Store(false)
 	require.NoError(t, engine.SyncSingleSessionContext(ctx, id))
 	require.True(t, emitted.Swap(false))
@@ -816,13 +812,24 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	require.Equal(t, 2, count)
 	imported := version
 	assert.False(t, poll())
+	require.False(t, pending.IsZero())
+	pending = pending.Add(-time.Second)
+	assert.False(t, poll())
 	assert.Equal(t, imported, version)
 	assert.False(t, emitted.Load())
 	require.True(t, pending.IsZero())
 
-	// A reply still waiting for the next archive batch appears on the first poll.
-	reply("m3", start+2000)
-	require.True(t, poll())
-	require.Equal(t, 3, count)
+	// A poll can fall between two commits with the same timestamp.
+	const at = start + 2000
+	seed.AddMessage("m3", "ses_watch", at, at, `{"role":"assistant"}`)
+	assert.False(t, poll())
+	seed.AddPart("p3", "m3", "ses_watch", at, at, `{"type":"text","text":"Split reply"}`)
+	require.False(t, pending.IsZero())
+	pending = pending.Add(-time.Second)
+	assert.True(t, poll())
+	msgs, err := archive.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, "Split reply", msgs[2].Content)
 	require.False(t, poll())
 }

@@ -359,8 +359,7 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 			return changed
 		}
 		*lastFileMtime = w.engine.SourceMtime(ctx, sessionID)
-		// Source file (re-)resolved — trigger fallback sync
-		// immediately since content likely differs from DB.
+		// A newly resolved source may already differ from the archive.
 		*fileMtimeChangedAt = time.Now().Add(-syncFallbackDelay())
 	}
 
@@ -385,12 +384,12 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	if fileMtimeChangedAt.IsZero() {
 		return changed
 	}
-	refresh := w.engine.SyncSingleSessionContext
+	refresh, delay := w.engine.SyncSingleSessionContext, syncFallbackDelay()
 	if agent, ok := parser.AgentByPrefix(sessionID); ok && ingest.IsOpenCodeFormatSQLiteVirtualPath(agent.Type, *sourcePath) {
-		// OpenCode tracks changes per session. Refresh immediately, skipping
-		// replies the archive watcher already imported.
-		refresh = w.engine.RefreshSessionWithSubagentsContext
-	} else if time.Since(*fileMtimeChangedAt) < syncFallbackDelay() {
+		// Give separately committed text time to arrive before consuming the message timestamp.
+		refresh, delay = w.engine.RefreshSessionWithSubagentsContext, min(delay, time.Second)
+	}
+	if time.Since(*fileMtimeChangedAt) < delay {
 		return changed
 	}
 	*fileMtimeChangedAt = time.Time{}
