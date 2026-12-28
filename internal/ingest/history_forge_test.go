@@ -60,7 +60,7 @@ func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
 			name:  "attachment removed from the kept tail",
 			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), user("file"), reply("a2", 20)},
 			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), reply("a2", 20)},
-			want:  []string{"p1", "a1", "s1", "p2", "file", "a2"}, output: 30,
+			want:  []string{"p1", "a1", "p2", "file", "a2", "s1", "p2", "a2"}, output: 30,
 		},
 		{
 			name:  "reasoning copied into the first kept reply",
@@ -72,7 +72,7 @@ func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
 			name:  "two compactions between syncs",
 			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), reply("a2", 20)},
 			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), summary("s2", 50), user("p3"), reply("a4", 40)},
-			want:  []string{"p1", "a1", "s1", "p2", "a2", "s2", "p3", "a4"}, output: 100,
+			want:  []string{"p1", "a1", "p2", "a2", "s1", "p2", "s2", "p3", "a4"}, output: 100,
 		},
 		{
 			name:  "first read after the compaction",
@@ -96,13 +96,19 @@ func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
 			name:  "compaction and later reply rewind between syncs",
 			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3", 30)},
 			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3-rewound", 15)},
-			want:  []string{"p1", "a1", "s1", "p2", "a2", "p3", "a3-rewound"}, output: 45,
+			want:  []string{"p1", "a1", "p2", "a2", "p3", "a3", "s1", "p2", "a2", "p3", "a3-rewound"}, output: 60,
 		},
 		{
-			name:  "compaction removing attachment and later reply rewind between syncs",
-			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), user("file"), reply("a2", 20), user("p3"), reply("a3", 30)},
-			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3-rewound", 15)},
-			want:  []string{"p1", "a1", "s1", "p2", "file", "a2", "p3", "a3-rewound"}, output: 45,
+			name:  "a rewritten reply behind the summary does not count its tokens again",
+			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), reply("a2", 20)},
+			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), reply("a2 again", 5)},
+			want:  []string{"p1", "a1", "p2", "a2", "s1", "p2", "a2 again"}, output: 30,
+		},
+		{
+			name:  "an older copy of the source keeps the later summary",
+			prior: []db.Message{user("p1"), reply("a1", 10), summary("s1", 0), user("p2"), reply("a2", 20), summary("s2", 0)},
+			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2")},
+			want:  []string{"p1", "a1", "s1", "p2", "a2", "s2", "s1", "p2"}, output: 30,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,58 +166,57 @@ func TestReconcileProviderHistoryForgeAttachmentAcrossTurnsAndRewind(t *testing.
 		return out
 	}
 
-	// Compaction drops user("file") from the kept tail.
+	// Compaction drops user("file") from the kept tail, so the tail is not a repeat
+	// and shows again.
 	prior := []db.Message{user("p1"), reply("a1", 10), user("p2"), user("file"), reply("a2", 20)}
 	res, err := ingest.ReconcileProviderHistory(t.Context(),
 		candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20)),
 		&ingest.PriorSession{Messages: prior}, ingest.ContentOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2"}, contents(res.Candidate.Messages))
+	assert.Equal(t, []string{"p1", "a1", "p2", "file", "a2", "s1", "p2", "a2"}, contents(res.Candidate.Messages))
 
-	// A later turn appended after s1 keeps user("file") in place.
+	// A later turn follows.
 	res, err = ingest.ReconcileProviderHistory(t.Context(),
 		candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3", 30)),
 		&ingest.PriorSession{Messages: res.Candidate.Messages}, ingest.ContentOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "p3", "a3"}, contents(res.Candidate.Messages))
+	assert.Equal(t, []string{"p1", "a1", "p2", "file", "a2", "s1", "p2", "a2", "p3", "a3"}, contents(res.Candidate.Messages))
 
-	// Rewinding a later reply while s1 remains unchanged keeps user("file") on
-	// the earlier matched turn.
+	// Rewinding a later reply takes it back, and nothing in front of s1.
 	rewoundSameSummary := res.Candidate.Messages
 	for range 2 {
 		r, err := ingest.ReconcileProviderHistory(t.Context(),
 			candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3-rewound", 15)),
 			&ingest.PriorSession{Messages: rewoundSameSummary}, ingest.ContentOptions{})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "p3", "a3-rewound"}, contents(r.Candidate.Messages))
+		assert.Equal(t, []string{"p1", "a1", "p2", "file", "a2", "s1", "p2", "a2", "p3", "a3-rewound"}, contents(r.Candidate.Messages))
 		rewoundSameSummary = r.Candidate.Messages
 	}
 
-	// Rewinding both the later prompt and reply while s1 remains unchanged keeps
-	// user("file") without resurrecting the rewound prompt p3.
+	// So does rewinding the later prompt and reply.
 	rewoundTurn := res.Candidate.Messages
 	for range 2 {
 		r, err := ingest.ReconcileProviderHistory(t.Context(),
 			candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p4"), reply("a4", 25)),
 			&ingest.PriorSession{Messages: rewoundTurn}, ingest.ContentOptions{})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "p4", "a4"}, contents(r.Candidate.Messages))
+		assert.Equal(t, []string{"p1", "a1", "p2", "file", "a2", "s1", "p2", "a2", "p4", "a4"}, contents(r.Candidate.Messages))
 		rewoundTurn = r.Candidate.Messages
 	}
 
-	// A second compaction evicting a2 still preserves user("file") ahead of s2.
+	// A second compaction keeps everything in front of s2.
 	res, err = ingest.ReconcileProviderHistory(t.Context(),
 		candidate(user("p1"), summary("s1", 10), user("p2"), summary("s2", 20), user("p3"), reply("a3", 30)),
 		&ingest.PriorSession{Messages: res.Candidate.Messages}, ingest.ContentOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "s2", "p3", "a3"}, contents(res.Candidate.Messages))
+	assert.Equal(t, []string{"p1", "a1", "p2", "file", "a2", "s1", "p2", "a2", "s2", "p3", "a3"}, contents(res.Candidate.Messages))
 
-	// Rewinding a reply after s2 replaces the rewound tail instead of keeping stale rows.
+	// Rewinding a reply behind s2 takes back only that reply.
 	res, err = ingest.ReconcileProviderHistory(t.Context(),
 		candidate(user("p1"), summary("s1", 10), user("p2"), summary("s2", 20), user("p3"), reply("a3-rewound", 15)),
 		&ingest.PriorSession{Messages: res.Candidate.Messages}, ingest.ContentOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "s2", "p3", "a3-rewound"}, contents(res.Candidate.Messages))
+	assert.Equal(t, []string{"p1", "a1", "p2", "file", "a2", "s1", "p2", "a2", "s2", "p3", "a3-rewound"}, contents(res.Candidate.Messages))
 }
 
 func TestReconcileProviderHistoryForgeOverTokenCap(t *testing.T) {
@@ -304,7 +309,8 @@ func TestReconcileProviderHistoryForgeSwitchUsageToFull(t *testing.T) {
 					got = append(got, m.Content)
 					output += m.OutputTokens
 				}
-				assert.Equal(t, []string{"p1", "", "s1", "p2", "a2"}, got)
+				// The archived rows have no text, so a2 cannot be a repeat.
+				assert.Equal(t, []string{"p1", "", "", "s1", "p2", "a2"}, got)
 				assert.Equal(t, 30, output)
 				_, prior = db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, policy)
 			}
@@ -400,25 +406,6 @@ func TestReconcileProviderHistoryForgeUsageOnlyMixedSummaries(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 65, totalOutput(res2.Candidate.Messages))
 			_, prior = db.ProjectSessionForStoragePolicy(res2.Candidate.Session, res2.Candidate.Messages, config.ArchiveContentUsage)
-		}
-	})
-
-	t.Run("two compactions between syncs and replay", func(t *testing.T) {
-		t.Parallel()
-		_, prior := db.ProjectSessionForStoragePolicy(session, []db.Message{
-			user("p1"), reply("a1", 100, 10), user("p2"), reply("a2", 200, 20), user("p3"), reply("a3", 300, 30),
-		}, config.ArchiveContentUsage)
-
-		cand := ingest.Candidate{
-			Session:  session,
-			Messages: []db.Message{user("p1"), summaryNoUsage("s1"), user("p2"), summary("s2", 200, 20), user("p3"), reply("a3", 300, 30)},
-			Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
-		}
-		for range 2 {
-			res, err := ingest.ReconcileProviderHistory(t.Context(), cand, &ingest.PriorSession{Messages: prior}, opts)
-			require.NoError(t, err)
-			assert.Equal(t, 60, totalOutput(res.Candidate.Messages))
-			_, prior = db.ProjectSessionForStoragePolicy(res.Candidate.Session, res.Candidate.Messages, config.ArchiveContentUsage)
 		}
 	})
 }

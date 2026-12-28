@@ -1,0 +1,151 @@
+package ingest_test
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
+)
+
+// Conversations with random turns, compactions and syncs. Whatever happens
+// between two syncs, the archive keeps every text it has seen, shows everything
+// that the source holds, and counts each token once.
+func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		agent  parser.AgentType
+		policy config.ArchiveContent
+	}{
+		{parser.AgentForge, config.ArchiveContentFull},
+		{parser.AgentForge, config.ArchiveContentUsage},
+		{parser.AgentDeepSeekTUI, config.ArchiveContentFull},
+	} {
+		t.Run(string(tc.agent)+"/"+string(tc.policy), func(t *testing.T) {
+			t.Parallel()
+			for seed := range uint64(60) {
+				random := rand.New(rand.NewPCG(seed, 0))
+				var source, archive []db.Message
+				seen := map[string]bool{}
+				spent, summaries := 0, 0
+				for step := range 24 {
+					switch n := random.IntN(10); {
+					case n < 5: // A turn. Some prompts and replies repeat.
+						prompt, answer := fmt.Sprintf("p%d", step), fmt.Sprintf("a%d", step)
+						if random.IntN(3) == 0 {
+							prompt = "continue"
+						}
+						if random.IntN(4) == 0 {
+							answer = "Done."
+						}
+						output := 1 + random.IntN(50)
+						if tc.agent == parser.AgentDeepSeekTUI {
+							output = 0
+						}
+						spent += output
+						source = append(source, compactionRow("user", prompt, 0), compactionRow("assistant", answer, output))
+					case n < 7: // A compaction.
+						summaries++
+						text := fmt.Sprintf("summary %d", summaries)
+						if tc.agent == parser.AgentForge {
+							source = compactForge(random, source, text)
+						} else {
+							source = compactCodeWhale(random, source, text)
+						}
+					default: // A sync, read twice.
+						for read := range 2 {
+							result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+								Session:  db.Session{ID: "one", Agent: string(tc.agent)},
+								Messages: slices.Clone(source),
+								Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: tc.agent}},
+							}, &ingest.PriorSession{Messages: archive}, ingest.ContentOptions{ArchiveContent: tc.policy})
+							require.NoError(t, err)
+							_, stored := db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, tc.policy)
+							require.True(t, read == 0 || sameContents(archive, stored), "seed %d step %d: a second read changed the archive", seed, step)
+							archive = stored
+						}
+						total, texts := 0, map[string]bool{}
+						for _, m := range archive {
+							total += m.OutputTokens
+							texts[m.Content] = true
+						}
+						require.Equal(t, spent, total, "seed %d step %d: tokens", seed, step)
+						if tc.policy.UsageOnly() {
+							continue
+						}
+						for _, m := range source {
+							seen[m.Content] = true
+						}
+						for text := range seen {
+							require.True(t, texts[text], "seed %d step %d: lost %q", seed, step, text)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func compactionRow(role, text string, output int) db.Message {
+	m := db.Message{Role: role, Content: text}
+	if output > 0 {
+		m.OutputTokens, m.HasOutputTokens = output, true
+		m.TokenUsage = fmt.Appendf(nil, `{"input_tokens":%d,"output_tokens":%d}`, output*10, output)
+	}
+	return m
+}
+
+func compactionSummary(text string, output int) db.Message {
+	m := compactionRow("system", text, output)
+	m.IsSystem, m.IsCompactBoundary = true, true
+	return m
+}
+
+// compactForge replaces everything from the first reply behind the last summary
+// up to a kept tail, and moves the usage of the removed replies to the summary.
+func compactForge(random *rand.Rand, source []db.Message, text string) []db.Message {
+	first := 0
+	for i, m := range source {
+		if m.IsCompactBoundary {
+			first = i + 1
+		}
+	}
+	for first < len(source) && source[first].Role != "assistant" {
+		first++
+	}
+	if first == len(source) {
+		return source
+	}
+	tail := first + 1 + random.IntN(len(source)-first)
+	output := 0
+	for _, m := range source[first:tail] {
+		output += m.OutputTokens
+	}
+	return slices.Concat(source[:first], []db.Message{compactionSummary(text, output)}, source[tail:])
+}
+
+// compactCodeWhale keeps some older prompts and a recent tail in front of one
+// summary, which takes the place of the earlier one.
+func compactCodeWhale(random *rand.Rand, source []db.Message, text string) []db.Message {
+	messages := slices.DeleteFunc(slices.Clone(source), func(m db.Message) bool { return m.IsCompactBoundary })
+	if len(messages) == 0 {
+		return source
+	}
+	source = messages
+	tail := random.IntN(len(source) + 1)
+	copies := slices.DeleteFunc(slices.Clone(source[:tail]), func(m db.Message) bool {
+		return m.Role != "user" || random.IntN(2) == 0
+	})
+	return slices.Concat(copies, source[tail:], []db.Message{compactionSummary(text, 0)})
+}
+
+func sameContents(a, b []db.Message) bool {
+	return slices.EqualFunc(a, b, func(x, y db.Message) bool {
+		return x.Role == y.Role && x.Content == y.Content && x.OutputTokens == y.OutputTokens
+	})
+}

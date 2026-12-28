@@ -287,14 +287,14 @@ func TestForgeCompactionSwitchUsageToFullOrTranscripts(t *testing.T) {
 
 			check := func() {
 				t.Helper()
-				assert.Equal(t, 70, forgeOutputTokens(t, reopenedDB), "surviving reply must not be duplicated")
+				assert.Equal(t, 70, forgeOutputTokens(t, reopenedDB), "the surviving reply counts once")
 				messages := fetchMessages(t, reopenedDB, forgeCompactionID)
 				got := make([]string, len(messages))
 				for i, m := range messages {
 					got[i] = m.Content
 				}
 				assert.Equal(t, []string{
-					"Where do marigolds go?", "", forgeSummaryOne, "continue", "Watered.", "Now the roses.", "Pruned.",
+					"Where do marigolds go?", "", "", forgeSummaryOne, "continue", "Watered.", "Now the roses.", "Pruned.",
 				}, got)
 			}
 			check()
@@ -341,51 +341,4 @@ func TestForgeCompactionUsageOnlyMixedSummaries(t *testing.T) {
 	assert.Equal(t, 65, forgeOutputTokens(t, env.db), "replyTwo must not be double-counted")
 	require.False(t, env.engine.ResyncAll(t.Context(), nil).Aborted)
 	assert.Equal(t, 65, forgeOutputTokens(t, env.db))
-}
-
-func TestForgeCompactionWithLaterTailRewindBetweenSyncs(t *testing.T) {
-	t.Parallel()
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
-		t.Run(string(policy), func(t *testing.T) {
-			t.Parallel()
-			env := setupSingleAgentTestEnv(t, parser.AgentForge)
-			env.db.SetArchiveContent(policy)
-			forge := createForgeDB(t, env.forgeDir)
-
-			first := forgePrompt("First")
-			second := forgePrompt("Second")
-			replyTwo := forgeReply("Answer two.", 200, 20)
-			third := forgePrompt("Third")
-			forge.saveContext(t, "2026-05-02 10:00:00",
-				first, forgeReply("Answer one.", 100, 10), second, replyTwo, third, forgeReply("Answer three.", 300, 30))
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-			require.Equal(t, 60, forgeOutputTokens(t, env.db))
-
-			// Between syncs, Forge compacts reply one into s1, keeps turns two
-			// and three, and then turn three is rewound to a shorter reply.
-			s1 := forgeSummary(forgeSummaryOne, 100, 10)
-			forge.saveContext(t, "2026-05-02 10:01:00",
-				first, s1, second, replyTwo, third, forgeReply("Answer three rewound.", 150, 15))
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-
-			check := func() {
-				t.Helper()
-				assert.Equal(t, 45, forgeOutputTokens(t, env.db), "surviving turn must not be duplicated and rewound reply must be replaced")
-				if policy == config.ArchiveContentUsage {
-					return
-				}
-				messages := fetchMessages(t, env.db, forgeCompactionID)
-				got := make([]string, len(messages))
-				for i, m := range messages {
-					got[i] = m.Content
-				}
-				assert.Equal(t, []string{
-					"First", "Answer one.", forgeSummaryOne, "Second", "Answer two.", "Third", "Answer three rewound.",
-				}, got)
-			}
-			check()
-			require.False(t, env.engine.ResyncAll(t.Context(), nil).Aborted)
-			check()
-		})
-	}
 }
