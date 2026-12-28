@@ -205,8 +205,12 @@ type compactionLabels struct {
 }
 
 // Match the MCP SDK's HTML and JavaScript escaping, which also bounds CLI JSON.
+// A value that does not encode counts as too large, so it is never sent.
 func compactionJSONSize(v any) int {
-	data, _ := json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true))
+	data, err := json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return 1 << 30
+	}
 	return len(data)
 }
 

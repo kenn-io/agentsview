@@ -1,7 +1,6 @@
 package sync_test
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/sync"
 
 	"github.com/stretchr/testify/assert"
@@ -33,10 +33,9 @@ func vsCopilotTraceLine(
 			conversationID + `"}}`,
 	}
 	for key, value := range attrs {
-		encoded, _ := json.Marshal(value)
 		allAttrs = append(allAttrs,
 			`{"key":"`+key+`","value":{"stringValue":`+
-				string(encoded)+`}}`,
+				stringutil.QuoteJSON(value)+`}}`,
 		)
 	}
 	return `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"trace",` +
@@ -271,6 +270,7 @@ func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T)
 		Machine: "local",
 	})
 
+	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 2, stats.Synced,
 		"both conversations in the file should sync")
@@ -290,6 +290,14 @@ func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T)
 	require.NoError(t, err,
 		"resolved source path should open: %s", resolved)
 	require.NoError(t, f.Close())
+
+	require.NoError(t, os.Truncate(tracePath, 0))
+	engine.SyncPaths([]string{tracePath})
+	for _, id := range []string{dominant, secondary} {
+		archived, err := database.GetSessionFull(t.Context(), "visualstudio-copilot:"+id)
+		require.NoError(t, err)
+		assertSourceMissingState(t, archived)
+	}
 }
 
 // TestSyncEngineVisualStudioCopilotReadErrorNotCachedAsSkip verifies that a

@@ -577,10 +577,14 @@ func (s *Store) GetAnalyticsSignalSessions(
 func trendsTermsKeys(
 	f db.AnalyticsFilter, terms []db.TrendTermInput, granularity string,
 ) (string, string, error) {
+	variant, err := db.TrendsKeptVariant(terms, granularity)
+	if err != nil {
+		return "", "", err
+	}
 	key, err := json.Marshal(struct {
 		Filter  db.AnalyticsFilter
 		Variant string
-	}{f, db.TrendsKeptVariant(terms, granularity)})
+	}{f, variant})
 	selection := string(key)
 	return selection, "trends|" + selection, err
 }

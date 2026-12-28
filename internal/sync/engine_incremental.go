@@ -564,11 +564,11 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{forceReplace: true, fullParseReason: "rewritten in place"}, false
 	}
 
-	// An accepted Claude checkpoint already verified the tail at the stored
+	// An accepted checkpoint already verified the tail at the stored
 	// offset. Without one (including the first growth after a full parse),
 	// split the usual bootstrap hash at that offset. A longer rewrite can
 	// leave just a newline there, which the append parser would skip.
-	if agent == parser.AgentClaude && checkpoint == nil {
+	if (agent == parser.AgentClaude || isCodexFormatAgent(agent)) && checkpoint == nil {
 		storedHash, ok := e.db.GetSessionFileHash(ctx, inc.ID)
 		if !ok || storedHash == "" {
 			return processResult{forceReplace: true, fullParseReason: "missing source hash"}, false

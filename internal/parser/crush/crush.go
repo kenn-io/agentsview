@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // CrushProjectsFileName is the registry file inside Crush's data directory
@@ -620,16 +621,14 @@ func crushParseToolResult(part gjson.Result) (parser.ParsedToolResult, bool) {
 	if !content.Exists() || content.Type == gjson.Null {
 		return parser.ParsedToolResult{ToolUseID: "crush:" + toolUseID, ContentRaw: "null"}, true
 	}
-	var quoted []byte
+	quoted := content.Raw
 	if content.Type == gjson.String {
-		quoted, _ = json.Marshal(content.Str)
-	} else {
-		quoted = []byte(content.Raw)
+		quoted = stringutil.QuoteJSON(content.Str)
 	}
 	return parser.ParsedToolResult{
 		ToolUseID:     "crush:" + toolUseID,
 		ContentLength: len(content.Str),
-		ContentRaw:    string(quoted),
+		ContentRaw:    quoted,
 	}, true
 }
 
