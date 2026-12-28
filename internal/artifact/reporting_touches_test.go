@@ -116,7 +116,7 @@ func TestArtifactRepositoryReferenceHidesLocalPath(t *testing.T) {
 	localRefs[0].LocalAncestorRootKeys = []string{"local-ancestor"}
 	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes"}, ReplaceMessages: true,
-		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "file", RepositoryTouches: localRefs}}}},
+		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "exec_command", Category: "Bash", RepositoryTouches: localRefs}}}},
 	}})
 	require.NoError(t, err)
 	data, err := source.LoadArtifactExportData(ctx, "s", artifactExportLoadLimits(productionArtifactLimits()))
