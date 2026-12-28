@@ -1429,3 +1429,58 @@ func TestArchiveHiddenUsage(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.True(t, rows[0].IsSystem)
 }
+
+func TestUsageOnlyForgeRetainsContentFreeCompactBoundaries(t *testing.T) {
+	t.Parallel()
+	rows := []Message{
+		{SessionID: "forge:s", Ordinal: 0, Role: "user", Content: "prompt"},
+		{SessionID: "forge:s", Ordinal: 1, Role: "assistant", Model: "claude-sonnet-4", Content: "reply 1", OutputTokens: 10, HasOutputTokens: true, TokenUsage: []byte(`{"input_tokens":100,"output_tokens":10}`)},
+		{SessionID: "forge:s", Ordinal: 2, Role: "system", Content: "summary without usage", IsSystem: true, IsCompactBoundary: true},
+		{SessionID: "forge:s", Ordinal: 3, Role: "assistant", Model: "claude-sonnet-4", Content: "reply 2", OutputTokens: 20, HasOutputTokens: true, TokenUsage: []byte(`{"input_tokens":200,"output_tokens":20}`)},
+		{SessionID: "forge:s", Ordinal: 4, Role: "system", Model: "claude-sonnet-4", Content: "summary with usage", IsSystem: true, IsCompactBoundary: true, OutputTokens: 5, HasOutputTokens: true, TokenUsage: []byte(`{"input_tokens":50,"output_tokens":5}`)},
+	}
+	check := func(t *testing.T, got []Message) {
+		t.Helper()
+		require.Len(t, got, 4)
+		assert.Equal(t, "assistant", got[0].Role)
+		assert.False(t, got[0].IsCompactBoundary)
+		assert.Empty(t, got[0].Content)
+
+		assert.Equal(t, "system", got[1].Role)
+		assert.True(t, got[1].IsSystem)
+		assert.True(t, got[1].IsCompactBoundary)
+		assert.Empty(t, got[1].Content)
+		assert.Empty(t, got[1].TokenUsage)
+
+		assert.Equal(t, "assistant", got[2].Role)
+		assert.False(t, got[2].IsCompactBoundary)
+		assert.Empty(t, got[2].Content)
+
+		assert.Equal(t, "system", got[3].Role)
+		assert.True(t, got[3].IsSystem)
+		assert.True(t, got[3].IsCompactBoundary)
+		assert.Empty(t, got[3].Content)
+		assert.Equal(t, 5, got[3].OutputTokens)
+	}
+
+	t.Run("projection", func(t *testing.T) {
+		t.Parallel()
+		_, projected := ProjectSessionForStoragePolicy(Session{ID: "forge:s", Agent: "forge"}, rows, config.ArchiveContentUsage)
+		check(t, projected)
+	})
+
+	t.Run("copy", func(t *testing.T) {
+		t.Parallel()
+		source := testDB(t)
+		require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "forge:s", Agent: "forge", FilePath: new("/synthetic/.forge.db#s")}))
+		require.NoError(t, source.InsertMessages(t.Context(), rows))
+		dest := testDB(t)
+		dest.SetArchiveContent(config.ArchiveContentUsage)
+		copied, err := dest.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
+		require.NoError(t, err)
+		require.Len(t, copied, 1)
+		got, err := dest.GetAllMessages(t.Context(), "forge:s")
+		require.NoError(t, err)
+		check(t, got)
+	})
+}

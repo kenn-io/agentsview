@@ -335,3 +335,12 @@ func TestParseTokenUsageScientificAndDecimalNumbers(t *testing.T) {
 		assert.Equal(t, int64(100), got.OutputTokens)
 	})
 }
+
+func TestParseUncappedTokenUsage(t *testing.T) {
+	t.Parallel()
+	got := ParseUncappedTokenUsage(`{"input_tokens":2100000,"output_tokens":2200000,"cache_read_input_tokens":2300000,"reasoning_tokens":-5}`)
+	assert.Equal(t, int64(2_100_000), got.InputTokens)
+	assert.Equal(t, int64(2_200_000), got.OutputTokens)
+	assert.Equal(t, int64(2_300_000), got.CacheReadTokens)
+	assert.Equal(t, int64(0), got.ReasoningTokens)
+}
