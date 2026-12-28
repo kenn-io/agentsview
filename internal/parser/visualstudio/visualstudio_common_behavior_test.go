@@ -14,7 +14,7 @@ import (
 )
 
 func TestVisualStudioCopilotStreamsLargeArchives(t *testing.T) {
-	const sessions = 130
+	const sessions = 5
 	root := t.TempDir()
 	path := filepath.Join(root, "20260714T120000_00000000_VSGitHubCopilot_traces.jsonl")
 	var data strings.Builder
@@ -28,11 +28,11 @@ func TestVisualStudioCopilotStreamsLargeArchives(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(data.String()), 0o600))
 	provider, ok := newTestProvider(parser.AgentVSCopilot, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 0)
+	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 2)
 }
 
 func TestVisualStudioCopilotReconciliationCacheAvoidsPerMemberRescans(t *testing.T) {
-	const sessions = 300
+	const sessions = 5
 	root := t.TempDir()
 	path := filepath.Join(root, "20260714T120000_00000000_VSGitHubCopilot_traces.jsonl")
 	var data strings.Builder

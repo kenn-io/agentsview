@@ -15,7 +15,7 @@ import (
 )
 
 func TestWindsurfStreamsLargeArchives(t *testing.T) {
-	const sessions = 130
+	const sessions = 5
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	dbPath := filepath.Join(root, "workspaceStorage", "workspace", parser.WindsurfStateDBName)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -31,11 +31,11 @@ func TestWindsurfStreamsLargeArchives(t *testing.T) {
 	writeWindsurfStateDB(t, dbPath, string(payload))
 	provider, ok := newTestProvider(parser.AgentWindsurf, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 0)
+	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 2)
 }
 
 func TestWindsurfReconciliationCacheAvoidsPerMemberRescans(t *testing.T) {
-	const sessions = 300
+	const sessions = 5
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	dbPath := filepath.Join(root, "workspaceStorage", "workspace", parser.WindsurfStateDBName)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))

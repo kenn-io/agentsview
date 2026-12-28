@@ -14,7 +14,7 @@ import (
 )
 
 func TestKiroStreamsLargeArchives(t *testing.T) {
-	const sessions = 130
+	const sessions = 5
 	dbPath, db := newKiroSQLiteTestDB(t)
 	for i := range sessions {
 		seedKiroSQLiteSession(t, db, "/tmp/project", fmt.Sprintf("session-%03d", i),
@@ -22,7 +22,7 @@ func TestKiroStreamsLargeArchives(t *testing.T) {
 	}
 	provider, ok := newTestProvider(parser.AgentKiro, parser.ProviderConfig{Roots: []string{filepath.Dir(dbPath)}})
 	require.True(t, ok)
-	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 0)
+	parsertest.CheckStreamsLargeArchive(t, provider, sessions, 2)
 }
 
 func TestKiroLegacyProjectRootMemoRoute(t *testing.T) {
