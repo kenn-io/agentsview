@@ -141,7 +141,7 @@ func mustMarshal(t *testing.T, v any) []byte {
 func TestSessionExportSingleFieldMatchesFullExport(t *testing.T) {
 	ctx := t.Context()
 	dCore, _ := seedRichUsageCacheExportArchive(t)
-	d := New(analyticsdb.New(usagedb.New(dCore)))
+	d := New(analyticsdb.New(usagedb.New(dCore.DB)))
 	_, err := d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET start_cwd = '/work/' || id`)

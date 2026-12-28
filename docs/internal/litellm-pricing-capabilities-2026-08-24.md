@@ -89,7 +89,7 @@ especially the five-field `ModelPricing` structure and `PricingBand` at lines
 26-46, the four base fields parsed at lines 99-145, and band parsing at lines
 149-219. Agentsview persists those complete bands and selects the highest band
 whose threshold is below the request's total input tokens. The storage model is
-in [`internal/db/usagedb/pricing.go`](../../internal/db/usagedb/pricing.go) at lines 14-32.
+in [`internal/db/pricing_rows.go`](../../internal/db/pricing_rows.go) at lines 13-32.
 
 The restored embedded snapshot was generated from LiteLLM commit `418c7c...`.
 Direct inspection of the snapshot confirms that Agentsview retained the Luna

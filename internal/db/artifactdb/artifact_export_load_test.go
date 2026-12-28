@@ -48,7 +48,8 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 
 	t.Run("usage events", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
-		require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
+		databaseUsage := usagedb.New(database.DB)
+		require.NoError(t, databaseUsage.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
 			artifactExportLoadUsageEvent(0),
 			artifactExportLoadUsageEvent(1),
 		}))
@@ -58,7 +59,7 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, data.UsageEvents, 2)
 
-		require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
+		require.NoError(t, databaseUsage.ReplaceSessionUsageEvents(t.Context(), "session", []db.UsageEvent{
 			artifactExportLoadUsageEvent(0),
 			artifactExportLoadUsageEvent(1),
 			artifactExportLoadUsageEvent(2),

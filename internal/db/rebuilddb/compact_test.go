@@ -452,14 +452,15 @@ func TestCompactRestartsUsageCacheBackfill(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	started := make(chan struct{}, 4)
-	usagedb.New(database.DB).SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
-	require.NoError(t, usagedb.New(database.DB).StartUsageCacheBackfill(t.Context()))
+	databaseUsage := usagedb.New(database.DB)
+	databaseUsage.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
+	require.NoError(t, databaseUsage.StartUsageCacheBackfill(t.Context()))
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "initial backfill pass did not start")
 	}
-	require.NoError(t, usagedb.New(database.DB).WaitUsageCacheBackfill(t.Context()))
+	require.NoError(t, databaseUsage.WaitUsageCacheBackfill(t.Context()))
 
 	_, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),
