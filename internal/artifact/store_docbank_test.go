@@ -147,7 +147,7 @@ func TestDocbankIteratorClosesWalkerExactlyOnce(t *testing.T) {
 		t.Parallel()
 
 		walker := &docbankWalkerStub{}
-		iterator := &docbankOriginIterator{
+		iterator := &docbankEntryIterator{
 			iterator: docbankIterator{
 				opened: true,
 				state:  docbankTraversal{walker: walker},
@@ -164,7 +164,7 @@ func TestDocbankIteratorClosesWalkerExactlyOnce(t *testing.T) {
 	t.Run("cancellation", func(t *testing.T) {
 		t.Parallel()
 		walker := &docbankWalkerStub{}
-		iterator := &docbankOriginIterator{
+		iterator := &docbankEntryIterator{
 			iterator: docbankIterator{
 				opened: true,
 				state:  docbankTraversal{walker: walker},
@@ -184,7 +184,7 @@ func TestDocbankIteratorClosesWalkerExactlyOnce(t *testing.T) {
 		t.Parallel()
 
 		walker := &docbankWalkerStub{}
-		iterator := &docbankOriginIterator{
+		iterator := &docbankEntryIterator{
 			iterator: docbankIterator{
 				opened: true,
 				state:  docbankTraversal{walker: walker},

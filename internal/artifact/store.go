@@ -286,19 +286,8 @@ type ArtifactStore interface {
 	Create(context.Context, Ref, Identity, string, io.Reader) (CreateResult, error)
 	Stat(context.Context, Ref) (Entry, error)
 	Open(context.Context, Ref) (Entry, VerifiedReader, error)
-	Origins(context.Context) (OriginIterator, error)
 	Entries(context.Context, string, Kind) (EntryIterator, error)
 	Quarantine(context.Context, Ref, string) error
-	Trash(context.Context, Ref) error
-	RepairContent(context.Context, Identity, io.Reader) error
-}
-
-// OriginIterator owns one stable origin traversal until EOF or Close. Next may
-// use a different bounded page size on each call and returns io.EOF with the
-// final non-empty page.
-type OriginIterator interface {
-	Next(context.Context, int) ([]string, error)
-	Close() error
 }
 
 // EntryIterator owns one stable collection traversal until EOF or Close. Next
