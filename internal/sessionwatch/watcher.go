@@ -362,17 +362,14 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	mtime := w.engine.SourceMtime(ctx, sessionID)
 	if mtime == 0 {
 		// File disappeared; try to re-resolve later.
-		*sourcePath = ""
-		*lastFileMtime = 0
-		*fileMtimeChangedAt = time.Time{}
+		*sourcePath, *lastFileMtime, *fileMtimeChangedAt = "", 0, time.Time{}
 		sourceMissingObserver.Load().(func(string))(sessionID)
 		return changed
 	}
 
-	newer := mtime > *lastFileMtime
-	if mtime != *lastFileMtime {
-		*sourcePath = w.engine.FindSourceFile(ctx, sessionID)
-		*lastFileMtime = mtime
+	gap := time.Duration(mtime - *lastFileMtime)
+	if gap != 0 {
+		*sourcePath, *lastFileMtime = w.engine.FindSourceFile(ctx, sessionID), mtime
 		if fileMtimeChangedAt.IsZero() {
 			*fileMtimeChangedAt = time.Now()
 		}
@@ -383,9 +380,12 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	var next time.Time
 	if agent, ok := parser.AgentByPrefix(sessionID); ok && ingest.IsOpenCodeFormatSQLiteVirtualPath(agent.Type, *sourcePath) {
 		refresh = w.engine.RefreshSessionWithSubagentsContext
-		// Let the archive watcher batch streaming replies, then pick up any trailing text.
-		if newer {
+		// Show the first update after a pause, then let the archive watcher batch the stream.
+		if gap > 0 {
 			next = time.Now()
+			if gap >= delay {
+				delay = 0
+			}
 		} else {
 			delay = min(delay, time.Second)
 		}

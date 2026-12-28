@@ -855,4 +855,26 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	assert.Equal(t, "Last reply", msgs[4].Content)
 	require.True(t, pending.IsZero())
 	require.False(t, poll())
+
+	// After a pause, the archive watcher sees the empty reply first.
+	// Show its first text while the rest of the reply is still streaming.
+	const resumed = last + 10000
+	seed.AddMessage("m6", "ses_watch", resumed, resumed, `{"role":"assistant"}`)
+	seed.AddPart("p6", "m6", "ses_watch", resumed, resumed, `{"type":"text","text":""}`)
+	require.NoError(t, engine.SyncSingleSessionContext(ctx, id))
+	require.True(t, poll())
+	writeChunk := func(at int64, content string) {
+		t.Helper()
+		_, err := writer.ExecContext(ctx, "UPDATE part SET time_updated=?, data=? WHERE id='p6'", at, content)
+		require.NoError(t, err)
+	}
+	writeChunk(resumed+500, `{"type":"text","text":"First chunk"}`)
+	require.True(t, poll())
+	msgs, err = archive.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 6)
+	assert.Equal(t, "First chunk", msgs[5].Content)
+	writeChunk(resumed+1500, `{"type":"text","text":"First chunk and more"}`)
+	pending = pending.Add(-PollInterval)
+	require.False(t, poll())
 }
