@@ -3,7 +3,6 @@ package launch
 import (
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 func canonicalTestDir(path string) string {
@@ -327,10 +327,10 @@ func TestReadSessionCwd_LargeLine(t *testing.T) {
 	cwdDir := filepath.Join(dir, "project")
 	require.NoError(t, os.Mkdir(cwdDir, 0o755))
 
-	cwdJSON, _ := json.Marshal(cwdDir)
+	cwdJSON := stringutil.QuoteJSON(cwdDir)
 	// Build a 3MB padding string to exceed the old scanner limit.
 	padding := strings.Repeat("x", 3*1024*1024)
-	line := `{"cwd":` + string(cwdJSON) +
+	line := `{"cwd":` + cwdJSON +
 		`,"big":"` + padding + `"}` + "\n"
 
 	sessionFile := filepath.Join(dir, "session.jsonl")
@@ -346,9 +346,9 @@ func TestReadSessionCwd_CopilotFormat(t *testing.T) {
 	cwdDir := filepath.Join(dir, "project")
 	require.NoError(t, os.Mkdir(cwdDir, 0o755))
 
-	cwdJSON, _ := json.Marshal(cwdDir)
+	cwdJSON := stringutil.QuoteJSON(cwdDir)
 	line := `{"type":"session.start","data":{"sessionId":"abc","context":{"cwd":` +
-		string(cwdJSON) + `}}}` + "\n"
+		cwdJSON + `}}}` + "\n"
 
 	sessionFile := filepath.Join(dir, "session.jsonl")
 	require.NoError(t, os.WriteFile(sessionFile, []byte(line), 0o644))
@@ -364,14 +364,14 @@ func TestReadCursorLastWorkingDir(t *testing.T) {
 	lastDir := filepath.Join(workspaceDir, "frontend")
 	require.NoError(t, os.MkdirAll(lastDir, 0o755))
 
-	firstJSON, _ := json.Marshal(workspaceDir)
-	lastJSON, _ := json.Marshal(lastDir)
+	firstJSON := stringutil.QuoteJSON(workspaceDir)
+	lastJSON := stringutil.QuoteJSON(lastDir)
 	sessionFile := filepath.Join(dir, "cursor.jsonl")
 	content := "" +
 		`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"ReadFile","input":{"path":"/tmp/file.txt"}}]}}` + "\n" +
-		`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` + string(firstJSON) + `}}]}}` + "\n" +
+		`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` + firstJSON + `}}]}}` + "\n" +
 		`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":"relative/path"}}]}}` + "\n" +
-		`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","parameters":{"command":"pwd","working_directory":` + string(lastJSON) + `}}]}}` + "\n"
+		`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","parameters":{"command":"pwd","working_directory":` + lastJSON + `}}]}}` + "\n"
 	require.NoError(t, os.WriteFile(sessionFile, []byte(content), 0o644))
 
 	got := readCursorLastWorkingDir(sessionFile)
@@ -616,8 +616,8 @@ func TestResolveSessionDir(t *testing.T) {
 	sessionFile := filepath.Join(tmpDir, "session.jsonl")
 	cwdDir := filepath.Join(tmpDir, "project")
 	require.NoError(t, os.Mkdir(cwdDir, 0o755))
-	cwdJSON, _ := json.Marshal(cwdDir)
-	content := `{"cwd":` + string(cwdJSON) + `}` + "\n"
+	cwdJSON := stringutil.QuoteJSON(cwdDir)
+	content := `{"cwd":` + cwdJSON + `}` + "\n"
 	require.NoError(t, os.WriteFile(sessionFile, []byte(content), 0o644))
 
 	kiroStoreDir := filepath.Join(tmpDir, "kiro-store")
@@ -630,8 +630,8 @@ func TestResolveSessionDir(t *testing.T) {
 	hashPathCwd := filepath.Join(hashPathDir, "workspace")
 	require.NoError(t, os.MkdirAll(hashPathCwd, 0o755))
 	hashPathSessionFile := filepath.Join(hashPathDir, "session.jsonl")
-	hashPathCwdJSON, _ := json.Marshal(hashPathCwd)
-	hashPathContent := `{"cwd":` + string(hashPathCwdJSON) + `}` + "\n"
+	hashPathCwdJSON := stringutil.QuoteJSON(hashPathCwd)
+	hashPathContent := `{"cwd":` + hashPathCwdJSON + `}` + "\n"
 	require.NoError(t, os.WriteFile(
 		hashPathSessionFile, []byte(hashPathContent), 0o644,
 	))
@@ -652,7 +652,7 @@ func TestResolveSessionDir(t *testing.T) {
 	require.NoError(t, os.WriteFile(cursorTranscript, []byte("{}\n"), 0o644))
 	cursorLastDir := filepath.Join(cursorProject, "frontend")
 	require.NoError(t, os.MkdirAll(cursorLastDir, 0o755))
-	cursorLastDirJSON, _ := json.Marshal(cursorLastDir)
+	cursorLastDirJSON := stringutil.QuoteJSON(cursorLastDir)
 	cursorTranscriptWithLastDir := filepath.Join(
 		tmpDir, ".cursor", "projects",
 		encodeCursorProjectPathForTest(cursorProject),
@@ -663,7 +663,7 @@ func TestResolveSessionDir(t *testing.T) {
 		filepath.Dir(cursorTranscriptWithLastDir), 0o755,
 	))
 	lastDirContent := `{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` +
-		string(cursorLastDirJSON) + `}}]}}` + "\n"
+		cursorLastDirJSON + `}}]}}` + "\n"
 	require.NoError(t, os.WriteFile(
 		cursorTranscriptWithLastDir, []byte(lastDirContent), 0o644,
 	))
@@ -795,7 +795,7 @@ func TestResolveResumeDir(t *testing.T) {
 	cursorLastDir := filepath.Join(cursorProject, "frontend")
 	require.NoError(t, os.MkdirAll(cursorLastDir, 0o755))
 
-	cursorLastDirJSON, _ := json.Marshal(cursorLastDir)
+	cursorLastDirJSON := stringutil.QuoteJSON(cursorLastDir)
 	cursorTranscript := filepath.Join(
 		tmpDir, ".cursor", "projects",
 		encodeCursorProjectPathForTest(cursorProject),
@@ -806,7 +806,7 @@ func TestResolveResumeDir(t *testing.T) {
 		filepath.Dir(cursorTranscript), 0o755,
 	))
 	lastDirContent := `{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` +
-		string(cursorLastDirJSON) + `}}]}}` + "\n"
+		cursorLastDirJSON + `}}]}}` + "\n"
 	require.NoError(t, os.WriteFile(
 		cursorTranscript, []byte(lastDirContent), 0o644,
 	))
@@ -833,7 +833,7 @@ func TestResolveCursorWorkspaceDirUsesLastWorkingDirHint(t *testing.T) {
 		0o755,
 	))
 
-	cursorLastDirJSON, _ := json.Marshal(cursorLastDir)
+	cursorLastDirJSON := stringutil.QuoteJSON(cursorLastDir)
 	cursorTranscript := filepath.Join(
 		tmpDir, ".cursor", "projects",
 		encodeCursorProjectPathForTest(cursorProject),
@@ -844,7 +844,7 @@ func TestResolveCursorWorkspaceDirUsesLastWorkingDirHint(t *testing.T) {
 		filepath.Dir(cursorTranscript), 0o755,
 	))
 	lastDirContent := `{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` +
-		string(cursorLastDirJSON) + `}}]}}` + "\n"
+		cursorLastDirJSON + `}}]}}` + "\n"
 	require.NoError(t, os.WriteFile(
 		cursorTranscript, []byte(lastDirContent), 0o644,
 	))
@@ -904,7 +904,7 @@ func TestResolveCursorWorkspaceDirStaleHintReturnsEmpty(
 	require.NoError(t, os.MkdirAll(staleDir, 0o755))
 
 	encoded := encodeCursorProjectPathForTest(pathA)
-	staleDirJSON, _ := json.Marshal(staleDir)
+	staleDirJSON := stringutil.QuoteJSON(staleDir)
 	cursorTranscript := filepath.Join(
 		tmpDir, ".cursor", "projects",
 		encoded,
@@ -917,7 +917,7 @@ func TestResolveCursorWorkspaceDirStaleHintReturnsEmpty(
 	content := `{"role":"assistant","message":{"content":[` +
 		`{"type":"tool_use","name":"Shell","input":{` +
 		`"command":"pwd","working_directory":` +
-		string(staleDirJSON) + `}}]}}` + "\n"
+		staleDirJSON + `}}]}}` + "\n"
 	require.NoError(t, os.WriteFile(
 		cursorTranscript, []byte(content), 0o644,
 	))
@@ -945,7 +945,7 @@ func TestResolveSessionDirDoesNotUseCursorLastWorkingDirHint(t *testing.T) {
 	require.NoError(t, os.MkdirAll(pathB, 0o755))
 
 	encoded := encodeCursorProjectPathForTest(pathA)
-	lastDirJSON, _ := json.Marshal(lastDir)
+	lastDirJSON := stringutil.QuoteJSON(lastDir)
 	cursorTranscript := filepath.Join(
 		tmpDir, ".cursor", "projects", encoded,
 		"agent-transcripts", "cursor-sess", "cursor-sess.jsonl",
@@ -953,7 +953,7 @@ func TestResolveSessionDirDoesNotUseCursorLastWorkingDirHint(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(cursorTranscript), 0o755))
 	require.NoError(t, os.WriteFile(cursorTranscript, []byte(
 		`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":`+
-			string(lastDirJSON)+`}}]}}`+"\n",
+			lastDirJSON+`}}]}}`+"\n",
 	), 0o644))
 
 	got := ResolveSessionDir(&db.Session{
@@ -1073,10 +1073,10 @@ func TestResolveResumeDirCanonicalizesSymlink(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	linkJSON, _ := json.Marshal(linkProject)
+	linkJSON := stringutil.QuoteJSON(linkProject)
 	sessionFile := filepath.Join(tmpDir, "cursor-symlink.jsonl")
 	content := `{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"pwd","working_directory":` +
-		string(linkJSON) + `}}]}}` + "\n"
+		linkJSON + `}}]}}` + "\n"
 	require.NoError(t, os.WriteFile(sessionFile, []byte(content), 0o644))
 
 	got := resolveResumeDir(&db.Session{
