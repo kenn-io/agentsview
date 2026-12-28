@@ -488,13 +488,18 @@ For Claude Code and Codex, a session that starts in `app` and runs
 
 - Repositories found only in shell commands come after all others.
 - A path counts even if the command only mentions it, as in
-  `echo ../payments/main.go`.
+  `echo ../payments/main.go`. A program that groups sessions by listed
+  repositories can therefore group a session under one it merely mentioned.
 - Commands that name only the session's starting repository add nothing;
   `project` already identifies it.
 - AgentsView reads the command text without running it. It misses paths built
-  from variables or command output, files a script opens itself, and bare
-  names such as `ls payments`. It also misses relative paths that depend on a
-  `cd` in an earlier tool call.
+  from variables or command output, files a script opens itself, here-document
+  text, bare names such as `ls payments`, and paths with backslash escapes other
+  than escaped spaces. It also misses relative paths that depend on a `cd` in an
+  earlier tool call, or that follow `cd -`, `cd` with no directory, or a `cd` to
+  a path built from variables or command output.
+- Upgrading adds these entries to existing sessions only if their transcript
+  files still exist.
 - Sessions imported through artifact folder sync omit repositories found only in
   shell commands. Export those sessions on the computer where they ran.
 
