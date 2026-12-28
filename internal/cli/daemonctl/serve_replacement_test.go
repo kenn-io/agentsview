@@ -47,7 +47,7 @@ func TestPrepareForegroundServeDaemonAutoReplacesOlderDaemon(t *testing.T) {
 	clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
 
 	var stoppedPID int
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		assert.True(t, rt.NoSync)
@@ -82,7 +82,7 @@ func TestPrepareForegroundServeDaemonMarksStartingBeforeStopping(t *testing.T) {
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var sawStarting bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		sawStarting = runtimestate.IsDaemonStarting(t.Context(), dir)
@@ -235,7 +235,7 @@ func TestPrepareForegroundServeDaemonStopsUnderBackgroundLaunchLock(
 	))
 	clitest.SetTestVersion(t, "1.1.0")
 
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		launchLock, ok := AcquireBackgroundLaunchLock(dir)
@@ -269,7 +269,7 @@ func TestPrepareForegroundServeDaemonKeepsLaunchLockThroughDBOpen(
 	))
 	clitest.SetTestVersion(t, "1.1.0")
 
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		runtimestate.RemoveDaemonRuntime(dir)
@@ -317,7 +317,7 @@ func TestPrepareForegroundServeDaemonTakesOverBackgroundDaemon(t *testing.T) {
 			))
 			clitest.SetTestVersion(t, "1.1.0")
 			var stoppedPID int
-			stubStopDaemonRuntimeForUpgrade(t, func(_ context.Context, _ config.Config, rt *runtimestate.DaemonRuntime) error {
+			clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(_ context.Context, _ config.Config, rt *runtimestate.DaemonRuntime) error {
 				stoppedPID = rt.Record.PID
 				runtimestate.RemoveDaemonRuntime(dir)
 				return nil
@@ -443,7 +443,7 @@ func TestPrepareForegroundServeDaemonReplaceStopsWritableDevConflict(t *testing.
 	clitest.SetTestVersion(t, "dev")
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -480,7 +480,7 @@ func TestPrepareForegroundServeDaemonReplaceStopsConfirmedUnreachableDaemon(
 		"precondition: runtime record must be live but unprobeable")
 
 	var stopped bool
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		stopped = true
@@ -519,7 +519,7 @@ func TestPrepareForegroundServeDaemonBackstopRefusesSecondWritableDaemon(t *test
 	require.NoError(t, err)
 	clitest.SetTestVersion(t, "1.1.0")
 
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(ctx context.Context,
 		_ config.Config, rt *runtimestate.DaemonRuntime,
 	) error {
 		assert.Equal(t, os.Getpid(), rt.Record.PID)

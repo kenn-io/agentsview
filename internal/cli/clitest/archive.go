@@ -2,6 +2,7 @@ package clitest
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -324,6 +325,20 @@ func ExecuteExportSessionsCommand(
 	root.SetArgs(args)
 	_, err := root.ExecuteC()
 	return stdout.String(), stderr.String(), err
+}
+
+// StartExportWait runs "export sessions --wait" below root in the background. Read
+// the output only after the channel returned the result.
+func StartExportWait(
+	ctx context.Context, root *cobra.Command, progress io.Writer,
+) (*bytes.Buffer, <-chan error) {
+	out := new(bytes.Buffer)
+	root.SetArgs([]string{"export", "sessions", "--limit", "500", "--wait"})
+	root.SetOut(out)
+	root.SetErr(progress)
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+	return out, done
 }
 
 func SeedExportSessionsArchive(t *testing.T) *db.DB {

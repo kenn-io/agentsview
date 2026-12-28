@@ -1,4 +1,4 @@
-package daemonctl
+package daemonctl_test
 
 import (
 	"os"
@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
@@ -15,23 +17,10 @@ import (
 func holdBackgroundLaunchLockForTest(t *testing.T, dataDir string) *flock.Flock {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dataDir, 0o700))
-	launchLock, ok := AcquireBackgroundLaunchLock(dataDir)
+	launchLock, ok := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 	require.True(t, ok)
 	t.Cleanup(func() { require.NoError(t, launchLock.Unlock()) })
 	return launchLock
-}
-
-func holdExternalStartupLockForTest(t *testing.T, dataDir string) *flock.Flock {
-	t.Helper()
-
-	lockPath, err := runtimestate.RuntimeStore(dataDir).LockPath()
-	require.NoError(t, err)
-	startLock := flock.New(lockPath)
-	locked, err := startLock.TryLock()
-	require.NoError(t, err)
-	require.True(t, locked)
-	t.Cleanup(func() { require.NoError(t, startLock.Unlock()) })
-	return startLock
 }
 
 func TestOpenWriteDBRefusesSecondOwner(t *testing.T) {
@@ -39,14 +28,14 @@ func TestOpenWriteDBRefusesSecondOwner(t *testing.T) {
 
 	runtimetest.HoldWriteOwnerLock(t, dataDir)
 
-	assertOpenWriteDBRefused(t, cfg, runtimestate.WriteOwnerLockPath(dataDir))
+	daemontest.AssertOpenWriteDBRefused(t, cfg, runtimestate.WriteOwnerLockPath(dataDir))
 }
 
 func TestOpenWriteDBReleasesOwnerAfterClose(t *testing.T) {
 	dataDir, cfg := clitest.WriteDBConfig(t)
 
-	database, lock := requireOpenWriteDBForTest(t, cfg)
-	CloseWriteDB(database, lock)
+	database, lock := daemontest.RequireOpenWriteDB(t, cfg)
+	daemonctl.CloseWriteDB(database, lock)
 
 	next := runtimetest.AcquireWriteOwnerLock(t, dataDir)
 	require.NoError(t, next.Close())
@@ -58,7 +47,7 @@ func TestOpenWriteDBRefusesLiveWritableRuntime(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
 
-	assertOpenWriteDBRefused(t, cfg, "refusing to write directly",
+	daemontest.AssertOpenWriteDBRefused(t, cfg, "refusing to write directly",
 		"agentsview daemon stop")
 }
 
@@ -68,15 +57,15 @@ func TestOpenWriteDBAllowsStartupLockHeldByCurrentServe(t *testing.T) {
 	runtimestate.MarkDaemonStarting(t.Context(), dataDir)
 	t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dataDir) })
 
-	database, lock := requireOpenWriteDBForTest(t, cfg)
-	CloseWriteDB(database, lock)
+	database, lock := daemontest.RequireOpenWriteDB(t, cfg)
+	daemonctl.CloseWriteDB(database, lock)
 }
 
 func TestOpenWriteDBRefusesExternalStartupLock(t *testing.T) {
 	dataDir, cfg := clitest.WriteDBConfig(t)
-	holdExternalStartupLockForTest(t, dataDir)
+	runtimetest.HoldStartupLock(t, dataDir)
 
-	err := assertOpenWriteDBRefused(t, cfg)
+	err := daemontest.AssertOpenWriteDBRefused(t, cfg)
 	assert.EqualError(t, err,
 		"local daemon is starting and owns the SQLite archive; refusing to "+
 			"write directly. Retry once it is ready")
@@ -86,7 +75,7 @@ func TestOpenWriteDBRefusesBackgroundLaunchLock(t *testing.T) {
 	dataDir, cfg := clitest.WriteDBConfig(t)
 	holdBackgroundLaunchLockForTest(t, dataDir)
 
-	err := assertOpenWriteDBRefused(t, cfg)
+	err := daemontest.AssertOpenWriteDBRefused(t, cfg)
 	assert.EqualError(t, err,
 		"local daemon launch is in progress and owns the SQLite archive; "+
 			"refusing to write directly. Retry once it is ready")
@@ -97,6 +86,6 @@ func TestOpenWriteDBAllowsBackgroundChildWithLaunchLock(t *testing.T) {
 	t.Setenv(runtimestate.BackgroundChildEnvVar, "1")
 	holdBackgroundLaunchLockForTest(t, dataDir)
 
-	database, lock := requireOpenWriteDBForTest(t, cfg)
-	CloseWriteDB(database, lock)
+	database, lock := daemontest.RequireOpenWriteDB(t, cfg)
+	daemonctl.CloseWriteDB(database, lock)
 }

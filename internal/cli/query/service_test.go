@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -137,7 +138,7 @@ func TestNewServiceDocbankConfigured(t *testing.T) {
 			var svc service.SessionService
 			var cleanup func()
 			if mode == "pg" {
-				stubPGReadStore(t, seed)
+				clitest.StubPGReadStore(t, &OpenPGReadStore, seed)
 				svc, cleanup, err = NewPGReadService(t.Context(), cfg, config.PGConfig{}, false)
 			} else {
 				svc, cleanup, err = NewService(t.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})

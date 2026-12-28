@@ -12,7 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/query"
-	"go.kenn.io/agentsview/internal/cli/querytest"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -37,7 +36,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			t.Setenv("AGENTSVIEW_HOST", "")
 			t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", "http://127.0.0.1:30000/v1")
 			store := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db"))
-			querytest.StubPGReadStore(t, store)
+			clitest.StubPGReadStore(t, &query.OpenPGReadStore, store)
 			orig := vectors.WireReplicaReadVectorSearchFn
 			var adopted config.Config
 			var warmer *vectors.QueryWarmer
@@ -48,7 +47,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 				require.NotNil(t, cfg.DeploymentEmbeddings, "PG vector reads need the deployment embeddings transport")
 				var err error
 				adopted, err = vectors.AdoptReplicaVectorConfig(t.Context(), cfg,
-					clitest.RecipeProvider{Gens: []storage.VectorGenerationInfo{publishedRecipe()}}, nil)
+					clitest.RecipeProvider{Gens: []storage.VectorGenerationInfo{clitest.PublishedRecipe(vectors.VectorGeneration)}}, nil)
 				require.NoError(t, err)
 			}
 			t.Cleanup(func() { vectors.WireReplicaReadVectorSearchFn = orig })
@@ -76,7 +75,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 				cleanup()
 			}
 			assert.True(t, adopted.Vector.Enabled)
-			assert.Equal(t, publishedRecipe().Fingerprint, vectors.VectorGeneration(adopted.Vector.Embeddings).Fingerprint())
+			assert.Equal(t, clitest.PublishedRecipe(vectors.VectorGeneration).Fingerprint, vectors.VectorGeneration(adopted.Vector.Embeddings).Fingerprint())
 			assert.Equal(t, "http://127.0.0.1:30000/v1", adopted.Vector.Embeddings.Servers["deployment"].Endpoint)
 		})
 	}
@@ -94,7 +93,7 @@ func TestScopedConfigPGDeploymentEmbeddingsValidation(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MODE", "pg-serve")
 			t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/archive")
 			t.Setenv("AGENTSVIEW_EMBEDDINGS_BATCH_SIZE", "invalid")
-			querytest.StubPGReadStore(t, dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db")))
+			clitest.StubPGReadStore(t, &query.OpenPGReadStore, dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db")))
 			resolve := query.ResolveService
 			if args[0] == "mcp" {
 				resolve = agenttools.ResolveMCPService
@@ -124,7 +123,7 @@ func TestScopedConfigPGDeploymentEmbeddingsValidation(t *testing.T) {
 // different store, backend, or config, fails this test.
 func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 	fakeStore := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db"))
-	querytest.StubPGReadStore(t, fakeStore)
+	clitest.StubPGReadStore(t, &query.OpenPGReadStore, fakeStore)
 
 	var gotCfg config.Config
 	var gotStore db.Store

@@ -46,7 +46,7 @@ func TestDetectTransport_UsesStartupStateFallbackWithoutRuntimeRecord(t *testing
 func TestDetectTransport_UsesStartupStateFallbackWhileExternalLockRemainsHeld(t *testing.T) {
 	t.Parallel()
 	dir := runtimetest.RuntimeTestDir(t)
-	holdExternalStartupLockForTest(t, dir)
+	runtimetest.HoldStartupLock(t, dir)
 	host, port := runtimetest.PingServer(t)
 	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
@@ -79,8 +79,8 @@ func TestEnsureTransport_SameVersionFallbackDoesNotAutostart(t *testing.T) {
 	require.True(t, ok)
 	runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
 	clitest.SetTestVersion(t, "test")
-	forbidStartBackgroundServeForTransport(t,
-		"same-version fallback daemon must not trigger autostart")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("same-version fallback daemon must not trigger autostart"))
 
 	cfg := config.Config{DataDir: dir}
 	tr, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
@@ -95,7 +95,7 @@ func TestEnsureTransport_SameVersionFallbackDoesNotAutostart(t *testing.T) {
 // hook is invoked, with msg describing the violation.
 func forbidStopDaemonRuntimeForUpgrade(t *testing.T, msg string) {
 	t.Helper()
-	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context,
 		config.Config, *runtimestate.DaemonRuntime,
 	) error {
 		t.Helper()
@@ -251,7 +251,7 @@ func TestDetectTransportRoutesStartupProgress(t *testing.T) {
 	})
 	t.Run("detect external", func(t *testing.T) {
 		dir, ctx, progress := setup(t)
-		holdExternalStartupLockForTest(t, dir)
+		runtimetest.HoldStartupLock(t, dir)
 		runtimestate.NewStartupStateWriter(dir, time.Now).SetPhase("Opening archive")
 		_, err := detectTransportContext(ctx, dir, "", 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held startup ends at the deadline
 		require.ErrorIs(t, err, errServeStartupInProgress)
@@ -294,7 +294,7 @@ func TestEnsureTransport_ReadIntentStartsDaemon(t *testing.T) {
 	dir := clitest.DaemonRuntimeDir(t)
 	cfg := config.Config{DataDir: dir}
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		_ context.Context, gotCfg *config.Config, wait time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -317,8 +317,8 @@ func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesDirectRead(t *testing.T) {
 	dir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	cfg := config.Config{DataDir: dir}
-	forbidStartBackgroundServeForTransport(t,
-		"AGENTSVIEW_NO_DAEMON must suppress daemon start")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("AGENTSVIEW_NO_DAEMON must suppress daemon start"))
 
 	_, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
 	require.Error(t, err)
@@ -357,8 +357,8 @@ func TestEnsureTransport_ReadIntentUnreachableDaemonRefusesDirectRead(t *testing
 	dir := clitest.DaemonRuntimeDir(t)
 	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
 	cfg := config.Config{DataDir: dir}
-	forbidStartBackgroundServeForTransport(t,
-		"unreachable live daemon must not trigger a second start")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("unreachable live daemon must not trigger a second start"))
 
 	_, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
 	require.ErrorIs(t, err, cli.ErrLocalDaemonUnreachable)
@@ -368,7 +368,7 @@ func TestEnsureTransport_ArchiveWriteStartsDaemon(t *testing.T) {
 	dir := clitest.DaemonRuntimeDir(t)
 	cfg := config.Config{DataDir: dir, AuthToken: "secret"}
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		_ context.Context, gotCfg *config.Config, wait time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -417,7 +417,7 @@ func TestEnsureTransport_ReplacesDifferentDaemonVersion(t *testing.T) {
 				t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
 				clitest.SetTestVersion(t, tt.client)
 				var started bool
-				stubStartBackgroundServeForTransport(t, func(
+				clitest.Swap(t, &StartBackgroundServeForTransport, func(
 					_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 				) (*runtimestate.DaemonRuntime, error) {
 					started = true
@@ -448,8 +448,8 @@ func TestEnsureTransport_ReadIntentNoDaemonEnvRefusesOlderDaemon(
 
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	clitest.SetTestVersion(t, "1.1.0")
-	forbidStartBackgroundServeForTransport(t,
-		"AGENTSVIEW_NO_DAEMON must suppress daemon replacement")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("AGENTSVIEW_NO_DAEMON must suppress daemon replacement"))
 
 	cfg := config.Config{DataDir: dir}
 	tr, err := EnsureTransport(t.Context(),
@@ -476,7 +476,7 @@ func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingOlderDae
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -505,8 +505,8 @@ func TestEnsureTransport_ArchiveWriteNoDaemonEnvKeepsOlderDaemon(t *testing.T) {
 	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"AGENTSVIEW_NO_DAEMON must not replace an older daemon")
-	forbidStartBackgroundServeForTransport(t,
-		"AGENTSVIEW_NO_DAEMON must not start a replacement daemon")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("AGENTSVIEW_NO_DAEMON must not start a replacement daemon"))
 
 	cfg := config.Config{DataDir: dir}
 	tr, err := EnsureTransport(t.Context(),
@@ -526,11 +526,11 @@ func TestEnsureTransport_ArchiveWriteStopsOlderDaemonUnderLaunchLock(
 
 	// This test exercises the real auto-start machinery; bypass the
 	// test-binary guard in autoStartBackgroundServe.
-	stubStartBackgroundServeForTransport(t, EnsureBackgroundServe)
+	clitest.Swap(t, &StartBackgroundServeForTransport, EnsureBackgroundServe)
 
 	clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
 	stopErr := errors.New("stop after launch lock")
-	stubStopDaemonRuntimeForUpgrade(t, func(context.Context,
+	clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context,
 		config.Config, *runtimestate.DaemonRuntime,
 	) error {
 		launchLock, ok := AcquireBackgroundLaunchLock(dir)
@@ -558,7 +558,7 @@ func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
 			runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
 			clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
 			var started bool
-			stubStartBackgroundServeForTransport(t, func(
+			clitest.Swap(t, &StartBackgroundServeForTransport, func(
 				_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 			) (*runtimestate.DaemonRuntime, error) {
 				started = true
@@ -584,7 +584,7 @@ func TestEnsureTransport_ReadIntentPreservesExplicitNoSyncWhenRestartingIncompat
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -612,7 +612,7 @@ func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T)
 	clitest.SetTestVersion(t, "v1.1.0-3-gabcdef")
 
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -645,7 +645,7 @@ func TestEnsureTransport_ArchiveWriteRestartsIncompatibleDaemonAfterExternalStar
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -685,8 +685,8 @@ func TestEnsureTransport_ArchiveWriteRejectsUnsafeOlderDaemonRestart(t *testing.
 	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"unsafe restart must be rejected before stopping daemon")
-	forbidStartBackgroundServeForTransport(t,
-		"unsafe restart must be rejected before daemon start")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("unsafe restart must be rejected before daemon start"))
 
 	cfg := config.Config{DataDir: dir, Host: "0.0.0.0"}
 	_, err := EnsureTransport(t.Context(),
@@ -713,9 +713,9 @@ func TestEnsureTransport_ArchiveWriteNewerDaemonDataVersionHintsRestart(t *testi
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"a client with an older compiled data version must not replace a "+
 			"daemon already on a newer one")
-	forbidStartBackgroundServeForTransport(t,
-		"a client with an older compiled data version must not replace a "+
-			"daemon already on a newer one")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("a client with an older compiled data version must not replace a "+
+			"daemon already on a newer one"))
 
 	cfg := config.Config{DataDir: dir}
 	_, err := EnsureTransport(t.Context(),
@@ -740,8 +740,8 @@ func TestEnsureTransport_ReadNewerDaemonDataVersionHintsClientUpgrade(t *testing
 	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"a read client must not replace a daemon on a newer data version")
-	forbidStartBackgroundServeForTransport(t,
-		"a read client must not replace a daemon on a newer data version")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("a read client must not replace a daemon on a newer data version"))
 
 	cfg := config.Config{DataDir: dir}
 	_, err := EnsureTransport(t.Context(), &cfg, IntentRead, time.Second)
@@ -787,8 +787,8 @@ func TestEnsureTransport_ArchiveWriteRefusesUnauthenticatedNonLoopbackAutoStart(
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	clitest.WriteTestConfig(t, dir, "host='0.0.0.0'\n")
 	cfg := config.Config{DataDir: dir, Host: "0.0.0.0"}
-	forbidStartBackgroundServeForTransport(t,
-		"unsafe auto-start must be rejected before launch")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("unsafe auto-start must be rejected before launch"))
 
 	_, err := EnsureTransport(t.Context(),
 		&cfg, IntentArchiveWrite, time.Second,
@@ -810,7 +810,7 @@ func TestEnsureTransport_ArchiveWriteAllowsAuthenticatedNonLoopbackAutoStart(
 		RequireAuth: true,
 	}
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		context.Context, *config.Config, time.Duration, bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -841,7 +841,7 @@ func TestEnsureTransport_ArchiveWriteUsesAutoStartWaitForStartingDaemon(
 		return false
 	})
 
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		context.Context, *config.Config, time.Duration, bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		return &runtimestate.DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
@@ -1080,8 +1080,8 @@ func TestEnsureTransportContextCancelDuringStartupWait(t *testing.T) {
 		return false
 	})
 
-	forbidStartBackgroundServeForTransport(t,
-		"canceled startup wait must not start a daemon")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("canceled startup wait must not start a daemon"))
 
 	cfg := config.Config{DataDir: dir}
 	_, err := EnsureTransport(
@@ -1104,8 +1104,8 @@ func TestEnsureTransport_ArchiveWriteNoDaemonEnvNamesIncompatibleDaemon(t *testi
 	clitest.SetTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t,
 		"AGENTSVIEW_NO_DAEMON must not replace an incompatible daemon")
-	forbidStartBackgroundServeForTransport(t,
-		"AGENTSVIEW_NO_DAEMON must not start a replacement daemon")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("AGENTSVIEW_NO_DAEMON must not start a replacement daemon"))
 
 	cfg := config.Config{DataDir: dir}
 	_, err := EnsureTransport(t.Context(),
@@ -1121,8 +1121,8 @@ func TestEnsureTransport_ArchiveWriteNoDaemonEnvUsesDirect(t *testing.T) {
 	dir := clitest.DaemonRuntimeDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	cfg := config.Config{DataDir: dir}
-	forbidStartBackgroundServeForTransport(t,
-		"AGENTSVIEW_NO_DAEMON must suppress daemon start")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("AGENTSVIEW_NO_DAEMON must suppress daemon start"))
 
 	tr, err := EnsureTransport(t.Context(), &cfg, IntentArchiveWrite, time.Second)
 	require.NoError(t, err)
@@ -1133,8 +1133,8 @@ func TestEnsureTransport_ArchiveWriteUnreachableDaemonRefuses(t *testing.T) {
 	dir := clitest.DaemonRuntimeDir(t)
 	runtimetest.WriteUnreachableDaemonRuntime(t, dir, false)
 
-	forbidStartBackgroundServeForTransport(t,
-		"unreachable live daemon must not trigger a second start")
+	clitest.Swap(t, &StartBackgroundServeForTransport,
+		clitest.RefuseBackgroundServe("unreachable live daemon must not trigger a second start"))
 
 	cfg := config.Config{DataDir: dir}
 	_, err := EnsureTransport(t.Context(), &cfg, IntentArchiveWrite, time.Second)
@@ -1145,7 +1145,7 @@ func TestEnsureTransport_ArchiveWriteUnreachableDaemonRefuses(t *testing.T) {
 func TestEnsureTransport_ArchiveWritePropagatesGeneratedAuthToken(t *testing.T) {
 	dir := clitest.DaemonRuntimeDir(t)
 	cfg := config.Config{DataDir: dir}
-	stubStartBackgroundServeForTransport(t, func(
+	clitest.Swap(t, &StartBackgroundServeForTransport, func(
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		gotCfg.AuthToken = "generated"

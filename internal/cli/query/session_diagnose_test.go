@@ -48,7 +48,7 @@ func TestSessionDiagnosePGRawRemoteID(t *testing.T) {
 			ToolCalls:  []db.ToolCall{{SessionID: canonical, ToolUseID: strconv.Itoa(ordinal), ToolName: "read", InputJSON: "{}", ResultContentLength: 20}},
 		}}))
 	}
-	stub := stubPGReadStore(t, store)
+	stub := clitest.StubPGReadStore(t, &OpenPGReadStore, store)
 	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "diagnose", raw, "--pg", "--format", "json")
 	require.NoError(t, err)
 	var report sessionDiagnosis

@@ -1,4 +1,4 @@
-package daemonctl
+package daemonctl_test
 
 import (
 	"bytes"
@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -30,18 +32,18 @@ import (
 )
 
 func TestDaemonCommandRejectsArgumentsAndServeFlags(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	for _, subcommand := range []string{"start", "status", "stop", "restart"} {
 		t.Run(subcommand+" arg", func(t *testing.T) {
 			out.Reset()
-			err := executeDaemonCommand(t, *deps, out, subcommand, "extra")
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, subcommand, "extra")
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "unknown command")
 		})
 		for _, flag := range []string{"--host", "--no-sync"} {
 			t.Run(subcommand+" "+flag, func(t *testing.T) {
 				out.Reset()
-				err := executeDaemonCommand(t, *deps, out, subcommand, flag)
+				err := daemontest.ExecuteDaemonCommand(t, *deps, out, subcommand, flag)
 				require.Error(t, err)
 				assert.ErrorContains(t, err, "unknown flag")
 			})
@@ -51,21 +53,21 @@ func TestDaemonCommandRejectsArgumentsAndServeFlags(t *testing.T) {
 
 func TestDaemonStartUsesConfigOnlyPolicyAndIsIdempotent(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	var gotArgs []string
-	var gotPolicy BackgroundLaunchPolicy
+	var gotPolicy daemonctl.BackgroundLaunchPolicy
 	deps.StartBackground = func(ctx context.Context,
-		cfg config.Config, args []string, _ ServeReplacementOptions,
-		policy BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		cfg config.Config, args []string, _ daemonctl.ServeReplacementOptions,
+		policy daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		gotArgs = append([]string(nil), args...)
 		gotPolicy = policy
-		return BackgroundLaunchResult{
+		return daemonctl.BackgroundLaunchResult{
 			Runtime: &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{PID: 41}, Host: "127.0.0.1", Port: 9090},
 		}, nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "start"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "start"))
 	assert.Equal(t, []string{"serve"}, gotArgs)
 	assert.True(t, gotPolicy.ConfigOnly)
 	assert.True(t, gotPolicy.Persistent)
@@ -79,11 +81,11 @@ func TestDaemonStartUsesConfigOnlyPolicyAndIsIdempotent(t *testing.T) {
 
 func TestDaemonStartStreamsProgressUntilReady(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.StartBackground = func(ctx context.Context,
-		_ config.Config, _ []string, _ ServeReplacementOptions,
-		policy BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		_ config.Config, _ []string, _ daemonctl.ServeReplacementOptions,
+		policy daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		assert.True(t, policy.Attached)
 		require.NotNil(t, policy.OnLaunch)
 		require.NotNil(t, policy.OnProgress)
@@ -94,7 +96,7 @@ func TestDaemonStartStreamsProgressUntilReady(t *testing.T) {
 			Phase: "initial sync", Detail: "claude: 120/450 sessions (27%)",
 		}, 6*time.Second)
 		policy.OnProgress(&runtimestate.StartupState{Phase: "starting HTTP server"}, 18*time.Second)
-		return BackgroundLaunchResult{
+		return daemonctl.BackgroundLaunchResult{
 			Runtime: &runtimestate.DaemonRuntime{
 				Record: daemon.RuntimeRecord{PID: 92},
 				Host:   "127.0.0.1", Port: 8080,
@@ -103,7 +105,7 @@ func TestDaemonStartStreamsProgressUntilReady(t *testing.T) {
 		}, nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "start"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "start"))
 	assert.Equal(t, "Starting agentsview (pid 92)...\n"+
 		"  log: /data/serve.log\n"+
 		"  opening database (2s)\n"+
@@ -113,20 +115,20 @@ func TestDaemonStartStreamsProgressUntilReady(t *testing.T) {
 }
 
 func TestDaemonStartCancellationLeavesChildRunning(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	deps.StartBackground = func(ctx context.Context,
-		_ config.Config, _ []string, _ ServeReplacementOptions,
-		policy BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		_ config.Config, _ []string, _ daemonctl.ServeReplacementOptions,
+		policy daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		policy.OnLaunch(93, "/data/serve.log")
 		cancel()
-		return BackgroundLaunchResult{
+		return daemonctl.BackgroundLaunchResult{
 			Started: true, ChildPID: 93, LogPath: "/data/serve.log",
 		}, context.Canceled
 	}
 
-	cmd := NewDaemonCommandWithDeps(*deps)
+	cmd := daemonctl.NewDaemonCommandWithDeps(*deps)
 	cmd.SetContext(ctx)
 	cmd.SetOut(out)
 	cmd.SetErr(out)
@@ -143,7 +145,7 @@ func TestDaemonStartCancellationLeavesChildRunning(t *testing.T) {
 
 func TestDaemonStopUsesStartupStateFallbackWhileStarting(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.IsStarting = func(context.Context, string) bool { return true }
 	deps.ReadStartupState = func(string) *runtimestate.StartupState {
 		return &runtimestate.StartupState{
@@ -166,7 +168,7 @@ func TestDaemonStopUsesStartupStateFallbackWhileStarting(t *testing.T) {
 		return nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "stop")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "stop")
 	require.NoError(t, err)
 	assert.Equal(t, 77, stopped.PID)
 	assert.Equal(t, "v1.2.3-test", stopped.Version)
@@ -178,75 +180,75 @@ func TestDaemonStopUsesStartupStateFallbackWhileStarting(t *testing.T) {
 
 func TestDaemonStopUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
 	}
-	deps.writableRuntime = func(context.Context, string, string) *runtimestate.DaemonRuntime {
+	deps.SetWritableRuntime(func(context.Context, string, string) *runtimestate.DaemonRuntime {
 		return &runtimestate.DaemonRuntime{Record: runtimetest.WritableRecord(76, ""), RuntimeFallback: true}
-	}
+	})
 	var stopped daemon.RuntimeRecord
 	deps.StopProcess = func(rec daemon.RuntimeRecord, _ time.Duration) error {
 		stopped = rec
 		return nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "stop"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "stop"))
 	assert.Equal(t, 76, stopped.PID)
 	assert.Contains(t, out.String(), "Stopped agentsview (pid 76).")
 }
 
 func TestDaemonStopRegisteredRuntimePreservesStartupGuard(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.IsStarting = func(context.Context, string) bool { return true }
 	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{runtimetest.WritableRecord(78, "runtime.json")}, nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "stop")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "stop")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "startup is still in progress")
 }
 
 func TestDaemonStartUsesStartupStateFallbackWhileStarting(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.IsStarting = func(context.Context, string) bool { return true }
-	deps.writableRuntime = func(context.Context, string, string) *runtimestate.DaemonRuntime {
+	deps.SetWritableRuntime(func(context.Context, string, string) *runtimestate.DaemonRuntime {
 		return &runtimestate.DaemonRuntime{
 			Record:          runtimetest.WritableRecord(79, ""),
 			Host:            "127.0.0.1",
 			Port:            8079,
 			RuntimeFallback: true,
 		}
-	}
+	})
 	starts := 0
 	deps.StartBackground = func(context.Context,
-		config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		starts++
-		return BackgroundLaunchResult{}, nil
+		return daemonctl.BackgroundLaunchResult{}, nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "start"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "start"))
 	assert.Zero(t, starts)
 	assert.Contains(t, out.String(), "already running")
 	assert.Contains(t, out.String(), "8079")
 }
 
 func TestDaemonStartPersistentStartupNeverLaunches(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.IsStarting = func(context.Context, string) bool { return true }
 	deps.ReadStartupState = func(string) *runtimestate.StartupState {
 		return &runtimestate.StartupState{PID: 77, StartedAt: time.Unix(100, 0), LogPath: "/tmp/serve.log", Phase: "sync"}
 	}
 	started := 0
-	deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+	deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 		started++
-		return BackgroundLaunchResult{}, nil
+		return daemonctl.BackgroundLaunchResult{}, nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "start")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "start")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "startup is still in progress")
 	require.ErrorContains(t, err, "pid 77")
@@ -256,18 +258,18 @@ func TestDaemonStartPersistentStartupNeverLaunches(t *testing.T) {
 }
 
 func TestDaemonStartLateStartupLockDoesNotReportSuccess(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	starting := false
 	deps.IsStarting = func(context.Context, string) bool { return starting }
 	deps.ReadStartupState = func(string) *runtimestate.StartupState {
 		return &runtimestate.StartupState{PID: 78, LogPath: "/tmp/late-serve.log"}
 	}
-	deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+	deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 		starting = true
-		return BackgroundLaunchResult{}, nil
+		return daemonctl.BackgroundLaunchResult{}, nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "start")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "start")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "startup is still in progress")
 	require.ErrorContains(t, err, "pid 78")
@@ -277,19 +279,19 @@ func TestDaemonStartLateStartupLockDoesNotReportSuccess(t *testing.T) {
 func TestDaemonStartLaunchContentionTerminalStates(t *testing.T) {
 	tests := []struct {
 		name        string
-		observation DaemonLaunchObservation
+		observation daemonctl.DaemonLaunchObservation
 		wantErr     string
 	}{
 		{
 			name: "failed lock reacquire after writable publication",
-			observation: DaemonLaunchObservation{Records: []daemon.RuntimeRecord{
+			observation: daemonctl.DaemonLaunchObservation{Records: []daemon.RuntimeRecord{
 				runtimetest.WritableRecord(21, "/runtime/21.json"),
 			}},
 			wantErr: "launch is still in progress",
 		},
 		{
 			name: "multiple published writables",
-			observation: DaemonLaunchObservation{Records: []daemon.RuntimeRecord{
+			observation: daemonctl.DaemonLaunchObservation{Records: []daemon.RuntimeRecord{
 				runtimetest.WritableRecord(31, "/runtime/31.json"),
 				runtimetest.WritableRecord(32, "/runtime/32.json"),
 			}},
@@ -297,35 +299,35 @@ func TestDaemonStartLaunchContentionTerminalStates(t *testing.T) {
 		},
 		{
 			name: "persistent startup snapshot",
-			observation: DaemonLaunchObservation{LockHeld: true, Starting: true, Snapshot: &runtimestate.StartupState{
+			observation: daemonctl.DaemonLaunchObservation{LockHeld: true, Starting: true, Snapshot: &runtimestate.StartupState{
 				PID: 22, StartedAt: time.Unix(100, 0), LogPath: "/tmp/serve.log", Phase: "opening database",
 			}},
 			wantErr: "startup is still in progress",
 		},
 		{
 			name:        "persistent launch lock without snapshot",
-			observation: DaemonLaunchObservation{LockHeld: true},
+			observation: daemonctl.DaemonLaunchObservation{LockHeld: true},
 			wantErr:     "launch is still in progress",
 		},
 		{
 			name:        "owner failed without publishing",
-			observation: DaemonLaunchObservation{},
+			observation: daemonctl.DaemonLaunchObservation{},
 			wantErr:     "startup failed",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			loadCalls, startCalls := 0, 0
-			deps.AcquireLaunchLockWithError = func(string) (DaemonLaunchLock, bool, error) { return nil, false, nil }
-			deps.WaitContendedLaunch = func(context.Context, string) DaemonLaunchObservation { return tt.observation }
+			deps.AcquireLaunchLockWithError = func(string) (daemonctl.DaemonLaunchLock, bool, error) { return nil, false, nil }
+			deps.WaitContendedLaunch = func(context.Context, string) daemonctl.DaemonLaunchObservation { return tt.observation }
 			deps.LoadConfig = func() (config.Config, error) { loadCalls++; return config.Config{}, nil }
-			deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+			deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 				startCalls++
-				return BackgroundLaunchResult{}, nil
+				return daemonctl.BackgroundLaunchResult{}, nil
 			}
 
-			err := executeDaemonCommand(t, *deps, out, "start")
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, "start")
 			require.ErrorContains(t, err, tt.wantErr)
 			assert.Equal(t, 0, loadCalls, "contender must not read or write config")
 			assert.Equal(t, 0, startCalls, "contender must never start a second writer")
@@ -336,12 +338,12 @@ func TestDaemonStartLaunchContentionTerminalStates(t *testing.T) {
 func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T) {
 	tests := []struct {
 		name     string
-		setup    func(*DaemonCommandDeps)
+		setup    func(*daemonctl.DaemonCommandDeps)
 		wanted   []string
 		unwanted []string
 	}{
-		{name: "stopped", setup: func(*DaemonCommandDeps) {}, wanted: []string{"No agentsview daemon is running"}},
-		{name: "starting", setup: func(d *DaemonCommandDeps) {
+		{name: "stopped", setup: func(*daemonctl.DaemonCommandDeps) {}, wanted: []string{"No agentsview daemon is running"}},
+		{name: "starting", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.IsStarting = func(context.Context, string) bool { return true }
 			d.ReadStartupState = func(string) *runtimestate.StartupState {
 				return &runtimestate.StartupState{
@@ -350,14 +352,14 @@ func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T)
 				}
 			}
 		}, wanted: []string{"starting", "pid:     9", "version: v1.2.3-starting", "phase:   sync", "/tmp/log"}},
-		{name: "read only", setup: func(d *DaemonCommandDeps) {
+		{name: "read only", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				rec := runtimetest.WritableRecord(10, "/runtime/10.json")
 				rec.Metadata[runtimestate.RuntimeReadOnly] = "true"
 				return []daemon.RuntimeRecord{rec}, nil
 			}
 		}, wanted: []string{"No agentsview daemon is running."}, unwanted: []string{"running at", "mode:    read-only"}},
-		{name: "incompatible", setup: func(d *DaemonCommandDeps) {
+		{name: "incompatible", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				rec := runtimetest.WritableRecord(11, "/runtime/11.json")
 				rec.Metadata[runtimestate.RuntimeAPIVersion] = "0"
@@ -367,7 +369,7 @@ func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T)
 				return daemon.PingInfo{PID: rec.PID}, true
 			}
 		}, wanted: []string{"incompatible", "pid:     11", "API version"}},
-		{name: "running", setup: func(d *DaemonCommandDeps) {
+		{name: "running", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				return []daemon.RuntimeRecord{runtimetest.WritableRecord(12, "/runtime/12.json")}, nil
 			}
@@ -378,9 +380,9 @@ func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			tt.setup(deps)
-			require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+			require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 			for _, wanted := range tt.wanted {
 				assert.Contains(t, out.String(), wanted)
 			}
@@ -392,14 +394,14 @@ func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T)
 }
 
 func TestDaemonStatusNamesServeLogWhenStopped(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	dataDir, err := deps.ResolveDataDir()
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(
 		runtimestate.ServeLogPath(dataDir), []byte("fatal: boom\n"), 0o600,
 	))
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 
 	assert.Equal(t,
 		"No agentsview daemon is running.\nLogs: "+runtimestate.ServeLogPath(dataDir)+"\n",
@@ -407,13 +409,13 @@ func TestDaemonStatusNamesServeLogWhenStopped(t *testing.T) {
 }
 
 func TestDaemonStartContentionStartLockWithoutSnapshotUsesRecoveryError(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
-	deps.AcquireLaunchLockWithError = func(string) (DaemonLaunchLock, bool, error) { return nil, false, nil }
-	deps.WaitContendedLaunch = func(context.Context, string) DaemonLaunchObservation {
-		return DaemonLaunchObservation{LockHeld: true, Starting: true}
+	deps, out := daemontest.DaemonCommandTestDeps(t)
+	deps.AcquireLaunchLockWithError = func(string) (daemonctl.DaemonLaunchLock, bool, error) { return nil, false, nil }
+	deps.WaitContendedLaunch = func(context.Context, string) daemonctl.DaemonLaunchObservation {
+		return daemonctl.DaemonLaunchObservation{LockHeld: true, Starting: true}
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "start")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "start")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "startup is still in progress")
 	require.ErrorContains(t, err, "runtime publication may have failed")
@@ -422,10 +424,10 @@ func TestDaemonStartContentionStartLockWithoutSnapshotUsesRecoveryError(t *testi
 }
 
 func TestDaemonStartContentionHeldStartLockWinsOverPreexistingRecord(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
-	deps.AcquireLaunchLockWithError = func(string) (DaemonLaunchLock, bool, error) { return nil, false, nil }
-	deps.WaitContendedLaunch = func(context.Context, string) DaemonLaunchObservation {
-		return DaemonLaunchObservation{
+	deps, out := daemontest.DaemonCommandTestDeps(t)
+	deps.AcquireLaunchLockWithError = func(string) (daemonctl.DaemonLaunchLock, bool, error) { return nil, false, nil }
+	deps.WaitContendedLaunch = func(context.Context, string) daemonctl.DaemonLaunchObservation {
+		return daemonctl.DaemonLaunchObservation{
 			LockHeld: true,
 			Starting: true,
 			Snapshot: &runtimestate.StartupState{PID: 140, LogPath: "/tmp/serve.log"},
@@ -439,12 +441,12 @@ func TestDaemonStartContentionHeldStartLockWinsOverPreexistingRecord(t *testing.
 		configLoads++
 		return config.Config{}, nil
 	}
-	deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+	deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 		starts++
-		return BackgroundLaunchResult{}, nil
+		return daemonctl.BackgroundLaunchResult{}, nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "start")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "start")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "startup is still in progress")
 	require.ErrorContains(t, err, "pid 140")
@@ -454,14 +456,14 @@ func TestDaemonStartContentionHeldStartLockWinsOverPreexistingRecord(t *testing.
 }
 
 func TestDaemonStatusListsEveryWriterAndSurfacesInspectionErrors(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{
 			runtimetest.WritableRecord(31, "/runtime/31.json"),
 			runtimetest.WritableRecord(32, "/runtime/32.json"),
 		}, nil
 	}
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 	assert.Contains(t, out.String(), "single-writer invariant")
 	assert.Contains(t, out.String(), "pid:     31")
 	assert.Contains(t, out.String(), "pid:     32")
@@ -470,46 +472,46 @@ func TestDaemonStatusListsEveryWriterAndSurfacesInspectionErrors(t *testing.T) {
 	deps.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
 	}
-	err := executeDaemonCommand(t, *deps, out, "status")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "status")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "store unavailable")
 
 	deps.LoadReadOnlyConfig = func() (config.Config, error) { return config.Config{}, errors.New("bad config") }
-	err = executeDaemonCommand(t, *deps, out, "status")
+	err = daemontest.ExecuteDaemonCommand(t, *deps, out, "status")
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "bad config")
 }
 
 func TestDaemonStatusUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
 	}
-	deps.writableRuntime = func(context.Context, string, string) *runtimestate.DaemonRuntime {
+	deps.SetWritableRuntime(func(context.Context, string, string) *runtimestate.DaemonRuntime {
 		return &runtimestate.DaemonRuntime{
 			Record:          runtimetest.WritableRecord(54, ""),
 			Host:            "127.0.0.1",
 			Port:            8054,
 			RuntimeFallback: true,
 		}
-	}
+	})
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 	assert.Contains(t, out.String(), "pid:     54")
 	assert.Contains(t, out.String(), "runtime record unwritten")
 }
 
 func TestDaemonStatusNotRespondingIsUseful(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{runtimetest.WritableRecord(55, "/runtime/55.json")}, nil
 	}
 	deps.ProbeRecord = func(daemon.RuntimeRecord, string) (daemon.PingInfo, bool) {
 		return daemon.PingInfo{}, false
 	}
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 	assert.Contains(t, out.String(), "not responding")
 	assert.Contains(t, out.String(), "pid:     55")
 	assert.Contains(t, out.String(), "/runtime/55.json")
@@ -531,13 +533,13 @@ func TestDaemonStatusUsesPingVersionAsAuthoritative(t *testing.T) {
 			rec.Metadata[runtimestate.RuntimeHost] = endpoint.Host
 			rec.Metadata[runtimestate.RuntimePort] = strconv.Itoa(endpoint.Port)
 
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			deps.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				return []daemon.RuntimeRecord{rec}, nil
 			}
-			deps.ProbeRecord = probeDaemonRecord
+			deps.ProbeRecord = daemonctl.ProbeDaemonRecord
 
-			require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+			require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 			assert.Contains(t, out.String(), "version: test")
 			assert.NotContains(t, out.String(), "stale-record-version")
 		})
@@ -547,16 +549,16 @@ func TestDaemonStatusUsesPingVersionAsAuthoritative(t *testing.T) {
 func TestDaemonStatusDiscoversAuthenticatedLegacyDaemon(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	const token = "status-secret"
-	endpoint, legacyPath := writeAuthenticatedProbeableLegacyRuntime(
+	endpoint, legacyPath := runtimetest.WriteAuthenticatedLegacyRuntime(
 		t, dir, token, runtimestate.LegacyStateFile{Version: buildinfo.Version},
 	)
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.LoadReadOnlyConfig = func() (config.Config, error) {
 		return config.Config{DataDir: dir, AuthToken: token}, nil
 	}
-	deps.StatusRecords = DaemonStatusRecords
+	deps.StatusRecords = daemonctl.DaemonStatusRecords
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 	assert.Contains(t, out.String(), "running at")
 	assert.Contains(t, out.String(), fmt.Sprintf("pid:     %d", os.Getpid()))
 	assert.Contains(t, out.String(), fmt.Sprintf(":%d", endpoint.Port))
@@ -566,10 +568,10 @@ func TestDaemonStatusDiscoversAuthenticatedLegacyDaemon(t *testing.T) {
 func TestDaemonStopDiscoversAuthenticatedLegacyDaemon(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	const token = "stop-secret"
-	_, legacyPath := writeAuthenticatedProbeableLegacyRuntime(
+	_, legacyPath := runtimetest.WriteAuthenticatedLegacyRuntime(
 		t, dir, token, runtimestate.LegacyStateFile{Version: buildinfo.Version},
 	)
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.ResolveDataDir = func() (string, error) { return dir, nil }
 	deps.MkdirAll = func(path string, _ os.FileMode) error {
 		assert.Equal(t, dir, path)
@@ -585,14 +587,14 @@ func TestDaemonStopDiscoversAuthenticatedLegacyDaemon(t *testing.T) {
 		return nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "stop"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "stop"))
 	assert.Equal(t, []int{os.Getpid()}, stopped)
 	assert.Contains(t, out.String(), fmt.Sprintf("pid %d", os.Getpid()))
 	clitest.AssertPathRemoved(t, legacyPath, "authenticated legacy state should migrate")
 }
 
 func TestDaemonStopPrevalidatesEveryWriterBeforeSignalling(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	records := []daemon.RuntimeRecord{
 		runtimetest.WritableRecord(61, "/runtime/61.json"),
 		runtimetest.WritableRecord(62, "/runtime/62.json"),
@@ -609,7 +611,7 @@ func TestDaemonStopPrevalidatesEveryWriterBeforeSignalling(t *testing.T) {
 		return nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "stop")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "stop")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "pid 61")
 	require.ErrorContains(t, err, "/runtime/61.json")
@@ -621,16 +623,16 @@ func TestDaemonStopPrevalidatesEveryWriterBeforeSignalling(t *testing.T) {
 func TestDaemonStopStartingConfigFailureAndContentionSignalNobody(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*DaemonCommandDeps)
+		setup func(*daemonctl.DaemonCommandDeps)
 		want  string
 	}{
-		{name: "launch contention", setup: func(d *DaemonCommandDeps) {
-			d.AcquireLaunchLockWithError = func(string) (DaemonLaunchLock, bool, error) { return nil, false, nil }
+		{name: "launch contention", setup: func(d *daemonctl.DaemonCommandDeps) {
+			d.AcquireLaunchLockWithError = func(string) (daemonctl.DaemonLaunchLock, bool, error) { return nil, false, nil }
 		}, want: "launch lock"},
-		{name: "config failure", setup: func(d *DaemonCommandDeps) {
+		{name: "config failure", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.LoadConfig = func() (config.Config, error) { return config.Config{}, errors.New("bad config") }
 		}, want: "bad config"},
-		{name: "start lock with confirmed record", setup: func(d *DaemonCommandDeps) {
+		{name: "start lock with confirmed record", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.IsStarting = func(context.Context, string) bool { return true }
 			d.ReadStartupState = func(string) *runtimestate.StartupState {
 				return &runtimestate.StartupState{PID: 71, LogPath: "/tmp/serve.log"}
@@ -642,11 +644,11 @@ func TestDaemonStopStartingConfigFailureAndContentionSignalNobody(t *testing.T) 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			tt.setup(deps)
 			signals := 0
 			deps.StopProcess = func(daemon.RuntimeRecord, time.Duration) error { signals++; return nil }
-			err := executeDaemonCommand(t, *deps, out, "stop")
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, "stop")
 			require.Error(t, err)
 			require.ErrorContains(t, err, tt.want)
 			assert.Zero(t, signals)
@@ -656,7 +658,7 @@ func TestDaemonStopStartingConfigFailureAndContentionSignalNobody(t *testing.T) 
 
 func TestDaemonStopMultipleWritersAndRepeatIsIdempotent(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	records := []daemon.RuntimeRecord{
 		runtimetest.WritableRecord(81, "/runtime/81.json"),
 		runtimetest.WritableRecord(82, "/runtime/82.json"),
@@ -668,7 +670,7 @@ func TestDaemonStopMultipleWritersAndRepeatIsIdempotent(t *testing.T) {
 		caddy = append(caddy, rec.PID)
 		return nil
 	}
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "stop"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "stop"))
 	assert.Equal(t, []int{81, 82}, stopped)
 	assert.Equal(t, []int{81, 82}, caddy)
 	assert.Contains(t, out.String(), "pid 81")
@@ -676,13 +678,13 @@ func TestDaemonStopMultipleWritersAndRepeatIsIdempotent(t *testing.T) {
 
 	records = nil
 	out.Reset()
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "stop"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "stop"))
 	assert.Contains(t, out.String(), "not running")
 }
 
 func TestDaemonRestartValidatesBeforeStoppingAndUsesFreshConfig(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	dataDir := t.TempDir()
 	deps.ResolveDataDir = func() (string, error) { return dataDir, nil }
 	deps.MkdirAll = func(path string, _ os.FileMode) error {
@@ -705,30 +707,30 @@ func TestDaemonRestartValidatesBeforeStoppingAndUsesFreshConfig(t *testing.T) {
 		return nil
 	}
 	deps.StopProcess = func(daemon.RuntimeRecord, time.Duration) error { order = append(order, "stop"); return nil }
-	deps.StartBackground = func(ctx context.Context, cfg config.Config, args []string, _ ServeReplacementOptions, policy BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+	deps.StartBackground = func(ctx context.Context, cfg config.Config, args []string, _ daemonctl.ServeReplacementOptions, policy daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 		order = append(order, "start")
 		assert.True(t, cfg.NoSync, "loader result reaches config-only lower layer, which clears runtime NoSync")
 		assert.Equal(t, []string{"serve"}, args)
 		assert.True(t, policy.ConfigOnly)
 		assert.Equal(t, "daemon restart", policy.Operation)
-		return BackgroundLaunchResult{Runtime: &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{PID: 92}, Host: "127.0.0.1", Port: 8080}, Started: true, LogPath: "/fresh/serve.log"}, nil
+		return daemonctl.BackgroundLaunchResult{Runtime: &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{PID: 92}, Host: "127.0.0.1", Port: 8080}, Started: true, LogPath: "/fresh/serve.log"}, nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "restart"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "restart"))
 	assert.Equal(t, []string{"config", "data", "stop", "start"}, order)
 	assert.Contains(t, out.String(), "restarted")
 }
 
 func TestDaemonRestartStreamsProgressUntilReady(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{runtimetest.WritableRecord(91, "/runtime/91.json")}, nil
 	}
 	deps.StartBackground = func(ctx context.Context,
-		_ config.Config, _ []string, _ ServeReplacementOptions,
-		policy BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		_ config.Config, _ []string, _ daemonctl.ServeReplacementOptions,
+		policy daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		assert.True(t, policy.Attached)
 		require.NotNil(t, policy.OnLaunch)
 		require.NotNil(t, policy.OnProgress)
@@ -748,7 +750,7 @@ func TestDaemonRestartStreamsProgressUntilReady(t *testing.T) {
 		policy.OnProgress(nil, 12*time.Second)
 		policy.OnProgress(&runtimestate.StartupState{Detail: "incomplete snapshot"}, 13*time.Second)
 		policy.OnProgress(&runtimestate.StartupState{Phase: "starting HTTP server"}, 18*time.Second)
-		return BackgroundLaunchResult{
+		return daemonctl.BackgroundLaunchResult{
 			Runtime: &runtimestate.DaemonRuntime{
 				Record: daemon.RuntimeRecord{PID: 92},
 				Host:   "127.0.0.1", Port: 8080,
@@ -757,7 +759,7 @@ func TestDaemonRestartStreamsProgressUntilReady(t *testing.T) {
 		}, nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "restart"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "restart"))
 	assert.Equal(t, "Stopped agentsview (pid 91).\n"+
 		"Starting agentsview (pid 92)...\n"+
 		"  log: /data/serve.log\n"+
@@ -795,7 +797,7 @@ func TestDaemonRestartProgressHeartbeatUsesUnroundedElapsed(t *testing.T) {
 }
 
 func TestDaemonRestartCancellationLeavesReplacementRunning(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{runtimetest.WritableRecord(91, "/runtime/91.json")}, nil
 	}
@@ -806,17 +808,17 @@ func TestDaemonRestartCancellationLeavesReplacementRunning(t *testing.T) {
 		return nil
 	}
 	deps.StartBackground = func(ctx context.Context,
-		_ config.Config, _ []string, _ ServeReplacementOptions,
-		policy BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		_ config.Config, _ []string, _ daemonctl.ServeReplacementOptions,
+		policy daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		policy.OnLaunch(92, "/data/serve.log")
 		cancel()
-		return BackgroundLaunchResult{
+		return daemonctl.BackgroundLaunchResult{
 			Started: true, ChildPID: 92, LogPath: "/data/serve.log",
 		}, context.Canceled
 	}
 
-	cmd := NewDaemonCommandWithDeps(*deps)
+	cmd := daemonctl.NewDaemonCommandWithDeps(*deps)
 	cmd.SetContext(ctx)
 	cmd.SetOut(out)
 	cmd.SetErr(out)
@@ -834,7 +836,7 @@ func TestDaemonRestartCancellationLeavesReplacementRunning(t *testing.T) {
 }
 
 func TestDaemonRestartStoppedStartsAndReadOnlySurvives(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	dir := runtimetest.RuntimeTestDir(t)
 	rec := runtimetest.WritableRecord(os.Getpid(), "")
 	rec.Metadata[runtimestate.RuntimeReadOnly] = "true"
@@ -851,7 +853,7 @@ func TestDaemonRestartStoppedStartsAndReadOnlySurvives(t *testing.T) {
 	deps.WritableRecords = runtimestate.WritableDaemonRecords
 	stopCalls := 0
 	deps.StopProcess = func(daemon.RuntimeRecord, time.Duration) error { stopCalls++; return nil }
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "restart"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "restart"))
 	assert.Zero(t, stopCalls)
 	assert.FileExists(t, path, "restart must preserve the read-only runtime")
 	assert.Contains(t, out.String(), "started (was not running)")
@@ -860,19 +862,19 @@ func TestDaemonRestartStoppedStartsAndReadOnlySurvives(t *testing.T) {
 func TestDaemonRestartFailurePathsSignalNobody(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*DaemonCommandDeps)
+		setup func(*daemonctl.DaemonCommandDeps)
 		want  string
 	}{
-		{name: "data version", setup: func(d *DaemonCommandDeps) {
+		{name: "data version", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.CheckDataVersion = func(context.Context, string) error { return errors.New("data too new") }
 		}, want: "data too new"},
-		{name: "persistent start", setup: func(d *DaemonCommandDeps) {
+		{name: "persistent start", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.IsStarting = func(context.Context, string) bool { return true }
 			d.ReadStartupState = func(string) *runtimestate.StartupState {
 				return &runtimestate.StartupState{PID: 111, LogPath: "/tmp/log"}
 			}
 		}, want: "startup is still in progress"},
-		{name: "unconfirmed", setup: func(d *DaemonCommandDeps) {
+		{name: "unconfirmed", setup: func(d *daemonctl.DaemonCommandDeps) {
 			d.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				return []daemon.RuntimeRecord{runtimetest.WritableRecord(112, "/runtime/112.json")}, nil
 			}
@@ -881,11 +883,11 @@ func TestDaemonRestartFailurePathsSignalNobody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			tt.setup(deps)
 			signals := 0
 			deps.StopProcess = func(daemon.RuntimeRecord, time.Duration) error { signals++; return nil }
-			err := executeDaemonCommand(t, *deps, out, "restart")
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, "restart")
 			require.Error(t, err)
 			require.ErrorContains(t, err, tt.want)
 			assert.Zero(t, signals)
@@ -895,7 +897,7 @@ func TestDaemonRestartFailurePathsSignalNobody(t *testing.T) {
 
 func TestDaemonRestartUsesStartupStateFallbackWhileStarting(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.IsStarting = func(context.Context, string) bool { return true }
 	deps.ReadStartupState = func(string) *runtimestate.StartupState {
 		return &runtimestate.StartupState{
@@ -912,13 +914,13 @@ func TestDaemonRestartUsesStartupStateFallbackWhileStarting(t *testing.T) {
 		return nil
 	}
 	deps.StartBackground = func(ctx context.Context,
-		_ config.Config, args []string, _ ServeReplacementOptions,
-		policy BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		_ config.Config, args []string, _ daemonctl.ServeReplacementOptions,
+		policy daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		assert.Equal(t, []string{"serve"}, args)
 		assert.Equal(t, "daemon restart", policy.Operation)
 		assert.True(t, policy.Persistent)
-		return BackgroundLaunchResult{
+		return daemonctl.BackgroundLaunchResult{
 			Runtime: &runtimestate.DaemonRuntime{
 				Record: daemon.RuntimeRecord{PID: 315},
 				Host:   "127.0.0.1", Port: 8080,
@@ -927,7 +929,7 @@ func TestDaemonRestartUsesStartupStateFallbackWhileStarting(t *testing.T) {
 		}, nil
 	}
 
-	require.NoError(t, RunDaemonRestart(t.Context(), out, *deps))
+	require.NoError(t, daemonctl.RunDaemonRestart(t.Context(), out, *deps))
 	assert.Equal(t, 113, stopped.PID)
 	assert.Contains(t, out.String(), "restarted")
 	assert.NotContains(t, out.String(), "startup is still in progress")
@@ -935,20 +937,20 @@ func TestDaemonRestartUsesStartupStateFallbackWhileStarting(t *testing.T) {
 
 func TestDaemonRestartUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
 	}
-	deps.writableRuntime = func(context.Context, string, string) *runtimestate.DaemonRuntime {
+	deps.SetWritableRuntime(func(context.Context, string, string) *runtimestate.DaemonRuntime {
 		return &runtimestate.DaemonRuntime{Record: runtimetest.WritableRecord(114, ""), RuntimeFallback: true}
-	}
+	})
 	var stopped daemon.RuntimeRecord
 	deps.StopProcess = func(rec daemon.RuntimeRecord, _ time.Duration) error {
 		stopped = rec
 		return nil
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "restart"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "restart"))
 	assert.Equal(t, 114, stopped.PID)
 	assert.Contains(t, out.String(), "restarted")
 }
@@ -956,12 +958,12 @@ func TestDaemonRestartUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t 
 func TestDaemonMutationsPreserveRuntimeStoreInspectionErrorWithoutFallback(t *testing.T) {
 	for _, command := range []string{"stop", "restart"} {
 		t.Run(command, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				return nil, errors.New("store unavailable")
 			}
 
-			err := executeDaemonCommand(t, *deps, out, command)
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, command)
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "store unavailable")
 		})
@@ -996,7 +998,7 @@ func TestDaemonRestartInvalidServeConfigDoesNotStopOrStart(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			tt.cfg.DataDir = t.TempDir()
 			tt.cfg.DBPath = filepath.Join(tt.cfg.DataDir, "sessions.db")
 			deps.ResolveDataDir = func() (string, error) { return tt.cfg.DataDir, nil }
@@ -1012,12 +1014,12 @@ func TestDaemonRestartInvalidServeConfigDoesNotStopOrStart(t *testing.T) {
 			dataChecks, signals, starts := 0, 0, 0
 			deps.CheckDataVersion = func(context.Context, string) error { dataChecks++; return nil }
 			deps.StopProcess = func(daemon.RuntimeRecord, time.Duration) error { signals++; return nil }
-			deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+			deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 				starts++
-				return BackgroundLaunchResult{}, nil
+				return daemonctl.BackgroundLaunchResult{}, nil
 			}
 
-			err := executeDaemonCommand(t, *deps, out, "restart")
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, "restart")
 			require.Error(t, err)
 			require.ErrorContains(t, err, "daemon restart: invalid config")
 			require.ErrorContains(t, err, tt.wantErr)
@@ -1029,10 +1031,10 @@ func TestDaemonRestartInvalidServeConfigDoesNotStopOrStart(t *testing.T) {
 }
 
 func TestDaemonRestartChildFailureIncludesLogAndHeldLock(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	lock := &clitest.DaemonLaunchLock{}
 	lockAcquisitions := 0
-	deps.AcquireLaunchLockWithError = func(string) (DaemonLaunchLock, bool, error) {
+	deps.AcquireLaunchLockWithError = func(string) (daemonctl.DaemonLaunchLock, bool, error) {
 		lockAcquisitions++
 		return lock, true, nil
 	}
@@ -1046,12 +1048,12 @@ func TestDaemonRestartChildFailureIncludesLogAndHeldLock(t *testing.T) {
 		order = append(order, "stop")
 		return nil
 	}
-	deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+	deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 		assert.False(t, lock.Unlocked, "restart must retain launch lock across stop/start gap")
 		order = append(order, "start")
-		return BackgroundLaunchResult{LogPath: "/tmp/serve.log"}, errors.New("child exited")
+		return daemonctl.BackgroundLaunchResult{LogPath: "/tmp/serve.log"}, errors.New("child exited")
 	}
-	err := executeDaemonCommand(t, *deps, out, "restart")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "restart")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "child exited")
 	require.ErrorContains(t, err, "/tmp/serve.log")
@@ -1061,9 +1063,9 @@ func TestDaemonRestartChildFailureIncludesLogAndHeldLock(t *testing.T) {
 }
 
 func TestDaemonStartConfigFailureReturnsError(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.LoadConfig = func() (config.Config, error) { return config.Config{}, errors.New("config invalid") }
-	err := executeDaemonCommand(t, *deps, out, "start")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "start")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "config invalid")
 }
@@ -1101,29 +1103,29 @@ func TestDaemonStartPromotesAutomaticDaemon(t *testing.T) {
 			rt := runtimestate.FindWritableDaemonRuntime(t.Context(), dir)
 			require.NotNil(t, rt)
 			assert.Equal(t, tc.fallback, rt.RuntimeFallback)
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			deps.ResolveDataDir = func() (string, error) { return dir, nil }
 			deps.MkdirAll = os.MkdirAll
 			deps.LoadConfig = func() (config.Config, error) { return cfg, nil }
-			deps.writableRuntime = func(_ context.Context, dataDir, token string) *runtimestate.DaemonRuntime {
+			deps.SetWritableRuntime(func(_ context.Context, dataDir, token string) *runtimestate.DaemonRuntime {
 				return runtimestate.FindWritableDaemonRuntime(t.Context(), dataDir, token)
-			}
-			deps.PersistRuntime = persistDaemonRuntime
+			})
+			deps.PersistRuntime = daemonctl.PersistDaemonRuntime
 			if tc.contended {
 				attempts := 0
-				deps.AcquireLaunchLockWithError = func(string) (DaemonLaunchLock, bool, error) {
+				deps.AcquireLaunchLockWithError = func(string) (daemonctl.DaemonLaunchLock, bool, error) {
 					attempts++
 					return &clitest.DaemonLaunchLock{}, attempts > 1, nil
 				}
-				deps.WaitContendedLaunch = func(context.Context, string) DaemonLaunchObservation {
-					return DaemonLaunchObservation{Records: []daemon.RuntimeRecord{rt.Record}}
+				deps.WaitContendedLaunch = func(context.Context, string) daemonctl.DaemonLaunchObservation {
+					return daemonctl.DaemonLaunchObservation{Records: []daemon.RuntimeRecord{rt.Record}}
 				}
 			}
-			deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+			deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 				require.FailNow(t, "promotion must keep the running daemon in place")
-				return BackgroundLaunchResult{}, nil
+				return daemonctl.BackgroundLaunchResult{}, nil
 			}
-			require.NoError(t, runDaemonStart(t.Context(), out, *deps))
+			require.NoError(t, daemonctl.RunDaemonStart(t.Context(), out, *deps))
 			after := runtimestate.FindWritableDaemonRuntime(t.Context(), dir)
 			require.NotNil(t, after)
 			assert.True(t, after.Persistent)
@@ -1134,40 +1136,40 @@ func TestDaemonStartPromotesAutomaticDaemon(t *testing.T) {
 }
 
 func TestDaemonStartReplacesOlderAutomaticDaemon(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	clitest.SetTestVersion(t, "1.1.0")
 	rt := runtimestate.DaemonRuntimeFromRecord(runtimetest.WritableRecord(79, ""))
 	rt.Record.Version = "1.0.0"
-	deps.writableRuntime = func(context.Context, string, string) *runtimestate.DaemonRuntime { return rt }
+	deps.SetWritableRuntime(func(context.Context, string, string) *runtimestate.DaemonRuntime { return rt })
 	promoted, replaced := false, false
 	deps.PersistRuntime = func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
 		promoted = true
 		return errors.New("old daemon has no persistence endpoint")
 	}
-	deps.StartBackground = func(_ context.Context, _ config.Config, _ []string, _ ServeReplacementOptions, policy BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+	deps.StartBackground = func(_ context.Context, _ config.Config, _ []string, _ daemonctl.ServeReplacementOptions, policy daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 		replaced = true
-		return BackgroundLaunchResult{Started: true, Runtime: &runtimestate.DaemonRuntime{Record: runtimetest.WritableRecord(80, ""), Persistent: true}}, nil
+		return daemonctl.BackgroundLaunchResult{Started: true, Runtime: &runtimestate.DaemonRuntime{Record: runtimetest.WritableRecord(80, ""), Persistent: true}}, nil
 	}
-	require.NoError(t, runDaemonStart(t.Context(), out, *deps))
+	require.NoError(t, daemonctl.RunDaemonStart(t.Context(), out, *deps))
 	assert.True(t, replaced)
 	assert.False(t, promoted)
 }
 
 func TestDaemonStartReturnsFallbackPromotionError(t *testing.T) {
 	clitest.SetTestVersion(t, "1.1.0")
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	incumbent := &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{Version: "1.0.0"}, RuntimeFallback: true}
-	deps.writableRuntime = func(context.Context, string, string) *runtimestate.DaemonRuntime { return incumbent }
+	deps.SetWritableRuntime(func(context.Context, string, string) *runtimestate.DaemonRuntime { return incumbent })
 	rejected := errors.New("persistence operation unavailable")
 	deps.PersistRuntime = func(_ context.Context, _ config.Config, rt *runtimestate.DaemonRuntime) error {
 		assert.Same(t, incumbent, rt)
 		return rejected
 	}
-	deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+	deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 		require.FailNow(t, "eligible daemon should be promoted in place")
-		return BackgroundLaunchResult{}, nil
+		return daemonctl.BackgroundLaunchResult{}, nil
 	}
-	require.ErrorIs(t, runDaemonStart(t.Context(), out, *deps), rejected)
+	require.ErrorIs(t, daemonctl.RunDaemonStart(t.Context(), out, *deps), rejected)
 }
 
 func TestDaemonStartRejectsMultipleWritersBeforeReuse(t *testing.T) {
@@ -1185,20 +1187,20 @@ func TestDaemonStartRejectsMultipleWritersBeforeReuse(t *testing.T) {
 			_, err = runtimetest.WriteRuntimeRecord(dir, runtimetest.DaemonRuntimeRecord("127.0.0.1", 9101, clitest.WithRuntimePID(otherPID)))
 			require.NoError(t, err)
 			require.NotNil(t, runtimestate.FindWritableDaemonRuntime(t.Context(), dir))
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			deps.ResolveDataDir = func() (string, error) { return dir, nil }
 			deps.MkdirAll = os.MkdirAll
 			deps.LoadConfig = func() (config.Config, error) { return config.Config{DataDir: dir}, nil }
-			deps.writableRuntime = func(_ context.Context, dir, token string) *runtimestate.DaemonRuntime {
+			deps.SetWritableRuntime(func(_ context.Context, dir, token string) *runtimestate.DaemonRuntime {
 				return runtimestate.FindWritableDaemonRuntime(t.Context(), dir, token)
-			}
+			})
 			promoted := false
 			deps.PersistRuntime = func(context.Context, config.Config, *runtimestate.DaemonRuntime) error { promoted = true; return nil }
-			deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+			deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 				require.FailNow(t, "multiple writers must be rejected before launch")
-				return BackgroundLaunchResult{}, nil
+				return daemonctl.BackgroundLaunchResult{}, nil
 			}
-			err = runDaemonStart(t.Context(), out, *deps)
+			err = daemonctl.RunDaemonStart(t.Context(), out, *deps)
 			require.ErrorContains(t, err, "multiple writable agentsview daemons")
 			require.ErrorContains(t, err, strconv.Itoa(os.Getpid()))
 			require.ErrorContains(t, err, strconv.Itoa(otherPID))
@@ -1233,7 +1235,7 @@ func TestPersistDaemonRuntimeReportsRequestFailure(t *testing.T) {
 			require.NoError(t, err)
 			port, err := strconv.Atoi(endpoint.Port())
 			require.NoError(t, err)
-			err = persistDaemonRuntime(t.Context(), config.Config{}, &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{Version: buildinfo.Version}, Host: endpoint.Hostname(), Port: port})
+			err = daemonctl.PersistDaemonRuntime(t.Context(), config.Config{}, &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{Version: buildinfo.Version}, Host: endpoint.Hostname(), Port: port})
 			require.ErrorContains(t, err, tc.want)
 			require.ErrorContains(t, err, tc.cause)
 			require.ErrorContains(t, err, "agentsview daemon restart")
@@ -1245,7 +1247,7 @@ func TestPersistDaemonRuntimeReportsRequestFailure(t *testing.T) {
 func TestDaemonRestartWaitsForStoppedWriter(t *testing.T) {
 	for _, cancelWait := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel-%t", cancelWait), func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			cfg, err := deps.LoadConfig()
 			require.NoError(t, err)
 			lock, err := runtimestate.TryAcquireWriteOwnerLock(cfg.DataDir)
@@ -1260,18 +1262,18 @@ func TestDaemonRestartWaitsForStoppedWriter(t *testing.T) {
 				return nil
 			}
 			launched := make(chan struct{}, 1)
-			deps.StartBackground = func(ctx context.Context, cfg config.Config, _ []string, _ ServeReplacementOptions, _ BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+			deps.StartBackground = func(ctx context.Context, cfg config.Config, _ []string, _ daemonctl.ServeReplacementOptions, _ daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 				launched <- struct{}{}
 				replacementLock, err := runtimestate.TryAcquireWriteOwnerLock(runtimestate.WriteLockDataDir(cfg))
 				if err != nil {
-					return BackgroundLaunchResult{}, err
+					return daemonctl.BackgroundLaunchResult{}, err
 				}
-				return BackgroundLaunchResult{Started: true, Runtime: &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{PID: 92}}}, replacementLock.Close()
+				return daemonctl.BackgroundLaunchResult{Started: true, Runtime: &runtimestate.DaemonRuntime{Record: daemon.RuntimeRecord{PID: 92}}}, replacementLock.Close()
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- RunDaemonRestart(ctx, out, *deps) }()
+			go func() { done <- daemonctl.RunDaemonRestart(ctx, out, *deps) }()
 			<-stopped
 			// Hold the real file lock after the stop callback, as Windows may do.
 			select {

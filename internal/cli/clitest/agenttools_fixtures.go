@@ -1,6 +1,7 @@
 package clitest
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -35,4 +38,40 @@ func NewMCPCacheDaemon(
 	t.Cleanup(server.Close)
 	host, port = SplitTestServerURL(t, server.URL)
 	return host, port, pings
+}
+
+// SetDoctorMemoryEnvironment gives the test an empty home and clears the
+// variables that select a memory or skills server. setupHooks is
+// &agenttools.SetupHooks.
+func SetDoctorMemoryEnvironment(
+	t *testing.T, home string,
+	setupHooks *func(string, agenthook.InstallOptions) agentsetup.Item,
+) {
+	t.Helper()
+	SetTestHome(t, home)
+	t.Setenv("PATH", t.TempDir())
+	for _, name := range []string{
+		"AGENTSVIEW_MEMORY_SERVER",
+		"AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
+		"AGENTSVIEW_MEMORY_PG",
+		"AGENTSVIEW_SKILLS_SERVER",
+		"AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE",
+		"PLUGIN_ROOT",
+		"CLAUDE_PLUGIN_ROOT",
+		"CLAUDE_CONFIG_DIR",
+		"CODEX_HOME",
+	} {
+		t.Setenv(name, "")
+	}
+	// Codex reports a new hook untrusted until the user reviews it, so tests
+	// of other setup rows stand in a ready hook. Hook tests restore kit's.
+	Swap(t, setupHooks, func(string, agenthook.InstallOptions) agentsetup.Item {
+		return agentsetup.Item{
+			Name: "hooks",
+			Check: func(context.Context) (agentsetup.Status, error) {
+				return agentsetup.Status{State: agentsetup.StateOK}, nil
+			},
+			Install: func(context.Context) error { return nil },
+		}
+	})
 }

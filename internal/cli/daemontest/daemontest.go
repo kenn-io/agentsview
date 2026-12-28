@@ -5,7 +5,6 @@ package daemontest
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -173,21 +172,14 @@ func StubStartBackgroundServeForTransport(
 	fn func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error),
 ) {
 	t.Helper()
-	old := daemonctl.StartBackgroundServeForTransport
-	daemonctl.StartBackgroundServeForTransport = fn
-	t.Cleanup(func() { daemonctl.StartBackgroundServeForTransport = old })
+	clitest.Swap(t, &daemonctl.StartBackgroundServeForTransport, fn)
 }
 
 // ForbidStartBackgroundServeForTransport fails the test if the
 // background-serve hook is invoked, with msg describing the violation.
 func ForbidStartBackgroundServeForTransport(t *testing.T, msg string) {
 	t.Helper()
-	StubStartBackgroundServeForTransport(t, func(
-		context.Context, *config.Config, time.Duration, bool,
-	) (*runtimestate.DaemonRuntime, error) {
-		t.Helper()
-		return nil, errors.New(msg)
-	})
+	StubStartBackgroundServeForTransport(t, clitest.RefuseBackgroundServe(msg))
 }
 
 // StubStopDaemonRuntimeForUpgrade swaps the upgrade-stop hook for the
@@ -197,9 +189,7 @@ func StubStopDaemonRuntimeForUpgrade(
 	fn func(context.Context, config.Config, *runtimestate.DaemonRuntime) error,
 ) {
 	t.Helper()
-	old := daemonctl.StopDaemonRuntimeForUpgrade
-	daemonctl.StopDaemonRuntimeForUpgrade = fn
-	t.Cleanup(func() { daemonctl.StopDaemonRuntimeForUpgrade = old })
+	clitest.Swap(t, &daemonctl.StopDaemonRuntimeForUpgrade, fn)
 }
 
 func AssertOpenWriteDBRefused(

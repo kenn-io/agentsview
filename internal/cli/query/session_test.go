@@ -473,7 +473,7 @@ func TestSessionList_PGFlagUsesPGReadStore(t *testing.T) {
 		clitest.SessionSeed{ID: "pg-session", Project: "remote"})
 
 	remoteDB := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(remoteDir))
-	stub := stubPGReadStore(t, remoteDB)
+	stub := clitest.StubPGReadStore(t, &OpenPGReadStore, remoteDB)
 
 	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "list", "--pg", "--format", "json")
@@ -1598,7 +1598,7 @@ func TestSessionUsage_PGFlagIncludesSubagentUsage(t *testing.T) {
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
 	clitest.SeedSubagentOnlyUsage(t, pgDB, "claude:pg-parent", "agent-pg-child", 42)
 
-	stubPGReadStore(t, pgDB)
+	clitest.StubPGReadStore(t, &OpenPGReadStore, pgDB)
 
 	cmd := sessionUsageCommand(t, "session", "usage", "claude:pg-parent", "--pg")
 
@@ -1902,7 +1902,7 @@ func TestSessionUsage_PGFlagUsesPGStore(t *testing.T) {
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
 	clitest.SeedUsageSession(t, pgDB, "pg-session", "pg-project", "codex", 42)
 
-	stub := stubPGReadStore(t, pgDB)
+	stub := clitest.StubPGReadStore(t, &OpenPGReadStore, pgDB)
 
 	cmd := sessionUsageCommand(t, "session", "usage", "pg-session", "--pg")
 
@@ -1927,7 +1927,7 @@ func TestSessionUsage_PGFlagResolvesBareSessionID(t *testing.T) {
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
 	clitest.SeedUsageSession(t, pgDB, storedID, "pg-project", "codex", 42)
 
-	stubPGReadStore(t, pgDB)
+	clitest.StubPGReadStore(t, &OpenPGReadStore, pgDB)
 
 	cmd := sessionUsageCommand(t, "session", "usage", bareID, "--pg")
 
@@ -1949,7 +1949,7 @@ func TestSessionUsage_PGFlagResolvesColonBearingRawSessionID(t *testing.T) {
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
 	clitest.SeedUsageSession(t, pgDB, storedID, "pg-project", "kimi", 84)
 
-	stubPGReadStore(t, pgDB)
+	clitest.StubPGReadStore(t, &OpenPGReadStore, pgDB)
 
 	cmd := sessionUsageCommand(t, "session", "usage", rawID, "--pg")
 
@@ -2401,7 +2401,7 @@ func (transport sessionUsageHandlerTransport) RoundTrip(r *http.Request) (*http.
 }
 
 func TestSessionUsageWait(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, tc := range []struct {
 		name           string
 		missing        bool
@@ -2468,7 +2468,7 @@ func TestSessionUsageWait(t *testing.T) {
 }
 
 func TestSessionUsageWaitRefreshRetry(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, tc := range []struct {
 		name, conflict     string
 		always, incomplete bool
@@ -2518,7 +2518,7 @@ func TestSessionUsageWaitRefreshRetry(t *testing.T) {
 }
 
 func TestSessionUsageWaitUpgradeProgress(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, tc := range []struct {
 		name             string
 		progress, cancel bool
@@ -2619,7 +2619,7 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 }
 
 func TestSessionUsageWaitMissingAfterStatusChanges(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	previous := sessionUsageWaitTimeout
 	sessionUsageWaitTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
@@ -2651,7 +2651,7 @@ func TestSessionUsageWaitMissingAfterStatusChanges(t *testing.T) {
 }
 
 func TestSessionUsageWaitMissingLookupTimesOut(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	previous := sessionUsageWaitTimeout
 	sessionUsageWaitTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
@@ -2681,7 +2681,7 @@ func TestSessionUsageWaitMissingLookupTimesOut(t *testing.T) {
 }
 
 func TestSessionUsageWaitRetriesTransientErrors(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, failure := range []string{"initial lookup", "later lookup", "status"} {
 		t.Run(failure, func(t *testing.T) {
 			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "codex:remote-session"})
@@ -2721,7 +2721,7 @@ func TestSessionUsageWaitRetriesTransientErrors(t *testing.T) {
 }
 
 func TestSessionUsageWaitKnownOwnOnlyStartsDeferredIngestion(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	previous := sessionUsageWaitTimeout
 	sessionUsageWaitTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
@@ -2757,7 +2757,7 @@ func TestSessionUsageWaitKnownOwnOnlyStartsDeferredIngestion(t *testing.T) {
 }
 
 func TestSessionUsageWaitArchiveOnly(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, tc := range []struct {
 		name            string
 		ownOnly, noSync bool
@@ -2807,7 +2807,7 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 }
 
 func TestSessionUsageWaitRemoteCapability(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, tc := range []struct {
 		name                       string
 		version                    int
@@ -2865,7 +2865,7 @@ func TestSessionUsageWaitRemoteCapability(t *testing.T) {
 }
 
 func TestSessionUsageWaitReusesVersion(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, explicit := range []bool{true, false} {
 		t.Run(fmt.Sprintf("explicit=%t", explicit), func(t *testing.T) {
 			dataDir := clitest.NewAgentDataDir(t)
@@ -2925,7 +2925,7 @@ func TestSessionUsageWaitReusesVersion(t *testing.T) {
 }
 
 func TestSessionUsageWaitStartsDeferredIngestion(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, tc := range []struct {
 		name            string
 		ownOnly, noSync bool
@@ -3125,7 +3125,7 @@ func TestSessionUsageWaitKnownSessionRefreshesDuringCatchup(t *testing.T) {
 }
 
 func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
 			ts, reqs := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
@@ -3222,7 +3222,7 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 }
 
 func TestSessionUsageWaitProceedsWhenStartupCompletesDuringDrain(t *testing.T) {
-	shortenSessionUsagePoll(t)
+	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
 	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
 	original := ts.Config.Handler
 	started := make(chan struct{})
