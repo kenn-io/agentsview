@@ -105,7 +105,7 @@
   "header_actions_import_conversations": "匯入對話",
   "header_actions_import": "匯入",
   "header_actions_import_syncing": "{service} 同步正在執行。開啟匯入可查看進度或停止同步。",
-  "header_actions_toggle_theme": "切換主題",
+  "header_actions_change_theme": "變更主題（目前：{mode}）",
   "header_actions_settings": "設定",
   "header_actions_keyboard_shortcuts": "鍵盤快捷鍵",
   "header_actions_keyboard_shortcuts_shortcut": "鍵盤快捷鍵 (?)",

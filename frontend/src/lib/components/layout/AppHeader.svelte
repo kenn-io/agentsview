@@ -10,6 +10,7 @@
     MenuSeparator,
     MenuTrigger,
     Spinner,
+    ThemeToggle,
     TopBar,
     type TopBarTab,
   } from "@kenn-io/kit-ui";
@@ -26,6 +27,7 @@
     MenuIcon,
     MoonIcon,
     CircleQuestionMarkIcon,
+    MonitorIcon,
     MoreHorizontalIcon,
     RefreshCwIcon,
     SearchIcon,
@@ -89,6 +91,14 @@
     phone.current && browserSync.running
       ? m.header_actions_more_actions_status({ status: syncingLabel })
       : m.header_actions_more_actions(),
+  );
+
+  const themeLabel = $derived(
+    {
+      light: m.appearance_light(),
+      dark: m.appearance_dark(),
+      system: m.appearance_match_device(),
+    }[ui.themeMode],
   );
 
   const frictionNavVisible = $derived(sync.serverVersion?.friction_readable === true);
@@ -355,11 +365,18 @@
             {#snippet icon()}{@render logo(14)}{/snippet}
             {m.nav_home()}
           </MenuItem>
-          <MenuItem onselect={() => ui.toggleTheme()}>
+          <MenuItem onselect={() => ui.cycleTheme()}>
             {#snippet icon()}
-              {#if ui.theme === "light"}<MoonIcon size="14" />{:else}<SunIcon size="14" />{/if}
+              {#if ui.themeMode === "light"}
+                <SunIcon size="14" />
+              {:else if ui.themeMode === "dark"}
+                <MoonIcon size="14" />
+              {:else}
+                <MonitorIcon size="14" />
+              {/if}
             {/snippet}
-            {m.header_actions_toggle_theme()}
+            {#snippet trailing()}<span class="menu-mode">{themeLabel}</span>{/snippet}
+            {m.appearance_theme()}
           </MenuItem>
           <MenuItem onselect={() => router.navigate("settings")}>
             {#snippet icon()}<SettingsIcon size="14" />{/snippet}
@@ -404,18 +421,13 @@
     {#if !phone.current}
       <span class="header-divider"></span>
 
-      <button
-        class="header-btn"
-        onclick={() => ui.toggleTheme()}
-        title={m.header_actions_toggle_theme()}
-        aria-label={m.header_actions_toggle_theme()}
-      >
-        {#if ui.theme === "light"}
-          <MoonIcon size="16" aria-hidden="true" />
-        {:else}
-          <SunIcon size="16" aria-hidden="true" />
-        {/if}
-      </button>
+      <ThemeToggle
+        class="header-btn theme-btn"
+        lightLabel={m.appearance_light()}
+        darkLabel={m.appearance_dark()}
+        systemLabel={m.appearance_match_device()}
+        cycleLabel={m.header_actions_change_theme({ mode: "{mode}" })}
+      />
 
       <button
         class="header-btn"
@@ -599,8 +611,26 @@
     flex-shrink: 0;
   }
 
-  .header-btn + .header-btn {
+  .header-btn + .header-btn,
+  :global(.theme-btn) + .header-btn {
     margin-left: 2px;
+  }
+
+  /* kit-ui ThemeToggle renders its own button, so scoped .header-btn rules
+     cannot reach it. These match it to its icon neighbours. */
+  :global(:root .kit-icon-button.theme-btn) {
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+    color: var(--text-secondary);
+  }
+
+  :global(:root .kit-icon-button.theme-btn.header-btn:hover) {
+    color: var(--text-secondary);
+  }
+
+  :global(.theme-btn svg) {
+    width: 16px;
+    height: 16px;
   }
 
   /* kit-ui MenuTrigger renders the overflow button, so scoped
@@ -646,6 +676,11 @@
   }
 
   .menu-hint {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+  }
+
+  .menu-mode {
     font-size: var(--font-size-xs);
     color: var(--text-muted);
   }
@@ -774,6 +809,7 @@
   /* Touch targets for coarse pointers */
   @media (pointer: coarse) {
     .header-btn,
+    :global(.theme-btn),
     .search-hint--icon,
     .hamburger,
     .import-btn {

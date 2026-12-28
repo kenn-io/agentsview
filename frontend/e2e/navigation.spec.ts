@@ -445,7 +445,7 @@ test.describe("phone top bar", () => {
       await expect(search).toBeFocused();
     }
 
-    for (const name of ["Toggle theme", "Settings", "Keyboard shortcuts", "AgentsView"]) {
+    for (const name of [/^Change theme/, "Settings", "Keyboard shortcuts", "AgentsView"]) {
       await resize(700);
       // CSS shows Home before the app sees the new width. Settings renders only
       // once it has; going back to 390px sooner looks like no change at all.

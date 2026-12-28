@@ -688,6 +688,29 @@ describe("AppHeader export actions", () => {
     expect(document.body.textContent).toContain("Recall");
   });
 
+  it("cycles the theme button through light, dark, and match device", async () => {
+    const mode = ui.themeMode;
+    onTestFinished(() => {
+      ui.themeMode = mode;
+    });
+    ui.themeMode = "light";
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+    const toggle = () => document.querySelector<HTMLButtonElement>(".theme-btn")!;
+
+    for (const [next, label] of [
+      ["dark", "Dark"],
+      ["system", "Match device"],
+      ["light", "Light"],
+    ] as const) {
+      toggle().click();
+      await tick();
+      expect(ui.themeMode).toBe(next);
+      expect(toggle().getAttribute("aria-label")).toBe(`Change theme (current: ${label})`);
+      expect(localStorage.getItem("theme")).toBe(next);
+    }
+  });
+
   describe("at phone width", () => {
     const original = window.matchMedia;
 
@@ -702,7 +725,7 @@ describe("AppHeader export actions", () => {
     const button = (label: string) =>
       document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-    const menuOnly = ["Toggle theme", "Settings", "Keyboard shortcuts"];
+    const menuOnly = ["Settings", "Keyboard shortcuts"];
 
     // Both widths are under 760px, where the app sets the mobile viewport.
     it.each([390, 700])("offers every header action at %ipx", async (width) => {
@@ -714,6 +737,7 @@ describe("AppHeader export actions", () => {
 
       // On a phone, these move from the bar into More actions.
       for (const label of menuOnly) expect(button(label) === null).toBe(phone);
+      expect(document.querySelector(".theme-btn") === null).toBe(phone);
       expect(button("Sync sessions")).not.toBeNull();
 
       onTestFinished(() => {
@@ -724,7 +748,7 @@ describe("AppHeader export actions", () => {
       expect(ui.activeModal).toBe("commandPalette");
 
       await openMoreActions();
-      for (const label of [...menuOnly, "Home"]) {
+      for (const label of [...menuOnly, "Theme", "Home"]) {
         expect(menuItem(label) !== undefined).toBe(phone);
       }
       if (!phone) return;
@@ -739,14 +763,15 @@ describe("AppHeader export actions", () => {
       await tick();
       expect(router.route).toBe("sessions");
 
-      const theme = ui.theme;
+      const mode = ui.themeMode;
       onTestFinished(() => {
-        ui.theme = theme;
+        ui.themeMode = mode;
       });
+      ui.themeMode = "dark";
       await openMoreActions();
-      menuItem("Toggle theme")!.click();
+      menuItem("Theme")!.click();
       await tick();
-      expect(ui.theme).not.toBe(theme);
+      expect(ui.themeMode).toBe("system");
 
       await openMoreActions();
       menuItem("Settings")!.click();
