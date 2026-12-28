@@ -177,7 +177,7 @@ function connectLive(session?: string): LiveSource {
   const receive = (frame: LiveFrame) => {
     if (disposed) return;
     if (frame.type === "events_ready" || frame.type === "session_ready") target.readyState = 1;
-    if (frame.type === "closed" || frame.type === "permanent_failure") target.readyState = 2;
+    if (frame.type === "closed") target.readyState = 2;
     target.dispatchEvent(
       Object.assign(new MessageEvent(frame.type, { data: frame.data, lastEventId: frame.id }), {
         receipt: frame.receipt,
@@ -252,13 +252,7 @@ export function watchSession(
   return source;
 }
 
-export interface WatchEventsOptions {
-  onPermanentFailure?: () => void;
-}
-export function watchEvents(
-  onEvent: (e: DataChangedEvent) => void,
-  opts: WatchEventsOptions = {},
-): LiveSource {
+export function watchEvents(onEvent: (e: DataChangedEvent) => void): LiveSource {
   const source = connectLive();
   source.addEventListener("data_changed", (event) => {
     let scope: string | undefined;
@@ -269,7 +263,6 @@ export function watchEvents(
     }
     onEvent({ scope: scope === "messages" || scope === "sessions" ? scope : "sync" });
   });
-  source.addEventListener("permanent_failure", () => opts.onPermanentFailure?.());
   return source;
 }
 

@@ -891,13 +891,11 @@ describe("live event payloads", () => {
     source.close();
   });
 
-  it.each(["closed", "permanent_failure"])("exposes %s as a closed stream", async (type) => {
+  it("marks the stream closed when the hub stops retrying", async () => {
     const { watchEvents } = await import("./client.js");
-    const onPermanentFailure = vi.fn();
-    const source = watchEvents(() => {}, { onPermanentFailure });
-    port.onmessage?.(new MessageEvent("message", { data: { type } }));
+    const source = watchEvents(() => {});
+    port.onmessage?.(new MessageEvent("message", { data: { type: "closed" } }));
     expect(source.readyState).toBe(2);
-    expect(onPermanentFailure).toHaveBeenCalledTimes(type === "permanent_failure" ? 1 : 0);
     source.close();
   });
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { DataChangedEvent, LiveSource, WatchEventsOptions } from "../api/client.js";
+import type { DataChangedEvent, LiveSource } from "../api/client.js";
 
 const api = vi.hoisted(() => ({ watchEvents: vi.fn() }));
 vi.mock("../api/client.js", () => api);
@@ -15,15 +15,13 @@ class FakeSource extends EventTarget implements LiveSource {
 describe("events store", () => {
   let source: FakeSource;
   let deliver: (event: DataChangedEvent) => void;
-  let options: WatchEventsOptions;
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     source = new FakeSource();
-    api.watchEvents.mockImplementation((onEvent, opts) => {
+    api.watchEvents.mockImplementation((onEvent) => {
       deliver = onEvent;
-      options = opts;
       return source;
     });
   });
@@ -189,25 +187,27 @@ describe("events store", () => {
     second();
   });
 
-  it("resumes healing after a shared stream recovers from permanent failure", async () => {
+  it("keeps retrying when the tab returns during an outage", async () => {
     vi.useFakeTimers();
     try {
       const { events, EVENTS_STORE_HEAL_INTERVAL_MS } = await import("./events.svelte.js");
       events.setAvailable(true);
       const listener = vi.fn();
       const unsub = events.subscribe(listener);
-      options.onPermanentFailure?.();
-      source.readyState = 2;
-      await vi.advanceTimersByTimeAsync(EVENTS_STORE_HEAL_INTERVAL_MS);
-      expect(api.watchEvents).toHaveBeenCalledOnce();
+      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      source = new FakeSource();
+      vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(api.watchEvents).toHaveBeenCalledTimes(2);
 
-      source.readyState = 1;
-      source.dispatchEvent(new Event("events_ready"));
-      expect(listener).toHaveBeenCalledWith({ scope: "sync" });
       source.readyState = 2;
+      const recovered = new FakeSource();
+      api.watchEvents.mockReturnValueOnce(recovered);
       await vi.advanceTimersByTimeAsync(EVENTS_STORE_HEAL_INTERVAL_MS);
       expect(source.close).toHaveBeenCalledOnce();
-      expect(api.watchEvents).toHaveBeenCalledTimes(2);
+      recovered.dispatchEvent(new Event("events_ready"));
+      expect(listener).toHaveBeenCalledExactlyOnceWith({ scope: "sync" });
       unsub();
     } finally {
       vi.useRealTimers();

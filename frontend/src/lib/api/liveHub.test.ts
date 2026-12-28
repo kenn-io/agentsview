@@ -84,12 +84,12 @@ describe("shared live stream", () => {
     hub.close();
   });
 
-  it("reports permanent failure when the server has never accepted a stream", () => {
+  it("reports closed even when the first stream never connects", () => {
     const hub = new LiveHub();
     const archive = { postMessage: vi.fn() };
     hub.update(archive, request());
     for (let i = 0; i < 5; i++) sources[0]!.emit("error");
-    expect(archive.postMessage).toHaveBeenLastCalledWith({ type: "permanent_failure" });
+    expect(archive.postMessage).toHaveBeenLastCalledWith({ type: "closed" });
     hub.close();
   });
 
@@ -479,7 +479,7 @@ describe("shared live stream", () => {
   });
 
   it.each(["same credentials", "new credentials"])(
-    "classifies replacement failure during reconnect with %s",
+    "reports closed when a replacement stream fails with %s",
     (credentials) => {
       const hub = new LiveHub();
       const archive = { postMessage: vi.fn() };
@@ -494,9 +494,7 @@ describe("shared live stream", () => {
       }
       expect(sources[0]!.closed).toBe(true);
       for (let i = 0; i < 5; i++) sources[1]!.emit("error");
-      expect(archive.postMessage).toHaveBeenLastCalledWith({
-        type: credentials === "same credentials" ? "closed" : "permanent_failure",
-      });
+      expect(archive.postMessage).toHaveBeenLastCalledWith({ type: "closed" });
       hub.close();
     },
   );
