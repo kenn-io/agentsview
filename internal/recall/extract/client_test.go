@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type scriptedResponse struct {
@@ -73,7 +75,7 @@ func newScriptedServer(
 					"completion_tokens": 3,
 				},
 			}
-			_ = json.MarshalWrite(w, body)
+			testutil.RespondJSON(t, w, body)
 		}))
 }
 
@@ -149,7 +151,7 @@ func TestClientDistillSendsBearerToken(t *testing.T) {
 	var gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		_ = json.MarshalWrite(w, map[string]any{
+		testutil.RespondJSON(t, w, map[string]any{
 			"choices": []map[string]any{{
 				"finish_reason": "stop",
 				"message": map[string]any{

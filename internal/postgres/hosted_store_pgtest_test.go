@@ -5,13 +5,14 @@ package postgres
 import (
 	"database/sql"
 	"encoding/base64"
+	"testing"
+	"time"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawderive"
-	"testing"
-	"time"
 )
 
 func TestDiscardedPromptClearsGroupLabelOnUpsert(t *testing.T) {
@@ -171,7 +172,9 @@ func TestHostedPublicConflictCurationAndCursor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, next.Sessions, 1)
 	assert.NotEqual(t, page.Sessions[0].ID, next.Sessions[0].ID)
-	_, err = h.ListSessions(t.Context(), db.SessionFilter{Cursor: h.physical.EncodeCursor(db.SessionCursor{ID: "raw-row-forged"})})
+	forged, err := h.physical.EncodeCursor(db.SessionCursor{ID: "raw-row-forged"})
+	require.NoError(t, err)
+	_, err = h.ListSessions(t.Context(), db.SessionFilter{Cursor: forged})
 	assert.ErrorIs(t, err, ErrHostedCursor)
 	search, err := h.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "transcript", ExcludeSessionIDs: []string{"codex:portable"}, IncludeOneShot: true})
 	require.NoError(t, err)
