@@ -56,7 +56,7 @@ func (db *DB) checkpointWALPassive(
 		return walCheckpointProgress{},
 			fmt.Errorf("wal checkpoint passive: %w", err)
 	}
-	progress.generation = readWALGeneration(db.path + "-wal")
+	progress.generation = readWALGeneration(db.Path() + "-wal")
 	return progress, nil
 }
 

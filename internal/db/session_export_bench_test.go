@@ -185,7 +185,7 @@ func buildSessionExportBenchFixture(b *testing.B, warmCache bool) sessionExportB
 
 	return sessionExportBenchFixture{
 		db:          d,
-		path:        d.path,
+		path:        d.Path(),
 		activeSince: activeSince,
 		activeCount: 4000,
 	}

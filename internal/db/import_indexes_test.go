@@ -47,7 +47,7 @@ func TestImportIndexesReturnAfterFirstImport(t *testing.T) {
 		"killed": func(t *testing.T, d *DB) *DB {
 			t.Helper()
 			require.NoError(t, d.Close())
-			return openDaemonArchive(t, d.path)
+			return openDaemonArchive(t, d.Path())
 		},
 		"writer closed at the end": func(t *testing.T, d *DB) *DB {
 			t.Helper()

@@ -10,10 +10,10 @@ import (
 
 func (db *DB) trendsPartsDisk() {
 	db.trendsDiskOnce.Do(func() {
-		if db.readOnly || db.usageOnlyStorage() || db.path == "" {
+		if db.readOnly || db.usageOnlyStorage() || db.Path() == "" {
 			return
 		}
-		sum := sha256.Sum256([]byte(db.path))
+		sum := sha256.Sum256([]byte(db.Path()))
 		if db.trendsDisk.Open("sqlite-trends", hex.EncodeToString(sum[:8]), 128<<20, 256<<20) == nil {
 			db.trendsDisk.Sweep(time.Now())
 		}

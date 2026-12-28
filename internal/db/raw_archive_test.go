@@ -55,7 +55,7 @@ func TestRawArchiveAcceptanceAndCopy(t *testing.T) {
 	require.NoError(t, d.RecordRawArchiveParse(ctx, "m1", "v1", "parse failed"))
 	require.ErrorIs(t, d.RecordRawArchiveParse(ctx, "missing", "v1", ""), sql.ErrNoRows)
 	target := testDB(t)
-	require.NoError(t, target.CopySyncStateFrom(t.Context(), d.path))
+	require.NoError(t, target.CopySyncStateFrom(t.Context(), d.Path()))
 	roots, err := target.ListRawArchiveRoots(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []RawArchiveRoot{changed, root}, roots)
@@ -135,7 +135,7 @@ func TestRawArchiveReadOnly(t *testing.T) {
 	ctx := t.Context()
 	root := RawArchiveRoot{ID: "root", ConfiguredRootID: "root", DeviceID: "device", Machine: "example", Provider: "claude", OriginalPath: "/example"}
 	require.NoError(t, d.RegisterRawArchiveRoot(ctx, root))
-	readOnly, err := OpenReadOnly(ctx, d.path)
+	readOnly, err := OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
 	defer readOnly.Close()
 	roots, err := readOnly.ListRawArchiveRoots(ctx)

@@ -102,7 +102,7 @@ func (db *DB) beginSessionExportSnapshot(
 	ctx context.Context, withUsage bool,
 ) (*sql.Tx, *sessionExportUsageCachePin, error) {
 	var pin *sessionExportUsageCachePin
-	if withUsage && db.path != "" {
+	if withUsage && db.Path() != "" {
 		// A missing id fails the export inside the archive transaction; here
 		// it only means there is no cache to pin.
 		if id, err := sessionExportMetadataValue(
@@ -132,7 +132,7 @@ func (db *DB) pinSessionExportUsageCache(
 		cacheDB = existing.db
 		pin.releaseInMemory = rel
 	} else {
-		path := usageCacheGenerationPath(db.path, usageCacheFormatVersion, databaseID)
+		path := usageCacheGenerationPath(db.Path(), usageCacheFormatVersion, databaseID)
 		probe := probeUsageCache(ctx, path)
 		if probe.Err != nil || !probe.Exists || !probe.Compatible || probe.SourceDatabaseID != databaseID {
 			return nil
