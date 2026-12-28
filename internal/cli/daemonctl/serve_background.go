@@ -179,12 +179,12 @@ func RunServeBackgroundCommand(
 	}
 	defer func() { _ = launchLock.Unlock() }()
 
-	runServeBackground(cmd.Context(), cli.MustLoadConfig(cmd), os.Args[1:], opts)
+	RunServeBackground(cmd.Context(), cli.MustLoadConfig(cmd), os.Args[1:], opts)
 }
 
-// runServeBackground preserves the serve --background CLI's fatal and output
+// RunServeBackground preserves the serve --background CLI's fatal and output
 // behavior around the reusable, error-returning background launch path.
-func runServeBackground(ctx context.Context,
+func RunServeBackground(ctx context.Context,
 	cfg config.Config, args []string, opts ServeReplacementOptions,
 ) {
 	progress := &runtimestate.DaemonLaunchProgressWriter{W: os.Stdout}
@@ -227,7 +227,7 @@ func runServeBackground(ctx context.Context,
 
 // StartServeBackground generates the daemon auth token, checks for an existing
 // writable daemon, and starts a detached child when needed. The caller must
-// already hold the background launch lock. Unlike runServeBackground, this
+// already hold the background launch lock. Unlike RunServeBackground, this
 // lower-level entry point returns launch failures for non-CLI callers.
 func StartServeBackground(ctx context.Context,
 	cfg config.Config,

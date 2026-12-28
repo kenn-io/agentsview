@@ -2,7 +2,6 @@ package daemonctl
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -147,7 +146,7 @@ func TestRunServeBackgroundReplaceOverridesDevRefusal(t *testing.T) {
 		runtimestate.RemoveDaemonRuntime(dir)
 	})
 
-	runServeBackground(t.Context(),
+	RunServeBackground(t.Context(),
 		config.Config{DataDir: dir},
 		[]string{"serve", "--background", "--replace"},
 		ServeReplacementOptions{Replace: true},
@@ -178,7 +177,7 @@ func TestRunServeBackgroundGeneratesAuthTokenForRemoteSync(t *testing.T) {
 		runtimestate.RemoveDaemonRuntime(dir)
 	})
 
-	runServeBackground(t.Context(),
+	RunServeBackground(t.Context(),
 		config.Config{DataDir: dir},
 		[]string{"serve", "--background"},
 		ServeReplacementOptions{},
@@ -215,7 +214,7 @@ func TestRunServeBackgroundStreamsStartupProgressUntilReady(t *testing.T) {
 	t.Cleanup(func() { startServeBackgroundForRun = oldStart })
 
 	out := clitest.CaptureStdout(t, func() {
-		runServeBackground(t.Context(),
+		RunServeBackground(t.Context(),
 			config.Config{DataDir: t.TempDir()},
 			[]string{"serve", "--background"},
 			ServeReplacementOptions{},
@@ -267,7 +266,7 @@ func TestRunServeBackgroundReplaceWaitsForExternalStartLock(t *testing.T) {
 	}()
 
 	out := clitest.CaptureStdout(t, func() {
-		runServeBackground(t.Context(),
+		RunServeBackground(t.Context(),
 			config.Config{DataDir: dir},
 			[]string{"serve", "--background", "--replace"},
 			ServeReplacementOptions{Replace: true},
@@ -374,7 +373,7 @@ func TestRunServeBackgroundReplaceContinuesAfterExternalStartupAbort(
 		close(released)
 	})
 
-	runServeBackground(t.Context(),
+	RunServeBackground(t.Context(),
 		config.Config{DataDir: dir},
 		[]string{"serve", "--background", "--replace"},
 		ServeReplacementOptions{Replace: true},
@@ -431,7 +430,7 @@ func TestRunServeBackgroundReplaceKeepsSameVersionTargetAfterStartupAbort(
 		close(released)
 	})
 
-	runServeBackground(t.Context(),
+	RunServeBackground(t.Context(),
 		config.Config{DataDir: dir},
 		[]string{"serve", "--background", "--replace"},
 		ServeReplacementOptions{Replace: true},
@@ -492,7 +491,7 @@ func TestRunServeBackgroundReplaceKeepsUnresponsiveTargetAfterStartupAbort(
 		close(released)
 	})
 
-	runServeBackground(t.Context(),
+	RunServeBackground(t.Context(),
 		config.Config{DataDir: dir},
 		[]string{"serve", "--background", "--replace"},
 		ServeReplacementOptions{Replace: true},
@@ -500,34 +499,6 @@ func TestRunServeBackgroundReplaceKeepsUnresponsiveTargetAfterStartupAbort(
 
 	<-released
 	assert.True(t, stopped)
-}
-
-func TestRunServeBackgroundRejectsTooNewDatabaseBeforeStop(t *testing.T) {
-	dir := runtimetest.RuntimeTestDir(t)
-	dbPath := writeTooNewSQLiteDB(t, dir)
-
-	stopMarker := filepath.Join(dir, "stop-called")
-	cmd := exec.CommandContext(t.Context(),
-		os.Args[0],
-		"-test.run=TestRunServeBackgroundRejectsTooNewDatabaseBeforeStopHelper",
-		"--",
-	)
-	cmd.Env = append(
-		os.Environ(),
-		"AGENTSVIEW_BACKGROUND_TOO_NEW_HELPER=1",
-		"AGENTSVIEW_BACKGROUND_TOO_NEW_DIR="+dir,
-		"AGENTSVIEW_BACKGROUND_TOO_NEW_DB="+dbPath,
-		"AGENTSVIEW_BACKGROUND_TOO_NEW_MARKER="+stopMarker,
-	)
-	out, err := cmd.CombinedOutput()
-	require.Error(t, err, "helper should fatal on too-new database\n%s", out)
-	assert.Contains(t, string(out), "database data version")
-	assert.NoFileExists(t, stopMarker,
-		"too-new database must be rejected before stop")
-	runtimeFiles, err := filepath.Glob(filepath.Join(config.RuntimeDir(dir), "daemon.*.json"))
-	require.NoError(t, err)
-	assert.Len(t, runtimeFiles, 1,
-		"old daemon runtime should remain when preflight fails")
 }
 
 func TestStartServeBackgroundRejectsMultipleWritableDaemons(t *testing.T) {
@@ -634,45 +605,6 @@ func TestStartServeBackgroundValidatesConfigBeforeReplacementStop(t *testing.T) 
 	assert.False(t, result.Started)
 	require.NotNil(t, runtimestate.FindDaemonRuntime(t.Context(), dir),
 		"incumbent runtime must remain discoverable")
-}
-
-func TestRunServeBackgroundRejectsTooNewDatabaseBeforeStopHelper(t *testing.T) {
-	if os.Getenv("AGENTSVIEW_BACKGROUND_TOO_NEW_HELPER") != "1" {
-		return
-	}
-
-	dir := os.Getenv("AGENTSVIEW_BACKGROUND_TOO_NEW_DIR")
-	dbPath := os.Getenv("AGENTSVIEW_BACKGROUND_TOO_NEW_DB")
-	stopMarker := os.Getenv("AGENTSVIEW_BACKGROUND_TOO_NEW_MARKER")
-	require.NotEmpty(t, dir)
-	require.NotEmpty(t, dbPath)
-	require.NotEmpty(t, stopMarker)
-
-	host, port := runtimetest.PingServer(t)
-	_, err := runtimestate.WriteDaemonRuntime(dir, host, port, "1.0.0", false)
-	require.NoError(t, err)
-
-	StopDaemonRuntimeForUpgrade = func(ctx context.Context,
-		_ config.Config, rt *runtimestate.DaemonRuntime,
-	) error {
-		require.NotNil(t, rt)
-		require.NoError(t, os.WriteFile(stopMarker, []byte("stop"), 0o600))
-		if rt.Record.SourcePath != "" {
-			_ = os.Remove(rt.Record.SourcePath)
-		}
-		return nil
-	}
-	StartServeBackgroundProcessForRun = func(context.Context,
-		config.Config, []string,
-	) (*exec.Cmd, string, error) {
-		return nil, "", errors.New("start should not run")
-	}
-
-	runServeBackground(t.Context(),
-		config.Config{DataDir: dir, DBPath: dbPath},
-		[]string{"serve", "--background", "--replace"},
-		ServeReplacementOptions{Replace: true},
-	)
 }
 
 func TestServeBackgroundArgsWithNoSyncKeepsExplicitFalse(t *testing.T) {
@@ -862,7 +794,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseBeforeReplacingCompatibleDaemo
 	t *testing.T,
 ) {
 	dir := runtimetest.RuntimeTestDir(t)
-	dbPath := writeTooNewSQLiteDB(t, dir)
+	dbPath := clitest.WriteTooNewSQLiteDB(t, dir)
 	host, port := runtimetest.PingServer(t)
 	_, err := runtimestate.WriteDaemonRuntime(dir, host, port, "1.0.0", false)
 	require.NoError(t, err)
@@ -901,7 +833,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseBeforeReplacingIncompatibleDae
 	t *testing.T,
 ) {
 	dir := runtimetest.RuntimeTestDir(t)
-	dbPath := writeTooNewSQLiteDB(t, dir)
+	dbPath := clitest.WriteTooNewSQLiteDB(t, dir)
 	host, port := runtimetest.PingServer(t)
 	runtimetest.WriteRuntimeRecordFixture(t, dir, runtimetest.DaemonRuntimeRecord(
 		host, port,
@@ -1720,7 +1652,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseAfterStartupWait(
 	runtimetest.SetStartProbeTick(t, 25*time.Millisecond)
 
 	dir := runtimetest.RuntimeTestDir(t)
-	dbPath := writeTooNewSQLiteDB(t, dir)
+	dbPath := clitest.WriteTooNewSQLiteDB(t, dir)
 	clitest.SetTestVersion(t, "1.1.0")
 
 	var stopped bool
@@ -2274,7 +2206,7 @@ func testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t *testing.T, persiste
 				runtimestate.RemoveDaemonRuntime(dir)
 			})
 
-			runServeBackground(t.Context(),
+			RunServeBackground(t.Context(),
 				config.Config{DataDir: dir},
 				[]string{"serve", "--background"},
 				ServeReplacementOptions{},
@@ -2525,102 +2457,6 @@ func TestStartServeBackgroundReturnsStartupErrorWithLogPath(t *testing.T) {
 	assert.False(t, launched, "process-creation failure must not report a launch")
 }
 
-func TestRunServeBackgroundLaunchErrorIncludesServeHelpHint(t *testing.T) {
-	t.Parallel()
-	dir := runtimetest.RuntimeTestDir(t)
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	logPath := filepath.Join(dir, "serve.log")
-
-	cmd := exec.CommandContext(t.Context(),
-		os.Args[0],
-		"-test.run=^TestRunServeBackgroundLaunchErrorHelper$",
-	)
-	cmd.Env = append(
-		os.Environ(),
-		"AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_HELPER=1",
-		"AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_DIR="+dir,
-		"AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_LOG="+logPath,
-	)
-	out, err := cmd.CombinedOutput()
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, err, &exitErr)
-	assert.Equal(t, 1, exitErr.ExitCode())
-	assert.Contains(t, string(out), "fatal: serve background: starting server: fork failed\n")
-	assert.Contains(t, string(out), "\nhint: run `agentsview serve --help` for flags and examples\n")
-}
-
-func TestRunServeBackgroundLaunchErrorHelper(t *testing.T) {
-	if os.Getenv("AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_HELPER") != "1" {
-		return
-	}
-	os.Args = append([]string{os.Args[0]}, "serve", "--background")
-	dir := os.Getenv("AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_DIR")
-	logPath := os.Getenv("AGENTSVIEW_BACKGROUND_LAUNCH_ERROR_LOG")
-	require.NotEmpty(t, dir)
-	require.NotEmpty(t, logPath)
-
-	StartServeBackgroundProcessForRun = func(context.Context,
-		config.Config, []string,
-	) (*exec.Cmd, string, error) {
-		return nil, logPath, errors.New("starting server: fork failed")
-	}
-	runServeBackground(t.Context(),
-		config.Config{DataDir: dir},
-		[]string{"serve", "--background"},
-		ServeReplacementOptions{},
-	)
-}
-
-func TestRunServeBackgroundReadinessErrorIncludesServeHelpHint(t *testing.T) {
-	t.Parallel()
-	dir := runtimetest.RuntimeTestDir(t)
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	logPath := filepath.Join(dir, "serve.log")
-
-	cmd := exec.CommandContext(t.Context(),
-		os.Args[0],
-		"-test.run=^TestRunServeBackgroundReadinessErrorHelper$",
-	)
-	cmd.Env = append(
-		os.Environ(),
-		"AGENTSVIEW_BACKGROUND_READINESS_ERROR_HELPER=1",
-		"AGENTSVIEW_BACKGROUND_READINESS_ERROR_DIR="+dir,
-		"AGENTSVIEW_BACKGROUND_READINESS_ERROR_LOG="+logPath,
-	)
-	out, err := cmd.CombinedOutput()
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, err, &exitErr)
-	assert.Equal(t, 1, exitErr.ExitCode())
-	assert.Contains(t, string(out), "fatal: serve background: server exited before becoming ready: server process exited\n")
-	assert.Contains(t, string(out), "fatal: serve background: server exited before becoming ready: server process exited\nLogs: "+logPath+"\nhint: run `agentsview serve --help` for flags and examples\n")
-}
-
-func TestRunServeBackgroundReadinessErrorHelper(t *testing.T) {
-	if os.Getenv("AGENTSVIEW_BACKGROUND_READINESS_ERROR_HELPER") != "1" {
-		return
-	}
-	os.Args = append([]string{os.Args[0]}, "serve", "--background")
-	dir := os.Getenv("AGENTSVIEW_BACKGROUND_READINESS_ERROR_DIR")
-	logPath := os.Getenv("AGENTSVIEW_BACKGROUND_READINESS_ERROR_LOG")
-	require.NotEmpty(t, dir)
-	require.NotEmpty(t, logPath)
-
-	StartServeBackgroundProcessForRun = func(context.Context,
-		config.Config, []string,
-	) (*exec.Cmd, string, error) {
-		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
-		if err := child.Start(); err != nil {
-			return nil, logPath, err
-		}
-		return child, logPath, nil
-	}
-	runServeBackground(t.Context(),
-		config.Config{DataDir: dir},
-		[]string{"serve", "--background"},
-		ServeReplacementOptions{},
-	)
-}
-
 func TestStartServeBackgroundProcessOpenErrorReturnsLogPath(t *testing.T) {
 	dir := t.TempDir()
 	notDirectory := filepath.Join(dir, "not-a-directory")
@@ -2673,7 +2509,7 @@ func TestRunServeBackgroundKeepsInvocationNoSyncWhenReplacingSyncingDaemon(
 		runtimestate.RemoveDaemonRuntime(dir)
 	})
 
-	runServeBackground(t.Context(),
+	RunServeBackground(t.Context(),
 		config.Config{DataDir: dir},
 		[]string{"serve", "--background", "--no-sync"},
 		ServeReplacementOptions{},
@@ -2851,26 +2687,9 @@ func TestConfigureServeBackgroundCommandSetsProcessAttributes(t *testing.T) {
 	requireConfiguredServeBackgroundSysProcAttr(t)
 }
 
-func writeTooNewSQLiteDB(t *testing.T, dir string) string {
-	t.Helper()
-
-	dbPath := filepath.Join(dir, "sessions.db")
-	database, err := db.Open(t.Context(), dbPath)
-	require.NoError(t, err)
-	require.NoError(t, database.Close())
-
-	futureVersion := db.CurrentDataVersion() + 10
-	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", futureVersion))
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-	return dbPath
-}
-
 func TestStartServeBackgroundProcessRejectsNewerArchiveBeforeLaunch(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
-	dbPath := writeTooNewSQLiteDB(t, dir)
+	dbPath := clitest.WriteTooNewSQLiteDB(t, dir)
 	child, _, err := StartServeBackgroundProcess(t.Context(), config.Config{
 		DataDir: dir, DBPath: dbPath,
 	}, []string{"-test.run=^$"})
@@ -3036,7 +2855,7 @@ func TestBackgroundServeSelectsLaunchLifetime(t *testing.T) {
 				t.Cleanup(func() { _ = child.Process.Kill() })
 				return child, "", nil
 			}
-			runServeBackground(t.Context(), config.Config{DataDir: dir, Host: host, Port: port}, []string{"serve", "--background"}, ServeReplacementOptions{})
+			RunServeBackground(t.Context(), config.Config{DataDir: dir, Host: host, Port: port}, []string{"serve", "--background"}, ServeReplacementOptions{})
 			assert.True(t, launched)
 		})
 	}
