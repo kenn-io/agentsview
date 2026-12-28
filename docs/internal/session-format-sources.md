@@ -3542,10 +3542,13 @@ not persist the approval instant.
 
 V2 change detection includes projection timestamps, row counts, and ordered
 `id/seq/time_updated` identities. Earlier previews add these to the v1 composite
-described below; current beta databases combine them with session/project
-metadata. Per-session queries use the producer's `session_id` indexes.
-Watermark-only discovery still reads session/project metadata; child-only
-changes follow the existing five-minute full-digest reconciliation policy.
+described below; current beta databases combine them with the session
+timestamp and project folder. Per-session queries use the producer's
+`session_id` indexes. Watermark-only discovery reads only session rows.
+Child edits and folder changes that leave the session timestamp unchanged
+can wait until the daily audit. A restart or manual sync also checks digests
+once five minutes have passed since the last complete check. Active session
+polls can detect child edits sooner.
 `cmd/perfsim` accepts `--source-format opencode-v2` to exercise projection
 inserts, finalization, child-only updates, archive parsing, and usage queries.
 This simulator models the persisted projector output; it does not implement
