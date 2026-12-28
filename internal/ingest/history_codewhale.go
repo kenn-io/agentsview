@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/deepseektui"
 )
 
 const maxCodeWhaleMovedFront = 3
@@ -74,7 +74,7 @@ func isCodeWhaleArchivedCheckpoint(m db.Message) bool {
 	if m.IsCompactBoundary {
 		return true
 	}
-	return m.Role == "user" && strings.HasSuffix(m.Content, "\n"+parser.CodeWhaleCheckpointMark)
+	return m.Role == "user" && strings.HasSuffix(m.Content, "\n"+deepseektui.CodeWhaleCheckpointMark)
 }
 
 func isCodeWhaleCheckpointFor(m db.Message, summary string) bool {
@@ -83,7 +83,7 @@ func isCodeWhaleCheckpointFor(m db.Message, summary string) bool {
 	}
 	// Archives from before checkpoints were recognized stored the checkpoint
 	// as a user message ending with the provenance mark.
-	text, ok := strings.CutSuffix(m.Content, "\n"+parser.CodeWhaleCheckpointMark)
+	text, ok := strings.CutSuffix(m.Content, "\n"+deepseektui.CodeWhaleCheckpointMark)
 	return ok && m.Role == "user" && text == summary
 }
 

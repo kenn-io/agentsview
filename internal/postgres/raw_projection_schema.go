@@ -171,7 +171,7 @@ func installRawProjectionUpgrade(ctx context.Context, tx *sql.Tx, schema, tenant
 	if err := ensureRawProjectionJobColumns(ctx, tx); err != nil {
 		return err
 	}
-	migrations := append(schemaColumnMigrations(), columnMigration{"raw_pins", "created_at", `created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()`, "adding durable raw pin creation time"}, columnMigration{"raw_content_revisions", "recency_state", `recency_state JSONB NOT NULL DEFAULT '{}'`, "adding raw content recency state"}, columnMigration{"raw_message_dialogue", "is_content", `is_content BOOLEAN NOT NULL DEFAULT FALSE`, "adding raw dialogue content marker"})
+	migrations := append(schemaColumnMigrations(), columnMigration{"raw_pins", "created_at", `created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()`}, columnMigration{"raw_content_revisions", "recency_state", `recency_state JSONB NOT NULL DEFAULT '{}'`}, columnMigration{"raw_message_dialogue", "is_content", `is_content BOOLEAN NOT NULL DEFAULT FALSE`})
 	columns, err := loadExistingColumns(ctx, tx, migrations)
 	if err != nil {
 		return err

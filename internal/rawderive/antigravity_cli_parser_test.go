@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestProviderParserHostedAntigravityCLI(t *testing.T) {
@@ -52,7 +53,7 @@ func TestProviderParserHostedAntigravityCLI(t *testing.T) {
 			_, err = summaries.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, parent_conversation_id TEXT, title TEXT); INSERT INTO conversation_summaries VALUES (?, '["file:///work/summary-project"]', '11111111-2222-3333-4444-555555555552', 'Archive this session'), ('other', '["file:///work/other"]', '', 'Other title')`, id)
 			require.NoError(t, err)
 			t.Cleanup(func() { summaries.Close() })
-			provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{configured}, Machine: "collector"})
+			provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{configured}, Machine: "collector"})
 			require.True(t, ok)
 			ordinary, err := provider.Discover(t.Context())
 			require.NoError(t, err)

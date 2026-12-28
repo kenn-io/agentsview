@@ -669,6 +669,7 @@ type streamMessage struct {
 	Type    string `json:"type"`
 	Role    string `json:"role,omitempty"`
 	Content string `json:"content,omitempty"`
+	Delta   bool   `json:"delta,omitempty"`
 	Message struct {
 		Content string `json:"content,omitempty"`
 	} `json:"message,omitempty"`
@@ -686,7 +687,10 @@ func parseStreamJSON(
 ) (string, error) {
 	br := bufio.NewReader(r)
 	var lastResult string
-	var assistantMsgs []string
+	assistantMsgs := []string{}
+	// Gemini writes one message as consecutive delta events and starts a new
+	// message after a tool call.
+	inDelta := false
 
 	for {
 		line, err := br.ReadString('\n')
@@ -712,12 +716,20 @@ func parseStreamJSON(
 					"stream: %s", m,
 				)
 			}
-			if msg.Type == "message" &&
-				msg.Role == "assistant" &&
-				msg.Content != "" {
-				assistantMsgs = append(
-					assistantMsgs, msg.Content,
-				)
+			fromAssistant := msg.Type == "message" &&
+				msg.Role == "assistant"
+			if fromAssistant && msg.Content != "" {
+				if msg.Delta && inDelta {
+					assistantMsgs[len(assistantMsgs)-1] += msg.Content
+				} else {
+					assistantMsgs = append(
+						assistantMsgs, msg.Content,
+					)
+				}
+				inDelta = msg.Delta
+			}
+			if !fromAssistant {
+				inDelta = false
 			}
 			if msg.Type == "assistant" &&
 				msg.Message.Content != "" {

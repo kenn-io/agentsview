@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/deepseektui"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -21,7 +22,7 @@ func codeWhaleText(role, text string) map[string]any {
 
 func codeWhaleCheckpoint(summary string) map[string]any {
 	return map[string]any{"role": "user", "content": []map[string]any{
-		{"type": "text", "text": summary}, {"type": "text", "text": parser.CodeWhaleCheckpointMark},
+		{"type": "text", "text": summary}, {"type": "text", "text": deepseektui.CodeWhaleCheckpointMark},
 	}}
 }
 
@@ -190,8 +191,8 @@ func TestCodeWhaleUpgradeFillsToolResultBeforePromptCheckpoint(t *testing.T) {
 			SessionID:     id,
 			Ordinal:       3,
 			Role:          "user",
-			Content:       summaryOne + "\n" + parser.CodeWhaleCheckpointMark,
-			ContentLength: len(summaryOne + "\n" + parser.CodeWhaleCheckpointMark),
+			Content:       summaryOne + "\n" + deepseektui.CodeWhaleCheckpointMark,
+			ContentLength: len(summaryOne + "\n" + deepseektui.CodeWhaleCheckpointMark),
 		},
 		db.Message{
 			SessionID:     id,

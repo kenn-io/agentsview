@@ -854,112 +854,6 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 
-	if len(sessions) == 0 {
-		if err := s.savePushState(ctx, state, lastPush, cutoff, runCommitted,
-			priorFingerprints, sessionFingerprints, result.Errors,
-		); err != nil {
-			return result, err
-		}
-		s.incRun = nil
-		if full && result.Errors == 0 {
-			if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, &result); err != nil {
-				return result, err
-			}
-		}
-		excludedIDs, err := s.deletePGExcludedProjects(ctx, markerID, legacyMarkerMachines, &result)
-		if err != nil {
-			return result, err
-		}
-		identityRefreshSessionIDs = append(identityRefreshSessionIDs, excludedIDs...)
-		if err := s.writePushMarker(
-			ctx, markerID, markerMachine, markerMachineAliases,
-		); err != nil {
-			return result, err
-		}
-		if err := completeSessionAliasBackfill(ctx,
-			aliasBackfillState, aliasBackfillNeeded, result,
-		); err != nil {
-			return result, err
-		}
-		if err := completeSessionProvenanceBackfill(ctx,
-			provenanceBackfillState, provenanceBackfillNeeded, result,
-		); err != nil {
-			return result, err
-		}
-		if err := completeBackfill(ctx,
-			state, transcriptRevisionBackfillStateKey, transcriptRevisionBackfillNeeded, result,
-		); err != nil {
-			return result, err
-		}
-		if full {
-			if err := completeBackfill(ctx, state, externalParentBackfillStateKey, externalParentBackfillNeeded, result); err != nil {
-				return result, err
-			}
-			if err := completeBackfill(ctx, state, relationshipProvenanceBackfillStateKey, relationshipProvenanceBackfillNeeded, result); err != nil {
-				return result, err
-			}
-			if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
-				return result, err
-			}
-			if err := completeBackfill(ctx, state, dialogueCopyBackfillStateKey, dialogueCopyBackfillNeeded, result); err != nil {
-				return result, err
-			}
-		}
-		if err := completeBackfill(ctx, state, messageDialogueBackfillStateKey, messageDialogueBackfillNeeded, result); err != nil {
-			return result, err
-		}
-		if err := completeTimestampNormalizationBackfill(ctx,
-			state, timestampNormalizationBackfillNeeded, result,
-		); err != nil {
-			return result, err
-		}
-		if err := s.syncProjectIdentityObservations(
-			ctx, full, identityRefreshSessionIDs,
-		); err != nil {
-			return result, err
-		}
-		if err := s.syncWorktreeMappings(ctx, full); err != nil {
-			return result, err
-		}
-		if err := s.finalizeSourceArchiveRepair(
-			ctx, state, repairedPreviousArchiveID,
-		); err != nil {
-			return result, err
-		}
-		if !full && result.Errors == 0 {
-			if err := s.runTargetedBackfills(
-				ctx, state, markerID, legacyMarkerMachines,
-				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded, dialogueCopyBackfillNeeded,
-				onProgress,
-			); err != nil {
-				return result, err
-			}
-			if retirePendingRun {
-				if err := state.SetSyncState(ctx, fullPushRunStateKey, ""); err != nil {
-					return result, fmt.Errorf("clearing %s: %w", fullPushRunStateKey, err)
-				}
-			}
-		}
-		if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
-			return result, fmt.Errorf("pushing stars and pins: %w", err)
-		}
-		vectors, err := s.runVectorPushPhase(
-			ctx, full || opts.FullVectors, vectorScope,
-			opts.LastReconciledVectorGeneration, nil, onProgress,
-		)
-		vectors.SessionsUncleared = result.Vectors.SessionsUncleared
-		result.Vectors = vectors
-		if err != nil {
-			return result, err
-		}
-		indexErr := s.restoreDeferredContentIndexes(ctx)
-		if err := run.complete(ctx, result.Errors); err != nil {
-			return result, errors.Join(indexErr, err)
-		}
-		result.Duration = time.Since(start)
-		return result, markCompletedDiagnosticPush(errors.Join(diagnosticErr, indexErr))
-	}
-
 	pushed := make([]db.Session, 0, len(sessions))
 	// Sessions whose individual retry also failed: their PG sessions/messages
 	// rows are stale or absent, so the vector phase must not push their newer
@@ -1258,6 +1152,7 @@ func (s *Sync) syncProjectIdentityObservations(
 		if err != nil {
 			return err
 		}
+		preparePGIdentityDeletes(&delta)
 		observations = delta.Observations
 		snapshots = delta.Snapshots
 	}
@@ -1336,6 +1231,7 @@ func (s *Sync) syncProjectIdentityObservations(
 		obs.SourceArchiveSalt = archiveSalt
 		observations[i] = export.SanitizeStoredProjectIdentityObservation(obs)
 	}
+	observations = storablePGIdentities(observations)
 	if err := syncProjectIdentityObservationsBatch(
 		ctx, tx, observations,
 	); err != nil {
@@ -1349,6 +1245,7 @@ func (s *Sync) syncProjectIdentityObservations(
 	for i := range snapshots {
 		snapshots[i] = export.SanitizeStoredProjectIdentityObservation(snapshots[i])
 	}
+	snapshots = storablePGIdentities(snapshots)
 	if err := insertSessionProjectIdentitySnapshots(
 		ctx, tx, archiveID, databaseGeneration, snapshots,
 	); err != nil {

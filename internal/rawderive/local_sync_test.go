@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 	syncer "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -58,7 +59,7 @@ func TestLocalSyncFromVaultPreservesSourceIdentity(t *testing.T) {
 					AddClaudeAssistant("2026-01-01T00:00:02Z", "archive reply").String()
 			}
 			dbtest.WriteTestFile(t, file, []byte(content))
-			provider, ok := parser.NewProvider(tc.agent, parser.ProviderConfig{
+			provider, ok := providers.New(tc.agent, parser.ProviderConfig{
 				Roots: []string{root}, Machine: "origin-device",
 			})
 			require.True(t, ok)
@@ -84,7 +85,7 @@ func TestLocalSyncFromVaultPreservesSourceIdentity(t *testing.T) {
 			paths := newStablePathMap(manifest, materialized)
 			roots := materializedProviderRoots(manifest, materialized)
 			metadata := materializedProviderMetadataDirs(manifest, materialized, roots)
-			restored, ok := parser.NewProvider(tc.agent, parser.ProviderConfig{
+			restored, ok := providers.New(tc.agent, parser.ProviderConfig{
 				Roots: roots, MetadataDirs: metadata, Machine: "origin-device",
 				StableSourceSnapshots: true, PathRewriter: paths.rewrite,
 			})

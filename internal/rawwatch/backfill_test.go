@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -349,7 +350,7 @@ func TestBackfillUsesConfiguredRootsForRealCodexProvider(t *testing.T) {
 	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentCodex, root)
 	require.NoError(t, err)
 	spec := rawcheckpoint.BackfillRunSpec{RunID: "run-a", DeviceID: "device-a", Destination: "https://ingest.example", Providers: []parser.AgentType{parser.AgentCodex}, Roots: []rawcheckpoint.BackfillSelection{{Provider: parser.AgentCodex, ConfiguredRootID: configured.ID}}}
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	p, err := RunBackfill(t.Context(), store, rawcapture.New(store), rawupload.New(store, &recordingRawUploadTransport{}, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{provider}, BatchSize: 1})
 	require.NoError(t, err, "progress: %+v", p)
@@ -363,7 +364,7 @@ func TestBackfillRealClaudeCapturesRawBytes(t *testing.T) {
 	require.NoError(t, os.Mkdir(project, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(project, "session.jsonl"), []byte("synthetic raw bytes\n"), 0o600))
 	store, spec := backfillFixture(t, root)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	transport := newBackfillCustody(t)
 	p, err := RunBackfill(t.Context(), store, rawcapture.New(store), rawupload.New(store, transport, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{provider}, BatchSize: 1})

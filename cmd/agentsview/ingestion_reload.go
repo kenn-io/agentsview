@@ -57,6 +57,8 @@ type daemonIngestion struct {
 	syncInterval agentsync.IntervalOverride
 	// attached drains configured archive sources after an idle pause.
 	attached *archivesource.Manager
+	// rawSync uploads from the same session folders. Nil when it is off.
+	rawSync *daemonRawSync
 	// scheduled runs the periodic reconciliation pass. A pause that skipped
 	// one runs it when the pause ends.
 	scheduled func(context.Context)
@@ -602,6 +604,14 @@ func (d *daemonIngestion) registerCatchupLocked() chan struct{} {
 	return d.catchup
 }
 
+// RecordFullSync counts a completed discovery pass toward the read interval.
+// An idle pause or a catch-up already in progress still takes precedence.
+func (d *daemonIngestion) RecordFullSync() {
+	d.mu.Lock()
+	d.lastCatchup = time.Now()
+	d.mu.Unlock()
+}
+
 func (d *daemonIngestion) foregroundSync(runner server.LocalSyncRunner) server.LocalSyncRunner {
 	if d == nil {
 		return runner
@@ -610,7 +620,11 @@ func (d *daemonIngestion) foregroundSync(runner server.LocalSyncRunner) server.L
 		d.mu.Lock()
 		if !d.pending || d.stopped {
 			d.mu.Unlock()
-			return runner(ctx, progress)
+			stats, err := runner(ctx, progress)
+			if err == nil && stats.ProcessingComplete() {
+				d.RecordFullSync()
+			}
+			return stats, err
 		}
 		if d.catchup == nil {
 			done := d.registerCatchupLocked()
@@ -860,6 +874,11 @@ func (d *daemonIngestion) applySaved() {
 				oldLive.stop()
 			}
 		})
+	}
+
+	if sourcesChanged {
+		// Last, because it waits for a running capture to stop.
+		d.rawSync.Reload(next)
 	}
 
 	log.Printf("applied session provider settings: disabled=%v",

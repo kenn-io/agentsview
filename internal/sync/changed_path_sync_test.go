@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -433,7 +435,7 @@ func (p *claudeIndexObservingProvider) Parse(
 	ctx context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	p.factory.mu.Lock()
-	paths, err := parser.ClaudeSubagentMetaPaths(ctx, p.factory.probePath)
+	paths, err := claude.ClaudeSubagentMetaPaths(ctx, p.factory.probePath)
 	if err != nil {
 		p.factory.mu.Unlock()
 		return parser.ParseOutcome{}, err
@@ -456,7 +458,7 @@ func (p *claudeIndexObservingProvider) Parse(
 
 func TestClaudeSubagentIndexAttachedInChangedPathAndParseDiffPasses(t *testing.T) {
 	var baseClaudeFactory parser.ProviderFactory
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Definition().Type == parser.AgentClaude {
 			baseClaudeFactory = factory
 			break

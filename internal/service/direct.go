@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	stdsync "sync"
@@ -22,6 +23,9 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
@@ -280,7 +284,7 @@ func buildSessionDetail(s *db.Session) *SessionDetail {
 		// Derive-on-read: no persisted column. Computed once here from the
 		// session's agent and source_version so MarshalJSON just passes the
 		// field through and the HTTP backend round-trips it.
-		DecodeConfidence: parser.DecodeConfidence(s.Agent, s.SourceVersion),
+		DecodeConfidence: antigravity.DecodeConfidence(s.Agent, s.SourceVersion),
 	}
 	if s.HealthScore != nil {
 		result := signals.ComputeHealthScore(signals.ScoreInput{
@@ -745,7 +749,7 @@ func (b *directBackend) Sync(
 		// conversation lives on in a sibling. The single-session path keeps the
 		// conversation scope and follows it across sibling trace files.
 		// S3 objects also need the single-session reader: local path discovery skips them.
-		_, _, vsCopilot := parser.SplitVisualStudioCopilotVirtualPath(storedPath)
+		_, _, vsCopilot := visualstudio.SplitVisualStudioCopilotVirtualPath(storedPath)
 		_, _, windsurf := parser.SplitWindsurfVirtualPath(storedPath)
 		if host != "" || strings.HasPrefix(storedPath, "archive://") || strings.HasPrefix(storedPath, "s3://") || vsCopilot || windsurf {
 			if err := b.engine.SyncSingleSessionContext(
@@ -920,7 +924,7 @@ func (b *directBackend) resolveSessionIDByPath(
 		ORDER BY created_at DESC`
 	queryArgs := []any{path}
 	// Some providers store file_path as a virtual sync key
-	// <container>#<sessionID>, so an exact match on the physical container path
+	// <container>#<SessionID>, so an exact match on the physical container path
 	// never resolves. Also match every session synced from that container;
 	// multiple matches fall through to the ambiguity error below, exactly like a
 	// multi-session JSONL file.
@@ -1013,7 +1017,7 @@ func isVisualStudioCopilotVirtualContainerPath(path string) bool {
 	if parser.IsVisualStudioCopilotTraceFile(path) {
 		return true
 	}
-	_, _, ok := parser.SplitVisualStudioCopilotVirtualPath(
+	_, _, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(
 		parser.VisualStudioCopilotVirtualPath(path, filepath.Base(path)),
 	)
 	return ok
@@ -1156,14 +1160,24 @@ func (b *directBackend) Search(
 	if err != nil {
 		return nil, err
 	}
-	results := page.Results
-	if results == nil {
-		results = []db.SearchResult{}
+	// The store may keep this page for other callers.
+	results := append([]db.SearchResult{}, page.Results...)
+	for i := range results {
+		results[i].Name = secrets.Redact(results[i].Name)
+		results[i].Snippet = maskSnippet(results[i].Snippet)
 	}
 	return &SessionSearchResult{
 		Results:    results,
 		NextCursor: page.NextCursor,
 	}, nil
+}
+
+var snippetTag = regexp.MustCompile(`</?mark>`)
+
+// maskSnippet masks detected secrets in a search snippet and keeps its
+// highlights, unless one stands inside a secret.
+func maskSnippet(snippet string) string {
+	return secrets.RedactTagged(snippet, snippetTag.FindAllStringIndex(snippet, -1))
 }
 
 // UsageSummary validates the request, runs the daily-usage query
@@ -1543,6 +1557,11 @@ func (b *directBackend) SearchContent(
 	}
 	if err != nil {
 		return nil, err
+	}
+	for i := range page.Matches {
+		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {
+			page.Matches[i].DisplayName = new(secrets.Redact(*name))
+		}
 	}
 	ctx, cancelFollowup := ContentSearchFollowupContext(ctx, b, req)
 	defer cancelFollowup()
@@ -2008,7 +2027,7 @@ func collectCursorAttribution(ctx context.Context,
 			"failed to parse stats window for Cursor attribution",
 		), true
 	}
-	attr, status, err := parser.LoadCursorAttribution(ctx, from, to)
+	attr, status, err := cursor.LoadCursorAttribution(ctx, from, to)
 	if err != nil {
 		return cursorAttributionSource(
 			"error",
@@ -2064,12 +2083,12 @@ func cursorAttributionDecision(f StatsFilter) cursorAttributionLoadDecision {
 }
 
 func mapCursorAttributionSource(
-	attr *parser.CursorAttribution,
-	status parser.CursorAttributionStatus,
+	attr *cursor.CursorAttribution,
+	status cursor.CursorAttributionStatus,
 ) db.CodeAttributionSource {
 	if attr == nil {
 		out := cursorAttributionSource(string(status), "")
-		if status == parser.CursorAttributionUnavailable {
+		if status == cursor.CursorAttributionUnavailable {
 			out.Warnings = []string{
 				"Cursor attribution database is unavailable on this machine",
 			}

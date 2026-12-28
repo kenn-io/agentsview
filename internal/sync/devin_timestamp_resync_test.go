@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 // writeDevinMessageNodeOnlyFixture builds a Devin root whose session has no
@@ -100,7 +101,7 @@ func devinSourceFingerprint(t *testing.T, root string) parser.SourceFingerprint 
 	t.Helper()
 
 	var factory parser.ProviderFactory
-	for _, candidate := range parser.ProviderFactories() {
+	for _, candidate := range providers.Factories() {
 		if candidate.Definition().Type == parser.AgentDevin {
 			factory = candidate
 			break

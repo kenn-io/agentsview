@@ -18,6 +18,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -272,10 +274,10 @@ func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 	}
 	require.NoError(t, os.Chtimes(path, time.Unix(101, 0), time.Unix(101, 0)))
 	archive := openTestDB(t)
-	warp, ok := parser.ProviderFactoryByType(parser.AgentWarp)
+	warp, ok := providers.FactoryByType(parser.AgentWarp)
 	require.True(t, ok)
 	provider := &firstImportFailingProvider{warp.NewProvider(parser.ProviderConfig{})}
-	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claude, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	engine := NewEngine(t.Context(), archive, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentWarp: {t.TempDir()}}, Machine: "local", DeferStartupMaintenance: true,
@@ -387,9 +389,9 @@ func TestFirstImportClearsMarkerAfterSourceFailure(t *testing.T) {
 	zcode := filepath.Join(t.TempDir(), ".zcode", "cli")
 	writeProcessProviderZCodeDB(t, zcode)
 	archive := openTestDB(t)
-	claude, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claude, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	factory, ok := providers.FactoryByType(parser.AgentZCode)
 	require.True(t, ok)
 	var broken atomic.Bool
 	broken.Store(true)
@@ -496,9 +498,9 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	}
 	require.NoError(t, forgeTx.Commit())
 	require.NoError(t, forge.Close())
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
-	forgeFactory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	forgeFactory, ok := providers.FactoryByType(parser.AgentForge)
 	require.True(t, ok)
 	factories := []parser.ProviderFactory{claudeFactory, forgeFactory}
 	archive := openTestDB(t)
@@ -633,7 +635,7 @@ func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 		_, err = source.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id='conv-001'`, id, id)
 		require.NoError(t, err)
 	}
-	factory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	factory, ok := providers.FactoryByType(parser.AgentForge)
 	require.True(t, ok)
 	var discovered atomic.Int32
 	var broken atomic.Bool
@@ -726,7 +728,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 			_, err = conn.ExecContext(t.Context(), "INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES ('msg-1', 'ses-1', '{}', ?, ?)", childWrite, childWrite)
 			require.NoError(t, err)
 			root := filepath.Dir(dbPath)
-			provider, ok := parser.NewProvider(parser.AgentOpenCode, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := providers.New(parser.AgentOpenCode, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: dbPath, WatchRoot: root, AllowWatermarkOnlySources: true})
 			require.NoError(t, err)
@@ -734,7 +736,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 			return []parser.DiscoveredFile{{Agent: parser.AgentOpenCode, Path: sources[0].DisplayPath, ProviderSource: &sources[0], ProviderProcess: true}}
 		}, check: func(t *testing.T, files []parser.DiscoveredFile) {
 			t.Helper()
-			carried, ok := parser.SourceWatermarkOnlyMTimeNS(*files[0].ProviderSource)
+			carried, ok := opencode.SourceWatermarkOnlyMTimeNS(*files[0].ProviderSource)
 			require.True(t, ok)
 			assert.Equal(t, carried, discoveredFileOrderingMtime(t.Context(), files[0]))
 		}},
@@ -787,9 +789,9 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	var committed []int
 	done := false
 	firstCollected := make(chan struct{})
-	forgeFactory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	forgeFactory, ok := providers.FactoryByType(parser.AgentForge)
 	require.True(t, ok)
-	zcodeFactory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	zcodeFactory, ok := providers.FactoryByType(parser.AgentZCode)
 	require.True(t, ok)
 	cfg.ProviderFactories = []parser.ProviderFactory{countingDBFactory{ProviderFactory: forgeFactory, wait: firstCollected}, zcodeFactory}
 	cfg.Emitter = emitterFunc(func(scope string) {
@@ -840,7 +842,7 @@ func TestScopedUpgradeSkipsUnchangedZCode(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderZCodeDB(t, root)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentZCode)
+	factory, ok := providers.FactoryByType(parser.AgentZCode)
 	require.True(t, ok)
 	var parses atomic.Int32
 	archive := openTestDB(t)

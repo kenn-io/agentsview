@@ -11,14 +11,18 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 var (
 	fetchS3Object       = parser.FetchS3Object
 	statS3Object        = parser.StatS3Object
-	statClaudeS3Session = parser.StatClaudeS3Session
-	statCodexS3Session  = parser.StatCodexS3Session
-	lookupS3Provider    = parser.S3ProviderFor
+	statClaudeS3Session = claude.StatClaudeS3Session
+	statCodexS3Session  = codex.StatCodexS3Session
+	lookupS3Provider    = providers.S3ProviderFor
 )
 
 func s3ProviderFor(agent parser.AgentType) (parser.S3Provider, bool) {
@@ -58,7 +62,7 @@ func s3SourceFingerprint(file parser.DiscoveredFile) string {
 		// is part of the skip-cache identity of an oversized object, and of
 		// any object without a fingerprint of its own: an empty fingerprint
 		// would let the cached skip survive a raised cap.
-		limit := parser.CursorMaxTranscriptBytes()
+		limit := cursor.CursorMaxTranscriptBytes()
 		capIdentity := "cursor_max_bytes=" + strconv.FormatInt(limit, 10)
 		if fingerprint == "" {
 			return capIdentity
@@ -140,7 +144,7 @@ func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 	if !ok {
 		return true, false
 	}
-	if !parser.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
+	if !providers.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
 		return true, true
 	}
 	if storedSize != size || storedMtime != mtime {
@@ -157,7 +161,7 @@ func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 
 // Shared-ID sources must compare metadata with the row owned by this object.
 func (e *Engine) s3StoredSessionID(ctx context.Context, file parser.DiscoveredFile, p parser.S3Provider) (string, error) {
-	if parser.SharesSessionIDs(file.Agent) {
+	if providers.SharesSessionIDs(file.Agent) {
 		records, err := e.db.ListSessionPathRecords(ctx, s3DiscoveredSessionIDWithProvider(file, p))
 		if err != nil {
 			return "", err
@@ -247,7 +251,7 @@ func (e *Engine) s3CodexIndexNeedsRefreshSince(
 	if uuid == "" {
 		return false
 	}
-	indexURI, ok := parser.CodexS3SessionIndexURI(file.Path)
+	indexURI, ok := codex.CodexS3SessionIndexURI(file.Path)
 	if !ok {
 		return false
 	}
@@ -303,7 +307,7 @@ func (e *Engine) s3CodexCachedSkipIndexChanged(
 func (e *Engine) s3CodexIndexSessionNameChanged(
 	ctx context.Context, file parser.DiscoveredFile, uuid string,
 ) (bool, error) {
-	indexURI, ok := parser.CodexS3SessionIndexURI(file.Path)
+	indexURI, ok := codex.CodexS3SessionIndexURI(file.Path)
 	if !ok {
 		return false, nil
 	}
@@ -343,7 +347,7 @@ func fetchS3CodexSessionIndexTitles(
 		return nil, err
 	}
 	defer rc.Close()
-	return parser.ParseCodexSessionIndexTitles(rc)
+	return codex.ParseCodexSessionIndexTitles(rc)
 }
 
 func isS3SourcePath(path string) bool {
@@ -391,7 +395,7 @@ func s3MachineFromRoot(root string) string {
 }
 
 func isS3AgentRootSegment(seg string) bool {
-	return parser.AgentSupportsS3Discovery(parser.AgentType(seg))
+	return providers.AgentSupportsS3Discovery(parser.AgentType(seg))
 }
 
 func s3RelFromRoot(root, uri string) (string, bool) {

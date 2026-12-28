@@ -16,7 +16,7 @@ export type TitleRun =
   | { kind: "skill"; token: string };
 
 /** Parsers cut first-message previews to 300 runes and append "..."
- * (`truncate` in internal/parser/claude.go). */
+ * (`truncate` in internal/parser/claude/claude.go). */
 const PREVIEW_LIMIT_RUNES = 300;
 const CUT_SUFFIX = "...";
 const ELLIPSIS = "…";

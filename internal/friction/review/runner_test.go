@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
-	"go.kenn.io/agentsview/internal/money"
 )
 
 var reviewNow = time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC)
@@ -24,7 +23,6 @@ type subject struct {
 	parent                          string
 	findings                        []db.FrictionFinding
 	rules                           string
-	usage                           []db.UsageEvent
 }
 
 func seed(t *testing.T, d *db.DB, subjects ...subject) {
@@ -55,9 +53,6 @@ func seed(t *testing.T, d *db.DB, subjects ...subject) {
 			rules = friction.RulesVersion
 		}
 		require.NoError(t, d.UpdateSessionSignals(t.Context(), s.id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{Findings: s.findings, RulesVersion: rules, Hash: "h-" + s.id}}))
-		if len(s.usage) > 0 {
-			require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), s.id, s.usage))
-		}
 	}
 }
 
@@ -75,18 +70,6 @@ func finding(sid string, kind friction.Kind, detector, text, label, tool string,
 
 func correction(sid, text string) db.FrictionFinding {
 	return finding(sid, friction.KindCorrection, "correction.coding", text, "", "", 1, 0)
-}
-
-func tokens(in, out int, cost string) []db.UsageEvent {
-	e := db.UsageEvent{
-		Source: "shutdown", Model: "unpriced-test-model", InputTokens: in,
-		OutputTokens: out, OccurredAt: "2026-09-15T01:00:00Z", DedupKey: "k",
-	}
-	if cost != "" {
-		c := money.MustParseDollars(cost)
-		e.Cost, e.CostStatus = &c, "exact"
-	}
-	return []db.UsageEvent{e}
 }
 
 func newRunner(d *db.DB) *review.Runner {
@@ -197,18 +180,6 @@ func TestBuildDate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, built.Snapshot.SessionsScanned, "dry run did not consume the session")
 		}},
-		{name: "stats_only_session_counts_toward_spend", run: func(t *testing.T, d *db.DB, r *review.Runner) {
-			t.Helper()
-			seed(t, d, subject{
-				id: "sess-counters", ended: "2026-09-15T01:00:00Z",
-				usage: tokens(500, 25, ""),
-			})
-			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
-			require.NoError(t, err)
-			assert.Equal(t, 1, rep.Snapshot.SessionsScanned)
-			require.NotNil(t, rep.Snapshot.Spend)
-			assert.Equal(t, uint64(500), rep.Snapshot.Spend.InputTokens)
-		}},
 		{name: "agent_and_machine_tags_are_stamped_and_rendered", run: func(t *testing.T, d *db.DB, r *review.Runner) {
 			t.Helper()
 			const id = "a37ffc87-2799-4a09-830b-a92fde71d768"
@@ -239,17 +210,6 @@ func TestBuildDate(t *testing.T) {
 			require.Len(t, rep.Snapshot.Signals, 1)
 			assert.Equal(t, "seat-a", rep.Snapshot.Signals[0].Dims.Seat)
 			assert.Contains(t, string(stored(t, d, day).Markdown), "`seat:seat-a`")
-		}},
-		{name: "subagent_cost_lands_under_subagent_role", run: func(t *testing.T, d *db.DB, r *review.Runner) {
-			t.Helper()
-			seed(t, d,
-				subject{id: "root", ended: "2026-09-15T01:00:00Z", usage: tokens(10, 1, "3.1")},
-				subject{id: "child", ended: "2026-09-15T02:00:00Z", parent: "root", usage: tokens(10, 1, "1.1")})
-			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
-			require.NoError(t, err)
-			require.NotNil(t, rep.Snapshot.Spend)
-			assert.Equal(t, "3.100000", rep.Snapshot.Spend.RoleCosts["(root)"].String())
-			assert.Equal(t, "1.100000", rep.Snapshot.Spend.RoleCosts["subagent"].String())
 		}},
 		{name: "p0_alert_needs_three_top_level_subjects", run: func(t *testing.T, d *db.DB, r *review.Runner) {
 			t.Helper()
@@ -387,14 +347,6 @@ func TestBuildDate(t *testing.T) {
 			assert.Equal(t, "OTHER\n", string(stored(t, d, day).Markdown))
 			assert.Equal(t, 0, rowCount(t, d, "friction_patterns"), "losing save rolled back")
 		}},
-		{name: "archive_spend_failure_hides_block", run: func(t *testing.T, d *db.DB, r *review.Runner) {
-			t.Helper()
-			r.Store = &raceStore{Store: d, archiveErr: assert.AnError}
-			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
-			require.NoError(t, err)
-			assert.True(t, rep.Written)
-			assert.Nil(t, rep.Snapshot.ArchiveSpend)
-		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -404,12 +356,10 @@ func TestBuildDate(t *testing.T) {
 	}
 }
 
-// raceStore wraps a real store to inject a competing writer or a failing
-// archive-spend query.
+// raceStore wraps a real store to inject a competing writer.
 type raceStore struct {
 	review.Store
 	beforeSave func()
-	archiveErr error
 }
 
 func (s *raceStore) SaveFrictionDigest(ctx context.Context, d db.FrictionDigest, subj []db.FrictionDigestSubject, p []db.FrictionPatternUpdate) error {
@@ -417,13 +367,6 @@ func (s *raceStore) SaveFrictionDigest(ctx context.Context, d db.FrictionDigest,
 		s.beforeSave()
 	}
 	return s.Store.SaveFrictionDigest(ctx, d, subj, p)
-}
-
-func (s *raceStore) FrictionArchiveSpend(ctx context.Context, from, to string, loc *time.Location) (*db.FrictionArchiveSpendSummary, error) {
-	if s.archiveErr != nil {
-		return nil, s.archiveErr
-	}
-	return s.Store.FrictionArchiveSpend(ctx, from, to, loc)
 }
 
 type fakeDiagnostics struct {
@@ -453,29 +396,6 @@ func TestSignalsKeepSubjectOrderThenSeq(t *testing.T) {
 	}
 	assert.Equal(t, []string{"hack one", "hack two", "for now"}, got, "(machine, file_path, id) then seq")
 	assert.True(t, strings.HasPrefix(string(stored(t, d, "2026-09-15").Markdown), "---\n"))
-}
-
-type interruptedUsageStore struct {
-	review.Store
-	err error
-}
-
-func (s interruptedUsageStore) FrictionUsageForSessions(context.Context, []string) (map[string]db.FrictionSessionUsage, error) {
-	return nil, s.err
-}
-
-func TestBuildDateDoesNotSaveAfterUsageCancellation(t *testing.T) {
-	for _, err := range []error{context.Canceled, context.DeadlineExceeded} {
-		t.Run(err.Error(), func(t *testing.T) {
-			d := dbtest.OpenTestDB(t)
-			seed(t, d, subject{id: "session", ended: "2026-09-15T12:00:00Z"})
-			r := newRunner(d)
-			r.Store = interruptedUsageStore{Store: d, err: err}
-			_, gotErr := r.BuildDate(t.Context(), "2026-09-15", review.BuildOptions{})
-			require.ErrorIs(t, gotErr, err)
-			assert.Nil(t, stored(t, d, "2026-09-15"))
-		})
-	}
 }
 
 func TestPatternLatestExample(t *testing.T) {

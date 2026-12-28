@@ -16,6 +16,11 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/shelley"
+	"go.kenn.io/agentsview/internal/parser/zed"
 )
 
 // pdBaseSession returns a stored/prepared session pair that compares
@@ -1915,11 +1920,11 @@ func TestParseDiffCodexTranscriptChangedRecomputesConsumedSize(t *testing.T) {
 func TestParseDiffSourceReliableForRaced(t *testing.T) {
 	// Each virtual-path constructor is paired with a basename its parser
 	// accepts; stripVirtualSourceSuffix only recognizes the real shapes.
-	kiroPath := parser.KiroSQLiteVirtualPath(
+	kiroPath := kiro.KiroSQLiteVirtualPath(
 		"/data/data.sqlite3", "kiro_sess",
 	)
-	zedPath := parser.ZedSQLiteVirtualPath("/data/threads.db", "zed_thread")
-	shelleyPath := parser.ShelleyVirtualPath(
+	zedPath := zed.ZedSQLiteVirtualPath("/data/threads.db", "zed_thread")
+	shelleyPath := shelley.ShelleyVirtualPath(
 		"/data/shelley.db", "shelley_conv",
 	)
 	vsCopilotPath := parser.VisualStudioCopilotVirtualPath(
@@ -1947,7 +1952,7 @@ func TestParseDiffSourceReliableForRaced(t *testing.T) {
 		{
 			name:  "aider virtual run-index path is unreliable",
 			agent: parser.AgentAider,
-			path:  parser.AiderVirtualPath("/repo/.aider.chat.history.md", 3),
+			path:  aider.AiderVirtualPath("/repo/.aider.chat.history.md", 3),
 			want:  false,
 		},
 		{
@@ -2146,8 +2151,8 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 	t.Parallel()
 	dbPath := "/tmp/opencode.db"
-	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
-	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
+	firstPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
+	secondPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
 	first := &db.Session{
 		ID:          "opencode:ses_one",
 		Agent:       string(parser.AgentOpenCode),
@@ -2268,8 +2273,8 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 	t.Parallel()
 	dbPath := "/tmp/opencode.db"
-	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
-	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
+	firstPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
+	secondPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
 	first := &db.Session{
 		ID:          "opencode:ses_one",
 		Agent:       string(parser.AgentOpenCode),
@@ -2330,8 +2335,8 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 func TestParseDiffProviderVirtualSQLiteLimitUsesExactSource(t *testing.T) {
 	t.Parallel()
 	dbPath := "/tmp/opencode.db"
-	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
-	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
+	firstPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
+	secondPath := opencode.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
 	_, cutPaths, limited := sortAndLimitParseDiffFiles(t.Context(),
 		[]parser.DiscoveredFile{
 			{Path: firstPath, Agent: parser.AgentOpenCode},
@@ -2695,5 +2700,47 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 				assert.NotEqual(t, FieldPRLinks, diff.Field)
 			}
 		})
+	}
+}
+
+func TestCompareStoredSessionSpawnLinkedInformational(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+
+	parent := pdToolSession("piebald-parent")
+	parent.sess.Agent = parser.AgentPiebald
+	parent.msgs[1].ToolCalls[0].SubagentSessionID = "piebald-child"
+
+	child := pdToolSession("piebald-child")
+	child.sess.Agent = parser.AgentPiebald
+
+	written, _, failed, _ := e.writeBatch([]pendingWrite{parent, child}, syncWriteBulk, false)
+	require.Equal(t, 2, written)
+	require.Zero(t, failed)
+	require.NoError(t, d.LinkSubagentSessions())
+
+	prepared, msgs, verdict := e.prepareSessionWrite(child, nil)
+	require.Equal(t, sessionWriteOK, verdict)
+	stored := pdFetchStored(t, d, prepared.ID)
+	require.True(t, stored.SpawnLinked(), "linker must mark stored row spawn_linked")
+	require.Equal(t, "subagent", stored.RelationshipType)
+	require.Equal(t, "piebald-parent", derefString(stored.ParentSessionID))
+
+	diffs, err := e.compareStoredSession(t.Context(), stored, prepared, msgs, nil)
+	require.NoError(t, err)
+
+	byField := make(map[string]FieldDiff, len(diffs))
+	for _, diff := range diffs {
+		byField[diff.Field] = diff
+	}
+	require.Contains(t, byField, FieldRelationshipType)
+	require.Contains(t, byField, FieldParentSessionID)
+	assert.True(t, byField[FieldRelationshipType].Informational)
+	assert.Contains(t, byField[FieldRelationshipType].Detail, "cross-session subagent link")
+	assert.True(t, byField[FieldParentSessionID].Informational)
+	assert.Contains(t, byField[FieldParentSessionID].Detail, "cross-session subagent link")
+	for _, diff := range diffs {
+		assert.True(t, diff.Informational, "expected only informational diffs for linked subagent, got %+v", diff)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawtest"
 )
@@ -32,7 +33,7 @@ func TestRawClaudeProviderIdentityControlsDeviceCoalescing(t *testing.T) {
 				body = []byte(strings.ReplaceAll(string(body), `,"sessionId":"`+rawtest.ClaudeID+`"`, ""))
 				require.NoError(t, os.WriteFile(path, body, 0600))
 			}
-			p, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+			p, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := parser.DiscoverRawCaptureSources(t.Context(), p)
 			require.NoError(t, err)

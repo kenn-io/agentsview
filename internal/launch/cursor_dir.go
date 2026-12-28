@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 )
 
 // resolveCursorProjectDirFromSessionFile derives the real workspace
@@ -62,7 +63,7 @@ func cursorProjectDirNameFromTranscriptPath(path string) string {
 // Cursor-encoded directory name. The bool reports whether more than
 // one matching path exists on disk.
 func resolveCursorProjectDirName(dirName string) (string, bool) {
-	resolution := parser.ResolveCursorWorkspaceDirPassive(dirName)
+	resolution := cursor.ResolveCursorWorkspaceDirPassive(dirName)
 	return resolution.Path, resolution.State == parser.SourceCwdAmbiguous
 }
 
@@ -70,7 +71,7 @@ func resolveCursorProjectDirName(dirName string) (string, bool) {
 // Cursor-encoded directory name, preferring candidates that contain the
 // provided hint.
 func resolveCursorProjectDirNameHint(dirName, hint string) string {
-	resolution := parser.ResolveCursorWorkspaceDirExplicit("", dirName, hint)
+	resolution := cursor.ResolveCursorWorkspaceDirExplicit("", dirName, hint)
 	if resolution.State != parser.SourceCwdResolved {
 		return ""
 	}
@@ -85,8 +86,8 @@ func resolveCursorProjectDirNameHint(dirName, hint string) string {
 func resolveCursorProjectDirNameFromRoot(
 	root, dirName string,
 ) string {
-	resolution := parser.ResolveCursorWorkspaceDirResolution(
-		root, dirName, "", parser.CursorResolvePassiveDiscovery,
+	resolution := cursor.ResolveCursorWorkspaceDirResolution(
+		root, dirName, "", cursor.CursorResolvePassiveDiscovery,
 	)
 	if resolution.State != parser.SourceCwdResolved {
 		return ""
@@ -102,11 +103,11 @@ func resolveCursorProjectDirNameFromRoot(
 func resolveCursorProjectDirNameFromRootHint(
 	root, dirName, hint string,
 ) string {
-	return parser.ResolveCursorWorkspaceDirHint(root, dirName, hint)
+	return cursor.ResolveCursorWorkspaceDirHint(root, dirName, hint)
 }
 
 func resolveCursorProjectDirNameFromRootMatches(
 	root, dirName, hint string, limit int,
 ) []string {
-	return parser.ResolveCursorWorkspaceDirMatchesIn(root, dirName, hint, limit)
+	return cursor.ResolveCursorWorkspaceDirMatchesIn(root, dirName, hint, limit)
 }

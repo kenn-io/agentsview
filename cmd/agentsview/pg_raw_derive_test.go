@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pricing/catalog"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
@@ -342,7 +343,7 @@ func TestHostedRuntimeClaudeFixtureHasTwoPreparedMessages(t *testing.T) {
 	path := filepath.Join(root, "project", "runtime-session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, hostedRuntimeClaudeFixture(), 0o400))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: "hosted"})
 	outcome, err := provider.Parse(parser.WithoutFilesystemProjectDiscovery(t.Context()), parser.ParseRequest{Source: parser.SourceRef{Provider: parser.AgentClaude, DisplayPath: path, Key: path, ProjectHint: "project"}})

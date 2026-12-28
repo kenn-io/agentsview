@@ -13,6 +13,8 @@ import (
 	dbpkg "go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -74,7 +76,7 @@ func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
 	_, err = db.ExecContext(t.Context(), string(artifact))
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
-	provider, ok := parser.NewProvider(parser.AgentZed, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentZed, parser.ProviderConfig{
 		Roots: []string{zedDir}, Machine: "local",
 	})
 	require.True(t, ok)
@@ -89,7 +91,7 @@ func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
 
 	aiderDir := filepath.Join(root, "aider", "repo")
 	require.NoError(t, os.MkdirAll(aiderDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(aiderDir, parser.AiderHistoryFileName()),
+	require.NoError(t, os.WriteFile(filepath.Join(aiderDir, aider.AiderHistoryFileName()),
 		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"), 0o644))
 
 	database := dbtest.OpenTestDB(t)

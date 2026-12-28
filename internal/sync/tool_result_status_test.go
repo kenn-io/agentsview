@@ -10,6 +10,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -69,9 +71,9 @@ func TestClaudeLateToolResultPreservesFailureMetadata(t *testing.T) {
 	assert.Equal(t, stored[1].Ordinal, group.MessageOrdinal)
 	assert.Equal(t, call.CallIndex, group.CallIndex)
 
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
-	uploader, ok := provider.(parser.ClaudeUploadParser)
+	uploader, ok := provider.(claude.ClaudeUploadParser)
 	require.True(t, ok)
 	parsed, err := uploader.ParseUploadedTranscript(t.Context(), path, "project-a", "local")
 	require.NoError(t, err)

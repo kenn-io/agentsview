@@ -3,6 +3,8 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -990,4 +992,43 @@ func TestCompleteSubagentReasoning(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	assert.Equal(t, messageID, pins[0].MessageID)
+}
+
+func TestUploadedInto(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	uploads := filepath.Join(root, "data", "uploads")
+	other := filepath.Join(root, "other", "uploads")
+	for _, dir := range []string{uploads, other} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project"), 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(uploads, "project", "s.jsonl"), []byte("upload"), 0o600))
+	for path, want := range map[string]bool{
+		filepath.Join(uploads, "project", "s.jsonl"):                  true,
+		filepath.Join(root, "moved", "uploads", "project", "s.jsonl"): true,
+		filepath.Join(root, "gone", "uploads", "project", "t.jsonl"):  false,
+		"s3://bucket/uploads/project/s.jsonl":                         false,
+		filepath.Join(other, "project", "s.jsonl"):                    false,
+		filepath.Join(root, "agent", "projects", "app", "s.jsonl"):    false,
+		"": false,
+	} {
+		assert.Equal(t, want, uploadedInto(uploads, path, 6), path)
+	}
+	if err := os.Symlink(filepath.Join(root, "data"), filepath.Join(root, "alias")); err == nil {
+		assert.True(t, uploadedInto(uploads, filepath.Join(root, "alias", "uploads", "project", "s.jsonl"), 6))
+	}
+	assert.False(t, uploadedInto(uploads, filepath.Join(root, "moved", "uploads", "project", "s.jsonl"), 60),
+		"the session went on in another folder")
+	// The server can be started inside its uploads folder.
+	for _, address := range []string{"", "s3://bucket/uploads/project/s.jsonl", "host:/uploads/project/s.jsonl"} {
+		assert.False(t, uploadedInto(".", address, 6), "%q is not a file on this computer", address)
+	}
+	working, err := os.Getwd()
+	require.NoError(t, err)
+	if relative, err := filepath.Rel(working, uploads); err == nil { // Windows has no relative path to another drive.
+		assert.True(t, uploadedInto(uploads, filepath.Join(relative, "project", "s.jsonl"), 6))
+		assert.True(t, uploadedInto(relative, filepath.Join(uploads, "project", "s.jsonl"), 6))
+		assert.True(t, uploadedInto(relative, filepath.Join(relative, "project", "s.jsonl"), 6))
+		assert.False(t, uploadedInto(uploads, filepath.Join(relative, "project", "t.jsonl"), 6))
+	}
 }

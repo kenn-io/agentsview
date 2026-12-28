@@ -19,6 +19,7 @@ import (
 	gosync "sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -27,6 +28,27 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/codebuff"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/cowork"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/gemini"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/openclaw"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/qoder"
+	"go.kenn.io/agentsview/internal/parser/reasonix"
+	"go.kenn.io/agentsview/internal/parser/shelley"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
+	"go.kenn.io/agentsview/internal/parser/zcode"
+	"go.kenn.io/agentsview/internal/parser/zed"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/sync/failurecache"
 	"go.kenn.io/kit/atomicfile"
@@ -812,7 +834,7 @@ func NewEngine(ctx context.Context,
 	}
 	skipHashKeys, _ := normalizeSourceHashSkipCache(skipCache, nil)
 
-	providerFactories := parser.ProviderFactories()
+	providerFactories := providers.Factories()
 	if cfg.ProviderFactories != nil {
 		providerFactories = append([]parser.ProviderFactory(nil), cfg.ProviderFactories...)
 	}
@@ -1218,13 +1240,13 @@ func (e *Engine) newPendingProviderStatHash(
 		digest:       digest,
 	}
 	if agent == parser.AgentClaude {
-		if metaPath, ok := parser.ClaudeSubagentMetaPath(physicalPath); ok {
+		if metaPath, ok := claude.ClaudeSubagentMetaPath(physicalPath); ok {
 			if e.pathRewriter != nil {
 				h.metaTargetKey = e.pathRewriter(metaPath)
-				h.metaDigest = parser.ClaudeSubagentMetaContentHash(ctx, physicalPath)
+				h.metaDigest = claude.ClaudeSubagentMetaContentHash(ctx, physicalPath)
 			} else {
 				h.metaTargetKey = metaPath
-				h.metaDigest = parser.ClaudeSubagentMetaStatHash(ctx, physicalPath)
+				h.metaDigest = claude.ClaudeSubagentMetaStatHash(ctx, physicalPath)
 			}
 		}
 	}
@@ -1252,7 +1274,7 @@ func (e *Engine) capturePendingProviderStatHash(
 	if e.providerStatDigestEligible(agent) {
 		var digest uint64
 		if agent == parser.AgentClaude {
-			digest = parser.ClaudeMultiFileStatHash(ctx, physicalPath)
+			digest = claude.ClaudeMultiFileStatHash(ctx, physicalPath)
 		} else {
 			digest = hasher.ComputeMultiFileStatHash(physicalPath)
 		}
@@ -1415,7 +1437,7 @@ func migrateLegacyCodexExecSkips(ctx context.Context,
 	var legacy []string
 	for path, mtime := range skipCache {
 		if strings.HasSuffix(path, ".jsonl") &&
-			parser.IsCodexExecSessionFile(path) {
+			codex.IsCodexExecSessionFile(path) {
 			legacy = append(legacy, path)
 			continue
 		}
@@ -1523,7 +1545,7 @@ func IsVisualStudioCopilotSkipPath(path string) bool {
 	if parser.IsVisualStudioCopilotTraceFile(path) {
 		return true
 	}
-	_, _, ok := parser.SplitVisualStudioCopilotVirtualPath(path)
+	_, _, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(path)
 	return ok
 }
 
@@ -1789,9 +1811,9 @@ func (e *Engine) syncChangedPathsLocked(
 		Phase:  PhaseDiscovering,
 		Detail: "Preparing changed session paths",
 	})
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
-	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx = codex.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)
 	paths = e.appendWaitingCodexForkPaths(ctx, paths)
 	e.invalidateNativeTitleCache(paths)
@@ -2040,7 +2062,7 @@ func omitMissingPersistentContainerPaths(
 	return slices.DeleteFunc(missingPaths, func(missingPath string) bool {
 		for _, file := range files {
 			if file.ProviderSource == nil ||
-				!parser.IsOmnigentContainerSource(*file.ProviderSource) {
+				!omnigent.IsOmnigentContainerSource(*file.ProviderSource) {
 				continue
 			}
 			container := providerDiscoveredPath(*file.ProviderSource)
@@ -2370,7 +2392,7 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 				if eventKind == "remove" &&
 					filepath.Clean(sourcePath) == filepath.Clean(path) &&
 					!parser.IsRegularFile(sourcePath) &&
-					!parser.IsOmnigentContainerSource(source) &&
+					!omnigent.IsOmnigentContainerSource(source) &&
 					!providerDeletedPhysicalSQLiteSource(agent, sourcePath) &&
 					!providerVirtualSourceContainerExists(sourcePath) {
 					continue
@@ -2426,7 +2448,7 @@ func (e *Engine) expandOmnigentInheritedMetadataSources(
 		if sourcePath != "" {
 			seenSources[sourcePath] = struct{}{}
 		}
-		rawID, found := parser.OmnigentMemberSessionID(source)
+		rawID, found := omnigent.OmnigentMemberSessionID(source)
 		if !found {
 			continue
 		}
@@ -2640,7 +2662,7 @@ func providerChangedPathForceParse(
 		// events keep the force so deletion still re-emits.
 		if eventKind != "remove" &&
 			agent == parser.AgentGemini &&
-			parser.IsGeminiProjectMetadataFile(eventPath) {
+			gemini.IsGeminiProjectMetadataFile(eventPath) {
 			return false
 		}
 		// A Hermes/Augure Desktop state.db event's orphan-transcript
@@ -2681,7 +2703,7 @@ func providerVirtualSourceBackedByEvent(sourcePath, eventPath string) bool {
 	return eventPath == dbPath ||
 		eventPath == dbPath+"-wal" ||
 		eventPath == dbPath+"-shm" ||
-		(filepath.Base(dbPath) == parser.WindsurfStateDBName &&
+		(filepath.Base(dbPath) == windsurf.WindsurfStateDBName &&
 			eventPath == filepath.Join(filepath.Dir(dbPath), "workspace.json"))
 }
 
@@ -2722,8 +2744,8 @@ func providerVirtualSourceContainerExists(path string) bool {
 // the container hash and parser data version instead of a stored-row check,
 // and container parses are cached only after their member writes commit.
 func providerPersistentSharedContainerSource(source parser.SourceRef) bool {
-	return parser.IsOmnigentContainerSource(source) ||
-		parser.IsCursorIDEContainerSource(source)
+	return omnigent.IsOmnigentContainerSource(source) ||
+		cursor.IsCursorIDEContainerSource(source)
 }
 
 func providerDeletedPhysicalSQLiteSource(
@@ -2733,7 +2755,7 @@ func providerDeletedPhysicalSQLiteSource(
 	case parser.AgentZed:
 		return filepath.Base(path) == "threads.db"
 	case parser.AgentZCode:
-		return filepath.Base(path) == parser.ZCodeDBName
+		return filepath.Base(path) == zcode.ZCodeDBName
 	case parser.AgentGoose:
 		return filepath.Base(path) == parser.GooseDBName
 	case parser.AgentShelley:
@@ -4966,9 +4988,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		stats.Aborted = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
-	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx = codex.WithCodexParentInventoryBatch(ctx)
 	ctx, listings := parser.WithS3ListingErrors(ctx)
 	defer func() { stats.recordS3ListingErrors(listings()) }()
 	ctx = withSettleUnresolvedCodexForks(ctx)
@@ -7027,9 +7049,9 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
-	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx = codex.WithCodexParentInventoryBatch(ctx)
 	ctx, listings := parser.WithS3ListingErrors(ctx)
 	defer func() { stats.recordS3ListingErrors(listings()) }()
 	e.refreshSourceIdentities(ctx)
@@ -7129,7 +7151,7 @@ func (e *Engine) syncAllLocked(
 		// any copy passes the cutoff; otherwise prefer the newest survivor.
 		labeled := make(map[string]parser.DiscoveredFile)
 		for _, file := range all {
-			if file.Agent == parser.AgentCodex && parser.CodexSourceLabelForRoots(e.sources().agentDirs[file.Agent], file.Path) != "" {
+			if file.Agent == parser.AgentCodex && codex.CodexSourceLabelForRoots(e.sources().agentDirs[file.Agent], file.Path) != "" {
 				labeled[discoveredFileKey(file)] = file
 			}
 		}
@@ -7801,7 +7823,7 @@ func codebuffCompositeMtime(path string) (int64, error) {
 		mtime = ct
 	}
 	dir := filepath.Dir(path)
-	for _, name := range parser.CodebuffCompanionFilenames {
+	for _, name := range codebuff.CodebuffCompanionFilenames {
 		companion := filepath.Join(dir, name)
 		if ci, err := os.Stat(companion); err == nil {
 			ts := ci.ModTime().UnixNano()
@@ -8013,7 +8035,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 	// directory mtimes so deletions remain visible without hashing every
 	// unchanged transcript during each polling pass.
 	if usesCompositeSidecarFreshness(file.Agent, file.Path) {
-		return parser.ClaudeLayoutCompositeMtime(file.Path)
+		return claude.ClaudeLayoutCompositeMtime(file.Path)
 	}
 	// Watermark-only shared-container sources carry their session-row
 	// watermark from discovery. Consulting the provider Fingerprint instead
@@ -8027,7 +8049,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 	// carried watermark, so the stale value cannot decide the cutoff — fall
 	// through and resolve the live composite instead.
 	if file.ProviderSource != nil {
-		if wm, ok := parser.SourceWatermarkOnlyMTimeNS(*file.ProviderSource); ok {
+		if wm, ok := opencode.SourceWatermarkOnlyMTimeNS(*file.ProviderSource); ok {
 			if dbPath, _, ok := sqliteContainerSourceForFile(file); ok && e.sqliteContainerPassCaptureValid(dbPath) {
 				return wm, nil
 			}
@@ -8068,7 +8090,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 // into the incremental-sync cutoff check without altering persisted file_mtime
 // or transcript-only hashes.
 func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime int64) (int64, error) {
-	metaPaths, err := parser.ClaudeSubagentMetaPaths(ctx, path)
+	metaPaths, err := claude.ClaudeSubagentMetaPaths(ctx, path)
 	if err != nil {
 		return 0, err
 	}
@@ -8150,7 +8172,7 @@ func discoveredFileMtime(ctx context.Context,
 	}
 	if file.Agent == parser.AgentKiro {
 		if _, _, ok := parseKiroSQLiteVirtualPath(file.Path); ok {
-			return parser.KiroSQLiteSourceMtime(ctx, file.Path)
+			return kiro.KiroSQLiteSourceMtime(ctx, file.Path)
 		}
 	}
 	if isOpenCodeFormatStorageAgent(file.Agent) {
@@ -8186,14 +8208,14 @@ func discoveredFileMtime(ctx context.Context,
 		return info.ModTime().UnixNano(), nil
 	}
 	if file.Agent == parser.AgentAntigravityCLI {
-		info, err := parser.AntigravityCLIFileInfo(file.Path)
+		info, err := antigravity.AntigravityCLIFileInfo(file.Path)
 		if err != nil {
 			return 0, err
 		}
 		return info.ModTime().UnixNano(), nil
 	}
 	if file.Agent == parser.AgentAntigravity {
-		info, err := parser.AntigravityFileInfo(file.Path)
+		info, err := antigravity.AntigravityFileInfo(file.Path)
 		if err != nil {
 			return 0, err
 		}
@@ -8204,7 +8226,7 @@ func discoveredFileMtime(ctx context.Context,
 		if err != nil {
 			return 0, err
 		}
-		return parser.CoworkSessionMtime(
+		return cowork.CoworkSessionMtime(
 			file.Path, info.ModTime().UnixNano(),
 		), nil
 	}
@@ -8491,7 +8513,13 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		if cached != nil {
-			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+			path := e.effectiveSourcePath(providerDiscoveredPath(source))
+			_, version, active, found := cached.after.State(string(agent), path)
+			if !utf8.ValidString(path) {
+				// The snapshot leaves such a path out.
+				_, version, _, _, found = e.db.GetSourceRepairStateByAgentPath(ctx, path, string(agent))
+				active = found
+			}
 			if found && active && version >= db.CurrentDataVersion() {
 				return queueBaseline(source)
 			}
@@ -11002,11 +11030,11 @@ func (e *Engine) providerSourceUnchangedInDB(
 func (e *Engine) claudeSubagentMetaTitleChanged(
 	ctx context.Context, path string,
 ) bool {
-	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
+	metaPath, ok := claude.ClaudeSubagentMetaPath(path)
 	if !ok {
 		return false
 	}
-	if _, err := parser.ClaudeSubagentMetaPaths(ctx, path); err != nil {
+	if _, err := claude.ClaudeSubagentMetaPaths(ctx, path); err != nil {
 		return true
 	}
 	if e.db.ArchiveContent().UsageOnly() {
@@ -11016,9 +11044,9 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 	var currentDigest uint64
 	if e.pathRewriter != nil {
 		lookupMetaPath = e.pathRewriter(metaPath)
-		currentDigest = parser.ClaudeSubagentMetaContentHash(ctx, path)
+		currentDigest = claude.ClaudeSubagentMetaContentHash(ctx, path)
 	} else if e.providerStatDigestEligible(parser.AgentClaude) {
-		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
+		currentDigest = claude.ClaudeSubagentMetaStatHash(ctx, path)
 	}
 	if currentDigest != 0 && lookupMetaPath != "" {
 		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
@@ -11040,7 +11068,7 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 			return true
 		}
 	}
-	descs := parser.ClaudeSubagentMetaDescriptions(ctx, path)
+	descs := claude.ClaudeSubagentMetaDescriptions(ctx, path)
 	if !slices.ContainsFunc(descs, func(d string) bool { return d != "" }) {
 		return false
 	}
@@ -11362,7 +11390,7 @@ func (e *Engine) providerStatFreshnessMtime(
 ) int64 {
 	switch agent {
 	case parser.AgentCodebuff, parser.AgentFreebuff:
-		return parser.CodebuffCompanionMtime(lookupPath, chatInfo)
+		return codebuff.CodebuffCompanionMtime(lookupPath, chatInfo)
 	case parser.AgentCodex:
 		return e.codexMetadata().EffectiveMtime(
 			lookupPath, chatInfo.ModTime().UnixNano(),
@@ -11582,7 +11610,7 @@ func (e *Engine) providerSourceFreshBeforeFingerprint(
 	}
 	switch file.Agent {
 	case parser.AgentCowork:
-		mtime := parser.CoworkSessionMtime(path, info.ModTime().UnixNano())
+		mtime := cowork.CoworkSessionMtime(path, info.ModTime().UnixNano())
 		effectiveInfo := fakeSnapshotInfo{
 			fSize:  info.Size(),
 			fMtime: mtime,
@@ -11806,7 +11834,7 @@ func (e *Engine) providerSourceFreshnessByDB(ctx context.Context,
 func (e *Engine) classifyReasonixPath(
 	path string,
 ) (parser.DiscoveredFile, bool) {
-	path, ok := parser.ReasonixCheckpoint(path)
+	path, ok := reasonix.ReasonixCheckpoint(path)
 	if !ok {
 		return parser.DiscoveredFile{}, false
 	}
@@ -13236,7 +13264,7 @@ func (e *Engine) recordPreparedSessionAnomalies(
 	// carries an "agy-schema:" source_version; count it as an early warning
 	// that a new agy build may have broken the heuristic decode. Reuse the
 	// single-source-of-truth rule so the agent gate stays in one place.
-	if parser.DecodeConfidence(s.Agent, s.SourceVersion) == parser.DecodeConfidenceLow {
+	if antigravity.DecodeConfidence(s.Agent, s.SourceVersion) == antigravity.DecodeConfidenceLow {
 		e.anomalies.recordUnknownSchemaSession(s.Agent)
 	}
 	// An Antigravity session whose gen_metadata table carried rows but decoded
@@ -13514,7 +13542,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				}
 				break
 			}
-			if !parser.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
+			if !openclaw.IsOpenClawSessionFile(filepath.Base(path)) || candidate.Session.FilePath == nil {
 				break
 			}
 			store := e.historyStore()
@@ -13553,20 +13581,26 @@ func (e *Engine) reconcileProviderHistoryContext(
 			messages, err := store.GetAllMessages(
 				ctx, candidate.Session.ID,
 			)
-			if err == nil && len(messages) > 0 {
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if len(messages) > 0 {
 				prior = &ingest.PriorSession{
 					Session: candidate.Session, Messages: messages,
 				}
 			}
 		case parser.AgentVSCopilot:
-			stored, err := e.db.GetSessionFull(
-				ctx, candidate.Session.ID,
-			)
-			if err == nil && stored != nil {
-				messages, messagesErr := e.db.GetAllMessages(
-					ctx, candidate.Session.ID,
-				)
-				if messagesErr == nil && len(messages) > 0 {
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil {
+				messages, err := store.GetAllMessages(ctx, candidate.Session.ID)
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if len(messages) > 0 {
 					prior = &ingest.PriorSession{
 						Session: *stored, Messages: messages,
 					}
@@ -13578,11 +13612,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 				stored, err := store.GetSessionFull(
 					ctx, candidate.Session.ID,
 				)
-				if err == nil && stored != nil {
-					messages, messagesErr := store.GetAllMessages(
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if stored != nil {
+					messages, err := store.GetAllMessages(
 						ctx, candidate.Session.ID,
 					)
-					if messagesErr == nil && len(messages) > 0 {
+					if err != nil {
+						return ingest.HistoryResult{}, err
+					}
+					if len(messages) > 0 {
 						prior = &ingest.PriorSession{
 							Session: *stored, Messages: messages,
 						}
@@ -14525,7 +14565,7 @@ func (e *Engine) FindSourceFile(ctx context.Context, sessionID string) string {
 	// falls through below -- it's a real, individually-owned file, not a
 	// shared container.
 	if (def.Type == parser.AgentHermes || def.Type == parser.AgentAugureDesktop) &&
-		parser.HermesStoredPathIsAggregateArchive(storedPath) {
+		hermes.HermesStoredPathIsAggregateArchive(storedPath) {
 		return ""
 	}
 
@@ -14548,7 +14588,7 @@ func (e *Engine) FindSourceFile(ctx context.Context, sessionID string) string {
 			// still recomputes to the requested raw ID; otherwise fall
 			// through. The provider facade, tried first above, owns raw-ID
 			// re-resolution.
-			if got, ok := parser.AiderRawIDAt(historyPath, idx); ok && got == bareID {
+			if got, ok := aider.AiderRawIDAt(historyPath, idx); ok && got == bareID {
 				return fp
 			}
 		} else if _, err := os.Stat(parser.ResolveSourceFilePath(fp)); err == nil {
@@ -14847,7 +14887,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return 0
 	}
 	if usesCompositeSidecarFreshness(def.Type, path) {
-		mtime, err := parser.ClaudeLayoutCompositeMtime(path)
+		mtime, err := claude.ClaudeLayoutCompositeMtime(path)
 		if err != nil {
 			return 0
 		}
@@ -14911,7 +14951,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		ctime, _ := fileChangeTime(path, ci)
 		writeTuple(ci.Size(), ci.ModTime().UnixNano(), ctime)
 		// Companion files (run-state.json, chat-meta.json).
-		for _, name := range parser.CodebuffCompanionFilenames {
+		for _, name := range codebuff.CodebuffCompanionFilenames {
 			companion := filepath.Join(dir, name)
 			if ci, err := os.Stat(companion); err == nil {
 				ctime, _ := fileChangeTime(companion, ci)
@@ -14949,7 +14989,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	if def.Type == parser.AgentKiro {
 		if _, _, ok := parseKiroSQLiteVirtualPath(path); ok {
-			mtime, err := parser.KiroSQLiteSourceMtime(ctx, path)
+			mtime, err := kiro.KiroSQLiteSourceMtime(ctx, path)
 			if err != nil {
 				return 0
 			}
@@ -14958,7 +14998,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	if def.Type == parser.AgentZed {
 		if _, _, ok := parser.ParseVirtualSourcePathForBase(path, "threads.db"); ok {
-			mtime, err := parser.ZedSQLiteSourceMtimeContext(ctx, path)
+			mtime, err := zed.ZedSQLiteSourceMtimeContext(ctx, path)
 			if err != nil {
 				return 0
 			}
@@ -14967,7 +15007,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 	}
 	if def.Type == parser.AgentShelley {
 		if _, _, ok := parser.ParseVirtualSourcePathForBase(path, shelleyDBFile); ok {
-			mtime, err := parser.ShelleySourceMtime(ctx, path)
+			mtime, err := shelley.ShelleySourceMtime(ctx, path)
 			if err != nil {
 				return 0
 			}
@@ -14975,14 +15015,14 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		}
 	}
 	if def.Type == parser.AgentAntigravityCLI {
-		info, err := parser.AntigravityCLIFileInfo(path)
+		info, err := antigravity.AntigravityCLIFileInfo(path)
 		if err != nil {
 			return 0
 		}
 		return info.ModTime().UnixNano()
 	}
 	if def.Type == parser.AgentAntigravity {
-		info, err := parser.AntigravityFileInfo(path)
+		info, err := antigravity.AntigravityFileInfo(path)
 		if err != nil {
 			return 0
 		}
@@ -14993,7 +15033,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		if err != nil {
 			return 0
 		}
-		return parser.CoworkSessionMtime(path, info.ModTime().UnixNano())
+		return cowork.CoworkSessionMtime(path, info.ModTime().UnixNano())
 	}
 	if def.Type == parser.AgentCommandCode {
 		info, err := os.Stat(path)
@@ -15006,7 +15046,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		// A conversation's transcript is rebuilt from every sibling trace
 		// file, so the watcher fallback must compare a composite mtime
 		// spanning all of them, not just the representative trace file.
-		_, mtime := parser.VisualStudioCopilotTraceFingerprint(
+		_, mtime := visualstudio.VisualStudioCopilotTraceFingerprint(
 			parser.ResolveSourceFilePath(path),
 		)
 		return mtime
@@ -15094,7 +15134,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		)
 	}
 	ctx = e.parsePolicyContext(ctx)
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	if err := e.lockLiveSync(try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}
@@ -15149,7 +15189,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	if exhaustive && def.Type == parser.AgentCodex && e.db.GetSessionFilePath(ctx, sessionID) != "" {
 		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
 		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
-			parser.CodexLabeledSource(e.sources().agentDirs[def.Type], found) {
+			codex.CodexLabeledSource(e.sources().agentDirs[def.Type], found) {
 			path = found
 		}
 	}
@@ -15209,11 +15249,11 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 			if !ok {
 				continue
 			}
-			projDir, ok := parser.ParseCursorTranscriptRelPath(rel)
+			projDir, ok := cursor.ParseCursorTranscriptRelPath(rel)
 			if !ok {
 				continue
 			}
-			file.Project = parser.DecodeCursorProjectDir(projDir)
+			file.Project = cursor.DecodeCursorProjectDir(projDir)
 			break
 		}
 		if file.Project == "" {
@@ -15275,7 +15315,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 			}
 			parts := strings.Split(rel, string(filepath.Separator))
 			if len(parts) == 2 || len(parts) == 4 && parts[2] == "subagents" {
-				file.Project = parser.DecodeQoderProjectDir(parts[0])
+				file.Project = qoder.DecodeQoderProjectDir(parts[0])
 				break
 			}
 		}
@@ -15807,9 +15847,9 @@ func (e *Engine) emit(scope string) {
 	}
 }
 
-func (e *Engine) codexMetadata() parser.CodexMetadata {
-	if provider, ok := e.sources().providerStatHashers[parser.AgentCodex].(parser.CodexMetadataProvider); ok {
+func (e *Engine) codexMetadata() codex.CodexMetadata {
+	if provider, ok := e.sources().providerStatHashers[parser.AgentCodex].(codex.CodexMetadataProvider); ok {
 		return provider.Metadata()
 	}
-	return parser.CodexMetadata{}
+	return codex.CodexMetadata{}
 }

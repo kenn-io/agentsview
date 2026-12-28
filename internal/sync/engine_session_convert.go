@@ -6,6 +6,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 func derefString(s *string) string {
@@ -158,7 +159,7 @@ func chunkHasRealUserPrompt(agent parser.AgentType, msgs []parser.ParsedMessage)
 			continue
 		}
 		if isCodexFormatAgent(agent) {
-			if parser.CodexPreviewText(m.Content, m.CodexImported) != "" {
+			if codex.CodexPreviewText(m.Content, m.CodexImported) != "" {
 				return true
 			}
 		} else {

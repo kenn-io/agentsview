@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -61,8 +63,13 @@ type SessionBatchWrite struct {
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
 	RejectMessageCountDecrease bool
-	Checkpoint                 *ParserCheckpoint
-	CheckpointBlobs            *ParserCheckpointBlobs
+	// ReplaceOnlyUnder, when set, keeps a stored session whose source file is not
+	// in this folder. An upload names its folder here, so it replaces an earlier
+	// upload but never a session that comes from another source.
+	// WriteSessionBatchAtomic checks it.
+	ReplaceOnlyUnder string
+	Checkpoint       *ParserCheckpoint
+	CheckpointBlobs  *ParserCheckpointBlobs
 	// ClaudeSubagentSources changes local provenance with the message write.
 	// Nil leaves provenance unchanged; appends retain earlier contributors.
 	ClaudeSubagentSources []string
@@ -144,6 +151,73 @@ func (e *SessionWouldShortenError) Error() string {
 		"session %q would shrink from %d to %d messages",
 		e.SessionID, e.ExistingMessages, e.IncomingMessages,
 	)
+}
+
+// SessionFromOtherSourceError reports a stored session that ReplaceOnlyUnder kept.
+type SessionFromOtherSourceError struct{ SessionID string }
+
+func (e *SessionFromOtherSourceError) Error() string {
+	return fmt.Sprintf("session %q comes from another source", e.SessionID)
+}
+
+func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) error {
+	if write.ReplaceOnlyUnder == "" {
+		return nil
+	}
+	var stored string
+	var size int64
+	err := tx.QueryRowContext(ctx, "SELECT COALESCE(file_path, ''), COALESCE(file_size, -1) FROM sessions WHERE id = ? AND deleted_at IS NULL",
+		write.Session.ID).Scan(&stored, &size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading source of session %s: %w", write.Session.ID, err)
+	}
+	if !uploadedInto(write.ReplaceOnlyUnder, stored, size) {
+		return &SessionFromOtherSourceError{SessionID: write.Session.ID}
+	}
+	return nil
+}
+
+// uploadedInto reports whether file is <dir>/<project>/<name>. dir can have
+// another spelling, or its former place when the data folder was moved. A moved
+// folder still has the uploaded file in it, with the size that the archive
+// recorded. With another size, the session was read from a transcript that went
+// on elsewhere.
+func uploadedInto(dir, file string, size int64) bool {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(file) {
+		// A data folder set as a relative path gave uploads relative paths. Other
+		// sources store addresses, such as s3://bucket/key or host:/path, so the
+		// path counts only if the file is there.
+		if file, err = filepath.Abs(file); err != nil {
+			return false
+		}
+		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
+		return true
+	}
+	storedDir := filepath.Dir(filepath.Dir(file))
+	if filepath.Base(storedDir) != filepath.Base(dir) {
+		return false
+	}
+	stored, err := os.Stat(storedDir)
+	if errors.Is(err, os.ErrNotExist) {
+		moved, err := os.Stat(filepath.Join(dir, filepath.Base(filepath.Dir(file)), filepath.Base(file)))
+		if err != nil {
+			return false
+		}
+		return moved.Size() == size
+	}
+	current, currentErr := os.Stat(dir)
+	return err == nil && currentErr == nil && os.SameFile(stored, current)
 }
 
 // SessionBatchResult summarizes a WriteSessionBatch call.
@@ -362,6 +436,15 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
+	// First for all sessions, because a write also saves images to disk, which a
+	// rollback does not remove.
+	for _, write := range writes {
+		if err := checkReplaceOnlyUnder(ctx, tx, write); err != nil {
+			result.FailedSessions++
+			result.Errors = append(result.Errors, err)
+			return result, err
+		}
+	}
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
@@ -623,15 +706,7 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
-		diffPlan, useDiff = planSessionMessageDiff(stored, msgs)
-		// Batch replacements keep message rowids in place when ordinal
-		// structure and message bodies are unchanged (metadata, dialogue,
-		// token-usage, or source-id upgrades). Transcript growth or body
-		// rewrites keep the full delete+reinsert path so ordinal-drift
-		// recovery and mirror push semantics match non-diff replacements.
-		if useDiff && (diffPlan.bodyChanged || len(diffPlan.inserts) > 0) {
-			useDiff = false
-		}
+		diffPlan, useDiff = planSessionMessageRewrite(stored, msgs)
 		if useDiff {
 			needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, diffPlan)
 			if err != nil {
@@ -730,6 +805,9 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 		if active {
+			if err := withdrawConversationRowsTx(ctx, tx, "session_id = ?", write.Session.ID); err != nil {
+				return 0, err
+			}
 			if err := refreshConversationMessagesFromArchiveTx(
 				ctx, tx, "session_id = ?", write.Session.ID,
 			); err != nil {
@@ -777,7 +855,8 @@ func (db *DB) writeOneSessionBatchTx(
 	if err != nil {
 		return 0, err
 	}
-	if (replaceMessages && sessionExists && (!useDiff || len(diffPlan.updates) > 0 || len(diffPlan.inserts) > 0)) || filled > 0 || completed > 0 {
+	_, diffWrites := diffPlan.firstWrittenOrdinal()
+	if (replaceMessages && sessionExists && (!useDiff || diffWrites)) || filled > 0 || completed > 0 {
 		if err := reconcileRecallEvidenceForSessionTx(
 			ctx,
 			tx,

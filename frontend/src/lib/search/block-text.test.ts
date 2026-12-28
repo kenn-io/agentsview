@@ -297,12 +297,21 @@ describe("collectSearchBlocks", () => {
       subtype: undefined,
     },
     { content: "<cross-session-message>needle</cross-session-message>", subtype: "peer_message" },
-  ])("indexes delegation text with source metadata %j", ({ content, subtype }) => {
-    const blocks = collectSearchBlocks(
-      message(content, { role: "user", is_system: true, source_subtype: subtype }),
-    );
-    expect(blocks.map((block) => block.text)).toEqual([content]);
-  });
+    {
+      content:
+        "<t3_code_instructions>\nBe brief.\n</t3_code_instructions>\n\n<user_request>\nSubagent completed: /root/review\n</user_request>",
+      subtype: "task_report",
+      expected: "Subagent completed: /root/review",
+    },
+  ])(
+    "indexes delegation text with source metadata %j",
+    ({ content, subtype, expected = content }) => {
+      const blocks = collectSearchBlocks(
+        message(content, { role: "user", is_system: true, source_subtype: subtype }),
+      );
+      expect(blocks.map((block) => block.text)).toEqual([expected]);
+    },
+  );
 
   it("caches by message identity and refreshes replaced tool output", () => {
     const original = message("", {

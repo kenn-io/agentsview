@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/deepseektui"
 )
 
 func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
@@ -155,14 +156,14 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		{
 			name:             "checkpoint that an older version stored as a prompt",
 			priorDataVersion: 285,
-			prior:            []db.Message{user("p1"), user("n1\n" + parser.CodeWhaleCheckpointMark), reply("a2")},
+			prior:            []db.Message{user("p1"), user("n1\n" + deepseektui.CodeWhaleCheckpointMark), reply("a2")},
 			fresh:            []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
 			want:             []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
 		},
 		{
 			name:             "older archive with prompt checkpoint fills missing tool output and preserves history and undo",
 			priorDataVersion: 285,
-			prior:            []db.Message{user("p1"), reply("a1"), call("dig", ""), user("n1\n" + parser.CodeWhaleCheckpointMark), user("p2"), reply("a2")},
+			prior:            []db.Message{user("p1"), reply("a1"), call("dig", ""), user("n1\n" + deepseektui.CodeWhaleCheckpointMark), user("p2"), reply("a2")},
 			fresh:            []db.Message{user("p1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
 			want:             []db.Message{user("p1"), reply("a1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
 			wantUserCount:    2,
