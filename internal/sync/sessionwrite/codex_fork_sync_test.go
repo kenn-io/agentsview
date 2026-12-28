@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"fmt"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -56,8 +57,8 @@ func TestMissingParentForkPreservesShortenedHistoryAcrossReopen(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(childPath, []byte(prefix+retained), 0o600))
 				database := openTestDB(t)
-				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: staging}
-				engine := NewEngine(t.Context(), database, cfg)
+				cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: staging}
+				engine := sync.NewEngine(t.Context(), database, cfg)
 				require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 				if knownParent {
 					require.NoError(t, os.Remove(parentPath))
@@ -80,7 +81,7 @@ func TestMissingParentForkPreservesShortenedHistoryAcrossReopen(t *testing.T) {
 				database, err = db.Open(t.Context(), path)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, database.Close()) })
-				engine = NewEngine(t.Context(), database, cfg)
+				engine = sync.NewEngine(t.Context(), database, cfg)
 				t.Cleanup(engine.Close)
 				rebuilt := engine.ResyncAll(t.Context(), nil)
 				require.True(t, rebuilt.ArchiveRebuilt)
@@ -141,7 +142,7 @@ func TestMissingParentForkPreservesLegacySourceHistory(t *testing.T) {
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	root := t.TempDir()
-	path := writeOrphanCodexFork(t, root, child, parent)
+	path := syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 	database := openTestDB(t)
 	// Before data version 40, a fork could be stored under its parent's ID.
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -151,7 +152,7 @@ func TestMissingParentForkPreservesLegacySourceHistory(t *testing.T) {
 		SessionID: "codex:" + parent, Role: "assistant", Content: "legacy-only history",
 	}}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), "codex:"+parent, 17))
-	engine := NewEngine(t.Context(), database, EngineConfig{
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true,
 	})
 	t.Cleanup(engine.Close)
@@ -168,14 +169,14 @@ func TestMissingParentForkWithholdsUnverifiableArchivedUsage(t *testing.T) {
 	const id = "codex:" + child
 	const ts = "2026-09-01T10:00:00Z"
 	root := t.TempDir()
-	path := writeOrphanCodexFork(t, root, child, parent)
+	path := syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 	database := openTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Project: "project", Machine: "local", FilePath: &path}))
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), id, []db.Message{{
 		SessionID: id, Role: "assistant", Content: "archived answer", Timestamp: ts, Model: "gpt-5",
 		TokenUsage: []byte(`{"input_tokens":70,"output_tokens":30}`), OutputTokens: 30, HasOutputTokens: true,
 	}}))
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
 	t.Cleanup(engine.Close)
 	assert.Equal(t, 1, engine.SyncAll(t.Context(), nil).Deferred)
 	assert.Equal(t, []string{"archived answer", "available child history"}, syncfixture.MessageContents(t, database, id))
@@ -221,7 +222,7 @@ func TestMissingParentForkKeepsPartialRecords(t *testing.T) {
 				require.NoError(t, os.WriteFile(pp, []byte(parentBody), 0o600))
 				require.NoError(t, os.WriteFile(cp, []byte(prefix+output+usage), 0o600))
 				database := openTestDB(t)
-				engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {dir}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
+				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {dir}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
 				t.Cleanup(engine.Close)
 				require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 				u, err := database.GetSessionUsage(t.Context(), "codex:"+child, true)
@@ -264,7 +265,7 @@ func TestCodexForkReconcilesLateParentPage(t *testing.T) {
 			require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", ts), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", ts), testjsonl.CodexMsgJSON("assistant", "head answer", ts))), 0o600))
 			require.NoError(t, os.WriteFile(cp, []byte(testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", ts), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", ts), testjsonl.CodexMsgJSON("assistant", "head answer", ts), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", ts), testjsonl.CodexMsgJSON("assistant", "page answer", ts), testjsonl.CodexTokenCountJSON(ts, 100, 40, 0), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts), testjsonl.CodexMsgJSON("assistant", "child answer", ts), testjsonl.CodexTokenCountJSON(ts, 20, 5, 0))), 0o600))
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {dir}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {dir}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
 			t.Cleanup(engine.Close)
 			initial := engine.SyncAll(t.Context(), nil)
 			require.Zero(t, initial.Failed)
@@ -298,7 +299,7 @@ func TestMissingParentForkRetainedCallSignals(t *testing.T) {
 			fresh := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "new-turn", ts), testjsonl.CodexFunctionCallJSON("exec_command", "", ts), testjsonl.CodexFunctionCallOutputJSON("call_test", "command not found", ts))
 			require.NoError(t, os.WriteFile(cp, []byte(meta+old), 0o600))
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {dir}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {dir}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
 			t.Cleanup(engine.Close)
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 			require.NoError(t, os.WriteFile(cp, []byte(meta+fresh), 0o600))
@@ -337,7 +338,7 @@ func TestCodexForkAppendDropsInheritedUsage(t *testing.T) {
 		require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(lines...)), 0o600))
 	}
 	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
 	t.Cleanup(engine.Close)
 	writeChild(false)
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
@@ -378,7 +379,7 @@ func TestCodexForkRecoveredParentDropsInheritedUsage(t *testing.T) {
 			childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
 			require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(tc.first...)), 0o600))
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
 			t.Cleanup(engine.Close)
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl"), []byte(parentContent), 0o600))

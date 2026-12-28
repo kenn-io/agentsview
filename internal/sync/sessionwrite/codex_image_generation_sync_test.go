@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"database/sql"
@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -43,7 +44,7 @@ func TestCodexGeneratedImageStoredAsImageResult(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
 				database := openTestDB(t)
-				engine := NewEngine(t.Context(), database, EngineConfig{
+				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 					Machine: "local", Ephemeral: true,
 					AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
 					ToolResultImages:                  config.ToolResultImagesKeep,
@@ -108,7 +109,7 @@ func TestCodexGeneratedImageUpgradeReparsesUnchangedSource(t *testing.T) {
 
 	database := dbtest.OpenTestDB(t)
 	agentDirs := map[parser.AgentType][]string{parser.AgentCodex: {root}}
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: agentDirs, Machine: "local"})
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, want, resultContent(t, database))
@@ -138,7 +139,7 @@ func TestCodexGeneratedImageUpgradeReparsesUnchangedSource(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.False(t, database.NeedsResync(), "the archive upgrades in place")
-	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
+	engine = sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: agentDirs, Machine: "local"})
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), sessionID))

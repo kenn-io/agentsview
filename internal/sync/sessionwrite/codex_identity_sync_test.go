@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"database/sql"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -59,8 +60,8 @@ func TestCodexForeignMetadataKeepsSessionsSeparate(t *testing.T) {
 			t.Parallel()
 			root, pathA, pathB := writeCodexIdentityRollouts(t)
 			database := openTestDB(t)
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
-			engine := NewEngine(t.Context(), database, cfg)
+			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
+			engine := sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			paths := []string{pathA, pathB}
 			if bFirst {
@@ -184,7 +185,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 					require.True(t, reopened.NeedsResync())
-					engine := NewEngine(ctx, reopened, EngineConfig{
+					engine := sync.NewEngine(ctx, reopened, sync.EngineConfig{
 						AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: dirs}, Machine: "local",
 					})
 					t.Cleanup(engine.Close)

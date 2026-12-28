@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"database/sql"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -54,7 +55,7 @@ func TestScopedReparseRestoresPromptImagesInPlace(t *testing.T) {
 		return err
 	}))
 
-	e := NewEngine(ctx, d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	e := sync.NewEngine(ctx, d, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 	t.Cleanup(e.Close)
 	result := e.SyncAll(ctx, nil)
 	require.Zero(t, result.Failed)
@@ -131,7 +132,7 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 		testjsonl.CodexMsgJSON("user", text, ts),
 	)
 	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
 
 	for _, rebuild := range []bool{false, true} {
 		name := "scoped reparse"
@@ -176,7 +177,7 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 				t.Cleanup(func() { require.NoError(t, target.Close()) })
 			}
 			target.SetAssetsDir(t.TempDir())
-			engine := NewEngine(ctx, target, cfg)
+			engine := sync.NewEngine(ctx, target, cfg)
 			t.Cleanup(engine.Close)
 			result := engine.SyncAll(ctx, nil)
 			require.Zero(t, result.Failed)
@@ -219,7 +220,7 @@ func TestClaudeTruncatedRewriteUnderKeepTakesChangedPromptImage(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 	database := openTestDB(t)
 	database.SetAssetsDir(t.TempDir())
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	before := syncfixture.MessageContents(t, database, id)

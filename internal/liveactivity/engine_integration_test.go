@@ -1,4 +1,4 @@
-package sync_test
+package liveactivity_test
 
 import (
 	"context"

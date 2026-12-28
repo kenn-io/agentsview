@@ -236,18 +236,6 @@ func TestRebuildDeferredFilteredAndExcludedSources(t *testing.T) {
 	assert.Equal(t, []string{"retained child"}, syncfixture.MessageContents(t, database, "codex:"+child))
 }
 
-func writeOrphanCodexFork(t *testing.T, root, child, parent string) string {
-	t.Helper()
-	const timestamp = "2026-09-01T10:00:00Z"
-	path := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", timestamp),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", timestamp),
-		testjsonl.CodexMsgJSON("assistant", "available child history", timestamp),
-	)), 0o600))
-	return path
-}
-
 // A row without messages has no history to protect. A fork with a missing
 // parent must still import its fallback transcript over such a placeholder.
 func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
@@ -260,7 +248,7 @@ func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
 			t.Run(seed+"/"+route, func(t *testing.T) {
 				t.Parallel()
 				root := t.TempDir()
-				path := writeOrphanCodexFork(t, root, child, parent)
+				path := syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 				database := openTestDB(t)
 				if seed == "recall-import" {
 					entry := fmt.Sprintf(`{"candidate_id":"c1","type":"fact","scope":"project","title":"Imported fact","body":"An imported memory.","project":"project","agent":"codex","session_id":%q,"label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":0}}`, id)
@@ -316,7 +304,7 @@ func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
 		t.Run(fmt.Sprintf("retry queued=%v", queued), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			path := writeOrphanCodexFork(t, root,
+			path := syncfixture.WriteOrphanCodexFork(t, root,
 				"cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
 			var reconciled SyncStats
 			var retry filewatch.WatchBatch
@@ -356,7 +344,7 @@ func TestMissingParentForkKeepsMessagelessRowWithUsage(t *testing.T) {
 	const child = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	const id = "codex:" + child
 	root := t.TempDir()
-	path := writeOrphanCodexFork(t, root, child, parent)
+	path := syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 	database := openTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: id, Agent: "codex", Machine: "local", Project: "project",

@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"os"
@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 func TestSyncLateMessageUpdates(t *testing.T) {
@@ -44,7 +45,7 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 			complete := initial + `{"id":"m2","type":"gemini","thoughts":[{"subject":"thinking","description":"working"}],"content":"updated answer"}
 `
 			if tc.fixture != "" {
-				data, err := os.ReadFile(filepath.Join("../parser/testdata", tc.fixture))
+				data, err := os.ReadFile(filepath.Join("../../parser/testdata", tc.fixture))
 				require.NoError(t, err)
 				complete = string(data)
 				prefix, _, found := strings.Cut(complete, tc.marker)
@@ -58,7 +59,7 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 			path := filepath.Join(root, tc.path)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
 			t.Cleanup(engine.Close)
 			var archived []db.Message
 			for i, content := range []string{initial, complete, initial} {
@@ -130,7 +131,7 @@ func TestSyncLateToolResultInMultiFileSession(t *testing.T) {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("../parser/testdata/data-version-corpus", string(tc.agent)))))
+			require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("../../parser/testdata/data-version-corpus", string(tc.agent)))))
 			late := filepath.Join(root, filepath.FromSlash(tc.late))
 			complete, err := os.ReadFile(late)
 			require.NoError(t, err)
@@ -139,7 +140,7 @@ func TestSyncLateToolResultInMultiFileSession(t *testing.T) {
 				require.NoError(t, os.WriteFile(late, []byte(initial), 0o600))
 			}
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
 			t.Cleanup(engine.Close)
 
 			result := func() db.ToolCall {
@@ -160,7 +161,7 @@ func TestSyncLateToolResultInMultiFileSession(t *testing.T) {
 }
 
 func TestLatePiResultEvents(t *testing.T) {
-	data, err := os.ReadFile("../parser/testdata/pi/session.jsonl")
+	data, err := os.ReadFile("../../parser/testdata/pi/session.jsonl")
 	require.NoError(t, err)
 	lines := strings.Split(string(data), "\n")
 	initial := strings.Join(lines[:3], "\n") + "\n"
@@ -170,7 +171,7 @@ func TestLatePiResultEvents(t *testing.T) {
 		path := filepath.Join(root, "encoded-cwd/session-123.jsonl")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		database := openTestDB(t)
-		engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local", DisableSignalRecomputation: true})
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local", DisableSignalRecomputation: true})
 		defer engine.Close()
 		for _, file := range files {
 			require.NoError(t, os.WriteFile(path, []byte(file), 0o600))

@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"database/sql"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -32,8 +33,8 @@ func TestCodexUserTextUpgradeReparsesUnchangedSource(t *testing.T) {
 			)
 			require.NoError(t, os.WriteFile(filepath.Join(day, "rollout-2026-09-01T10-00-00-"+id+".jsonl"), []byte(content), 0o600))
 			database := openTestDB(t)
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
-			engine := NewEngine(t.Context(), database, cfg)
+			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
+			engine := sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			engine.Close()
@@ -65,7 +66,7 @@ func TestCodexUserTextUpgradeReparsesUnchangedSource(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 			require.True(t, reopened.NeedsResync(), "the parser migration must reach unchanged sources")
-			upgraded := NewEngine(t.Context(), reopened, cfg)
+			upgraded := sync.NewEngine(t.Context(), reopened, cfg)
 			t.Cleanup(upgraded.Close)
 			stats, err := upgraded.SyncThenRun(t.Context(), false, nil, func(full bool) error {
 				assert.True(t, full, "startup must select a full resync without an explicit request")

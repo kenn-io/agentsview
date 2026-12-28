@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"fmt"
@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
@@ -64,7 +64,7 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 					return path
 				}
 				database := openTestDB(t)
-				engine := NewEngine(t.Context(), database, EngineConfig{
+				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{tc.agent: roots}, Machine: "local",
 				})
 				t.Cleanup(engine.Close)
@@ -141,7 +141,7 @@ func TestResyncKeepsLongerCopyFromRemovedRoot(t *testing.T) {
 	syncfixture.WritePiCopy(t, backup, id, 2)
 	database := openTestDB(t)
 	for _, roots := range [][]string{{live, backup}, {backup}} {
-		engine := NewEngine(t.Context(), database, EngineConfig{
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{parser.AgentPi: roots}, Machine: "local",
 		})
 		t.Cleanup(engine.Close)
@@ -175,19 +175,19 @@ func TestResyncKeepsLongerQwenCopyItMisses(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, session string
 		// hide changes the files or the configuration before the rebuild.
-		hide func(t *testing.T, live, path string, cfg *EngineConfig)
+		hide func(t *testing.T, live, path string, cfg *sync.EngineConfig)
 	}{
-		{"folder above the sessions configured", chat, "qwen:" + id, func(_ *testing.T, live, _ string, cfg *EngineConfig) {
+		{"folder above the sessions configured", chat, "qwen:" + id, func(_ *testing.T, live, _ string, cfg *sync.EngineConfig) {
 			cfg.AgentDirs[parser.AgentQwen][0] = filepath.Dir(live)
 		}},
-		{"working directory left out", chat, "qwen:" + id, func(_ *testing.T, _, _ string, cfg *EngineConfig) {
+		{"working directory left out", chat, "qwen:" + id, func(_ *testing.T, _, _ string, cfg *sync.EngineConfig) {
 			cfg.IncludeCwdPrefixes = []string{"/backup"}
 		}},
-		{"file cut below the backup", chat, "qwen:" + id, func(t *testing.T, live, _ string, _ *EngineConfig) {
+		{"file cut below the backup", chat, "qwen:" + id, func(t *testing.T, live, _ string, _ *sync.EngineConfig) {
 			t.Helper()
 			write(t, live, chat, id, "/workspace/app", 1)
 		}},
-		{"unreadable subagent metadata", child, "qwen:" + id + ":subagent:agent-one", func(t *testing.T, _, path string, _ *EngineConfig) {
+		{"unreadable subagent metadata", child, "qwen:" + id + ":subagent:agent-one", func(t *testing.T, _, path string, _ *sync.EngineConfig) {
 			t.Helper()
 			if os.Geteuid() <= 0 {
 				t.Skip("needs file permissions that apply to the current user")
@@ -205,11 +205,11 @@ func TestResyncKeepsLongerQwenCopyItMisses(t *testing.T) {
 			// A rebuild that saves nothing is dropped, so it needs another session.
 			write(t, backup, "project/chats/"+other+".jsonl", other, "/backup/app", 1)
 			database := openTestDB(t)
-			cfg := EngineConfig{
+			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {live, backup}}, Machine: "local",
 			}
 			resync := func() int {
-				engine := NewEngine(t.Context(), database, cfg)
+				engine := sync.NewEngine(t.Context(), database, cfg)
 				t.Cleanup(engine.Close)
 				stats := engine.ResyncAll(t.Context(), nil)
 				assert.False(t, stats.Aborted, "%v", stats.Warnings)
@@ -235,15 +235,15 @@ func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 	syncfixture.WritePiCopy(t, live, id, 8)
 	path := syncfixture.WritePiCopy(t, backup, id, 2)
 	database := openTestDB(t)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {live, backup}}, Machine: "local"}
-	engine := NewEngine(t.Context(), database, cfg)
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {live, backup}}, Machine: "local"}
+	engine := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(func() { engine.Close() })
 	engine.SyncAll(t.Context(), nil)
 	engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 2, engine.SyncAll(t.Context(), nil).Skipped, "third pass")
 
 	engine.Close()
-	engine = NewEngine(t.Context(), database, cfg)
+	engine = sync.NewEngine(t.Context(), database, cfg)
 	assert.Equal(t, 2, engine.SyncAll(t.Context(), nil).Skipped, "after a restart")
 
 	info, err := os.Stat(path)
@@ -280,7 +280,7 @@ func TestSyncFollowsEditedChatDespiteLongerCopy(t *testing.T) {
 				return path
 			}
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {live, backup}}, Machine: "local",
 			})
 			t.Cleanup(engine.Close)

@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"fmt"
@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -89,7 +90,7 @@ func TestCodexForkLegacyDuplicateUsageOwnership(t *testing.T) {
 					short += testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(childTS, 20, 5, 0))
 				}
 				require.NoError(t, os.WriteFile(cp, []byte(short), 0o600))
-				e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
+				e := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
 				t.Cleanup(e.Close)
 				for retry := range 2 {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))

@@ -166,7 +166,7 @@ func TestSyncAllSkipsRewritingUnchangedUnresolvedCodexFork(t *testing.T) {
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	root := t.TempDir()
-	writeOrphanCodexFork(t, root, child, parent)
+	syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 
 	database := openTestDB(t)
 	emitter := &countingEmitter{}
