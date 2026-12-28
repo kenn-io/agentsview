@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"os"
@@ -9,10 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 func TestSyncRewind(t *testing.T) {
@@ -60,7 +60,7 @@ func TestSyncRewind(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			require.NoError(t, os.WriteFile(path, []byte(prefix), 0o600))
 			d := dbtest.OpenTestDB(t)
-			e := NewEngine(ctx, d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
+			e := sync.NewEngine(ctx, d, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
 			t.Cleanup(e.Close)
 			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
 			old, err := d.GetAllMessages(ctx, tc.id)
@@ -184,7 +184,7 @@ func TestSyncRewoundToolFailures(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(path, []byte(chat), 0o600))
 	d := dbtest.OpenTestDB(t)
-	e := NewEngine(ctx, d, EngineConfig{FrictionEnabled: true, Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}})
+	e := sync.NewEngine(ctx, d, sync.EngineConfig{FrictionEnabled: true, Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}})
 	t.Cleanup(e.Close)
 	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
 	_, err := e.BackfillFriction(ctx)
@@ -232,7 +232,7 @@ func TestSyncRewoundEditHistory(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(path, []byte(chat), 0o600))
 	d := dbtest.OpenTestDB(t)
-	e := NewEngine(ctx, d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}})
+	e := sync.NewEngine(ctx, d, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}})
 	t.Cleanup(e.Close)
 	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
 	history, err := d.FileHistory(ctx, db.FileHistoryParams{Path: "/work/notes.md", WritesOnly: true, Limit: 10})

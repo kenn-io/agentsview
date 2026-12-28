@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"database/sql"
@@ -7,10 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
@@ -53,7 +53,7 @@ func TestCodexOrdinaryForkLinkSurvivesSyncAndUpgrade(t *testing.T) {
 
 	database := dbtest.OpenTestDB(t)
 	agentDirs := map[parser.AgentType][]string{parser.AgentCodex: {root}}
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: agentDirs, Machine: "local"})
 	t.Cleanup(engine.Close)
 	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
 	assertForkLink(t, database)
@@ -79,7 +79,7 @@ func TestCodexOrdinaryForkLinkSurvivesSyncAndUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.False(t, database.NeedsResync(), "the archive upgrades in place")
-	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: agentDirs, Machine: "local"})
+	engine = sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: agentDirs, Machine: "local"})
 	t.Cleanup(engine.Close)
 	// The version upgrade must reparse even when the source is unchanged.
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))

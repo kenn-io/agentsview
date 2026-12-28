@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"os"
@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -49,8 +50,8 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte(contents[i]), 0o600))
 			}
 			database := openTestDB(t)
-			cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
-			engine := NewEngine(t.Context(), database, cfg)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+			engine := sync.NewEngine(t.Context(), database, cfg)
 			if tc.single {
 				require.NoError(t, os.Remove(paths[1]))
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[0], paths[2]}))
@@ -75,7 +76,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 			database, err = db.Open(t.Context(), dbPath)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			engine = NewEngine(t.Context(), database, cfg)
+			engine = sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			require.NoError(t, os.Remove(paths[missing]))
 			if tc.symlink {
@@ -86,7 +87,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 			// Two rebuilds prove preservation also copies source ownership.
 			for range 2 {
 				if tc.rebuild {
-					stats, err := engine.ResyncAllWithOptions(t.Context(), nil, RebuildOptions{})
+					stats, err := engine.ResyncAllWithOptions(t.Context(), nil, sync.RebuildOptions{})
 					require.NoError(t, err)
 					require.Zero(t, stats.Failed)
 				} else {
@@ -145,11 +146,11 @@ func TestClaudeContinuationUnlistableSiblingSubagentsPreservesArchive(t *testing
 	}
 
 	database := openTestDB(t)
-	cfg := EngineConfig{
+	cfg := sync.EngineConfig{
 		Machine:   "local",
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 	}
-	engine := NewEngine(t.Context(), database, cfg)
+	engine := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(engine.Close)
 
 	initialStats := engine.SyncAll(t.Context(), nil)

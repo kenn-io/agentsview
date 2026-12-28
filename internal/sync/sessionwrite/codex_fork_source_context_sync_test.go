@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"fmt"

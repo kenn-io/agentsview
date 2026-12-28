@@ -1,4 +1,4 @@
-package sync
+package sessionwrite_test
 
 import (
 	"os"
@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 func TestSyncLateMessageUpdates(t *testing.T) {
@@ -58,7 +59,7 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 			path := filepath.Join(root, tc.path)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
 			t.Cleanup(engine.Close)
 			var archived []db.Message
 			for i, content := range []string{initial, complete, initial} {
@@ -139,7 +140,7 @@ func TestSyncLateToolResultInMultiFileSession(t *testing.T) {
 				require.NoError(t, os.WriteFile(late, []byte(initial), 0o600))
 			}
 			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local", DisableSignalRecomputation: true})
 			t.Cleanup(engine.Close)
 
 			result := func() db.ToolCall {
@@ -170,7 +171,7 @@ func TestLatePiResultEvents(t *testing.T) {
 		path := filepath.Join(root, "encoded-cwd/session-123.jsonl")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		database := openTestDB(t)
-		engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local", DisableSignalRecomputation: true})
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local", DisableSignalRecomputation: true})
 		defer engine.Close()
 		for _, file := range files {
 			require.NoError(t, os.WriteFile(path, []byte(file), 0o600))

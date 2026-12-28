@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // Archives can hold thousands of forks whose parents were deleted. A pass logs
@@ -20,7 +21,7 @@ func TestSyncLogsBoundedRetryCauses(t *testing.T) {
 	const forks = 25
 	root := t.TempDir()
 	for i := range forks {
-		writeOrphanCodexFork(t, root, fmt.Sprintf("bbbbbbbb-bbbb-4bbb-8bbb-%012d", i), parent)
+		syncfixture.WriteOrphanCodexFork(t, root, fmt.Sprintf("bbbbbbbb-bbbb-4bbb-8bbb-%012d", i), parent)
 	}
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
@@ -65,7 +66,7 @@ func TestRebuildAbortNamesContributorForkWithoutParent(t *testing.T) {
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
-	childPath := writeOrphanCodexFork(t, remoteRoot, child, parent)
+	childPath := syncfixture.WriteOrphanCodexFork(t, remoteRoot, child, parent)
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
