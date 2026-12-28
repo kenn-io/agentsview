@@ -309,7 +309,7 @@ func attachArtifactNestedCollectionsTx(
 			return fmt.Errorf("loading artifact repository touches: %w", err)
 		}
 		// Older peers would charge a reply to repositories named only in command text.
-		row.call.RepositoryTouches, _ = splitShellTouches(row.call.RepositoryTouches)
+		row.call.RepositoryTouches, _ = db.SplitShellTouches(row.call.RepositoryTouches)
 		toolCalls = append(toolCalls, row)
 	}
 	if err := rows.Err(); err != nil {
