@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
@@ -65,7 +66,7 @@ func (f *forgeTestDB) saveContext(t *testing.T, updatedAt string, entries ...map
 		string(raw), updatedAt)
 }
 
-func forgeOutputTokens(t *testing.T, database *db.DB) int {
+func forgeOutputTokens(t *testing.T, database *archivedb.DB) int {
 	t.Helper()
 	usage, err := database.GetSessionUsage(t.Context(), forgeCompactionID, false)
 	require.NoError(t, err)
@@ -256,7 +257,7 @@ func TestForgeCompactionSwitchUsageToFullOrTranscripts(t *testing.T) {
 			forge.saveContext(t, "2026-05-02 10:00:00",
 				first, forgeReply("In the sun.", 100, 10), second, replyTwo)
 
-			usageDB, err := db.OpenIsolated(t.Context(), dbPath)
+			usageDB, err := archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 			require.NoError(t, err)
 			usageEngine := sync.NewEngine(t.Context(), usageDB, sync.EngineConfig{
 				AgentDirs:      map[parser.AgentType][]string{parser.AgentForge: {forgeDir}},
@@ -270,7 +271,7 @@ func TestForgeCompactionSwitchUsageToFullOrTranscripts(t *testing.T) {
 
 			// Reopen the archive with archive_content switched from usage to
 			// full/transcripts, then sync a compacted session that kept replyTwo.
-			reopenedDB, err := db.OpenIsolated(t.Context(), dbPath)
+			reopenedDB, err := archivedb.Wrap(db.OpenIsolated(t.Context(), dbPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopenedDB.Close()) })
 			reopenedEngine := sync.NewEngine(t.Context(), reopenedDB, sync.EngineConfig{
