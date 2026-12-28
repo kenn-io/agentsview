@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"strings"
@@ -6,19 +6,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestMessageDialogueFingerprints(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "classified", "proj")
-	insertSession(t, d, "legacy", "proj")
-	insertMessages(t, d,
-		Message{SessionID: "classified", Ordinal: 2, Role: "assistant", DialogueText: new("a\x00bc\xff")},
-		Message{SessionID: "classified", Ordinal: 1, Role: "tool", Content: "tool output", DialogueText: new("")},
-		Message{SessionID: "classified", Ordinal: 0, Role: "assistant", Content: "unclassified"},
-		Message{SessionID: "classified", Ordinal: 3, Role: "user", Content: "copy", DialogueText: new("copy")},
-		Message{SessionID: "legacy", Ordinal: 0, Role: "assistant", Content: "legacy"},
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "classified", "proj")
+	coretest.InsertSession(t, d, "legacy", "proj")
+	coretest.InsertMessages(t, d,
+		db.Message{SessionID: "classified", Ordinal: 2, Role: "assistant", DialogueText: new("a\x00bc\xff")},
+		db.Message{SessionID: "classified", Ordinal: 1, Role: "tool", Content: "tool output", DialogueText: new("")},
+		db.Message{SessionID: "classified", Ordinal: 0, Role: "assistant", Content: "unclassified"},
+		db.Message{SessionID: "classified", Ordinal: 3, Role: "user", Content: "copy", DialogueText: new("copy")},
+		db.Message{SessionID: "legacy", Ordinal: 0, Role: "assistant", Content: "legacy"},
 	)
 	got, err := d.MessageDialogueFingerprints(t.Context(), []string{"classified", "legacy", "missing"})
 	require.NoError(t, err)
@@ -33,7 +35,7 @@ func TestMessageDialogueFingerprints(t *testing.T) {
 	require.NoError(t, err)
 	var compact strings.Builder
 	for _, m := range messages {
-		compact.WriteString(MessageComparisonRow(m, func(s string) string { return s }).Dialogue)
+		compact.WriteString(db.MessageComparisonRow(m, func(s string) string { return s }).Dialogue)
 	}
 	assert.Equal(t, got["classified"], compact.String())
 

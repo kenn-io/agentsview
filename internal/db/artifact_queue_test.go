@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -9,43 +9,34 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-// seedArtifactOrigin marks database as owning an artifact origin. The
-// session triggers and enqueueArtifactExportTx that populate
-// artifact_export_queue are gated on this pg_sync_state row (see
-// artifactSessionQueueTriggerCreatesSQL and enqueueArtifactExportTx); tests
-// that exercise queue/trigger behavior must call this before any session
-// mutation they expect to enqueue.
-func seedArtifactOrigin(t *testing.T, database *DB) {
-	t.Helper()
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_origin_id", "desktop-a1b2c3"))
-}
 
 func TestClearMissingExternalParentQueuesExport(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
+	database := coretest.Open(t)
+	coretest.SeedArtifactOrigin(t, database)
 	ctx := t.Context()
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "worker", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	_, err := database.SetSessionExternalParent(ctx, "worker", "missing-manager")
 	require.NoError(t, err)
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database)
 
 	_, err = database.ClearSessionExternalParent(ctx, "worker")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"worker"}, artifactExportQueueIDs(t, database))
+	assert.Equal(t, []string{"worker"}, coretest.ArtifactExportQueueIDs(t, database))
 }
 
 func TestEnsureArtifactOriginSerializesAcrossDatabaseHandles(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "shared.db")
 	const handleCount = 8
-	handles := make([]*DB, handleCount)
+	handles := make([]*db.DB, handleCount)
 	for i := range handles {
-		database, err := Open(t.Context(), path)
+		database, err := db.Open(t.Context(), path)
 		require.NoError(t, err)
 		handles[i] = database
 	}
@@ -93,58 +84,58 @@ func TestEnsureArtifactOriginSerializesAcrossDatabaseHandles(t *testing.T) {
 
 func TestArtifactPublicationQueueTracksOnlyLocallyOwnedContent(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
+	database := coretest.Open(t)
+	coretest.SeedArtifactOrigin(t, database)
 
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "local-session", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database))
-	clearArtifactExportQueue(t, database)
+	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database))
+	coretest.ClearArtifactExportQueue(t, database)
 
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "peer-session", Project: "project", Machine: "peer-a1b2c3", Agent: "claude",
 	}))
-	assert.Empty(t, artifactExportQueueIDs(t, database), "foreign inserts stay out of the local publication queue")
+	assert.Empty(t, coretest.ArtifactExportQueueIDs(t, database), "foreign inserts stay out of the local publication queue")
 
 	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'renamed' WHERE id = 'local-session'`,
 	)
 	require.NoError(t, err)
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database))
-	clearArtifactExportQueue(t, database)
+	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database))
+	coretest.ClearArtifactExportQueue(t, database)
 
 	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET machine = 'peer-a1b2c3' WHERE id = 'local-session'`,
 	)
 	require.NoError(t, err)
-	require.Equal(t, []string{"local-session"}, artifactExportQueueIDs(t, database),
+	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database),
 		"local-to-foreign transition must publish removal")
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database)
 
 	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET machine = 'local' WHERE id = 'peer-session'`,
 	)
 	require.NoError(t, err)
-	require.Equal(t, []string{"peer-session"}, artifactExportQueueIDs(t, database),
+	require.Equal(t, []string{"peer-session"}, coretest.ArtifactExportQueueIDs(t, database),
 		"foreign-to-local transition must publish content")
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database)
 
 	_, err = database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET display_name = 'peer rename' WHERE id = 'local-session'`,
 	)
 	require.NoError(t, err)
-	assert.Empty(t, artifactExportQueueIDs(t, database), "unchanged foreign updates stay out of the queue")
+	assert.Empty(t, coretest.ArtifactExportQueueIDs(t, database), "unchanged foreign updates stay out of the queue")
 }
 
 func TestArtifactPublicationQueueIgnoresSessionBookkeepingUpdates(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	database := coretest.Open(t)
+	coretest.SeedArtifactOrigin(t, database)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "session", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database)
 	_, err := database.Writer().Exec(t.Context(), `
 		UPDATE sessions SET
 			file_path = '/tmp/local', file_size = 42, file_mtime = 43,
@@ -154,7 +145,7 @@ func TestArtifactPublicationQueueIgnoresSessionBookkeepingUpdates(t *testing.T) 
 			secret_leak_count = 2, sync_marker = 'marker'
 		WHERE id = 'session'`)
 	require.NoError(t, err)
-	assert.Empty(t, artifactExportQueueIDs(t, database))
+	assert.Empty(t, coretest.ArtifactExportQueueIDs(t, database))
 }
 
 // TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate pins
@@ -164,17 +155,17 @@ func TestArtifactPublicationQueueIgnoresSessionBookkeepingUpdates(t *testing.T) 
 // its export.
 func TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	database := coretest.Open(t)
+	coretest.SeedArtifactOrigin(t, database)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "session", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database)
 
 	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions SET session_kind = 'bg' WHERE id = 'session'`)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"session"}, artifactExportQueueIDs(t, database),
+	assert.Equal(t, []string{"session"}, coretest.ArtifactExportQueueIDs(t, database),
 		"a session-kind-only update must re-enqueue the session for export")
 }
 
@@ -184,8 +175,8 @@ func TestArtifactPublicationQueueEnqueuesSessionKindOnlyUpdate(t *testing.T) {
 // locally-owned sessions are inserted, updated, or deleted.
 func TestArtifactExportQueueStaysEmptyWithoutOrigin(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	database := coretest.Open(t)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "no-origin", Project: "project", Machine: "local", Agent: "claude",
 	}))
 	assertArtifactExportQueueEmpty(t, database, "insert")
@@ -209,28 +200,28 @@ func TestArtifactExportQueueStaysEmptyWithoutOrigin(t *testing.T) {
 // identical write must enqueue once an origin is seeded.
 func TestArtifactExportQueueHooksRespectOriginGate(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	write := SessionBatchWrite{
-		Session: Session{
+	database := coretest.Open(t)
+	write := db.SessionBatchWrite{
+		Session: db.Session{
 			ID: "gated-session", Project: "project", Machine: "local", Agent: "claude",
 		},
-		Messages: []Message{
+		Messages: []db.Message{
 			{SessionID: "gated-session", Ordinal: 0, Role: "user", Content: "hi"},
 		},
 	}
-	result, err := database.WriteSessionBatch([]SessionBatchWrite{write})
+	result, err := database.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
-	assert.Empty(t, artifactExportQueueIDs(t, database),
+	assert.Empty(t, coretest.ArtifactExportQueueIDs(t, database),
 		"a batch write must not populate the export queue before an artifact origin exists")
 
-	seedArtifactOrigin(t, database)
+	coretest.SeedArtifactOrigin(t, database)
 	write.Session.ID = "gated-session-2"
 	write.Messages[0].SessionID = "gated-session-2"
-	result, err = database.WriteSessionBatch([]SessionBatchWrite{write})
+	result, err = database.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
-	assert.Equal(t, []string{"gated-session-2"}, artifactExportQueueIDs(t, database),
+	assert.Equal(t, []string{"gated-session-2"}, coretest.ArtifactExportQueueIDs(t, database),
 		"after an artifact origin exists, the identical batch write enqueues the session")
 }
 
@@ -242,27 +233,27 @@ func TestArtifactExportQueueHooksRespectOriginGate(t *testing.T) {
 func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-artifact.db")
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
-	_, err = conn.ExecContext(t.Context(), preParentLegacySchema)
+	_, err = conn.ExecContext(t.Context(), coretest.PreParentLegacySchema)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), legacyArchiveRows)
+	_, err = conn.ExecContext(t.Context(), coretest.LegacyArchiveRows)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", DataVersion))
+	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.DataVersion))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	database, err := Open(t.Context(), path)
+	database, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.True(t, database.NeedsResync())
-	seedArtifactOrigin(t, database)
+	coretest.SeedArtifactOrigin(t, database)
 
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "legacy-fresh", Project: "project", Machine: "local", Agent: "claude",
 	}))
-	assert.Contains(t, artifactExportQueueIDs(t, database), "legacy-fresh",
+	assert.Contains(t, coretest.ArtifactExportQueueIDs(t, database), "legacy-fresh",
 		"insert trigger must fire cleanly on the migrated schema")
 
 	_, err = database.Writer().Exec(t.Context(),
@@ -270,11 +261,11 @@ func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
 	)
 	require.NoError(t, err,
 		"update trigger must not fail with 'no such column' on a column added by migration")
-	assert.Contains(t, artifactExportQueueIDs(t, database), "legacy-session",
+	assert.Contains(t, coretest.ArtifactExportQueueIDs(t, database), "legacy-session",
 		"update trigger must enqueue the migrated legacy session")
 }
 
-func assertArtifactExportQueueEmpty(t *testing.T, database *DB, op string) {
+func assertArtifactExportQueueEmpty(t *testing.T, database *db.DB, op string) {
 	t.Helper()
 	var count int
 	require.NoError(t, database.Reader().QueryRow(t.Context(),
@@ -284,48 +275,23 @@ func assertArtifactExportQueueEmpty(t *testing.T, database *DB, op string) {
 		"session %s without an artifact origin must not populate the export queue", op)
 }
 
-func artifactExportQueueIDs(t *testing.T, database *DB) []string {
-	t.Helper()
-
-	rows, err := database.Reader().Query(t.Context(),
-		`SELECT session_id FROM artifact_export_queue
-		 WHERE pending = 1 ORDER BY session_id`,
-	)
-	require.NoError(t, err)
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		require.NoError(t, rows.Scan(&id))
-		ids = append(ids, id)
-	}
-	require.NoError(t, rows.Err())
-	return ids
-}
-
-func clearArtifactExportQueue(t *testing.T, database *DB) {
-	t.Helper()
-	_, err := database.Writer().Exec(t.Context(), `UPDATE artifact_export_queue SET pending = 0`)
-	require.NoError(t, err)
-}
-
 func TestSaveLaunchedRunsQueuesMissingParent(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
-	seedArtifactOrigin(t, database)
+	database := coretest.Open(t)
+	coretest.SeedArtifactOrigin(t, database)
 	ctx := t.Context()
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "worker", Project: "project", Machine: "local", Agent: "codex",
 	}))
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database)
 
 	moved, err := database.SaveLaunchedRuns(ctx, "missing-manager", []string{"worker"}, nil)
 	require.NoError(t, err)
 	assert.False(t, moved)
-	assert.Equal(t, []string{"worker"}, artifactExportQueueIDs(t, database))
+	assert.Equal(t, []string{"worker"}, coretest.ArtifactExportQueueIDs(t, database))
 
-	clearArtifactExportQueue(t, database)
+	coretest.ClearArtifactExportQueue(t, database)
 	_, err = database.SaveLaunchedRuns(ctx, "other-manager", []string{"worker"}, nil)
 	require.NoError(t, err)
-	assert.Empty(t, artifactExportQueueIDs(t, database))
+	assert.Empty(t, coretest.ArtifactExportQueueIDs(t, database))
 }

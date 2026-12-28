@@ -1,32 +1,22 @@
 //go:build fts5
 
-package db
+package db_test
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-func testFreshDB(tb testing.TB) *DB {
-	tb.Helper()
-	path := filepath.Join(tb.TempDir(), "fresh.db")
-	require.NoError(tb, os.WriteFile(path, nil, 0o600))
-	d, err := OpenFreshIsolatedContext(tb.Context(), path)
-	require.NoError(tb, err)
-	tb.Cleanup(func() { require.NoError(tb, d.Close()) })
-	return d
-}
 
 func TestSessionDeletionJournalRecordsHardDeletes(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
 	for _, id := range []string{"del-1", "del-2", "keep-1"} {
-		require.NoError(t, database.UpsertSession(ctx, Session{
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "p", Machine: "m", Agent: "a",
 			CreatedAt: "2026-07-01T10:00:00.000Z",
 		}))
@@ -64,9 +54,9 @@ func TestSessionDeletionJournalRecordsHardDeletes(t *testing.T) {
 
 func TestSessionDeletionJournalIgnoresSoftDeleteAndClearsOnReinsert(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "sd-1", Project: "p", Machine: "m", Agent: "a",
 		CreatedAt: "2026-07-01T10:00:00.000Z",
 	}))
@@ -94,7 +84,7 @@ func TestSessionDeletionJournalIgnoresSoftDeleteAndClearsOnReinsert(t *testing.T
 	_, err = database.Writer().Exec(ctx,
 		"DELETE FROM excluded_sessions WHERE id = ?", "sd-1")
 	require.NoError(t, err)
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "sd-1", Project: "p", Machine: "m", Agent: "a",
 		CreatedAt: "2026-07-01T11:00:00.000Z",
 	}))
@@ -108,15 +98,15 @@ func TestSessionDeletionJournalIgnoresSoftDeleteAndClearsOnReinsert(t *testing.T
 func TestClassificationJournalCommitsChangesAndIgnoresNoOps(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		open func(testing.TB) *DB
+		open func(testing.TB) *db.DB
 	}{
-		{"normal", testDB},
-		{"fresh", testFreshDB},
+		{"normal", coretest.Open},
+		{"fresh", coretest.TestFreshDB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := tc.open(t)
 			ctx := t.Context()
-			s := Session{ID: "worker", Project: "p", Machine: "m", Agent: "claude"}
+			s := db.Session{ID: "worker", Project: "p", Machine: "m", Agent: "claude"}
 			require.NoError(t, d.UpsertSession(ctx, s))
 			before, err := d.SessionDeletionPublicationRevision(ctx)
 			require.NoError(t, err)

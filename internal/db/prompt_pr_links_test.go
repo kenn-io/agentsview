@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -9,18 +9,20 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestPromptPRLinksStoredMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	s := Session{ID: "session", Project: "project", Machine: "local", Agent: "claude"}
+	d := coretest.Open(t)
+	s := db.Session{ID: "session", Project: "project", Machine: "local", Agent: "claude"}
 	link, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
 	require.True(t, ok)
-	s.PRLinks = []PRLink{link}
+	s.PRLinks = []db.PRLink{link}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
-	msgs := []Message{
+	msgs := []db.Message{
 		{SessionID: s.ID, Ordinal: 1, Role: "user", IsSystem: true, Content: "https://github.com/o/r/pull/3"},
 		{SessionID: s.ID, Ordinal: 2, Role: "user", SourceSubtype: "tool_result", Content: "https://github.com/o/r/pull/4"},
 		{SessionID: s.ID, Ordinal: 3, Role: "user", IsCompactBoundary: true, Content: "https://github.com/o/r/pull/5"},
@@ -41,10 +43,10 @@ func TestPromptPRLinksStoredMessages(t *testing.T) {
 
 func TestPromptPRLinksUsagePolicyWithRetainedHistory(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	s := Session{ID: "history", Project: "project", Machine: "local", Agent: "claude"}
+	d := coretest.Open(t)
+	s := db.Session{ID: "history", Project: "project", Machine: "local", Agent: "claude"}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: s.ID, Role: "user", Content: "https://github.com/o/r/pull/42"}}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: s.ID, Role: "user", Content: "https://github.com/o/r/pull/42"}}))
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	require.NoError(t, d.UpsertSession(t.Context(), s))
 	got, err := d.GetSession(t.Context(), s.ID)
@@ -55,12 +57,12 @@ func TestPromptPRLinksUsagePolicyWithRetainedHistory(t *testing.T) {
 func TestPromptPRLinksBatchAndStagedDialogueReplacement(t *testing.T) {
 	for _, method := range []string{"single", "batch", "staged", "content"} {
 		t.Run(method, func(t *testing.T) {
-			d := testDB(t)
-			s := Session{ID: "dialogue", Project: "project", Machine: "local", Agent: "claude"}
+			d := coretest.Open(t)
+			s := db.Session{ID: "dialogue", Project: "project", Machine: "local", Agent: "claude"}
 			require.NoError(t, d.UpsertSession(t.Context(), s))
 			first, second := "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
-			msg := Message{SessionID: s.ID, Role: "user", Content: first + " non-dialogue " + second, DialogueText: &first}
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{msg}))
+			msg := db.Message{SessionID: s.ID, Role: "user", Content: first + " non-dialogue " + second, DialogueText: &first}
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{msg}))
 			got, err := d.GetSession(t.Context(), s.ID)
 			require.NoError(t, err)
 			require.Len(t, got.PRLinks, 1)
@@ -68,14 +70,14 @@ func TestPromptPRLinksBatchAndStagedDialogueReplacement(t *testing.T) {
 			msg.DialogueText = &second
 			switch method {
 			case "single":
-				require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{msg}))
+				require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{msg}))
 			case "batch":
-				_, err := d.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{{Session: s, Messages: []Message{msg}, ReplaceMessages: true}})
+				_, err := d.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{{Session: s, Messages: []db.Message{msg}, ReplaceMessages: true}})
 				require.NoError(t, err)
 			case "staged":
-				require.NoError(t, d.WriteSessionBatchStaged(t.Context(), SessionBatchWrite{Session: s, Messages: []Message{msg}, ReplaceMessages: true}, newScratchStagedResults(t), nil, nil))
+				require.NoError(t, d.WriteSessionBatchStaged(t.Context(), db.SessionBatchWrite{Session: s, Messages: []db.Message{msg}, ReplaceMessages: true}, coretest.NewScratchStagedResults(t), nil, nil))
 			default:
-				require.NoError(t, d.ReplaceSessionContent(t.Context(), s.ID, []Message{msg}, SessionSignalUpdate{}, nil))
+				require.NoError(t, d.ReplaceSessionContent(t.Context(), s.ID, []db.Message{msg}, db.SessionSignalUpdate{}, nil))
 			}
 			got, err = d.GetSession(t.Context(), s.ID)
 			require.NoError(t, err)
@@ -87,24 +89,24 @@ func TestPromptPRLinksBatchAndStagedDialogueReplacement(t *testing.T) {
 
 func TestPromptPRLinksStructuredChanges(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	first, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
 	require.True(t, ok)
 	second, ok := parser.NewPRLink("https://github.com/o/r/pull/2", "o/r", 2)
 	require.True(t, ok)
-	s := Session{ID: "structured", Project: "project", Machine: "local", Agent: "claude", PRLinks: []PRLink{first, second}}
+	s := db.Session{ID: "structured", Project: "project", Machine: "local", Agent: "claude", PRLinks: []db.PRLink{first, second}}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{{SessionID: s.ID, Role: "user", Content: "https://github.com/o/r/pull/3"}}))
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{{SessionID: s.ID, Role: "user", Content: "Different prompt"}}))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{{SessionID: s.ID, Role: "user", Content: "https://github.com/o/r/pull/3"}}))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{{SessionID: s.ID, Role: "user", Content: "Different prompt"}}))
 	got, err := d.GetSession(t.Context(), s.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []PRLink{first, second}, got.PRLinks)
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{{SessionID: s.ID, Role: "user", Content: first.URL}}))
+	assert.Equal(t, []db.PRLink{first, second}, got.PRLinks)
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{{SessionID: s.ID, Role: "user", Content: first.URL}}))
 	s.PRLinks = nil
 	require.NoError(t, d.UpsertSession(t.Context(), s))
 	got, err = d.GetSession(t.Context(), s.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []PRLink{first}, got.PRLinks)
+	assert.Equal(t, []db.PRLink{first}, got.PRLinks)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, nil))
 	got, err = d.GetSession(t.Context(), s.ID)
 	require.NoError(t, err)
@@ -122,32 +124,32 @@ func TestToolPRLinksArchiveUpgrade(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d, err := OpenIsolated(t.Context(), path)
+			d, err := db.OpenIsolated(t.Context(), path)
 			require.NoError(t, err)
 			t.Cleanup(func() {
 				if d != nil {
 					_ = d.Close()
 				}
 			})
-			s := Session{ID: "tool-upgrade", Project: "project", Machine: "local", Agent: "claude"}
+			s := db.Session{ID: "tool-upgrade", Project: "project", Machine: "local", Agent: "claude"}
 			require.NoError(t, d.UpsertSession(t.Context(), s))
-			messages := []Message{{SessionID: s.ID, Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: tc.category, Category: tc.category, InputJSON: `{"` + tc.field + `":"` + tc.command + `"}`}}}}
+			messages := []db.Message{{SessionID: s.ID, Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: tc.category, Category: tc.category, InputJSON: `{"` + tc.field + `":"` + tc.command + `"}`}}}}
 			if tc.prompt != "" {
-				messages = append(messages, Message{SessionID: s.ID, Ordinal: 0, Role: "user", Content: tc.prompt})
+				messages = append(messages, db.Message{SessionID: s.ID, Ordinal: 0, Role: "user", Content: tc.prompt})
 			}
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, messages))
 			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 				promptLinks := ""
 				if tc.prompt != "" {
-					promptLinks = EncodePRLinks(PromptPRLinks(messages))
+					promptLinks = db.EncodePRLinks(db.PromptPRLinks(messages))
 				}
 				if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=? WHERE id=?`, promptLinks, s.ID); err != nil {
 					return err
 				}
-				return WriteUserVersion(t.Context(), tx, toolPRLinksDataVersion-1)
+				return db.WriteUserVersion(t.Context(), tx, db.ToolPRLinksDataVersion-1)
 			}))
 			require.NoError(t, d.Close())
-			d, err = OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentFull)
+			d, err = db.OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentFull)
 			require.NoError(t, err)
 			got, err := d.GetSession(t.Context(), s.ID)
 			require.NoError(t, err)
@@ -162,20 +164,20 @@ func TestToolPRLinksArchiveUpgrade(t *testing.T) {
 
 func TestToolPRLinksStoredMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	s := Session{ID: "tool-links", Project: "project", Machine: "local", Agent: "claude"}
+	d := coretest.Open(t)
+	s := db.Session{ID: "tool-links", Project: "project", Machine: "local", Agent: "claude"}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
-	message := func(ordinal int, category, input string) Message {
-		return Message{SessionID: s.ID, Ordinal: ordinal, Role: "assistant", ToolCalls: []ToolCall{{ToolName: category, Category: category, InputJSON: input}}}
+	message := func(ordinal int, category, input string) db.Message {
+		return db.Message{SessionID: s.ID, Ordinal: ordinal, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: category, Category: category, InputJSON: input}}}
 	}
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{message(0, "Bash", `{"command":"gh pr view 42 -R example/repo"}`)}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{message(1, "Task", `{"prompt":"Review https://github.com/example/repo/pull/43"}`)}))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{message(0, "Bash", `{"command":"gh pr view 42 -R example/repo"}`)}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{message(1, "Task", `{"prompt":"Review https://github.com/example/repo/pull/43"}`)}))
 	got, err := d.GetSession(t.Context(), s.ID)
 	require.NoError(t, err)
 	require.Len(t, got.PRLinks, 2)
 	assert.Equal(t, 42, got.PRLinks[0].Number)
 	assert.Equal(t, 43, got.PRLinks[1].Number)
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{message(0, "Bash", `{"command":"gh pr view 44 -R example/repo"}`)}))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{message(0, "Bash", `{"command":"gh pr view 44 -R example/repo"}`)}))
 	got, err = d.GetSession(t.Context(), s.ID)
 	require.NoError(t, err)
 	require.Len(t, got.PRLinks, 1)
@@ -190,12 +192,12 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 		name        string
 		fromVersion int
 	}{
-		{name: "from pre-prompt version", fromVersion: PromptPRLinksDataVersion - 1},
-		{name: "from pre-tool version", fromVersion: toolPRLinksDataVersion - 1},
+		{name: "from pre-prompt version", fromVersion: db.PromptPRLinksDataVersion - 1},
+		{name: "from pre-tool version", fromVersion: db.ToolPRLinksDataVersion - 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d, err := OpenIsolated(t.Context(), path)
+			d, err := db.OpenIsolated(t.Context(), path)
 			require.NoError(t, err)
 			t.Cleanup(func() {
 				if d != nil {
@@ -203,41 +205,41 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 				}
 			})
 
-			promptSession := Session{ID: "s-prompt", Project: "project", Machine: "local", Agent: "claude", PRLinks: []PRLink{structuredLink}}
-			bashSession := Session{ID: "s-bash", Project: "project", Machine: "local", Agent: "claude"}
-			taskSession := Session{ID: "s-task", Project: "project", Machine: "local", Agent: "claude"}
-			plainSession := Session{ID: "s-plain", Project: "project", Machine: "local", Agent: "claude"}
-			for _, s := range []Session{promptSession, bashSession, taskSession, plainSession} {
+			promptSession := db.Session{ID: "s-prompt", Project: "project", Machine: "local", Agent: "claude", PRLinks: []db.PRLink{structuredLink}}
+			bashSession := db.Session{ID: "s-bash", Project: "project", Machine: "local", Agent: "claude"}
+			taskSession := db.Session{ID: "s-task", Project: "project", Machine: "local", Agent: "claude"}
+			plainSession := db.Session{ID: "s-plain", Project: "project", Machine: "local", Agent: "claude"}
+			for _, s := range []db.Session{promptSession, bashSession, taskSession, plainSession} {
 				require.NoError(t, d.UpsertSession(t.Context(), s))
 			}
 
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), promptSession.ID, []Message{
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), promptSession.ID, []db.Message{
 				{SessionID: promptSession.ID, Ordinal: 0, Role: "user", Content: "review https://github.com/example/repo/pull/2"},
 			}))
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), bashSession.ID, []Message{
-				{SessionID: bashSession.ID, Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), bashSession.ID, []db.Message{
+				{SessionID: bashSession.ID, Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{
 					{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"gh pr view 3 -R example/repo"}`},
 				}},
 			}))
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), taskSession.ID, []Message{
-				{SessionID: taskSession.ID, Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), taskSession.ID, []db.Message{
+				{SessionID: taskSession.ID, Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{
 					{ToolName: "Task", Category: "Task", InputJSON: `{"prompt":"check https://github.com/example/repo/pull/4"}`},
 				}},
 			}))
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), plainSession.ID, []Message{
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), plainSession.ID, []db.Message{
 				{SessionID: plainSession.ID, Ordinal: 0, Role: "user", Content: "just a normal prompt"},
-				{SessionID: plainSession.ID, Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{
+				{SessionID: plainSession.ID, Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{
 					{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"git status"}`},
 				}},
 			}))
 
 			const sentinelModified = "2020-01-01T00:00:00.000Z"
 			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-				if tc.fromVersion < PromptPRLinksDataVersion {
-					if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET structured_pr_links='', pr_links=? WHERE id=?`, EncodePRLinks([]PRLink{structuredLink}), promptSession.ID); err != nil {
+				if tc.fromVersion < db.PromptPRLinksDataVersion {
+					if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET structured_pr_links='', pr_links=? WHERE id=?`, db.EncodePRLinks([]db.PRLink{structuredLink}), promptSession.ID); err != nil {
 						return err
 					}
-				} else if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=? WHERE id=?`, EncodePRLinks([]PRLink{structuredLink}), promptSession.ID); err != nil {
+				} else if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=? WHERE id=?`, db.EncodePRLinks([]db.PRLink{structuredLink}), promptSession.ID); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links='' WHERE id IN (?,?,?)`, bashSession.ID, taskSession.ID, plainSession.ID); err != nil {
@@ -246,14 +248,14 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 				if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=? WHERE id=?`, sentinelModified, plainSession.ID); err != nil {
 					return err
 				}
-				return WriteUserVersion(t.Context(), tx, tc.fromVersion)
+				return db.WriteUserVersion(t.Context(), tx, tc.fromVersion)
 			}))
 			require.NoError(t, d.Close())
 			d = nil
 
 			// Daemon open advances user_version and copies legacy structured links
 			// without blocking on prompt/tool derivation.
-			d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+			d, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.True(t, d.PRLinksBackfillPending.Load())
 
@@ -265,7 +267,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 			// backfill completes) keeps the durable pending state intact.
 			require.NoError(t, d.Close())
 			d = nil
-			d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+			d, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.True(t, d.PRLinksBackfillPending.Load())
 
@@ -273,17 +275,17 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 			assert.False(t, d.PRLinksBackfillPending.Load())
 			gotBash, err = d.GetSession(t.Context(), bashSession.ID)
 			require.NoError(t, err)
-			assert.Equal(t, []string{"https://github.com/example/repo/pull/3"}, prLinkURLs(gotBash.PRLinks))
+			assert.Equal(t, []string{"https://github.com/example/repo/pull/3"}, coretest.PrLinkURLs(gotBash.PRLinks))
 			gotTask, err := d.GetSession(t.Context(), taskSession.ID)
 			require.NoError(t, err)
-			assert.Equal(t, []string{"https://github.com/example/repo/pull/4"}, prLinkURLs(gotTask.PRLinks))
+			assert.Equal(t, []string{"https://github.com/example/repo/pull/4"}, coretest.PrLinkURLs(gotTask.PRLinks))
 			gotPrompt, err := d.GetSession(t.Context(), promptSession.ID)
 			require.NoError(t, err)
 			wantPrompt := []string{structuredLink.URL}
-			if tc.fromVersion < PromptPRLinksDataVersion {
+			if tc.fromVersion < db.PromptPRLinksDataVersion {
 				wantPrompt = append(wantPrompt, "https://github.com/example/repo/pull/2")
 			}
-			assert.Equal(t, wantPrompt, prLinkURLs(gotPrompt.PRLinks))
+			assert.Equal(t, wantPrompt, coretest.PrLinkURLs(gotPrompt.PRLinks))
 
 			gotPlain, err := d.GetSession(t.Context(), plainSession.ID)
 			require.NoError(t, err)
@@ -294,7 +296,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 			assert.Equal(t, sentinelModified, plainModified, "unchanged session must not be rewritten")
 
 			var markerCount int
-			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key=?`, PRLinksBackfillStateKey).Scan(&markerCount))
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key=?`, db.PRLinksBackfillStateKey).Scan(&markerCount))
 			assert.Zero(t, markerCount)
 		})
 	}
@@ -303,7 +305,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(t.Context(), path)
+	d, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if d != nil {
@@ -311,9 +313,9 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 		}
 	})
 
-	total := prLinksBackfillBatchSize + 10
+	total := db.PRLinksBackfillBatchSize() + 10
 	firstID := "codex:0000:first"
-	boundaryID := fmt.Sprintf("codex:%04d:with:colons", prLinksBackfillBatchSize-1)
+	boundaryID := fmt.Sprintf("codex:%04d:with:colons", db.PRLinksBackfillBatchSize()-1)
 	lastID := fmt.Sprintf("codex:%04d:last", total-1)
 
 	for i := range total {
@@ -321,14 +323,14 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 		switch i {
 		case 0:
 			id = firstID
-		case prLinksBackfillBatchSize - 1:
+		case db.PRLinksBackfillBatchSize() - 1:
 			id = boundaryID
 		case total - 1:
 			id = lastID
 		}
-		require.NoError(t, d.UpsertSession(t.Context(), Session{ID: id, Project: "project", Machine: "local", Agent: "codex"}))
-		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []Message{
-			{SessionID: id, Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Project: "project", Machine: "local", Agent: "codex"}))
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{
 				{ToolName: "Bash", Category: "Bash", InputJSON: fmt.Sprintf(`{"command":"gh pr view %d -R example/repo"}`, i+1)},
 			}},
 		}))
@@ -337,35 +339,35 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
 			return err
 		}
-		return WriteUserVersion(t.Context(), tx, toolPRLinksDataVersion-1)
+		return db.WriteUserVersion(t.Context(), tx, db.ToolPRLinksDataVersion-1)
 	}))
 	require.NoError(t, d.Close())
 	d = nil
 
-	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	d, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	require.True(t, d.PRLinksBackfillPending.Load())
 
 	// Commit only the first batch, stopping before the tail batch.
-	done, err := d.backfillPRLinksBatch(t.Context())
+	done, err := db.BackfillPRLinksBatch(d, t.Context())
 	require.NoError(t, err)
 	assert.False(t, done)
 	assert.True(t, d.PRLinksBackfillPending.Load())
 
 	gotFirst, err := d.GetSession(t.Context(), firstID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"https://github.com/example/repo/pull/1"}, prLinkURLs(gotFirst.PRLinks))
+	assert.Equal(t, []string{"https://github.com/example/repo/pull/1"}, coretest.PrLinkURLs(gotFirst.PRLinks))
 
 	gotBoundary, err := d.GetSession(t.Context(), boundaryID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{fmt.Sprintf("https://github.com/example/repo/pull/%d", prLinksBackfillBatchSize)}, prLinkURLs(gotBoundary.PRLinks))
+	assert.Equal(t, []string{fmt.Sprintf("https://github.com/example/repo/pull/%d", db.PRLinksBackfillBatchSize())}, coretest.PrLinkURLs(gotBoundary.PRLinks))
 
 	gotLast, err := d.GetSession(t.Context(), lastID)
 	require.NoError(t, err)
 	assert.Empty(t, gotLast.PRLinks, "second batch should not have run yet")
 
 	var cursor string
-	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, PRLinksBackfillStateKey).Scan(&cursor))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, db.PRLinksBackfillStateKey).Scan(&cursor))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pr_backfill BEFORE UPDATE OF pr_links ON sessions BEGIN SELECT RAISE(ABORT, 'pr backfill failed'); END`)
 		return err
@@ -373,7 +375,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 	require.Error(t, d.BackfillPRLinks(t.Context()))
 	assert.True(t, d.PRLinksBackfillPending.Load())
 	var failedCursor string
-	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, PRLinksBackfillStateKey).Scan(&failedCursor))
+	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key=?`, db.PRLinksBackfillStateKey).Scan(&failedCursor))
 	assert.Equal(t, cursor, failedCursor)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `DROP TRIGGER fail_pr_backfill`)
@@ -384,27 +386,27 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 	// the session ID) and finishes the remaining batch synchronously.
 	require.NoError(t, d.Close())
 	d = nil
-	d, err = OpenIsolated(t.Context(), path)
+	d, err = db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	assert.False(t, d.PRLinksBackfillPending.Load())
 
 	gotLast, err = d.GetSession(t.Context(), lastID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{fmt.Sprintf("https://github.com/example/repo/pull/%d", total)}, prLinkURLs(gotLast.PRLinks))
+	assert.Equal(t, []string{fmt.Sprintf("https://github.com/example/repo/pull/%d", total)}, coretest.PrLinkURLs(gotLast.PRLinks))
 }
 
 func TestPRLinksBackfillUnknownState(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(t.Context(), path)
+	d, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `INSERT INTO stats(key, value) VALUES (?, ?)`, PRLinksBackfillStateKey, "2:all:cursor")
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO stats(key, value) VALUES (?, ?)`, db.PRLinksBackfillStateKey, "2:all:cursor")
 		return err
 	}))
 	require.NoError(t, d.Close())
 
-	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	d, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	if d != nil {
 		defer d.Close()
 	}
@@ -414,7 +416,7 @@ func TestPRLinksBackfillUnknownState(t *testing.T) {
 func TestPRLinksBackfillFreshArchive(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "fresh.db")
-	d, err := OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	d, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	assert.False(t, d.PRLinksBackfillPending.Load())
@@ -423,40 +425,32 @@ func TestPRLinksBackfillFreshArchive(t *testing.T) {
 func TestPRLinksBackfillUsageOnly(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "usage.db")
-	d, err := OpenIsolated(t.Context(), path)
+	d, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
-	s := Session{ID: "usage-s", Project: "project", Machine: "local", Agent: "claude"}
+	s := db.Session{ID: "usage-s", Project: "project", Machine: "local", Agent: "claude"}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []db.Message{
 		{SessionID: s.ID, Ordinal: 0, Role: "user", Content: "review https://github.com/example/repo/pull/50"},
 	}))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
 			return err
 		}
-		return WriteUserVersion(t.Context(), tx, PromptPRLinksDataVersion-1)
+		return db.WriteUserVersion(t.Context(), tx, db.PromptPRLinksDataVersion-1)
 	}))
 	require.NoError(t, d.Close())
 
 	// Queue via full daemon open, then reopen under usage-only policy.
-	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	d, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	require.True(t, d.PRLinksBackfillPending.Load())
 	require.NoError(t, d.Close())
 
-	d, err = OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	d, err = db.OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	assert.False(t, d.PRLinksBackfillPending.Load())
 	got, err := d.GetSession(t.Context(), s.ID)
 	require.NoError(t, err)
 	assert.Empty(t, got.PRLinks)
-}
-
-func prLinkURLs(links []PRLink) []string {
-	urls := make([]string, len(links))
-	for i, link := range links {
-		urls[i] = link.URL
-	}
-	return urls
 }

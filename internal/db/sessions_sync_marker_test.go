@@ -1,6 +1,6 @@
 //go:build fts5
 
-package db
+package db_test
 
 import (
 	"context"
@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -24,7 +26,7 @@ type usageVersion struct {
 	marker   string
 }
 
-func readUsageVersion(t *testing.T, database *DB, id string) usageVersion {
+func readUsageVersion(t *testing.T, database *db.DB, id string) usageVersion {
 	t.Helper()
 	var got usageVersion
 	require.NoError(t, database.Reader().QueryRow(t.Context(),
@@ -33,7 +35,7 @@ func readUsageVersion(t *testing.T, database *DB, id string) usageVersion {
 	return got
 }
 
-func freezeUsageVersionSignals(t *testing.T, database *DB, id string) usageVersion {
+func freezeUsageVersionSignals(t *testing.T, database *db.DB, id string) usageVersion {
 	t.Helper()
 	_, err := database.Writer().Exec(t.Context(),
 		`UPDATE sessions
@@ -46,8 +48,8 @@ func freezeUsageVersionSignals(t *testing.T, database *DB, id string) usageVersi
 	return readUsageVersion(t, database, id)
 }
 
-func usageVersionMessage(id string, tokenUsage string) Message {
-	return Message{
+func usageVersionMessage(id string, tokenUsage string) db.Message {
+	return db.Message{
 		SessionID: id, Ordinal: 0, Role: "assistant", Content: "answer",
 		ContentLength: len("answer"), Model: "model-x",
 		TokenUsage: json.RawMessage(tokenUsage),
@@ -57,82 +59,82 @@ func usageVersionMessage(id string, tokenUsage string) Message {
 func TestMessageMutationAdvancesUsageVersion(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*testing.T, *DB, string, Message)
-		write func(*testing.T, *DB, string, Message)
+		setup func(*testing.T, *db.DB, string, db.Message)
+		write func(*testing.T, *db.DB, string, db.Message)
 	}{
 		{
 			name: "InsertMessages",
-			setup: func(t *testing.T, d *DB, id string, _ Message) {
+			setup: func(t *testing.T, d *db.DB, id string, _ db.Message) {
 				t.Helper()
 
-				insertSession(t, d, id, "proj")
+				coretest.InsertSession(t, d, id, "proj")
 			},
-			write: func(t *testing.T, d *DB, _ string, changed Message) {
+			write: func(t *testing.T, d *db.DB, _ string, changed db.Message) {
 				t.Helper()
 
-				require.NoError(t, d.InsertMessages(t.Context(), []Message{changed}))
+				require.NoError(t, d.InsertMessages(t.Context(), []db.Message{changed}))
 			},
 		},
 		{
 			name: "WriteSessionIncremental",
-			setup: func(t *testing.T, d *DB, id string, _ Message) {
+			setup: func(t *testing.T, d *db.DB, id string, _ db.Message) {
 				t.Helper()
 
-				insertSession(t, d, id, "proj")
+				coretest.InsertSession(t, d, id, "proj")
 			},
-			write: func(t *testing.T, d *DB, id string, changed Message) {
+			write: func(t *testing.T, d *db.DB, id string, changed db.Message) {
 				t.Helper()
 
 				_, err := d.WriteSessionIncremental(t.Context(),
-					id, []Message{changed}, IncrementalSessionUpdate{},
+					id, []db.Message{changed}, db.IncrementalSessionUpdate{},
 				)
 				require.NoError(t, err)
 			},
 		},
 		{
 			name: "ReplaceSessionMessages",
-			setup: func(t *testing.T, d *DB, id string, original Message) {
+			setup: func(t *testing.T, d *db.DB, id string, original db.Message) {
 				t.Helper()
 
-				insertSession(t, d, id, "proj")
-				insertMessages(t, d, original)
+				coretest.InsertSession(t, d, id, "proj")
+				coretest.InsertMessages(t, d, original)
 			},
-			write: func(t *testing.T, d *DB, id string, changed Message) {
+			write: func(t *testing.T, d *db.DB, id string, changed db.Message) {
 				t.Helper()
 
-				require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []Message{changed}))
+				require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{changed}))
 			},
 		},
 		{
 			name: "ReplaceSessionContent",
-			setup: func(t *testing.T, d *DB, id string, original Message) {
+			setup: func(t *testing.T, d *db.DB, id string, original db.Message) {
 				t.Helper()
 
-				insertSession(t, d, id, "proj")
-				insertMessages(t, d, original)
+				coretest.InsertSession(t, d, id, "proj")
+				coretest.InsertMessages(t, d, original)
 			},
-			write: func(t *testing.T, d *DB, id string, changed Message) {
+			write: func(t *testing.T, d *db.DB, id string, changed db.Message) {
 				t.Helper()
 
 				require.NoError(t, d.ReplaceSessionContent(t.Context(),
-					id, []Message{changed}, SessionSignalUpdate{}, nil,
+					id, []db.Message{changed}, db.SessionSignalUpdate{}, nil,
 				))
 			},
 		},
 		{
 			name: "WriteSessionBatch",
-			setup: func(t *testing.T, d *DB, id string, original Message) {
+			setup: func(t *testing.T, d *db.DB, id string, original db.Message) {
 				t.Helper()
 
-				insertSession(t, d, id, "proj")
-				insertMessages(t, d, original)
+				coretest.InsertSession(t, d, id, "proj")
+				coretest.InsertMessages(t, d, original)
 			},
-			write: func(t *testing.T, d *DB, id string, changed Message) {
+			write: func(t *testing.T, d *db.DB, id string, changed db.Message) {
 				t.Helper()
 
-				result, err := d.WriteSessionBatch([]SessionBatchWrite{{
-					Session:  Session{ID: id, Project: "proj", Machine: "m", Agent: "a"},
-					Messages: []Message{changed}, ReplaceMessages: true,
+				result, err := d.WriteSessionBatch([]db.SessionBatchWrite{{
+					Session:  db.Session{ID: id, Project: "proj", Machine: "m", Agent: "a"},
+					Messages: []db.Message{changed}, ReplaceMessages: true,
 				}})
 				require.NoError(t, err)
 				require.Equal(t, 1, result.WrittenSessions)
@@ -140,18 +142,18 @@ func TestMessageMutationAdvancesUsageVersion(t *testing.T) {
 		},
 		{
 			name: "WriteSessionBatchAtomic",
-			setup: func(t *testing.T, d *DB, id string, original Message) {
+			setup: func(t *testing.T, d *db.DB, id string, original db.Message) {
 				t.Helper()
 
-				insertSession(t, d, id, "proj")
-				insertMessages(t, d, original)
+				coretest.InsertSession(t, d, id, "proj")
+				coretest.InsertMessages(t, d, original)
 			},
-			write: func(t *testing.T, d *DB, id string, changed Message) {
+			write: func(t *testing.T, d *db.DB, id string, changed db.Message) {
 				t.Helper()
 
-				result, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
-					Session:  Session{ID: id, Project: "proj", Machine: "m", Agent: "a"},
-					Messages: []Message{changed}, ReplaceMessages: true,
+				result, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+					Session:  db.Session{ID: id, Project: "proj", Machine: "m", Agent: "a"},
+					Messages: []db.Message{changed}, ReplaceMessages: true,
 				}})
 				require.NoError(t, err)
 				require.Equal(t, 1, result.WrittenSessions)
@@ -161,7 +163,7 @@ func TestMessageMutationAdvancesUsageVersion(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			database := testDB(t)
+			database := coretest.Open(t)
 			id := "usage-version-" + tc.name
 			original := usageVersionMessage(id, `{"input_tokens":1}`)
 			changed := usageVersionMessage(id, `{"input_tokens":2}`)
@@ -179,24 +181,24 @@ func TestMessageMutationAdvancesUsageVersion(t *testing.T) {
 
 func TestMessageNoOpPreservesUsageVersion(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	id := "usage-noop-replacement"
 	msg := usageVersionMessage(id, `{"input_tokens":1}`)
-	insertSession(t, database, id, "proj")
-	insertMessages(t, database, msg)
+	coretest.InsertSession(t, database, id, "proj")
+	coretest.InsertMessages(t, database, msg)
 	before := freezeUsageVersionSignals(t, database, id)
 
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), id, []Message{msg}))
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), id, []db.Message{msg}))
 
 	assert.Equal(t, before, readUsageVersion(t, database, id))
 }
 
 func TestSyncMarkerMaintainedByTriggers(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
 
-	sess := Session{
+	sess := db.Session{
 		ID: "sm-1", Project: "p", Machine: "m", Agent: "claude-code",
 		CreatedAt: "2026-07-01T10:00:00.000Z",
 	}
@@ -240,7 +242,7 @@ func TestSyncMarkerMaintainedByTriggers(t *testing.T) {
 // (PostgreSQL and ClickHouse alike).
 func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
 
 	backdate := func(id string) {
@@ -259,20 +261,20 @@ func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 		return marker
 	}
 
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "sm-parent", Project: "p", Machine: "m", Agent: "claude-code",
 	}))
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "sm-child", Project: "p", Machine: "m", Agent: "claude-code",
 	}))
-	insertMessages(t, database, Message{
+	coretest.InsertMessages(t, database, db.Message{
 		SessionID:     "sm-parent",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Task: run subagent]",
 		ContentLength: 20,
 		HasToolUse:    true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID:         "sm-parent",
 			ToolName:          "Task",
 			Category:          "Task",
@@ -303,7 +305,7 @@ func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 // local_modified_at, while a no-op call must not.
 func TestSetToolCallSubagentSessionAdvancesSyncMarker(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
 
 	backdate := func(id string) {
@@ -322,17 +324,17 @@ func TestSetToolCallSubagentSessionAdvancesSyncMarker(t *testing.T) {
 		return marker
 	}
 
-	require.NoError(t, database.UpsertSession(ctx, Session{
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID: "sm-link", Project: "p", Machine: "m", Agent: "claude-code",
 	}))
-	insertMessages(t, database, Message{
+	coretest.InsertMessages(t, database, db.Message{
 		SessionID:     "sm-link",
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "[Task: run subagent]",
 		ContentLength: 20,
 		HasToolUse:    true,
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			SessionID: "sm-link",
 			ToolName:  "Task",
 			Category:  "Task",
@@ -355,9 +357,9 @@ func TestSetToolCallSubagentSessionAdvancesSyncMarker(t *testing.T) {
 
 func TestListSessionsForMirrorWindowInclusiveLowerBoundUnboundedAbove(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
-	sessions := []Session{
+	sessions := []db.Session{
 		{ID: "w-1", Project: "p", Machine: "m", Agent: "a", CreatedAt: "2026-07-01T10:00:00.000Z"},
 		{ID: "w-2", Project: "p", Machine: "m", Agent: "a", CreatedAt: "2026-07-01T10:00:00.001Z"},
 		{ID: "w-3", Project: "p", Machine: "m", Agent: "a", CreatedAt: "2026-07-01T09:59:59.999Z"},
@@ -406,7 +408,7 @@ func TestListSessionsForMirrorWindowInclusiveLowerBoundUnboundedAbove(t *testing
 // past all future real changes.
 func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
 
 	readMarker := func(id string) string {
@@ -421,7 +423,7 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	// the session is invisible to incremental windows (a full rebuild
 	// still covers it), matching the PG push's window semantics.
 	require.NoError(t, database.UpsertSession(ctx,
-		Session{ID: "sm-malformed", Project: "p", Machine: "m", Agent: "claude-code"}))
+		db.Session{ID: "sm-malformed", Project: "p", Machine: "m", Agent: "claude-code"}))
 	_, err := database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET created_at = ? WHERE id = ?`, "garbage", "sm-malformed")
 	require.NoError(t, err)
@@ -431,7 +433,7 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	// Malformed created_at plus a valid ended_at: the marker equals the
 	// normalized ended_at instead of the lexically larger raw string.
 	require.NoError(t, database.UpsertSession(ctx,
-		Session{ID: "sm-mixed", Project: "p", Machine: "m", Agent: "claude-code"}))
+		db.Session{ID: "sm-mixed", Project: "p", Machine: "m", Agent: "claude-code"}))
 	_, err = database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET created_at = 'garbage',
 			ended_at = '2026-07-02T09:30:00.000Z' WHERE id = ?`, "sm-mixed")
@@ -442,7 +444,7 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	_, err = database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET sync_marker = NULL WHERE id IN ('sm-malformed', 'sm-mixed')`)
 	require.NoError(t, err)
-	_, err = database.Writer().ExecContext(ctx, backfillSyncMarkerSQL)
+	_, err = database.Writer().ExecContext(ctx, db.BackfillSyncMarkerSQL)
 	require.NoError(t, err)
 	assert.Empty(t, readMarker("sm-malformed"))
 	assert.Equal(t, "2026-07-02T09:30:00.000Z", readMarker("sm-mixed"))
@@ -452,9 +454,9 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 // transaction's session. Otherwise the session falls below every later
 // incremental window, whose cutoff is already past its stamp.
 func TestMirrorPushCutoffCoversOpenWriteTransaction(t *testing.T) {
-	database := testDB(t)
+	database := coretest.Open(t)
 	ctx := t.Context()
-	insertSession(t, database, "written", "proj")
+	coretest.InsertSession(t, database, "written", "proj")
 	_, err := database.Writer().ExecContext(ctx,
 		`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 			local_modified_at = '2026-07-01T10:00:00.000Z' WHERE id = 'written'`)
@@ -526,9 +528,9 @@ func TestMirrorPushCutoffCoversOpenWriteTransaction(t *testing.T) {
 func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		database := testDB(t)
+		database := coretest.Open(t)
 		ctx := t.Context()
-		insertSession(t, database, "child-written", "proj")
+		coretest.InsertSession(t, database, "child-written", "proj")
 		_, err := database.Writer().ExecContext(ctx,
 			`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
 				local_modified_at = '2026-07-01T10:00:00.000Z' WHERE id = 'child-written'`)
@@ -537,7 +539,7 @@ func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
 		stamp := "2026-07-03T00:00:00.000Z"
 
 		require.NoError(t, database.CloseWriter())
-		child, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(database.Path(), false))
+		child, err := sql.Open(db.SQLiteArchiveDriverName, db.MakeDSN(database.Path(), false))
 		require.NoError(t, err)
 		defer child.Close()
 		tx, err := child.BeginTx(ctx, nil)
@@ -586,7 +588,7 @@ func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
 
 func TestMirrorPushCutoffStopsWaitingWhenContextEnds(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	require.NoError(t, database.CloseWriter())
 	t.Cleanup(func() { require.NoError(t, database.ReopenWriter()) })
 	ctx, cancel := context.WithCancel(t.Context())
@@ -600,17 +602,17 @@ func TestMirrorPushCutoffStopsWaitingWhenContextEnds(t *testing.T) {
 func TestWaitForWriterReportsALongWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		database := testDB(t)
+		database := coretest.Open(t)
 		require.NoError(t, database.CloseWriter())
 		var notices atomic.Int32
-		ctx := WithWriterWaitNotice(t.Context(), func() { notices.Add(1) })
+		ctx := db.WithWriterWaitNotice(t.Context(), func() { notices.Add(1) })
 		done := make(chan error, 1)
 		go func() { done <- database.WaitForWriter(ctx) }()
 
-		time.Sleep(writerHandoffNoticeAfter - time.Second)
+		time.Sleep(db.WriterHandoffNoticeAfter - time.Second)
 		synctest.Wait()
 		assert.Zero(t, notices.Load(), "a short wait must stay quiet")
-		time.Sleep(2 * writerHandoffNoticeAfter)
+		time.Sleep(2 * db.WriterHandoffNoticeAfter)
 		synctest.Wait()
 		assert.Equal(t, int32(1), notices.Load())
 
@@ -627,8 +629,8 @@ func TestRetryAcrossHandoffWaitsForRepeatedHandoffs(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				database := testDB(t)
-				insertSession(t, database, "worker", "proj")
+				database := coretest.Open(t)
+				coretest.InsertSession(t, database, "worker", "proj")
 				require.NoError(t, database.CloseWriter())
 				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan error, 1)
@@ -636,12 +638,12 @@ func TestRetryAcrossHandoffWaitsForRepeatedHandoffs(t *testing.T) {
 				attempts := 0
 				go func() {
 					defer close(finished)
-					_, err := RetryAcrossHandoff(ctx, database, func() (SessionLabels, error) {
+					_, err := db.RetryAcrossHandoff(ctx, database, func() (db.SessionLabels, error) {
 						attempts++
 						// A second handoff starts just as the first retry reaches the writer.
 						if attempts == 2 {
 							if err := database.CloseWriter(); err != nil {
-								return SessionLabels{}, err
+								return db.SessionLabels{}, err
 							}
 						}
 						return database.UpdateSessionLabels(ctx, "worker", []string{"queued"}, nil)
@@ -692,7 +694,7 @@ func TestRetryAcrossHandoffWaitsForRepeatedHandoffs(t *testing.T) {
 func TestWaitForWriterSaysItGaveUpOnATimeout(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		database := testDB(t)
+		database := coretest.Open(t)
 		require.NoError(t, database.CloseWriter())
 		t.Cleanup(func() { require.NoError(t, database.ReopenWriter()) })
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -707,7 +709,7 @@ func TestWaitForWriterSaysItGaveUpOnATimeout(t *testing.T) {
 // A canceled push must not wait out a long archive write for its cutoff: it
 // would keep the daemon's push turn and hold up shutdown.
 func TestMirrorPushCutoffStopsWaitingBehindALongWrite(t *testing.T) {
-	database := testDB(t)
+	database := coretest.Open(t)
 	inWrite := make(chan struct{})
 	release := make(chan struct{})
 	// Release the write before the database closes, even when the test fails.
@@ -749,23 +751,23 @@ func TestMirrorPushCutoffStopsWaitingBehindALongWrite(t *testing.T) {
 // saving. Both must hold while a long archive write has the lock, or the push
 // keeps the daemon's push turn until the write ends.
 func TestPushStateWritesStopWaitingBehindALongWrite(t *testing.T) {
-	for name, write := range map[string]func(context.Context, *DB) error{
-		"SetSyncState": func(ctx context.Context, d *DB) error {
+	for name, write := range map[string]func(context.Context, *db.DB) error{
+		"SetSyncState": func(ctx context.Context, d *db.DB) error {
 			return d.SetSyncState(ctx, "last_push_at", "cutoff")
 		},
-		"GetOrCreateSyncState": func(ctx context.Context, d *DB) error {
+		"GetOrCreateSyncState": func(ctx context.Context, d *db.DB) error {
 			_, err := d.GetOrCreateSyncState(ctx, "pg_push_marker_id", "marker")
 			return err
 		},
-		"Update": func(ctx context.Context, d *DB) error {
+		"Update": func(ctx context.Context, d *db.DB) error {
 			return d.Update(ctx, func(*sql.Tx) error { return nil })
 		},
-		"DeleteSyncStateByPrefix": func(ctx context.Context, d *DB) error {
+		"DeleteSyncStateByPrefix": func(ctx context.Context, d *db.DB) error {
 			return d.DeleteSyncStateByPrefix(ctx, "legacy_")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			database := testDB(t)
+			database := coretest.Open(t)
 			inWrite := make(chan struct{})
 			release := make(chan struct{})
 			endWrite := sync.OnceFunc(func() { close(release) })

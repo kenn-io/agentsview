@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -8,37 +8,37 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestBulkImportWALAutocheckpointPages(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, 32768, bulkImportWALAutocheckpointPages(4096))
-	assert.Equal(t, 16384, bulkImportWALAutocheckpointPages(8192))
-	assert.Equal(t, 2048, bulkImportWALAutocheckpointPages(65536))
+	assert.Equal(t, 32768, db.BulkImportWALAutocheckpointPages(4096))
+	assert.Equal(t, 16384, db.BulkImportWALAutocheckpointPages(8192))
+	assert.Equal(t, 2048, db.BulkImportWALAutocheckpointPages(65536))
 }
 
 // TestBulkImportDefersWALCheckpointsOnReplacementOnly writes more than the
 // default 1,000-page trigger into a live and a bulk-mode archive. Only the
 // bulk archive keeps every frame in its WAL until the final checkpoint.
 func TestBulkImportDefersWALCheckpointsOnReplacementOnly(t *testing.T) {
-	prev := bulkImportWALAutocheckpointBytes
-	bulkImportWALAutocheckpointBytes = 16 << 20
-	t.Cleanup(func() { bulkImportWALAutocheckpointBytes = prev })
+	t.Cleanup(db.SetBulkImportWALAutocheckpointBytes(16 << 20))
 
 	for _, pageSize := range []int{4096, 8192} {
-		t.Run("page_size="+itoa(pageSize), func(t *testing.T) {
-			live := testDB(t)
+		t.Run("page_size="+coretest.Itoa(pageSize), func(t *testing.T) {
+			live := coretest.Open(t)
 			replacementPath := filepath.Join(t.TempDir(), "replacement.db")
 			createEmptyArchiveWithPageSize(t, replacementPath, pageSize)
-			replacement, err := Open(t.Context(), replacementPath)
+			replacement, err := db.Open(t.Context(), replacementPath)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, replacement.Close()) })
-			require.Equal(t, pageSize, writerPragma(t, replacement, "page_size"))
+			require.Equal(t, pageSize, coretest.WriterPragma(t, replacement, "page_size"))
 
 			require.NoError(t, replacement.DropBulkImportIndexes(t.Context()))
 			assert.Equal(t, 16<<20/pageSize,
-				writerPragma(t, replacement, "wal_autocheckpoint"))
-			assert.Equal(t, 1000, writerPragma(t, live, "wal_autocheckpoint"),
+				coretest.WriterPragma(t, replacement, "wal_autocheckpoint"))
+			assert.Equal(t, 1000, coretest.WriterPragma(t, live, "wal_autocheckpoint"),
 				"the live writer keeps its policy")
 
 			// Exclude schema setup so only the probe writes cross the trigger.
@@ -61,11 +61,11 @@ func TestBulkImportDefersWALCheckpointsOnReplacementOnly(t *testing.T) {
 
 func createEmptyArchiveWithPageSize(t *testing.T, path string, pageSize int) {
 	t.Helper()
-	raw, err := sql.Open(SQLiteArchiveDriverName, path)
+	raw, err := sql.Open(db.SQLiteArchiveDriverName, path)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, raw.Close()) }()
 	for _, stmt := range []string{
-		"PRAGMA page_size = " + itoa(pageSize),
+		"PRAGMA page_size = " + coretest.Itoa(pageSize),
 		"CREATE TABLE page_size_seed(x)",
 		"DROP TABLE page_size_seed",
 	} {
@@ -74,17 +74,9 @@ func createEmptyArchiveWithPageSize(t *testing.T, path string, pageSize int) {
 	}
 }
 
-func writerPragma(t *testing.T, database *DB, name string) int {
-	t.Helper()
-	var got int
-	require.NoError(t, database.Writer().QueryRow(t.Context(),
-		"PRAGMA "+name).Scan(&got))
-	return got
-}
-
 // fillWAL commits at least 1,200 pages in small transactions and returns the
 // frame count left in the WAL, which an automatic checkpoint would reset.
-func fillWAL(t *testing.T, database *DB, pageSize int) int {
+func fillWAL(t *testing.T, database *db.DB, pageSize int) int {
 	t.Helper()
 	w := database.Writer()
 	_, err := w.Exec(t.Context(), "CREATE TABLE wal_probe(b BLOB)")

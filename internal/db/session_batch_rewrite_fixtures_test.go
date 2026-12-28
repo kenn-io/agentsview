@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"fmt"
@@ -7,44 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-const rewriteTestID = "rewrite"
-
-// rewriteTestTranscript builds messages named by keys, in order. An assistant
-// message, named a*, runs one tool.
-func rewriteTestTranscript(keys ...string) []Message {
-	msgs := make([]Message, len(keys))
-	for i, key := range keys {
-		msgs[i] = diffTestMsg(rewriteTestID, i, "user", "text "+key, func(m *Message) {
-			m.SourceUUID = "uuid-" + key
-			if key[0] != 'a' {
-				return
-			}
-			m.Role, m.HasToolUse = "assistant", true
-			m.ToolCalls = []ToolCall{{
-				ToolName: "Bash", Category: "Bash", ToolUseID: "tool-" + key, InputJSON: `{"command":"pwd"}`,
-				ResultEvents: []ToolResultEvent{{
-					ToolUseID: "tool-" + key, Source: "tool_result", Status: "ok",
-					Content: "result " + key, ContentLength: len("result " + key),
-				}},
-			}}
-		})
-	}
-	return msgs
-}
-
-func writeRewriteTestTranscript(tb testing.TB, d *DB, msgs []Message) {
-	tb.Helper()
-	_, err := d.WriteSessionBatchAtomic(tb.Context(), []SessionBatchWrite{{
-		Session: Session{
-			ID: rewriteTestID, Project: "proj", Machine: defaultMachine, Agent: "claude", MessageCount: len(msgs),
-		},
-		Messages: msgs, DataVersion: CurrentDataVersion(),
-		ReplaceMessages: true, KeepTrashedCopyOnlyOnPinLoss: true,
-	}})
-	require.NoError(tb, err)
-}
 
 // BenchmarkRereadSessionBatch measures saving a reread transcript that gained
 // one message. The WAL bytes must not grow with the length of the history.
@@ -56,13 +20,13 @@ func BenchmarkRereadSessionBatch(b *testing.B) {
 				name = "late-record"
 			}
 			b.Run(fmt.Sprintf("%s/stored=%d", name, stored), func(b *testing.B) {
-				d := testDB(b)
+				d := coretest.Open(b)
 				keys := make([]string, stored)
 				for i := range keys {
 					keys[i] = fmt.Sprintf("%c%d", "ua"[i%2], i)
 				}
-				msgs := rewriteTestTranscript(keys...)
-				writeRewriteTestTranscript(b, d, msgs)
+				msgs := coretest.RewriteTestTranscript(keys...)
+				coretest.WriteRewriteTestTranscript(b, d, msgs)
 				var written int64
 				b.ReportAllocs()
 				b.ResetTimer()
@@ -73,11 +37,11 @@ func BenchmarkRereadSessionBatch(b *testing.B) {
 						at--
 					}
 					keys = slices.Insert(keys, at, fmt.Sprintf("u-new%d", i))
-					msgs = rewriteTestTranscript(keys...)
+					msgs = coretest.RewriteTestTranscript(keys...)
 					_, err := d.Writer().Exec(b.Context(), "PRAGMA wal_checkpoint(TRUNCATE)")
 					require.NoError(b, err)
 					b.StartTimer()
-					writeRewriteTestTranscript(b, d, msgs)
+					coretest.WriteRewriteTestTranscript(b, d, msgs)
 					b.StopTimer()
 					info, err := os.Stat(d.Path() + "-wal")
 					require.NoError(b, err)

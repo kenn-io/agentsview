@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -9,25 +9,27 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestUsageIndexesConcurrentRepair(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	_, err := database.Writer().Exec(t.Context(), `
 		DROP INDEX idx_messages_usage_session_covering;
 		CREATE INDEX idx_messages_usage_session_covering
 		ON messages(session_id, ordinal, timestamp, model)
 		WHERE token_usage != '' AND model != '' AND model != '<synthetic>'`)
 	require.NoError(t, err)
-	database.writer.Load().SetMaxOpenConns(2)
+	db.SetWriterMaxOpenConns(database, 2)
 	start := make(chan struct{})
 	errors := make(chan error, 2)
 	var wait sync.WaitGroup
 	for range 2 {
 		wait.Go(func() {
 			<-start
-			errors <- ensureUsageIndexesLocked(t.Context(), database.Writer())
+			errors <- db.EnsureUsageIndexesLocked(t.Context(), database.Writer())
 		})
 	}
 	close(start)
@@ -48,7 +50,7 @@ func TestUsageIndexesConcurrentRepair(t *testing.T) {
 		columns = append(columns, column)
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, usageSessionCoveringIndexColumns, columns)
+	assert.Equal(t, db.UsageSessionCoveringIndexColumns, columns)
 }
 
 func TestUsageIndexesMigration(t *testing.T) {
@@ -56,9 +58,9 @@ func TestUsageIndexesMigration(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
-	d, err := Open(t.Context(), path)
-	requireNoError(t, err, "initial open")
-	insertSession(t, d, "s1", "proj")
+	d, err := db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "initial open")
+	coretest.InsertSession(t, d, "s1", "proj")
 	d.Close()
 
 	requireIndexPresence(t, path, "idx_messages_usage_covering", 0)
@@ -68,32 +70,32 @@ func TestUsageIndexesMigration(t *testing.T) {
 	requireIndexPresence(t, path, "idx_messages_usage_timestamp", 1)
 
 	conn, err := sql.Open("sqlite3", path)
-	requireNoError(t, err, "raw open")
+	coretest.RequireNoError(t, err, "raw open")
 	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_messages_usage_covering`)
-	requireNoError(t, err, "drop covering index")
+	coretest.RequireNoError(t, err, "drop covering index")
 	_, err = conn.ExecContext(t.Context(), `CREATE INDEX idx_messages_usage_covering
 		ON messages(timestamp, session_id, ordinal, model,
 		            claude_message_id, claude_request_id, token_usage)
 		WHERE token_usage != '' AND model != '' AND model != '<synthetic>'`)
-	requireNoError(t, err, "recreate stale covering index")
+	coretest.RequireNoError(t, err, "recreate stale covering index")
 	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_messages_claude_snapshot`)
-	requireNoError(t, err, "drop Claude snapshot index")
+	coretest.RequireNoError(t, err, "drop Claude snapshot index")
 	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_messages_usage_timestamp`)
-	requireNoError(t, err, "drop current timestamp index")
+	coretest.RequireNoError(t, err, "drop current timestamp index")
 	_, err = conn.ExecContext(t.Context(), `CREATE INDEX idx_messages_usage_timestamp
 		ON messages(timestamp, session_id, ordinal)
 		WHERE token_usage != '' AND model != '' AND model != '<synthetic>'`)
-	requireNoError(t, err, "recreate legacy index")
+	coretest.RequireNoError(t, err, "recreate legacy index")
 	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_messages_activity_timestamp`)
-	requireNoError(t, err, "drop current activity index")
+	coretest.RequireNoError(t, err, "drop current activity index")
 	_, err = conn.ExecContext(t.Context(), `CREATE INDEX idx_messages_activity_timestamp
 		ON messages(timestamp, session_id, ordinal)
 		WHERE role = 'assistant' AND model != '<synthetic>'`)
-	requireNoError(t, err, "recreate stale activity index")
+	coretest.RequireNoError(t, err, "recreate stale activity index")
 	conn.Close()
 
-	d, err = Open(t.Context(), path)
-	requireNoError(t, err, "reopen")
+	d, err = db.Open(t.Context(), path)
+	coretest.RequireNoError(t, err, "reopen")
 	defer d.Close()
 
 	requireIndexPresence(t, path, "idx_messages_usage_covering", 0)
@@ -106,32 +108,32 @@ func TestUsageIndexesMigration(t *testing.T) {
 		`SELECT name FROM pragma_index_info('idx_messages_usage_session_covering')
 		 ORDER BY seqno`,
 	)
-	requireNoError(t, err, "read migrated covering columns")
+	coretest.RequireNoError(t, err, "read migrated covering columns")
 	defer rows.Close()
 	var columns []string
 	for rows.Next() {
 		var name string
-		requireNoError(t, rows.Scan(&name), "scan migrated covering column")
+		coretest.RequireNoError(t, rows.Scan(&name), "scan migrated covering column")
 		columns = append(columns, name)
 	}
-	requireNoError(t, rows.Err(), "iterate migrated covering columns")
+	coretest.RequireNoError(t, rows.Err(), "iterate migrated covering columns")
 	require.Equal(t, []string{
 		"session_id", "ordinal", "timestamp", "role", "model",
 		"provider_id", "claude_message_id", "claude_request_id", "token_usage", "source_uuid",
 		"usage_output_tokens", "usage_web_search_requests",
 	}, columns)
-	assertUsageIndexColumns(t, d, "idx_messages_activity_timestamp",
+	coretest.RequireIndexColumns(t, d, "idx_messages_activity_timestamp",
 		[]string{"timestamp", "session_id", "ordinal", "model"})
 
 	var sessions int
 	row := d.RawReader().QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`)
-	requireNoError(t, row.Scan(&sessions), "count sessions")
+	coretest.RequireNoError(t, row.Scan(&sessions), "count sessions")
 	require.Equal(t, 1, sessions, "session row must survive migration")
 }
 
 func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 	t.Parallel()
-	database := testDB(t)
+	database := coretest.Open(t)
 	usageIndexes := []string{
 		"idx_messages_usage_timestamp",
 		"idx_messages_usage_session_covering",
@@ -158,11 +160,11 @@ func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 		assert.Equal(t, 0, countIndex(name), "index %s after drop", name)
 	}
 
-	insertSession(t, database, "s1", "proj", func(s *Session) {
+	coretest.InsertSession(t, database, "s1", "proj", func(s *db.Session) {
 		s.Agent = "claude"
-		s.StartedAt = Ptr("2026-06-16T10:30:00Z")
+		s.StartedAt = coretest.Ptr("2026-06-16T10:30:00Z")
 	})
-	insertMessages(t, database, Message{
+	coretest.InsertMessages(t, database, db.Message{
 		SessionID:  "s1",
 		Ordinal:    0,
 		Role:       "assistant",
@@ -176,8 +178,8 @@ func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 	for _, name := range usageIndexes {
 		assert.Equal(t, 1, countIndex(name), "index %s after rebuild", name)
 	}
-	assertUsageIndexColumns(t, database,
-		"idx_messages_usage_session_covering", usageSessionCoveringIndexColumns)
+	coretest.RequireIndexColumns(t, database,
+		"idx_messages_usage_session_covering", db.UsageSessionCoveringIndexColumns)
 
 	var indexed int
 	require.NoError(t, database.Reader().QueryRow(t.Context(),
@@ -190,26 +192,10 @@ func TestDropAndRebuildBulkImportIndexes(t *testing.T) {
 		"row inserted while dropped must be served by the rebuilt index")
 }
 
-func assertUsageIndexColumns(t *testing.T, d *DB, index string, want []string) {
-	t.Helper()
-	rows, err := d.Reader().Query(t.Context(),
-		`SELECT name FROM pragma_index_info(?) ORDER BY seqno`, index)
-	requireNoError(t, err, "read index columns")
-	defer rows.Close()
-	var got []string
-	for rows.Next() {
-		var name string
-		requireNoError(t, rows.Scan(&name), "scan index column")
-		got = append(got, name)
-	}
-	requireNoError(t, rows.Err(), "iterate index columns")
-	require.Equal(t, want, got, "index %s columns", index)
-}
-
 func requireIndexPresence(t *testing.T, path, name string, want int) {
 	t.Helper()
 	conn, err := sql.Open("sqlite3", path)
-	requireNoError(t, err, "raw open for index check")
+	coretest.RequireNoError(t, err, "raw open for index check")
 	defer conn.Close()
 
 	var got int
@@ -217,7 +203,7 @@ func requireIndexPresence(t *testing.T, path, name string, want int) {
 		`SELECT count(*) FROM sqlite_master
 		 WHERE type = 'index' AND name = ?`, name,
 	).Scan(&got)
-	requireNoError(t, err, "query sqlite_master")
+	coretest.RequireNoError(t, err, "query sqlite_master")
 	require.Equal(t, want, got, "index %s presence", name)
 }
 
@@ -227,7 +213,7 @@ func requireIndexPresence(t *testing.T, path, name string, want int) {
 func TestClaudeSnapshotIndexMigratesFromRequestIDPredicate(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	d.Close()
 
@@ -243,11 +229,11 @@ func TestClaudeSnapshotIndexMigratesFromRequestIDPredicate(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	d, err = Open(t.Context(), path)
+	d, err = db.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer d.Close()
-	insertSession(t, d, "s1", "proj", func(s *Session) { s.Agent = "claude" })
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "s1", "proj", func(s *db.Session) { s.Agent = "claude" })
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "x",
 		Timestamp: "2026-06-16T10:30:00Z", Model: "claude-sonnet-4-20250514",
 		TokenUsage:      json.RawMessage(`{"input_tokens":1,"output_tokens":2}`),

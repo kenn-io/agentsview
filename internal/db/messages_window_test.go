@@ -1,10 +1,12 @@
-package db
+package db_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // windowMsgSpec describes one seeded message's role, keyed by ordinal.
@@ -19,9 +21,9 @@ type windowMsgSpec struct {
 //
 //	0 user, 1 assistant, 2 user, 3 assistant, 4 system, 5 user,
 //	6 assistant, 7 user, 8 assistant, 9 system, 10 user, 11 assistant
-func seedWindowMessages(t *testing.T, d *DB, sessionID string) {
+func seedWindowMessages(t *testing.T, d *db.DB, sessionID string) {
 	t.Helper()
-	insertSession(t, d, sessionID, "proj")
+	coretest.InsertSession(t, d, sessionID, "proj")
 	specs := []windowMsgSpec{
 		{0, "user"},
 		{1, "assistant"},
@@ -36,10 +38,10 @@ func seedWindowMessages(t *testing.T, d *DB, sessionID string) {
 		{10, "user"},
 		{11, "assistant"},
 	}
-	msgs := make([]Message, 0, len(specs))
+	msgs := make([]db.Message, 0, len(specs))
 	for _, sp := range specs {
 		content := "msg"
-		msgs = append(msgs, Message{
+		msgs = append(msgs, db.Message{
 			SessionID:     sessionID,
 			Ordinal:       sp.ordinal,
 			Role:          sp.role,
@@ -48,10 +50,10 @@ func seedWindowMessages(t *testing.T, d *DB, sessionID string) {
 			IsSystem:      sp.role == "system",
 		})
 	}
-	insertMessages(t, d, msgs...)
+	coretest.InsertMessages(t, d, msgs...)
 }
 
-func ordinalsOf(msgs []Message) []int {
+func ordinalsOf(msgs []db.Message) []int {
 	out := make([]int, len(msgs))
 	for i, m := range msgs {
 		out[i] = m.Ordinal
@@ -61,12 +63,12 @@ func ordinalsOf(msgs []Message) []int {
 
 func TestGetMessagesWindow_AroundMidSession(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sMid")
 
 	anchor := 6
-	msgs, err := d.GetMessagesWindow(ctx, "sMid", MessageWindow{
+	msgs, err := d.GetMessagesWindow(ctx, "sMid", db.MessageWindow{
 		Around: &anchor, Before: 2, After: 2,
 	})
 	require.NoError(t, err)
@@ -76,12 +78,12 @@ func TestGetMessagesWindow_AroundMidSession(t *testing.T) {
 
 func TestGetMessagesWindow_RoleFilterCountsFilteredMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sRoleCount")
 
 	anchor := 6
-	msgs, err := d.GetMessagesWindow(ctx, "sRoleCount", MessageWindow{
+	msgs, err := d.GetMessagesWindow(ctx, "sRoleCount", db.MessageWindow{
 		Around: &anchor, Before: 2, After: 2,
 		Roles: []string{"user", "assistant"},
 	})
@@ -94,12 +96,12 @@ func TestGetMessagesWindow_RoleFilterCountsFilteredMessages(t *testing.T) {
 
 func TestGetMessagesWindow_AnchorIncludedEvenWhenRoleFiltered(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sAnchorFiltered")
 
 	anchor := 4 // role "system", excluded by the role filter
-	msgs, err := d.GetMessagesWindow(ctx, "sAnchorFiltered", MessageWindow{
+	msgs, err := d.GetMessagesWindow(ctx, "sAnchorFiltered", db.MessageWindow{
 		Around: &anchor, Before: 1, After: 1,
 		Roles: []string{"user", "assistant"},
 	})
@@ -111,12 +113,12 @@ func TestGetMessagesWindow_AnchorIncludedEvenWhenRoleFiltered(t *testing.T) {
 
 func TestGetMessagesWindow_AroundOrdinalZeroHasNoBefore(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sFirst")
 
 	anchor := 0
-	msgs, err := d.GetMessagesWindow(ctx, "sFirst", MessageWindow{
+	msgs, err := d.GetMessagesWindow(ctx, "sFirst", db.MessageWindow{
 		Around: &anchor, Before: 2, After: 2,
 	})
 	require.NoError(t, err)
@@ -126,12 +128,12 @@ func TestGetMessagesWindow_AroundOrdinalZeroHasNoBefore(t *testing.T) {
 
 func TestGetMessagesWindow_AroundLastOrdinalHasNoAfter(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sLast")
 
 	anchor := 11
-	msgs, err := d.GetMessagesWindow(ctx, "sLast", MessageWindow{
+	msgs, err := d.GetMessagesWindow(ctx, "sLast", db.MessageWindow{
 		Around: &anchor, Before: 2, After: 2,
 	})
 	require.NoError(t, err)
@@ -141,11 +143,11 @@ func TestGetMessagesWindow_AroundLastOrdinalHasNoAfter(t *testing.T) {
 
 func TestGetMessagesWindow_LinearModeWithRoles(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sLinearRoles")
 
-	msgs, err := d.GetMessagesWindow(ctx, "sLinearRoles", MessageWindow{
+	msgs, err := d.GetMessagesWindow(ctx, "sLinearRoles", db.MessageWindow{
 		Limit: 100, Asc: true, Roles: []string{"user"},
 	})
 	require.NoError(t, err)
@@ -155,7 +157,7 @@ func TestGetMessagesWindow_LinearModeWithRoles(t *testing.T) {
 
 func TestGetMessagesWindow_EmptyRolesEquivalentToGetMessages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sEquiv")
 
@@ -163,7 +165,7 @@ func TestGetMessagesWindow_EmptyRolesEquivalentToGetMessages(t *testing.T) {
 	require.NoError(t, err)
 
 	from := 3
-	windowed, err := d.GetMessagesWindow(ctx, "sEquiv", MessageWindow{
+	windowed, err := d.GetMessagesWindow(ctx, "sEquiv", db.MessageWindow{
 		From: &from, Limit: 5, Asc: true,
 	})
 	require.NoError(t, err)
@@ -173,7 +175,7 @@ func TestGetMessagesWindow_EmptyRolesEquivalentToGetMessages(t *testing.T) {
 
 func TestGetMessagesWindow_AroundReportsRevisionWithRows(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	seedWindowMessages(t, d, "sRev")
 	sess, err := d.GetSession(ctx, "sRev")
@@ -184,7 +186,7 @@ func TestGetMessagesWindow_AroundReportsRevisionWithRows(t *testing.T) {
 
 	anchor := 6
 	revision := ""
-	msgs, err := d.GetMessagesWindow(ctx, "sRev", MessageWindow{
+	msgs, err := d.GetMessagesWindow(ctx, "sRev", db.MessageWindow{
 		Around: &anchor, Before: 2, After: 2,
 		Roles:            []string{"user", "assistant"},
 		ObservedRevision: &revision,
@@ -196,7 +198,7 @@ func TestGetMessagesWindow_AroundReportsRevisionWithRows(t *testing.T) {
 
 	pastEnd := 12
 	revision = ""
-	msgs, err = d.GetMessagesWindow(ctx, "sRev", MessageWindow{
+	msgs, err = d.GetMessagesWindow(ctx, "sRev", db.MessageWindow{
 		Around: &pastEnd, Before: 2, After: 2, ObservedRevision: &revision,
 	})
 	require.NoError(t, err)
@@ -205,7 +207,7 @@ func TestGetMessagesWindow_AroundReportsRevisionWithRows(t *testing.T) {
 		"neighbour rows without an anchor row still report their revision")
 
 	revision = ""
-	msgs, err = d.GetMessagesWindow(ctx, "missing", MessageWindow{
+	msgs, err = d.GetMessagesWindow(ctx, "missing", db.MessageWindow{
 		Around: &anchor, Before: 2, After: 2, ObservedRevision: &revision,
 	})
 	require.NoError(t, err)
@@ -215,11 +217,11 @@ func TestGetMessagesWindow_AroundReportsRevisionWithRows(t *testing.T) {
 
 func TestGetMessagesWindow_CompactBoundary(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	seedWindowMessages(t, d, "boundary")
 	_, err := d.Writer().Exec(t.Context(), "UPDATE messages SET is_compact_boundary = 1, is_system = 1 WHERE session_id = ? AND ordinal IN (3, 8)", "boundary")
 	require.NoError(t, err)
-	messages, err := d.GetMessagesWindow(t.Context(), "boundary", MessageWindow{Limit: 100, Asc: true, CompactBoundaryOnly: true})
+	messages, err := d.GetMessagesWindow(t.Context(), "boundary", db.MessageWindow{Limit: 100, Asc: true, CompactBoundaryOnly: true})
 	require.NoError(t, err)
 	assert.Equal(t, []int{3, 8}, ordinalsOf(messages))
 }
