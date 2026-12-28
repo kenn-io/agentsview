@@ -28,7 +28,7 @@ func TestCortexProviderWatchRootsStayBounded(t *testing.T) {
 			sourceset.WithExtensions(".json"),
 			sourceset.WithCompanionFiles(func(path string) []string {
 				companionCalls++
-				return []string{cortexHistoryCompanionPath(path)}
+				return []string{HistoryCompanionPath(path)}
 			}),
 		),
 	}
