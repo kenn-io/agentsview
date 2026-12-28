@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -181,7 +182,7 @@ func TestSyncWorkerReportsAbortAsFailure(t *testing.T) {
 	for _, mode := range []string{"startup", "resync-build"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
-			database, err := openDB(t.Context(), cfg)
+			database, err := daemonctl.OpenDB(t.Context(), cfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 			ctx, cancel := context.WithCancel(t.Context())
@@ -1106,7 +1107,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 	require.NoError(t, database.Close())
 	database, lock, err := openWorkerWriteDB(ctx, cfg, nil)
 	require.NoError(t, err)
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	require.True(t, database.SearchRepairPending())
 	var state string
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -66,7 +67,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 	if appCfg.HostedRawMode() {
 		cli.Fatal("%v", config.ErrHostedRawMode)
 	}
-	archiveOnly, err := archiveModeAfterRecovery(ctx, appCfg)
+	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(ctx, appCfg)
 	if err != nil {
 		cli.Fatal("reading archive mode: %v", err)
 	}
@@ -113,13 +114,13 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 		// includeLocal is true. A remote-only request still needs a newly
 		// launched daemon to populate its existing local archive at startup.
 		appCfg.SkipInitialSync = includeLocal
-		tr, err := ensureTransportContext(
-			ctx, &appCfg, transportIntentArchiveWrite, 0,
+		tr, err := daemonctl.EnsureTransport(
+			ctx, &appCfg, daemonctl.IntentArchiveWrite, 0,
 		)
 		if err != nil {
 			cli.Fatal("detecting daemon: %v", err)
 		}
-		if tr.Mode == transportHTTP {
+		if tr.Mode == daemonctl.TransportHTTP {
 			useDaemon := useDaemonForSync(tr)
 			if useDaemon {
 				fmt.Printf("Server: %s\n", tr.URL)
@@ -236,11 +237,11 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 		}
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	database, writeLock, err := daemonctl.OpenWriteDB(ctx, appCfg)
 	if err != nil {
 		cli.Fatal("opening database: %v", err)
 	}
-	defer closeWriteDB(database, writeLock)
+	defer daemonctl.CloseWriteDB(database, writeLock)
 
 	if cfg.Host != "" {
 		if err := runRemoteSyncOnce(ctx, appCfg, database, remoteHosts[0], cfg.Full); err != nil {
@@ -300,8 +301,8 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 	return len(failures) > 0
 }
 
-func useDaemonForSync(tr transport) bool {
-	if tr.Mode != transportHTTP {
+func useDaemonForSync(tr daemonctl.Transport) bool {
+	if tr.Mode != daemonctl.TransportHTTP {
 		return false
 	}
 	if tr.ReadOnly {
@@ -1172,7 +1173,7 @@ type daemonSyncError struct {
 // cover the archive.
 func runDaemonSync(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	full, changesOnly bool,
 	onProgress sync.ProgressFunc,
@@ -1232,7 +1233,7 @@ func runDaemonSync(
 
 func runDaemonRemoteSync(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	hosts []config.RemoteHost,
 	full bool,

@@ -14,6 +14,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -62,7 +63,7 @@ func newClassifierRebuildCommand() *cobra.Command {
 				return config.ErrHostedRawMode
 			}
 			cli.ApplyClassifierConfig(cfg)
-			tr, err := detectClientTransportContext(cmd.Context(), &cfg, 0)
+			tr, err := daemonctl.DetectClientTransport(cmd.Context(), &cfg, 0)
 			if err != nil {
 				return err
 			}
@@ -84,15 +85,15 @@ func newClassifierRebuildCommand() *cobra.Command {
 // guardClassifierRebuild rejects when the SQLite write lock
 // is owned by a daemon we don't control. Pure function for
 // testability.
-func guardClassifierRebuild(tr transport) error {
-	if tr.Mode == transportHTTP {
+func guardClassifierRebuild(tr daemonctl.Transport) error {
+	if tr.Mode == daemonctl.TransportHTTP {
 		return errors.New(
 			"local daemon is serving on " + tr.URL +
 				"; stop 'agentsview serve' or the read-only mirror serve " +
 				"before running 'index classifier rebuild'",
 		)
 	}
-	if tr.Mode == transportDirect && tr.DirectReadOnly {
+	if tr.Mode == daemonctl.TransportDirect && tr.DirectReadOnly {
 		reason := tr.DirectReason
 		if reason == "" {
 			reason = "local daemon owns the SQLite archive but is not responding"
@@ -121,7 +122,7 @@ func runClassifierRebuild(
 		fmt.Fprintf(out, "  - %s\n", p)
 	}
 
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+	if err := daemonctl.RejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return fmt.Errorf("checking SQLite write ownership: %w", err)
 	}
 

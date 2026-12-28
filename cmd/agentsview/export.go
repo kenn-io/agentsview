@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -179,7 +180,7 @@ func newExportStatusCommand() *cobra.Command {
 }
 
 func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, error) {
-	database, err := openReadOnlyDBAllowScoped(ctx, appCfg)
+	database, err := daemonctl.OpenReadOnlyDBAllowScoped(ctx, appCfg)
 	if err == nil {
 		return database, nil
 	}
@@ -190,7 +191,7 @@ func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, er
 		return nil, fmt.Errorf(
 			"upgrade local archive schema for export: %w\n\n%w", upgradeErr, err)
 	}
-	database, err = openReadOnlyDBAllowScoped(ctx, appCfg)
+	database, err = daemonctl.OpenReadOnlyDBAllowScoped(ctx, appCfg)
 	if err != nil {
 		return nil, fmt.Errorf("reopen upgraded local archive: %w", err)
 	}
@@ -198,7 +199,7 @@ func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, er
 }
 
 func upgradeExportSchemaOwned(ctx context.Context, cfg config.Config, cause error) (retErr error) {
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+	if err := daemonctl.RejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return err
 	}
 	lock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
@@ -320,28 +321,28 @@ func newExportSessionsCommand() *cobra.Command {
 
 func exportDaemonCompatibilityError(ctx context.Context, cfg *config.Config, cause error) error {
 	rt, _ := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
-	if rt == nil || daemonRuntimeAhead(rt) {
-		return errors.New(staleClientUpgradeHint())
+	if rt == nil || daemonctl.DaemonRuntimeAhead(rt) {
+		return errors.New(daemonctl.StaleClientUpgradeHint())
 	}
 	return fmt.Errorf("%w; run `agentsview daemon restart`, then check `agentsview export status` and rerun `agentsview export sessions --wait`", cause)
 }
 
 func startExportDaemon(ctx context.Context, cfg *config.Config) (*runtimestate.DaemonRuntime, error) {
-	tr, err := ensureTransportContext(ctx, cfg, transportIntentLongLived, startupWaitTimeout)
+	tr, err := daemonctl.EnsureTransport(ctx, cfg, daemonctl.IntentLongLived, daemonctl.StartupWaitTimeout)
 	if err != nil {
-		if incompatible, ok := errors.AsType[*longLivedCompatibilityError](err); ok {
-			return nil, exportDaemonCompatibilityError(ctx, cfg, incompatible.cause)
+		if incompatible, ok := errors.AsType[*daemonctl.LongLivedCompatibilityError](err); ok {
+			return nil, exportDaemonCompatibilityError(ctx, cfg, incompatible.Cause)
 		}
 		return nil, err
 	}
-	if tr.Mode == transportHTTP && !tr.ReadOnly {
+	if tr.Mode == daemonctl.TransportHTTP && !tr.ReadOnly {
 		return tr.Runtime, nil
 	}
-	if tr.ReadOnly && !daemonAutostartDisabled() && !cfg.NoDaemonAutostart && !cfg.RequireDaemon {
-		if err := guardDaemonAutoStartConfig(*cfg); err != nil {
+	if tr.ReadOnly && !daemonctl.DaemonAutostartDisabled() && !cfg.NoDaemonAutostart && !cfg.RequireDaemon {
+		if err := daemonctl.GuardDaemonAutoStartConfig(*cfg); err != nil {
 			return nil, err
 		}
-		return startBackgroundServeForTransport(ctx, cfg, startupWaitTimeout, false)
+		return daemonctl.StartBackgroundServeForTransport(ctx, cfg, daemonctl.StartupWaitTimeout, false)
 	}
 	return nil, errors.New("start a writable daemon with `agentsview daemon start`, then retry")
 }
@@ -430,7 +431,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		database = reopened
 	}
 	database.SetReportingMachine(appCfg.LocalSessionMachine())
-	applyEmptyCatalogPricing(database, appCfg.CustomModelPricing)
+	daemonctl.ApplyEmptyCatalogPricing(database, appCfg.CustomModelPricing)
 	databaseID, err := database.GetDatabaseID(ctx)
 	if err != nil {
 		if errors.Is(err, db.ErrDatabaseIDMissing) {

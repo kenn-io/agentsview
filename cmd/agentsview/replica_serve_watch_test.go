@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -110,7 +112,7 @@ func TestReplicaServeWatchOwnership(t *testing.T) {
 	cfg, _, err := loadPGServeConfigForTest(t)
 	require.NoError(t, err)
 	cfg.PG.AllowInsecure = true
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 		assert.Fail(t, "unexpected daemon launch")
 		return nil, errors.New("unexpected daemon launch")
 	})
@@ -120,7 +122,7 @@ func TestReplicaServeWatchOwnership(t *testing.T) {
 	t.Cleanup(cleanup)
 	_, _, err = prepareReplicaPushWatch(t.Context(), pgReplica{}, cfg, ReplicaPushConfig{}, "", true)
 	require.ErrorContains(t, err, "already locked")
-	_, _, err = openWriteDB(t.Context(), cfg)
+	_, _, err = daemonctl.OpenWriteDB(t.Context(), cfg)
 	var held runtimestate.WriteOwnerLockHeldError
 	require.ErrorAs(t, err, &held)
 	cleanup()
@@ -187,8 +189,8 @@ func TestReplicaServeWatchFailureStopsHTTP(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir(), Host: "127.0.0.1", Port: 0, NoBrowser: true}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	opts := serveRuntimeOptions{Mode: "pg-serve"}
-	cfg, listener, err := claimServeRuntimeConfig(ctx, cfg, opts)
+	opts := daemonctl.ServeRuntimeOptions{Mode: "pg-serve"}
+	cfg, listener, err := daemonctl.ClaimServeRuntimeConfig(ctx, cfg, opts)
 	require.NoError(t, err)
 	defer listener.Close()
 	opts.Listener = listener
@@ -206,8 +208,8 @@ func TestReplicaServeWatchShutdownReturnsWorkerError(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir(), Host: "127.0.0.1", Port: 0, NoBrowser: true}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	opts := serveRuntimeOptions{Mode: "pg-serve"}
-	cfg, listener, err := claimServeRuntimeConfig(ctx, cfg, opts)
+	opts := daemonctl.ServeRuntimeOptions{Mode: "pg-serve"}
+	cfg, listener, err := daemonctl.ClaimServeRuntimeConfig(ctx, cfg, opts)
 	require.NoError(t, err)
 	defer listener.Close()
 	opts.Listener = listener

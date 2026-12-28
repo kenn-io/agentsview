@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -126,8 +127,8 @@ func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 		cli.Fatal("creating data dir: %v", err)
 	}
 
-	database, writeLock := mustOpenWriteDB(ctx, appCfg)
-	defer closeWriteDB(database, writeLock)
+	database, writeLock := daemonctl.MustOpenWriteDB(ctx, appCfg)
+	defer daemonctl.CloseWriteDB(database, writeLock)
 
 	engine := sync.NewDiffEngine(ctx, database, sync.EngineConfig{
 		AgentDirs:               appCfg.AgentDirs,

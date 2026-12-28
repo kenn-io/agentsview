@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
@@ -181,7 +183,7 @@ func TestScopedConfigDaemonTransportUsesDeploymentAuth(t *testing.T) {
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	require.NoError(t, err)
-	_, err = ensureTransportContext(t.Context(), &cfg, transportIntentRead, 0)
+	_, err = daemonctl.EnsureTransport(t.Context(), &cfg, daemonctl.IntentRead, 0)
 	require.ErrorContains(t, err, "AGENTSVIEW_AUTH_TOKEN_FILE")
 }
 
@@ -236,7 +238,7 @@ func TestScopedConfigPGDeploymentConsumers(t *testing.T) {
 	}
 }
 
-// Every case bypasses ensureTransportContext. Dropping narrow deployment auth
+// Every case bypasses EnsureTransport. Dropping narrow deployment auth
 // from one of these paths must prevent it from reaching the authenticated API.
 func TestScopedConfigDirectDaemonClientsUseDeploymentAuth(t *testing.T) {
 	for _, tt := range []struct {
@@ -316,7 +318,7 @@ func TestScopedConfigDirectDaemonClientsUseDeploymentAuth(t *testing.T) {
 				var lock *runtimestate.WriteOwnerLock
 				database, lock, err = openWritableExtractDB(t.Context(), cfg, true)
 				if database != nil {
-					closeWriteDB(database, lock)
+					daemonctl.CloseWriteDB(database, lock)
 				}
 			default:
 				_, err = clitest.ExecuteCommand(newRootCommand(), tt.args...)
@@ -363,17 +365,17 @@ func TestScopedConfigReplacementRejectsInvalidServerConfigBeforeStop(t *testing.
 			host, port := runtimetest.PingServer(t)
 			runtimetest.WriteDaemonRuntime(t, dir, host, port, "1.0.0", false)
 			stops, starts := 0, 0
-			stubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
+			daemontest.StubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
 				stops++
 				return errors.New("stop reached before strict validation")
 			})
-			oldStart := startServeBackgroundProcessForEnsure
-			startServeBackgroundProcessForEnsure = func(context.Context, config.Config, []string) (*exec.Cmd, string, error) {
+			oldStart := daemonctl.StartServeBackgroundProcessForEnsure
+			daemonctl.StartServeBackgroundProcessForEnsure = func(context.Context, config.Config, []string) (*exec.Cmd, string, error) {
 				starts++
 				return nil, "", errors.New("unexpected child start")
 			}
-			t.Cleanup(func() { startServeBackgroundProcessForEnsure = oldStart })
-			_, err = ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
+			t.Cleanup(func() { daemonctl.StartServeBackgroundProcessForEnsure = oldStart })
+			_, err = daemonctl.EnsureBackgroundServe(t.Context(), &cfg, time.Second, true)
 			require.ErrorContains(t, err, tt.want)
 			assert.Zero(t, stops, "invalid replacement config must preserve the incumbent")
 			assert.Zero(t, starts)
@@ -406,21 +408,21 @@ func TestScopedConfigDeploymentHostControlsDaemonLaunch(t *testing.T) {
 			}
 			cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 			require.NoError(t, err)
-			stubStartBackgroundServeForTransport(t, ensureBackgroundServe)
+			daemontest.StubStartBackgroundServeForTransport(t, daemonctl.EnsureBackgroundServe)
 			stops, starts := 0, 0
-			stubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
+			daemontest.StubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
 				stops++
 				runtimestate.RemoveDaemonRuntime(dir)
 				return nil
 			})
 			launchReached := errors.New("child launch reached")
-			oldStart := startServeBackgroundProcessForEnsure
-			startServeBackgroundProcessForEnsure = func(context.Context, config.Config, []string) (*exec.Cmd, string, error) {
+			oldStart := daemonctl.StartServeBackgroundProcessForEnsure
+			daemonctl.StartServeBackgroundProcessForEnsure = func(context.Context, config.Config, []string) (*exec.Cmd, string, error) {
 				starts++
 				return nil, "", launchReached
 			}
-			t.Cleanup(func() { startServeBackgroundProcessForEnsure = oldStart })
-			tr, err := ensureTransportContext(t.Context(), &cfg, transportIntentRead, time.Second)
+			t.Cleanup(func() { daemonctl.StartServeBackgroundProcessForEnsure = oldStart })
+			tr, err := daemonctl.EnsureTransport(t.Context(), &cfg, daemonctl.IntentRead, time.Second)
 			if tt.launch {
 				require.ErrorIs(t, err, launchReached, "safe deployment host must pass both startup and replacement guards")
 				assert.Equal(t, 1, starts)
@@ -431,7 +433,7 @@ func TestScopedConfigDeploymentHostControlsDaemonLaunch(t *testing.T) {
 				}
 			} else {
 				require.NoError(t, err, "current-daemon discovery must ignore unused deployment settings")
-				assert.Equal(t, transportHTTP, tr.Mode)
+				assert.Equal(t, daemonctl.TransportHTTP, tr.Mode)
 				assert.Zero(t, starts)
 				assert.Zero(t, stops)
 			}

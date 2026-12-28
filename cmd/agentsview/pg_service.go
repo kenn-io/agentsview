@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -205,7 +206,7 @@ func runServiceStatus(ctx context.Context, kind serviceKind) {
 	out, _ := mgr.status(ctx)
 	// Show the last successful push time from local sync state.
 	appCfg := loadServiceConfig(kind)
-	database, derr := openReadOnlyDB(ctx, appCfg)
+	database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg)
 	if derr != nil {
 		writeServiceStatus(os.Stdout, out, "", false)
 		return

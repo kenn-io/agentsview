@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -317,18 +318,18 @@ var errNoWritableDaemon = errors.New("no writable agentsview daemon is running; 
 func resolveArchiveWriteBackend(
 	ctx context.Context,
 	appCfg config.Config,
-	intent transportIntent,
+	intent daemonctl.TransportIntent,
 ) (archiveWriteBackend, func(), error) {
 	if appCfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}
-	tr, err := ensureTransportContext(
+	tr, err := daemonctl.EnsureTransport(
 		ctx, &appCfg, intent, 0,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
-	if tr.Mode == transportHTTP && !tr.ReadOnly {
+	if tr.Mode == daemonctl.TransportHTTP && !tr.ReadOnly {
 		if tr.Runtime != nil && tr.Runtime.NoSync {
 			appCfg.NoSync = true
 		}
@@ -337,20 +338,20 @@ func resolveArchiveWriteBackend(
 			tr:     tr,
 		}, func() {}, nil
 	}
-	if tr.Mode != transportHTTP && tr.DirectReadOnly {
+	if tr.Mode != daemonctl.TransportHTTP && tr.DirectReadOnly {
 		return nil, nil, errors.New(
 			"local daemon owns the SQLite archive but is not " +
 				"responding; refusing to write directly",
 		)
 	}
 	if appCfg.RequireDaemon {
-		if tr.Mode == transportHTTP {
+		if tr.Mode == daemonctl.TransportHTTP {
 			return nil, nil, fmt.Errorf("daemon at %s is read-only: %w", tr.URL, db.ErrReadOnly)
 		}
 		return nil, nil, errNoWritableDaemon
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	database, writeLock, err := daemonctl.OpenWriteDB(ctx, appCfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -359,7 +360,7 @@ func resolveArchiveWriteBackend(
 		database: database,
 	}
 	return backend, func() {
-		closeWriteDB(database, writeLock)
+		daemonctl.CloseWriteDB(database, writeLock)
 	}, nil
 }
 
@@ -379,7 +380,7 @@ func requireDaemonSourceSync(ctx context.Context, cfg config.Config) error {
 
 type daemonArchiveWriteBackend struct {
 	appCfg     config.Config
-	tr         transport
+	tr         daemonctl.Transport
 	watchHooks *archivePushWatchHooks
 }
 
@@ -597,7 +598,7 @@ func (b daemonArchiveWriteBackend) watchPushWriter() func(
 		if used.CompareAndSwap(false, true) {
 			return b, func() {}, nil
 		}
-		return resolveArchiveWriteBackend(ctx, b.appCfg, transportIntentLongLived)
+		return resolveArchiveWriteBackend(ctx, b.appCfg, daemonctl.IntentLongLived)
 	}
 }
 

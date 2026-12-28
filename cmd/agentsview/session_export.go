@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -97,7 +98,7 @@ func newSessionExportCommand() *cobra.Command {
 			if warning := exportCollectionWarning(cmd.Context(), cfg); warning != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), apiclient.FormatArchiveWarning(warning))
 			}
-			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
+			d, err := daemonctl.OpenReadOnlyDBAllowScoped(cmd.Context(), cfg)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf(

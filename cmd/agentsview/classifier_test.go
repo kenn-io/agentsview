@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -172,22 +173,22 @@ func TestClassifierRebuildPrintsLoadedPrefixes(t *testing.T) {
 func TestClassifierRebuildGuard(t *testing.T) {
 	tests := []struct {
 		name    string
-		tr      transport
+		tr      daemonctl.Transport
 		wantErr bool
 	}{
 		{
 			name:    "http transport refused",
-			tr:      transport{Mode: transportHTTP, URL: "http://127.0.0.1:8080"},
+			tr:      daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: "http://127.0.0.1:8080"},
 			wantErr: true,
 		},
 		{
 			name:    "direct read-only refused",
-			tr:      transport{Mode: transportDirect, DirectReadOnly: true},
+			tr:      daemonctl.Transport{Mode: daemonctl.TransportDirect, DirectReadOnly: true},
 			wantErr: true,
 		},
 		{
 			name:    "direct writable allowed",
-			tr:      transport{Mode: transportDirect},
+			tr:      daemonctl.Transport{Mode: daemonctl.TransportDirect},
 			wantErr: false,
 		},
 	}
@@ -208,7 +209,7 @@ func TestClassifierRebuildGuard(t *testing.T) {
 func TestClassifierRebuildRefusesBackgroundLaunchLock(t *testing.T) {
 	fx := newClassifierFixture(t, nil)
 	require.NoError(t, os.MkdirAll(fx.Dir, 0o700))
-	launchLock, ok := acquireBackgroundLaunchLock(fx.Dir)
+	launchLock, ok := daemonctl.AcquireBackgroundLaunchLock(fx.Dir)
 	require.True(t, ok)
 	t.Cleanup(func() { require.NoError(t, launchLock.Unlock()) })
 

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -122,7 +123,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
 	// Startup records the installation without claiming unowned history.
-	database, err = openDB(t.Context(), cfg)
+	database, err = daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	history, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -136,7 +137,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	require.ErrorContains(t, err, "not recorded")
 	_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example", "olderhost.example")
 	require.NoError(t, err)
-	database, err = openDB(t.Context(), cfg)
+	database, err = daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	for _, id := range []string{sessionID, "older-session"} {

@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/kit/vector/sqlitevec"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -1971,12 +1972,12 @@ func TestVectorServingCloseCancelsAPIStartedRecallBuild(t *testing.T) {
 // short retry window, rather than blocking or failing daemon startup, and
 // that it logs a clear warning explaining why.
 func TestSetupVectorServingDisablesWhenWriteLockHeld(t *testing.T) {
-	origInterval, origTimeout := vectorsWriteLockRetryInterval, vectorsWriteLockRetryTimeout
-	vectorsWriteLockRetryInterval = time.Millisecond
-	vectorsWriteLockRetryTimeout = 10 * time.Millisecond
+	origInterval, origTimeout := daemonctl.VectorsWriteLockRetryInterval, daemonctl.VectorsWriteLockRetryTimeout
+	daemonctl.VectorsWriteLockRetryInterval = time.Millisecond
+	daemonctl.VectorsWriteLockRetryTimeout = 10 * time.Millisecond
 	t.Cleanup(func() {
-		vectorsWriteLockRetryInterval = origInterval
-		vectorsWriteLockRetryTimeout = origTimeout
+		daemonctl.VectorsWriteLockRetryInterval = origInterval
+		daemonctl.VectorsWriteLockRetryTimeout = origTimeout
 	})
 
 	dataDir := t.TempDir()

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -26,11 +25,11 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/parser"
@@ -183,12 +182,12 @@ func applyServeMemoryLimit(setLimit func(int64) int64) {
 func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restartPort int) error {
 	hosted := cfg.HostedRawMode()
 	parser.SetAllowProtectedPathProbes(cfg.ScanProtectedPaths)
-	cfg.PersistentDaemon = !runtimestate.RunningAsBackgroundChild() || os.Getenv(persistentDaemonEnvVar) == "true"
+	cfg.PersistentDaemon = !runtimestate.RunningAsBackgroundChild() || os.Getenv(daemonctl.PersistentDaemonEnvVar) == "true"
 	previousLog := log.Writer()
 	if writer := setupDebugLogWriter(cfg.DataDir); writer != nil {
 		defer func() { log.SetOutput(previousLog); _ = writer.Close() }()
 	}
-	archiveOnly, err := archiveModeAfterRecovery(ctx, cfg)
+	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(ctx, cfg)
 	if err != nil {
 		if hosted {
 			return err
@@ -208,7 +207,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// Remote sync archive endpoints always require bearer auth, even when
 	// general API auth is disabled. Ensure a token exists before publishing
 	// startup state so daemon probes and remote collectors share one token.
-	if err := ensureServeAuthToken(&cfg); err != nil {
+	if err := daemonctl.EnsureServeAuthToken(&cfg); err != nil {
 		cli.Fatal("Failed to generate auth token: %v", cli.WithHint(err, "check write permissions for AGENTSVIEW_DATA_DIR and the configured auth token file; run `agentsview serve --help`"))
 	}
 	if cfg.RequireAuth {
@@ -219,9 +218,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}
 
-	cont, releaseForegroundServeLaunch, err := prepareForegroundServeDaemon(ctx,
+	cont, releaseForegroundServeLaunch, err := daemonctl.PrepareForegroundServeDaemon(ctx,
 		&cfg,
-		serveReplacementOptions{
+		daemonctl.ServeReplacementOptions{
 			Replace:            opts.ReplaceDaemon,
 			TakeOverBackground: !runtimestate.RunningAsBackgroundChild(),
 		},
@@ -252,7 +251,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// Run archive-scale startup syncs and rebuilds after the HTTP server is
 	// listening and ready. Probe the archive read-only only to detect a first
 	// import before opening; authoritative rebuild state comes from
-	// database.NeedsResync() once openWriteDBWith finishes O(1) schema checks.
+	// database.NeedsResync() once OpenWriteDBWith finishes O(1) schema checks.
 	skipInitialSync := opts.SkipInitialSync
 	firstImport := false
 	if !hosted && !cfg.NoSync && !archiveOnly {
@@ -272,7 +271,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}
 
-	releaseOwnerLock, err := acquireServeDaemonOwnerLock(ctx, cfg)
+	releaseOwnerLock, err := daemonctl.AcquireServeDaemonOwnerLock(ctx, cfg)
 	if err != nil {
 		cli.Fatal("opening writable database: %v", err)
 	}
@@ -285,8 +284,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	startupProgress.SetPhase("opening database")
 	databaseProgress := newResyncProgressPrinter(os.Stdout, time.Now)
-	database, writeLock, err := openServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, func(p db.OpenProgress) {
+	database, writeLock, err := daemonctl.OpenServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, func(p db.OpenProgress) {
 			if p.ResyncRequired {
 				fmt.Println(p.Detail)
 			} else {
@@ -302,7 +301,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	runtimeRecordDataDir := ""
 	ownerLockManagedByShutdown = true
 	defer func() {
-		finishServeWriteOwnership(database, writeLock, runtimeRecordDataDir, releaseOwnerLock)
+		daemonctl.FinishServeWriteOwnership(database, writeLock, runtimeRecordDataDir, releaseOwnerLock)
 	}()
 
 	// Route every required full rebuild — data version upgrades, archive-only
@@ -332,8 +331,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 
 	if hosted {
-		log.Print(hostedLocalHistoryWarning)
-		if warning := hostedCoverageWarning(cfg); warning != "" {
+		log.Print(daemonctl.HostedLocalHistoryWarning)
+		if warning := daemonctl.HostedCoverageWarning(cfg); warning != "" {
 			fmt.Fprintln(os.Stderr, warning)
 			log.Print(warning)
 		}
@@ -656,11 +655,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
 	}
 	if !database.ReadOnly() {
-		jobs = append(jobs, conversationPruneJob(database, idleTracker), launchParentJob(cfg.DataDir, database, emitter, idleTracker))
+		jobs = append(jobs, conversationPruneJob(database, idleTracker), daemonctl.LaunchParentJob(cfg.DataDir, database, emitter, idleTracker))
 		if engine != nil && ingestion != nil && !cfg.NoSync && !archiveOnly {
 			jobs = append(jobs,
 				codexRetryLogJob(engine, idleTracker, ingestion.Active),
-				t3DelegationsJob(config.T3StateDBPath(), cfg.DataDir, database, emitter, idleTracker, ingestion.Active),
+				daemonctl.T3DelegationsJob(config.T3StateDBPath(), cfg.DataDir, database, emitter, idleTracker, ingestion.Active),
 			)
 		}
 	}
@@ -668,7 +667,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if cfg.PortExplicit {
 		restartExplicitPort = new(cfg.Port)
 	}
-	preparedCfg, rtOpts, prepErr := prepareRunServeRuntimeConfig(ctx,
+	preparedCfg, rtOpts, prepErr := daemonctl.PrepareRunServeRuntimeConfig(ctx,
 		cfg, restartPort, startupProgress.SetCaddyProcess,
 	)
 	if prepErr != nil {
@@ -703,7 +702,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		server.WithDaemonPersistence(func() error {
 			err := runtimestate.PublishPersistentDaemon(cfg.DataDir)
 			if err == nil || errors.Is(err, atomicfile.ErrPublished) {
-				err = errors.Join(err, os.Setenv(persistentDaemonEnvVar, "true"))
+				err = errors.Join(err, os.Setenv(daemonctl.PersistentDaemonEnvVar, "true"))
 			}
 			return err
 		}),
@@ -721,13 +720,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		// server still answers; the serve loop runs it again with the final
 		// settings once this server has stopped.
 		planRestart := func(ctx context.Context, current config.Config) (*foregroundRestartError, error) {
-			args := serveBackgroundArgsWithNoSync(serveReplacementArgs(opts.RestartArgs, current), cfg.NoSync)
-			args = append(args, serveHandoffPortArgs(0, restartExplicitPort)...)
+			args := daemonctl.ServeBackgroundArgsWithNoSync(serveReplacementArgs(opts.RestartArgs, current), cfg.NoSync)
+			args = append(args, daemonctl.ServeHandoffPortArgs(0, restartExplicitPort)...)
 			flags, replacement, err := loadServeReplacement(args, current)
 			if err != nil {
 				return nil, err
 			}
-			if err := prepareBackgroundReplacement(ctx, &replacement, nil, false); err != nil {
+			if err := daemonctl.PrepareBackgroundReplacement(ctx, &replacement, nil, false); err != nil {
 				return nil, err
 			}
 			if err := checkRestartAddress(ctx, cfg, replacement); err != nil {
@@ -744,7 +743,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			return &foregroundRestartError{args: append([]string{"serve"}, args...), cfg: replacement, opts: nextOpts, port: nextPort}, nil
 		}
 		srvOpts = append(srvOpts, server.WithDaemonRestart(func(ctx context.Context, current config.Config) error {
-			release, err := waitForegroundServeLaunchLock(ctx, cfg)
+			release, err := daemonctl.WaitForegroundServeLaunchLock(ctx, cfg)
 			if err != nil {
 				return err
 			}
@@ -876,7 +875,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		return nil
 	}
 	startupProgress.SetPhase("starting HTTP server")
-	rt, err := startServerWithOptionalCaddy(ctx, cfg, srv, rtOpts)
+	rt, err := daemonctl.StartServerWithOptionalCaddy(ctx, cfg, srv, rtOpts)
 	if err != nil {
 		stopAudit()
 		if errors.Is(err, context.Canceled) {
@@ -891,13 +890,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// write fails, keep the start lock as a fallback "server
 	// is active" marker so token-use doesn't start a competing
 	// on-demand sync against our live DB.
-	if recordPath, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
+	if recordPath, sfErr := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync(
 		&runtimestate.DaemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
 		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, buildinfo.Version, rt.PublicURL, false,
 		rt.Cfg.RequireAuth, rt.Cfg.NoSync, restartExplicitPort,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
-		reportRuntimeRecordWrite(
+		daemonctl.ReportRuntimeRecordWrite(
 			os.Stdout, sfErr, "keeping start lock as fallback",
 			"To fix permissions, run: icacls <dir> /setowner <user>",
 		)
@@ -1041,7 +1040,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer func() { requestRestart(nil); <-workerStartupDone }()
 	}
 
-	err = waitForServerRuntime(ctx, srv, rt)
+	err = daemonctl.WaitForServerRuntime(ctx, srv, rt)
 	if restart, ok := errors.AsType[*foregroundRestartError](context.Cause(ctx)); ok {
 		if err != nil {
 			log.Printf("restart cleanup: %v", err)
@@ -1159,7 +1158,7 @@ func isFirstImport(ctx context.Context, cfg config.Config) (bool, error) {
 	} else if err != nil {
 		return false, err
 	}
-	database, err := openReadOnlyDB(ctx, cfg)
+	database, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
 		return false, err
 	}
@@ -1824,13 +1823,6 @@ func newStartupReconciliationHandler(
 	}
 }
 
-func ensureServeAuthToken(cfg *config.Config) error {
-	if cfg == nil || cfg.AuthToken != "" {
-		return nil
-	}
-	return cfg.EnsureAuthToken()
-}
-
 func effectiveDaemonIdleTimeout(cfg config.Config) time.Duration {
 	if cfg.PersistentDaemon {
 		return 0
@@ -2057,394 +2049,6 @@ func rotateLogFile(path string, limit int64) {
 		return
 	}
 	_ = os.Truncate(path, 0)
-}
-
-func openDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
-	return openDBWithProgress(ctx, cfg, nil)
-}
-
-func openDBWithProgress(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, error) {
-	return openDBWithOpener(ctx, cfg, db.OpenWithProgress, progress)
-}
-
-func openDBWithOpener(
-	ctx context.Context, cfg config.Config,
-	open func(context.Context, string, config.ArchiveContent, db.OpenProgressFunc, ...db.OpenOption) (*db.DB, error),
-	progress db.OpenProgressFunc, opts ...db.OpenOption,
-) (*db.DB, error) {
-	if err := clearUsageOnlyVectors(ctx, cfg); err != nil {
-		return nil, err
-	}
-	cli.ApplyClassifierConfig(cfg)
-	options := append(localArchiveOpenOptions(cfg), opts...)
-	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...)
-	if err != nil {
-		return nil, err
-	}
-	database.SetToolResultImages(cfg.ToolResultImages)
-	database.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsAndSecrets)
-	database.SetAssetsDir(filepath.Join(cfg.DataDir, "assets"))
-	if cfg.InstallationID != "" && cfg.LocalMachineName != "" {
-		if err := database.SetSyncState(ctx, db.MachineLabelKeyPrefix+cfg.InstallationID, cfg.LocalMachineName); err != nil {
-			database.Close()
-			return nil, fmt.Errorf("recording installation display name: %w", err)
-		}
-	}
-	applyCustomPricing(database, cfg)
-	return database, nil
-}
-
-// localArchiveOpenOptions adopts the archive's recorded local owner and binds
-// config.toml worktree rules to that owner's machine key before startup
-// repairs repository project names.
-func localArchiveOpenOptions(cfg config.Config) []db.OpenOption {
-	options := []db.OpenOption{db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings)}
-	if cfg.InstallationID == "" {
-		return options
-	}
-	return append(options, db.WithArchiveOwnership(adoptLocalInstallation(cfg)))
-}
-
-// adoptLocalInstallation records this installation as the archive's local
-// owner on a writable open.
-func adoptLocalInstallation(cfg config.Config) func(context.Context, *db.DB) error {
-	return func(ctx context.Context, database *db.DB) error {
-		unowned, err := database.EnsureInstallationIdentity(ctx, cfg.InstallationID)
-		if err != nil {
-			return fmt.Errorf("adopting installation identity: %w", err)
-		}
-		if len(unowned) > 0 {
-			log.Printf("archive has sessions under machine keys %q with no recorded local owner; "+
-				"they stay separate until you run `agentsview db adopt-machine` with the keys you own",
-				unowned)
-		}
-		return nil
-	}
-}
-
-func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
-	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, false)
-}
-
-func openReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*db.DB, error) {
-	return openReadOnlyDBWithScopedUpgrade(ctx, cfg, true)
-}
-
-func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*db.DB, error) {
-	cli.ApplyClassifierConfig(cfg)
-	hosted := cfg.HostedRawMode()
-	if hosted {
-		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
-			return nil, err
-		}
-	}
-	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
-	if hosted && errors.Is(err, os.ErrNotExist) {
-		database, err = db.OpenEmptyReadOnly(ctx)
-	}
-	if err != nil {
-		if db.IsSchemaUpgradeRequired(err) {
-			if hosted {
-				return nil, fmt.Errorf("%w\n\nDisable [raw_sync] hosted and the AGENTSVIEW_RAW_SYNC_HOSTED override, restart local ingestion to upgrade the archive, then re-enable hosted mode", err)
-			}
-			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)
-		}
-		return nil, err
-	}
-	database.SetArchiveContent(cfg.ArchiveContent)
-	if err := database.BindConfiguredWorktreeMappings(ctx, cfg.WorktreeMappings); err != nil {
-		database.Close()
-		return nil, err
-	}
-	if database.NeedsResync() && !hosted {
-		if !allowScoped || !database.ScopedUpgradeReadable() {
-			database.Close()
-			err := errors.New("opening read-only database: archive data needs resync")
-			dataDir := runtimestate.WriteLockDataDir(cfg)
-			if runtimestate.IsExternalDaemonOwnerLockHeld(dataDir) && runtimestate.HasCompatibleWritableDaemon(dataDir) {
-				return nil, upgradeHintedError{fmt.Errorf("%w\n\nTry again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`", err)}
-			}
-			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)
-		}
-	}
-	applyCustomPricing(database, cfg)
-	if hosted {
-		applyEmptyCatalogPricing(database, cfg.CustomModelPricing)
-		database.UseTemporaryUsageCache()
-	}
-	if err := applyCursorSecret(database, cfg); err != nil {
-		database.Close()
-		return nil, err
-	}
-	return database, nil
-}
-
-// appendReadOnlyUpgradeHint tells a reader refused by an archive older than
-// this binary how it gets upgraded. Only a writable daemon start runs the
-// upgrade (issue #929), so the advice is to restart the daemon, unless another
-// process is already starting it: a restart then throws away the upgrade that
-// startup is running, so the advice is to wait.
-func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error) error {
-	dir := runtimestate.WriteLockDataDir(cfg)
-	if !runtimestate.IsExternalDaemonStartingReadOnly(ctx, dir) {
-		return appendDaemonRestartUpgradeHint(err)
-	}
-	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, "AgentsView is starting and upgrading this archive. Try again once it's running.")}
-}
-
-// upgradeHintedError marks an error that already carries upgrade advice.
-type upgradeHintedError struct{ error }
-
-func (e upgradeHintedError) Unwrap() error { return e.error }
-
-func appendDaemonRestartUpgradeHint(err error) error {
-	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, daemonRestartUpgradeHint())}
-}
-
-func daemonRestartUpgradeHint() string {
-	return "This database was written by an older agentsview version and " +
-		"must be upgraded before it can be read. The upgrade runs when a " +
-		"writable daemon starts, so restart the daemon to let it run:\n" +
-		"  - desktop app: quit and relaunch it\n" +
-		"  - CLI: run `agentsview daemon restart`"
-}
-
-// staleClientUpgradeHint is the counterpart of daemonRestartUpgradeHint for
-// the direction where the daemon has already been upgraded and the process
-// running this command is the one left behind, typically a `pg push
-// --watch` started before the upgrade.
-func staleClientUpgradeHint() string {
-	return "The running daemon is newer than this agentsview binary, so " +
-		"this command cannot use it until both run the same version. " +
-		"Restarting the daemon will not help. Upgrade this agentsview " +
-		"install and rerun the command. If this command is a " +
-		"long-running background process started before the upgrade " +
-		"(`pg push --watch`, `clickhouse push --watch`, or a service " +
-		"installed with `agentsview replica pg service`), restart it so it " +
-		"picks up the current binary."
-}
-
-func openWriteDB(
-	ctx context.Context,
-	cfg config.Config,
-) (*db.DB, *runtimestate.WriteOwnerLock, error) {
-	return openWriteDBWith(ctx, cfg, openDB)
-}
-
-// Explicit ownership adoption uses the same writer exclusion and interrupted
-// compaction recovery as every other direct archive write, before normal
-// startup can require an ownership choice.
-func openWriteDBWith(
-	ctx context.Context, cfg config.Config,
-	openArchive func(context.Context, config.Config) (*db.DB, error),
-) (*db.DB, *runtimestate.WriteOwnerLock, error) {
-	if cfg.HostedRawMode() {
-		return nil, nil, config.ErrHostedRawMode
-	}
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
-		return nil, nil, err
-	}
-	lock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
-	if err != nil {
-		return nil, nil, err
-	}
-	// Settle any interrupted staged compaction before the archive is probed.
-	// Only the canonical archive under the write lock runs this: derived
-	// databases (resync temps, isolated imports) must not interpret the
-	// archive's recovery manifest.
-	if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
-		_ = lock.Close()
-		return nil, nil, fmt.Errorf(
-			"recovering interrupted archive compaction: %w", err,
-		)
-	}
-	database, err := openArchive(ctx, cfg)
-	if err != nil {
-		_ = lock.Close()
-		return nil, nil, err
-	}
-	if err := applyCursorSecret(database, cfg); err != nil {
-		database.Close()
-		_ = lock.Close()
-		return nil, nil, err
-	}
-	if !runningAsSyncWorker() {
-		if err := launchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
-			log.Printf("replay launcher links: %v", err)
-		}
-		// Same gate as runServe: no_sync and archive-only archives never
-		// read T3 state.
-		if archiveOnly, err := database.IsArchiveOnly(ctx); err != nil {
-			log.Printf("read archive mode for T3 links: %v", err)
-		} else if !cfg.NoSync && !archiveOnly {
-			if err := t3DelegationsJob(
-				config.T3StateDBPath(), cfg.DataDir, database, nil, nil, nil,
-			).Run(ctx); err != nil {
-				log.Printf("link T3 delegated runs: %v", err)
-			}
-		}
-	}
-	return database, lock, nil
-}
-
-func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.Config) error {
-	if runningAsSyncWorker() {
-		// The daemon spawned this worker after closing its writer and
-		// releasing the write lock for the pass, so its still-live runtime
-		// record does not mean it owns the archive. The write-owner flock
-		// acquired next is the real guard: if the daemon has not actually
-		// yielded it, AcquireWriteOwnerLock refuses.
-		return nil
-	}
-	dataDir := runtimestate.WriteLockDataDir(cfg)
-	if runtimestate.IsExternalDaemonStarting(ctx, dataDir) || runtimestate.IsLegacyDaemonStarting(dataDir, true) {
-		return errors.New("local daemon is starting and owns the SQLite archive; " +
-			"refusing to write directly. Retry once it is ready",
-		)
-	}
-	if isBackgroundLaunchActive(dataDir) &&
-		!ownsForegroundServeLaunchLock(dataDir) &&
-		!runtimestate.RunningAsBackgroundChild() {
-		return errors.New("local daemon launch is in progress and owns the SQLite archive; " +
-			"refusing to write directly. Retry once it is ready",
-		)
-	}
-	if !runtimestate.HasLiveWritableDaemonRuntime(ctx, dataDir, cfg.AuthToken) {
-		if runtimestate.IsExternalDaemonOwnerLockHeld(dataDir) {
-			return fmt.Errorf(
-				"%s; refusing to write directly. Retry through the daemon or "+
-					"run `agentsview daemon stop` first",
-				cli.ErrLocalDaemonUnreachable.Error(),
-			)
-		}
-		return nil
-	}
-	// HasLiveWritableDaemonRuntime intentionally ignores API/data
-	// compatibility so direct writers still refuse when any live local
-	// writable daemon owns the archive. FindDaemonRuntime returns only
-	// compatible daemons; incompatible ones fall through to the detailed
-	// error below.
-	if rt := runtimestate.FindDaemonRuntime(ctx, dataDir, cfg.AuthToken); rt != nil && !rt.ReadOnly {
-		return fmt.Errorf(
-			"local daemon at %s owns the SQLite archive; refusing "+
-				"to write directly. Retry through the daemon or run "+
-				"`agentsview daemon stop` first",
-			urlFromDaemonRuntime(rt),
-		)
-	}
-	reason := cli.ErrLocalDaemonUnreachable.Error()
-	if _, err := runtimestate.FindIncompatibleDaemonRuntime(ctx, dataDir, cfg.AuthToken); err != nil {
-		reason = err.Error()
-	}
-	return fmt.Errorf(
-		"%s; refusing to write directly. Retry through the daemon or "+
-			"run `agentsview daemon stop` first",
-		reason,
-	)
-}
-
-func acquireServeDaemonOwnerLock(ctx context.Context, cfg config.Config) (func(), error) {
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
-		return nil, err
-	}
-	dataDir := runtimestate.WriteLockDataDir(cfg)
-	release, acquired, err := runtimestate.TryAcquireDaemonOwnerLock(ctx, dataDir)
-	if err != nil {
-		return nil, err
-	}
-	if acquired {
-		return release, nil
-	}
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
-		return nil, err
-	}
-	return nil, fmt.Errorf(
-		"daemon owner lock %s is held by another writable agentsview daemon; "+
-			"refusing to write directly. Retry through the daemon or run "+
-			"`agentsview daemon stop` first",
-		runtimestate.DaemonOwnerLockPath(dataDir),
-	)
-}
-
-// finishServeWriteOwnership tears down the daemon's SQLite writer, runtime
-// record, and lifetime owner lock in order. RemoveDaemonRuntime runs before
-// releasing daemon.lock.owner so another process can never observe the record
-// on disk with the owner lock already free while this daemon is still alive.
-// If database.Close fails, both locks and the runtime record remain held until
-// process exit while the surviving SQLite connection stays open.
-func finishServeWriteOwnership(
-	database *db.DB,
-	writeLock *runtimestate.WriteOwnerLock,
-	runtimeRecordDataDir string,
-	releaseOwnerLock func(),
-) {
-	if !closeWriteDBResult(database, writeLock) {
-		return
-	}
-	if runtimeRecordDataDir != "" {
-		runtimestate.RemoveDaemonRuntime(runtimeRecordDataDir)
-	}
-	if releaseOwnerLock != nil {
-		releaseOwnerLock()
-	}
-}
-
-func closeWriteDB(database *db.DB, lock *runtimestate.WriteOwnerLock) {
-	_ = closeWriteDBResult(database, lock)
-}
-
-func closeWriteDBResult(database *db.DB, lock *runtimestate.WriteOwnerLock) bool {
-	if database != nil {
-		if err := database.Close(); err != nil {
-			// A failed close means a connection may still hold the SQLite
-			// file. Keep the write-owner flock so another process cannot
-			// acquire writer ownership alongside the surviving connection;
-			// process exit releases both the connection and the flock.
-			log.Printf(
-				"close sqlite database: %v; keeping write-owner lock", err,
-			)
-			return false
-		}
-	}
-	if lock != nil {
-		if err := lock.Close(); err != nil {
-			log.Printf("release sqlite write-owner lock: %v", err)
-		}
-	}
-	return true
-}
-
-func mustOpenWriteDB(
-	ctx context.Context,
-	cfg config.Config,
-) (*db.DB, *runtimestate.WriteOwnerLock) {
-	database, lock, err := openWriteDB(ctx, cfg)
-	if err != nil {
-		cli.Fatal("opening writable database: %v", err)
-	}
-	return database, lock
-}
-
-type cursorSecretStore interface {
-	SetCursorSecret(secret []byte)
-}
-
-func applyCursorSecret(database cursorSecretStore, cfg config.Config) error {
-	if cfg.CursorSecret != "" {
-		secret, err := base64.StdEncoding.DecodeString(cfg.CursorSecret)
-		if err != nil {
-			return fmt.Errorf("invalid cursor secret: %w", err)
-		}
-		database.SetCursorSecret(secret)
-	}
-	return nil
-}
-
-func applyRequiredCursorSecret(database cursorSecretStore, cfg config.Config) error {
-	if cfg.CursorSecret == "" {
-		return errors.New("cursor secret is not configured")
-	}
-	return applyCursorSecret(database, cfg)
 }
 
 // cleanResyncTemp removes leftover temp database files from

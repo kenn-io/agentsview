@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -663,7 +664,7 @@ func TestInsightContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	response, err := doInsightRequest(
-		ctx, transport{Mode: transportHTTP, URL: "http://127.0.0.1:1"},
+		ctx, daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: "http://127.0.0.1:1"},
 		"", http.MethodGet, "/api/v1/insights", nil, nil,
 	)
 	if response != nil {

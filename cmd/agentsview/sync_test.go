@@ -26,6 +26,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -875,7 +877,7 @@ func TestDoSyncUnknownHostFailsBeforeDaemonStartup(t *testing.T) {
 	if os.Getenv("AGENTSVIEW_UNKNOWN_HOST_HELPER") == "1" {
 		newSyncCLIEnv(t)
 		t.Setenv("AGENTSVIEW_NO_DAEMON", "")
-		stubStartBackgroundServeForTransport(t, func(
+		daemontest.StubStartBackgroundServeForTransport(t, func(
 			context.Context, *config.Config, time.Duration, bool,
 		) (*runtimestate.DaemonRuntime, error) {
 			return nil, errors.New("unexpected daemon startup")
@@ -1332,8 +1334,8 @@ func TestUseDaemonForSync(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			use := useDaemonForSync(transport{
-				Mode:     transportHTTP,
+			use := useDaemonForSync(daemonctl.Transport{
+				Mode:     daemonctl.TransportHTTP,
 				URL:      "http://127.0.0.1:8080",
 				ReadOnly: tt.readOnly,
 			})
@@ -1991,7 +1993,7 @@ func TestDoSyncPrintsStatusBeforeWaitingForDaemonStartup(t *testing.T) {
 			close(releaseStartup)
 		}
 	})
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		context.Context, *config.Config, time.Duration, bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		close(startupEntered)
@@ -2046,7 +2048,7 @@ func TestDoSyncSkipsRedundantDaemonInitialSync(t *testing.T) {
 			})
 			endpoint := clitest.ServerEndpoint(t, ts)
 			var skipInitialSync bool
-			stubStartBackgroundServeForTransport(t, func(
+			daemontest.StubStartBackgroundServeForTransport(t, func(
 				_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 			) (*runtimestate.DaemonRuntime, error) {
 				skipInitialSync = cfg.SkipInitialSync
@@ -2077,7 +2079,7 @@ token = "remote-token"
 	ts := remoteSyncRouteTestServer(t, handler)
 	endpoint := clitest.ServerEndpoint(t, ts)
 	var skipInitialSync bool
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		skipInitialSync = cfg.SkipInitialSync
@@ -2110,7 +2112,7 @@ func TestRunDaemonSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 
 	stats, err := runDaemonSync(
 		t.Context(),
-		transport{URL: ts.URL + "/"},
+		daemonctl.Transport{URL: ts.URL + "/"},
 		"",
 		false,
 		false,
@@ -2163,7 +2165,7 @@ func TestRunDaemonSyncWaitsForBusyEngine(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			var waiting bool
-			stats, err := runDaemonSync(ctx, transport{URL: ts.URL}, "", false, false,
+			stats, err := runDaemonSync(ctx, daemonctl.Transport{URL: ts.URL}, "", false, false,
 				func(p agentsync.Progress) {
 					waiting = true
 					assert.Contains(t, p.Detail, "Waiting")
@@ -2214,7 +2216,7 @@ func TestRunDaemonSyncDetectsResyncRequired(t *testing.T) {
 			})
 
 			_, err := runDaemonSync(
-				t.Context(), transport{URL: ts.URL}, "", tt.full, false, nil,
+				t.Context(), daemonctl.Transport{URL: ts.URL}, "", tt.full, false, nil,
 			)
 			require.Error(t, err)
 			assert.Equal(t, tt.wantResync,
@@ -2359,7 +2361,7 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 
 	failures, err := runDaemonRemoteSync(
 		t.Context(),
-		transport{URL: ts.URL + "/"},
+		daemonctl.Transport{URL: ts.URL + "/"},
 		"",
 		[]config.RemoteHost{{Host: "devbox"}},
 		false,
@@ -2393,7 +2395,7 @@ func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
 
 	failures, err := runDaemonRemoteSync(
 		t.Context(),
-		transport{URL: ts.URL},
+		daemonctl.Transport{URL: ts.URL},
 		"",
 		[]config.RemoteHost{{Host: "devbox"}},
 		false,
@@ -2425,7 +2427,7 @@ func TestRunDaemonRemoteSyncJSONReturnsTopLevelErrorWithEarlierFailures(t *testi
 	})
 
 	failures, err := runDaemonRemoteSync(
-		t.Context(), transport{URL: ts.URL}, "",
+		t.Context(), daemonctl.Transport{URL: ts.URL}, "",
 		[]config.RemoteHost{{Host: "alpha"}, {Host: "beta"}},
 		false, false, false, nil,
 	)
@@ -2451,7 +2453,7 @@ func TestRunDaemonRemoteSyncJSONRejectsAbortedUnifiedRebuild(t *testing.T) {
 	})
 
 	failures, err := runDaemonRemoteSync(
-		t.Context(), transport{URL: ts.URL}, "",
+		t.Context(), daemonctl.Transport{URL: ts.URL}, "",
 		[]config.RemoteHost{{Host: "alpha"}}, true, true, false, nil,
 	)
 
@@ -2476,7 +2478,7 @@ func TestRunDaemonRemoteSyncSSEReturnsTopLevelErrorWithEarlierFailures(t *testin
 	})
 
 	failures, err := runDaemonRemoteSync(
-		t.Context(), transport{URL: ts.URL}, "",
+		t.Context(), daemonctl.Transport{URL: ts.URL}, "",
 		[]config.RemoteHost{{Host: "alpha"}, {Host: "beta"}},
 		false, false, false, nil,
 	)
@@ -2502,7 +2504,7 @@ func TestRunDaemonRemoteSyncSSERejectsAbortedUnifiedRebuild(t *testing.T) {
 	})
 
 	failures, err := runDaemonRemoteSync(
-		t.Context(), transport{URL: ts.URL}, "",
+		t.Context(), daemonctl.Transport{URL: ts.URL}, "",
 		[]config.RemoteHost{{Host: "alpha"}}, true, true, false, nil,
 	)
 
@@ -2541,7 +2543,7 @@ func TestRunDaemonRemoteSyncReportsWhyUnifiedRebuildAborted(t *testing.T) {
 			})
 
 			_, err = runDaemonRemoteSync(
-				t.Context(), transport{URL: ts.URL}, "",
+				t.Context(), daemonctl.Transport{URL: ts.URL}, "",
 				[]config.RemoteHost{{Host: "alpha"}}, true, true, false, nil,
 			)
 
@@ -2808,7 +2810,7 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	ts := serveIngestionArchive(t, cfg, database, engine, nil, server.WithLocalResyncRunner(func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
 		return stats, nil
 	}))
-	_, err = runDaemonSync(t.Context(), transport{URL: ts.URL}, "", true, false, nil)
+	_, err = runDaemonSync(t.Context(), daemonctl.Transport{URL: ts.URL}, "", true, false, nil)
 	require.ErrorContains(t, err, detail)
 	require.ErrorContains(t, err, "the archive was rebuilt with 3 failures, including "+detail)
 	cmd, _, findErr := newRootCommand().Find([]string{"source", "sync"})

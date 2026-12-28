@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -73,7 +74,7 @@ func runSessionRetries(cmd *cobra.Command, filter db.CodexRetryFilter, group boo
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	archive, err := openReadOnlyDBAllowScoped(ctx, cfg)
+	archive, err := daemonctl.OpenReadOnlyDBAllowScoped(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("opening local archive: %w", err)
 	}

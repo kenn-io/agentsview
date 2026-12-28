@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
@@ -206,11 +205,6 @@ type sessionUsageOutput struct {
 	RefreshIncomplete bool `json:"refresh_incomplete,omitzero"`
 	WaitIncomplete    bool `json:"wait_incomplete,omitzero"`
 }
-
-// startupWaitTimeout is how long CLI subcommands wait for a
-// starting server to become ready before falling back to
-// on-demand sync or direct DB access.
-const startupWaitTimeout = 30 * time.Second
 
 func runTokenUse(cmd *cobra.Command, args []string) error {
 	if len(args) != 1 {

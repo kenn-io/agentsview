@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -123,7 +124,7 @@ func newDBImageCommand(
 func previewDBStrip(
 	ctx context.Context, cfg config.Config, filter db.StripImagesFilter,
 ) (db.StripImagesReport, error) {
-	database, err := openReadOnlyDB(ctx, cfg)
+	database, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
 		return db.StripImagesReport{}, fmt.Errorf("opening archive for image strip preview: %w", err)
 	}
@@ -138,11 +139,11 @@ func previewDBStrip(
 func runDBStrip(
 	ctx context.Context, cfg config.Config, filter db.StripImagesFilter,
 ) (db.StripImagesReport, error) {
-	database, lock, err := openWriteDB(ctx, cfg)
+	database, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
 		return db.StripImagesReport{}, fmt.Errorf("opening archive for image strip: %w", err)
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	report, err := database.StripToolImages(ctx, filter)
 	if err != nil {
 		return report, fmt.Errorf("stripping images: %w", err)

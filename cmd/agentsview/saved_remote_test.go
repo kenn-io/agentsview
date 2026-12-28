@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -60,7 +61,7 @@ func countingHub(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *ato
 func TestSavedRemoteReadRouting(t *testing.T) {
 	t.Run("session list and get", func(t *testing.T) {
 		dir := clitest.NewAgentDataDir(t)
-		seedSession(t, dir, "local-session", "local")
+		daemontest.SeedSession(t, dir, "local-session", "local")
 		clearSavedRemoteEnv(t)
 		hub, hits := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -267,7 +268,7 @@ func TestSavedRemoteOrphanTokenFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateDirectCLISources(t)
 			dir := clitest.NewAgentDataDir(t)
-			seedSession(t, dir, "local-session", "local")
+			daemontest.SeedSession(t, dir, "local-session", "local")
 			clearSavedRemoteEnv(t)
 			t.Setenv("AGENTSVIEW_PG_URL", "")
 			hub, hits := countingHub(t, nil)

@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -213,11 +214,11 @@ func openWritableExtractDB(
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}
-	tr, err := detectClientTransportContext(ctx, &cfg, 0)
+	tr, err := daemonctl.DetectClientTransport(ctx, &cfg, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		if !extractionRun {
 			return nil, nil, errors.New("the AgentsView daemon owns the archive; run 'agentsview daemon stop' first to run this command")
 		}
@@ -228,14 +229,14 @@ func openWritableExtractDB(
 		return nil, nil, errors.New("extraction is off; turn on Recall in AgentsView Settings > Recall and the " +
 			"running daemon extracts entries itself, or run 'agentsview daemon stop' first to run this command")
 	}
-	if tr.Mode == transportDirect && tr.DirectReadOnly {
+	if tr.Mode == daemonctl.TransportDirect && tr.DirectReadOnly {
 		reason := tr.DirectReason
 		if reason == "" {
 			reason = "the archive is not writable right now"
 		}
 		return nil, nil, fmt.Errorf("%s; refusing to run extraction", reason)
 	}
-	return openWriteDB(ctx, cfg)
+	return daemonctl.OpenWriteDB(ctx, cfg)
 }
 
 func loadExtractConfig(cmd *cobra.Command) (config.Config, error) {
@@ -385,7 +386,7 @@ func newRecallExtractStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, err := openReadOnlyDB(cmd.Context(), cfg)
+			database, err := daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
 			if err != nil {
 				return err
 			}

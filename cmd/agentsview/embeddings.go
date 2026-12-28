@@ -29,6 +29,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -66,7 +67,7 @@ var embeddingsSwitchDrainHTTPClient = &http.Client{Timeout: 0}
 var errNoReachableEmbeddingsDaemon = errors.New("no reachable local agentsview daemon found")
 
 var restartEmbeddingsDaemon = func(ctx context.Context, out io.Writer) error {
-	return runDaemonRestart(ctx, out, defaultDaemonCommandDeps())
+	return daemonctl.RunDaemonRestart(ctx, out, daemonctl.DefaultDaemonCommandDeps())
 }
 
 func newEmbeddingsCommand() *cobra.Command {
@@ -319,7 +320,7 @@ func waitForEmbeddingsWriteLockWithWait(
 		if onWait != nil {
 			onWait()
 		}
-		timer := time.NewTimer(vectorsWriteLockRetryInterval)
+		timer := time.NewTimer(daemonctl.VectorsWriteLockRetryInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -743,7 +744,7 @@ func vectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSe
 func runEmbeddingsBuild(
 	ctx context.Context, out io.Writer, in io.Reader, opts EmbeddingsBuildOptions,
 ) error {
-	cfg, err := loadDaemonClientConfig(config.ScopeVector)
+	cfg, err := daemonctl.LoadDaemonClientConfig(config.ScopeVector)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
@@ -788,11 +789,11 @@ func runEmbeddingsBuild(
 			}
 			return fmt.Errorf("%s: %s with 'agentsview index embeddings build' (no build flags) or Settings → Embeddings → Turn on, then rerun with --%s", problem, action, flag)
 		}
-		tr, err := ensureTransportContext(ctx, &cfg, transportIntentArchiveWrite, 0)
+		tr, err := daemonctl.EnsureTransport(ctx, &cfg, daemonctl.IntentArchiveWrite, 0)
 		if err != nil {
 			return err
 		}
-		if tr.Mode != transportHTTP || tr.ReadOnly {
+		if tr.Mode != daemonctl.TransportHTTP || tr.ReadOnly {
 			return errors.New("search setup requires a writable daemon; start it with `agentsview daemon start` and retry `agentsview index embeddings build`, or use Settings → Embeddings → Turn on")
 		}
 		cfg.Vector.Embeddings, err = cfg.VectorSetupEmbeddings()
@@ -875,7 +876,7 @@ func confirmFullRebuild(
 func countEmbeddingStoreUnits(
 	ctx context.Context, cfg config.Config, includeAutomated bool, store string,
 ) (int, error) {
-	archiveDB, err := openReadOnlyDB(ctx, cfg)
+	archiveDB, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
 		return 0, err
 	}
@@ -915,7 +916,7 @@ func runEmbeddingsBuildDirect(
 	}
 	defer lock.Close()
 
-	archiveDB, err := openReadOnlyDB(ctx, cfg)
+	archiveDB, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("opening archive database: %w", err)
 	}
@@ -1233,7 +1234,7 @@ func printBuildSummary(w io.Writer, result vector.BuildResult) {
 // display, including entries fetched from the daemon (which does not send
 // one because the selected store is already explicit in the request).
 func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, store string) error {
-	cfg, err := loadDaemonClientConfig(config.ScopeVector)
+	cfg, err := daemonctl.LoadDaemonClientConfig(config.ScopeVector)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
@@ -1305,7 +1306,7 @@ func directListGenerations(
 	}
 	var database *db.DB
 	if spec.Name == vector.RecallIndexSpec().Name {
-		database, err = openReadOnlyDB(ctx, cfg)
+		database, err = daemonctl.OpenReadOnlyDB(ctx, cfg)
 		if err != nil {
 			return ix.Generations(ctx)
 		}
@@ -1349,7 +1350,7 @@ func truncateFingerprint(fp string) string {
 func runEmbeddingsGenerationAction(
 	ctx context.Context, out io.Writer, id int64, force, retire bool, store string,
 ) error {
-	cfg, err := loadDaemonClientConfig(config.ScopeVector)
+	cfg, err := daemonctl.LoadDaemonClientConfig(config.ScopeVector)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
@@ -1436,7 +1437,7 @@ func resolveEmbeddingsDaemonClient(ctx context.Context, cfg config.Config) (embe
 		}
 		return embeddingsDaemonClient{}, errNoReachableEmbeddingsDaemon
 	}
-	return embeddingsDaemonClient{baseURL: urlFromDaemonRuntime(rt), token: cfg.AuthToken}, nil
+	return embeddingsDaemonClient{baseURL: daemonctl.URLFromDaemonRuntime(rt), token: cfg.AuthToken}, nil
 }
 
 // embeddingsDaemonClient is a small HTTP client for the Task 14 embeddings
@@ -1580,7 +1581,7 @@ func joinActiveSetup(ctx context.Context, out io.Writer, cfg config.Config, clie
 	}
 	if setup != nil && setup.Enabled && setup.Action == "" {
 		var err error
-		cfg, err = loadDaemonClientConfig(config.ScopeVector)
+		cfg, err = daemonctl.LoadDaemonClientConfig(config.ScopeVector)
 		if err != nil {
 			return true, fmt.Errorf("loading config: %w", err)
 		}

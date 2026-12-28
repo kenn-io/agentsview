@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -110,9 +111,9 @@ func resolveService(
 		return newPGReadService(cmd.Context(), cfg, pgCfg, false)
 	}
 	if cfg.HostedRawMode() {
-		fmt.Fprintln(cmd.ErrOrStderr(), hostedLocalHistoryWarning)
+		fmt.Fprintln(cmd.ErrOrStderr(), daemonctl.HostedLocalHistoryWarning)
 	}
-	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentRead, 0)
+	tr, err := daemonctl.EnsureTransport(cmd.Context(), &cfg, daemonctl.IntentRead, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -180,16 +181,16 @@ func resolveWritableServiceWithIntent(
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}
-	var tr transport
+	var tr daemonctl.Transport
 	if fresh {
-		tr, err = ensureTransportContext(ctx, &cfg, transportIntentArchiveWrite, 0)
+		tr, err = daemonctl.EnsureTransport(ctx, &cfg, daemonctl.IntentArchiveWrite, 0)
 	} else {
-		tr, err = detectClientTransportContext(ctx, &cfg, 0)
+		tr, err = daemonctl.DetectClientTransport(ctx, &cfg, 0)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if tr.Mode == transportHTTP && tr.ReadOnly {
+	if tr.Mode == daemonctl.TransportHTTP && tr.ReadOnly {
 		return nil, nil, fmt.Errorf(
 			"daemon at %s is read-only; cannot write: stop the "+
 				"read-only serve process and use the local DB, "+
@@ -197,7 +198,7 @@ func resolveWritableServiceWithIntent(
 			tr.URL,
 		)
 	}
-	if tr.Mode == transportDirect && tr.DirectReadOnly {
+	if tr.Mode == daemonctl.TransportDirect && tr.DirectReadOnly {
 		reason := tr.DirectReason
 		if reason == "" {
 			reason = "local daemon owns the SQLite archive but is not responding"

@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -169,7 +170,7 @@ func TestWarnStaleChromeLauncher(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	warnStaleChromeLauncher(dir, "socket")
+	daemonctl.WarnStaleChromeLauncher(dir, "socket")
 	assert.Contains(t, output.String(), program)
 	assert.Contains(t, output.String(), "no longer exists")
 }
@@ -358,7 +359,7 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 				return setupChrome(dataDir, home, executable, assets, func(string) error { return nil })
 			})
 			srv = server.New(cfg, dbtest.OpenTestDB(t), nil, server.WithChromeSetup(setup))
-			run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
+			run, err := daemonctl.StartServerWithOptionalCaddy(ctx, cfg, srv, daemonctl.ServeRuntimeOptions{Mode: "serve", Listener: listener})
 			require.NoError(t, err)
 			defer func() {
 				require.NoError(t, srv.Shutdown(t.Context()))
@@ -401,7 +402,7 @@ func TestChromeLongDataDirSetupAndServe(t *testing.T) {
 	srv := server.New(cfg, dbtest.OpenTestDB(t), nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
+	run, err := daemonctl.StartServerWithOptionalCaddy(ctx, cfg, srv, daemonctl.ServeRuntimeOptions{Mode: "serve", Listener: listener})
 	require.NoError(t, err)
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
 	require.NoError(t, err)

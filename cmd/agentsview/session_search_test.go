@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/tui/termtext"
@@ -107,7 +108,7 @@ func TestHumanizeMatchAge(t *testing.T) {
 // window survives, one outside it does not.
 func TestSessionSearchSinceFiltersByActivity(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		activitySeed("fresh", 2*time.Hour),
 		activitySeed("stale", 20*24*time.Hour),
 	)
@@ -126,7 +127,7 @@ func TestSessionSearchSinceFiltersByActivity(t *testing.T) {
 func TestSessionSearchDocumentedIdentifierRecipeFindsToolInput(t *testing.T) {
 	const identifier = "ResolveTrackerIssue1511"
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionWithOpts(t, dataDir, "tool-only", "p", nil)
+	daemontest.SeedSessionWithOpts(t, dataDir, "tool-only", "p", nil)
 
 	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
@@ -158,7 +159,7 @@ func TestSessionSearchDocumentedIdentifierRecipeFindsToolInput(t *testing.T) {
 
 func TestSessionSearchExcludeSessionDropsMatches(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "keep", Project: "p"},
 		clitest.SessionSeed{ID: "drop", Project: "p"},
 	)
@@ -838,7 +839,7 @@ func TestSessionSearchHiddenHints(t *testing.T) {
 	for _, class := range []string{"one-shot", "child"} {
 		t.Run(class, func(t *testing.T) {
 			dataDir := clitest.NewAgentDataDir(t)
-			seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "parent", Project: "p"}, clitest.SessionSeed{ID: "hidden", Project: "p", Mut: func(s *db.Session) {
+			daemontest.SeedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "parent", Project: "p"}, clitest.SessionSeed{ID: "hidden", Project: "p", Mut: func(s *db.Session) {
 				if class == "child" {
 					s.ParentSessionID = new("parent")
 					s.RelationshipType = "subagent"
@@ -887,7 +888,7 @@ func TestSessionSearchHiddenHints(t *testing.T) {
 
 func TestSessionSearchSQLiteQuotedPatternOmitsFTSHint(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionWithOpts(t, dataDir, "visible", "p", nil)
+	daemontest.SeedSessionWithOpts(t, dataDir, "visible", "p", nil)
 	seedSearchMessage(t, dataDir, "visible", "decode failure error notes")
 	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "search", `"decoding failure"`, "--in", "messages", "--json")
 	require.NoError(t, err)

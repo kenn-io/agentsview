@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -287,7 +288,7 @@ func TestRunDaemonArtifactExchangeUsesAuthenticatedLoopbackEndpoint(
 
 	result, err := runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: ts.URL + "/viewer"},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL + "/viewer"},
 		"test-token",
 		target,
 		true,
@@ -404,7 +405,7 @@ func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
 	require.NoError(t, err)
 	_, err = runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: ts.URL},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
 		"",
 		relativeTarget,
 		false,
@@ -436,7 +437,7 @@ func TestRunDaemonArtifactExchangeAcceptsLocalhostEndpoint(t *testing.T) {
 
 	_, err = runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: endpoint.String()},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: endpoint.String()},
 		"",
 		t.TempDir(),
 		false,
@@ -473,7 +474,7 @@ func TestRunDaemonArtifactExchangeConnectsToIPv6LocalhostListener(t *testing.T) 
 
 	_, err = runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: endpoint.String()},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: endpoint.String()},
 		"",
 		t.TempDir(),
 		false,
@@ -565,7 +566,7 @@ func TestRunDaemonArtifactExchangeRejectsUnsafeDaemonEndpoints(
 
 			_, err := runDaemonArtifactExchange(
 				t.Context(),
-				transport{Mode: transportHTTP, URL: tt.url},
+				daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: tt.url},
 				"test-token",
 				privateTarget,
 				false,
@@ -601,7 +602,7 @@ func TestRunDaemonArtifactExchangeRedactsDaemonErrors(t *testing.T) {
 				http.Error(w, tc.body, tc.status)
 			}))
 			t.Cleanup(ts.Close)
-			_, err := runDaemonArtifactExchange(t.Context(), transport{Mode: transportHTTP, URL: ts.URL}, "", privateTarget, false)
+			_, err := runDaemonArtifactExchange(t.Context(), daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL}, "", privateTarget, false)
 			require.EqualError(t, err, tc.want)
 		})
 	}

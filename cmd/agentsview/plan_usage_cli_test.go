@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -297,7 +298,7 @@ func TestDaemonDailyUsageCountsPlanUsage(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
 	srvURL := clitest.StartPlanUsageTestDaemon(t, dataDir, database)
 
-	got, err := fetchHTTPDailyUsage(t.Context(), transport{URL: srvURL}, "", dailyUsageQuery{
+	got, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: srvURL}, "", dailyUsageQuery{
 		Filter:         db.UsageFilter{From: "2026-09-10", To: "2026-09-10", Timezone: "UTC"},
 		NoDefaultRange: true,
 	})

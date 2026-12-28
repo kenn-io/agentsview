@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -876,7 +877,7 @@ func TestReplicaServeReachesReadinessBeforeStartBackgroundCompletes(t *testing.T
 	startup := replicaServeStartup{
 		cfg:    cfg,
 		ctx:    ctx,
-		rtOpts: serveRuntimeOptions{Mode: "pg-serve", Listener: ln},
+		rtOpts: daemonctl.ServeRuntimeOptions{Mode: "pg-serve", Listener: ln},
 		srv:    srv,
 		cleanup: func() {
 			cancel()

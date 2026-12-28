@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -66,7 +67,7 @@ func TestSessionUsageBatchRemoteReusesSetup(t *testing.T) {
 			args := []string{"session", "usage-batch", "codex:session-a", "--no-sync", "--json"}
 			starts := 0
 			if autostart {
-				stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
+				daemontest.StubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 					starts++
 					return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 				})

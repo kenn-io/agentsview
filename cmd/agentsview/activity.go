@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -114,7 +115,7 @@ func writeActivityReport(w io.Writer, r activity.Report, jsonOutput bool) error 
 }
 
 func fetchHTTPActivityReport(
-	ctx context.Context, tr transport, authToken string, cfg ActivityReportConfig,
+	ctx context.Context, tr daemonctl.Transport, authToken string, cfg ActivityReportConfig,
 ) (activity.Report, error) {
 	if cfg.SessionsReportID != "" {
 		return fetchHTTPActivitySessionPage(
@@ -212,7 +213,7 @@ func activitySessionPageCustomized(cfg ActivityReportConfig) bool {
 
 func fetchHTTPActivitySessionPage(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	cfg ActivityReportConfig,
 	report activity.Report,

@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -184,7 +185,7 @@ type attachedDaemon struct {
 	database  *db.DB
 	ingestion *daemonIngestion
 	attached  *archivesource.Manager
-	tr        transport
+	tr        daemonctl.Transport
 }
 
 // newAttachedDaemon serves a started daemon with an attached archive whose
@@ -208,7 +209,7 @@ func newAttachedDaemon(t *testing.T, remoteHosts ...config.RemoteHost) attachedD
 	ingestion.OpenWatcherDispatch()
 	dbtest.SeedSession(t, database, attachedSessionID, "project")
 	ts := serveIngestionArchive(t, cfg, database, engine, ingestion, server.WithArchiveSources(attached))
-	return attachedDaemon{cfg, database, ingestion, attached, transport{URL: ts.URL}}
+	return attachedDaemon{cfg, database, ingestion, attached, daemonctl.Transport{URL: ts.URL}}
 }
 
 func TestChangesOnlySyncRetriesAttachedHistory(t *testing.T) {
@@ -415,7 +416,7 @@ func TestArchiveSourceNoSyncDaemonManualSync(t *testing.T) {
 			httpServer.Config.Handler = srv.Handler()
 			httpServer.Start()
 			t.Cleanup(httpServer.Close)
-			tr := transport{URL: httpServer.URL}
+			tr := daemonctl.Transport{URL: httpServer.URL}
 			if !tc.full {
 				// CLI startup reconciliation must not scan a --no-sync daemon.
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -466,9 +467,9 @@ func TestArchiveSourceWorkerRebuildAfterStartupSchemaUpgrade(t *testing.T) {
 	}))
 	require.NoError(t, database.Close())
 	// The daemon upgrades schema before handing a read-only archive to its worker.
-	database, lock, err := openWriteDB(t.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(t.Context(), cfg)
 	require.NoError(t, err)
-	closeWriteDB(database, lock)
+	daemonctl.CloseWriteDB(database, lock)
 	var output bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, &output))
 	assert.Equal(t, 3, decodeSingleResult(t, &output).Synced)

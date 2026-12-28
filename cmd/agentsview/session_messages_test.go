@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -120,7 +121,7 @@ func TestSessionMessagesFlags_RoleTrimsSpacesAndDropsEmpty(t *testing.T) {
 // around-vs-direction validation on every default `--around` call.
 func TestSessionMessagesAroundNoOtherFlagsSucceeds(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "s-around", "proj")
+	daemontest.SeedSession(t, dataDir, "s-around", "proj")
 	seedMessages(t, dataDir, "s-around", 12) // ordinals 1..12
 
 	out, err := clitest.ExecuteCommand(newRootCommand(),

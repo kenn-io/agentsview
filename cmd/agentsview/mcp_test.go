@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -183,12 +184,12 @@ func TestResolveMCPServicePGFlagUsesPGReadStore(t *testing.T) {
 	remoteDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	t.Setenv("AGENTSVIEW_PG_SCHEMA", "custom_schema")
-	seedSession(t, dataDir, "local-session", "local")
-	seedSession(t, remoteDir, "pg-session", "remote")
+	daemontest.SeedSession(t, dataDir, "local-session", "local")
+	daemontest.SeedSession(t, remoteDir, "pg-session", "remote")
 
 	remoteDB := dbtest.OpenTestDBAt(t, filepath.Join(remoteDir, "sessions.db"))
 	stub := stubPGReadStore(t, remoteDB)
-	forbidStartBackgroundServeForTransport(t,
+	daemontest.ForbidStartBackgroundServeForTransport(t,
 		"agentsview mcp --pg must use the PG read store, not the daemon")
 
 	cmd := newMCPCommand()
@@ -296,7 +297,7 @@ func sessionTotalHandler(t *testing.T, total int) http.HandlerFunc {
 
 func TestMCPDaemonServiceSkillAnalytics(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
-	forbidStartBackgroundServeForTransport(t, "MCP must use the running daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the running daemon")
 	host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/analytics/skills": func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, http.MethodGet, r.Method)
@@ -328,7 +329,7 @@ func TestMCPDaemonServiceReusesVerifiedDaemon(t *testing.T) {
 func testMCPDaemonServiceReusesVerifiedDaemon(t *testing.T, legacy bool) {
 	t.Helper()
 	dir := runtimetest.RuntimeTestDir(t)
-	forbidStartBackgroundServeForTransport(t, "MCP must reuse the running daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must reuse the running daemon")
 	host, port, pings := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/sessions": func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
@@ -394,7 +395,7 @@ func TestMCPDaemonServiceDiscoversEachCallWithoutVerifiedDaemon(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := runtimetest.RuntimeTestDir(t)
-			forbidStartBackgroundServeForTransport(t, "MCP must use the discovered daemon")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the discovered daemon")
 			host, port, pings := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
 				"/api/v1/sessions": sessionTotalHandler(t, 1),
 			})
@@ -427,7 +428,7 @@ func TestMCPDaemonServiceFollowsChangedDaemon(t *testing.T) {
 			dir := runtimetest.RuntimeTestDir(t)
 			clitest.SetTestVersion(t, "1.1.0")
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "0")
-			forbidStartBackgroundServeForTransport(t, "MCP must not replace a running daemon")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must not replace a running daemon")
 			host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
 				"/api/v1/sessions": sessionTotalHandler(t, 1),
 			})
@@ -445,7 +446,7 @@ func TestMCPDaemonServiceFollowsChangedDaemon(t *testing.T) {
 			starts := 0
 			if tt.exited {
 				require.NoError(t, os.Remove(path))
-				stubStartBackgroundServeForTransport(t, func(
+				daemontest.StubStartBackgroundServeForTransport(t, func(
 					_ context.Context, _ *config.Config, _ time.Duration, allowReplacement bool,
 				) (*runtimestate.DaemonRuntime, error) {
 					assert.False(t, allowReplacement, "MCP startup must not replace a daemon that appears during launch")
@@ -483,7 +484,7 @@ func TestMCPDaemonServiceFailureRediscovery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := runtimetest.RuntimeTestDir(t)
-			forbidStartBackgroundServeForTransport(t, "MCP must use the running daemon")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the running daemon")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			host, port, pings := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
@@ -549,7 +550,7 @@ func TestMCPDaemonServiceFailureDoesNotWaitForDiscovery(t *testing.T) {
 	path, err := runtimestate.RuntimeStore(dir).Path(os.Getpid())
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(path))
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		context.Context, *config.Config, time.Duration, bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		close(startEntered)
@@ -581,7 +582,7 @@ func TestMCPDaemonServiceFailureDoesNotWaitForDiscovery(t *testing.T) {
 
 func TestMCPDaemonServiceRecoversAfterCachedListenerFailure(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
-	forbidStartBackgroundServeForTransport(t, "MCP must use the healthy read-only daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the healthy read-only daemon")
 	writable := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		"/api/v1/sessions": func(w http.ResponseWriter, _ *http.Request) {
 			assert.NoError(t, json.MarshalWrite(w, service.SessionList{Total: 1}))
@@ -628,7 +629,7 @@ func TestMCPDaemonFileReferencesUsesServingCapability(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
 			dir := runtimetest.RuntimeTestDir(t)
-			forbidStartBackgroundServeForTransport(t, "use the serving daemon")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "use the serving daemon")
 			backend := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 				"/api/v1/version": func(w http.ResponseWriter, r *http.Request) {
 					assert.NoError(t, json.MarshalWrite(w, map[string]any{"api_version": 12, "docbank_enabled": enabled}))
@@ -647,7 +648,7 @@ func TestMCPDaemonFileReferencesUsesServingCapability(t *testing.T) {
 
 func TestMCPDaemonServiceLateFailurePreservesReplacement(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
-	forbidStartBackgroundServeForTransport(t, "MCP must use the replacement daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must use the replacement daemon")
 	started, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
@@ -716,7 +717,7 @@ func TestMCPDaemonServiceRejectsIncompatibleDaemonWithoutReplacement(t *testing.
 			} else {
 				runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "v1.1.0-2-g123456", false)
 			}
-			forbidStartBackgroundServeForTransport(t, "MCP must leave the incompatible daemon running")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "MCP must leave the incompatible daemon running")
 			svc := newMCPDaemonService(config.Config{DataDir: dir})
 			_, err := svc.List(t.Context(), service.ListFilter{})
 			require.Error(t, err)

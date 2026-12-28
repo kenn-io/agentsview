@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -148,12 +149,12 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
-	previousStart := startServeBackgroundProcessForRun
-	t.Cleanup(func() { startServeBackgroundProcessForRun = previousStart })
+	previousStart := daemonctl.StartServeBackgroundProcessForRun
+	t.Cleanup(func() { daemonctl.StartServeBackgroundProcessForRun = previousStart })
 	// Re-exec the test binary through the real background launcher. The helper
 	// runs the real foreground entry point; only executable argument dispatch
 	// differs from the release binary.
-	startServeBackgroundProcessForRun = func(ctx context.Context, childCfg config.Config, _ []string) (*exec.Cmd, string, error) {
+	daemonctl.StartServeBackgroundProcessForRun = func(ctx context.Context, childCfg config.Config, _ []string) (*exec.Cmd, string, error) {
 		data, err := json.Marshal(childCfg)
 		require.NoError(t, err)
 		t.Setenv("AGENTSVIEW_STALE_SERVE_CONFIG", string(data))
@@ -161,25 +162,25 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 		// The daemon is killed in cleanup, so its own t.TempDir cleanup never
 		// runs. Put its temp files under this test's temp dir.
 		testutil.SetTempDirEnv(t, t.TempDir())
-		return startServeBackgroundProcess(ctx, childCfg, []string{"-test.run=^TestServeStaleArchiveHelperProcess$"})
+		return daemonctl.StartServeBackgroundProcess(ctx, childCfg, []string{"-test.run=^TestServeStaleArchiveHelperProcess$"})
 	}
-	result, err := startServeBackground(t.Context(), cfg, []string{"serve"}, serveReplacementOptions{}, backgroundLaunchPolicy{ConfigOnly: true})
+	result, err := daemonctl.StartServeBackground(t.Context(), cfg, []string{"serve"}, daemonctl.ServeReplacementOptions{}, daemonctl.BackgroundLaunchPolicy{ConfigOnly: true})
 	require.NoError(t, err)
 	require.NotNil(t, result.Runtime)
 	// Windows reports the killed daemon's exit before it releases the data
 	// directory's files, and the temp directory cannot be removed until then.
 	t.Cleanup(func() {
-		_ = stopDaemonProcess(result.Runtime.Record, 5*time.Second)
+		_ = daemonctl.StopDaemonProcess(result.Runtime.Record, 5*time.Second)
 		assert.NoError(t, runtimestate.WaitForStoppedDaemonWriter(context.WithoutCancel(t.Context()), cfg))
 	})
 	client := &http.Client{Timeout: 5 * time.Second}
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, urlFromDaemonRuntime(result.Runtime)+"/api/v1/sessions", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, daemonctl.URLFromDaemonRuntime(result.Runtime)+"/api/v1/sessions", nil)
 	require.NoError(t, err)
 	response, err := client.Do(request)
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	assert.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, stopDaemonProcess(result.Runtime.Record, 5*time.Second))
+	require.NoError(t, daemonctl.StopDaemonProcess(result.Runtime.Record, 5*time.Second))
 }
 
 // ordinaryImportInputs writes valid exports for archive-only import refusal

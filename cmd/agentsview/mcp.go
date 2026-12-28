@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -146,7 +147,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 				opts.BackendURL, _ = cmd.Flags().GetString("server")
 				if opts.BackendURL == "" && !pgReadRequested(cmd) {
 					if runtime := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); runtime != nil {
-						opts.BackendURL = urlFromDaemonRuntime(runtime)
+						opts.BackendURL = daemonctl.URLFromDaemonRuntime(runtime)
 					}
 				}
 				serveErr = mcpserver.ServeHTTP(ctx, opts, addr)
@@ -311,7 +312,7 @@ func servingDocbankEnabled(cfg config.Config) bool {
 	if runtime == nil {
 		return cfg.Integrations.Docbank.Enabled()
 	}
-	base := urlFromDaemonRuntime(runtime)
+	base := daemonctl.URLFromDaemonRuntime(runtime)
 	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(context.Background(), base, cfg.AuthToken)
 	return err == nil && service.SupportsFileReferences(servicehttp.NewHTTPBackendForServer(base, cfg.AuthToken, capabilities))
 }
@@ -337,7 +338,7 @@ func (s *mcpDaemonService) SupportsFriction() bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, urlFromDaemonRuntime(runtime), cfg.AuthToken)
+	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, daemonctl.URLFromDaemonRuntime(runtime), cfg.AuthToken)
 	return err == nil && capabilities.FrictionReadable
 }
 
@@ -407,13 +408,13 @@ func (s *mcpDaemonService) daemonSelection(
 	}
 	s.selected.Store(nil)
 	cfg := s.cfg
-	tr, err := ensureTransportContext(
-		ctx, &cfg, transportIntentLongLived, 0,
+	tr, err := daemonctl.EnsureTransport(
+		ctx, &cfg, daemonctl.IntentLongLived, 0,
 	)
 	if err != nil {
 		return nil, err
 	}
-	if tr.Mode != transportHTTP {
+	if tr.Mode != daemonctl.TransportHTTP {
 		return nil, errors.New(
 			"agentsview mcp requires a daemon; refusing direct archive access",
 		)
@@ -433,7 +434,7 @@ func (s *mcpDaemonService) daemonSelection(
 // whose process identity matches. Only such a daemon can be checked cheaply on
 // later calls, so read-only daemons, startup fallbacks, and unverifiable
 // processes get full discovery on every call.
-func verifiedWritableDaemonRecord(tr transport) (daemon.RuntimeRecord, bool) {
+func verifiedWritableDaemonRecord(tr daemonctl.Transport) (daemon.RuntimeRecord, bool) {
 	if tr.Runtime == nil || tr.ReadOnly || tr.Runtime.RuntimeFallback {
 		return daemon.RuntimeRecord{}, false
 	}

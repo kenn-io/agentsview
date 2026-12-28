@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
@@ -71,13 +72,13 @@ func classifySyncArgForCommand(
 // (reads don't need it), which would make Sync return
 // db.ErrReadOnly.
 func syncService(ctx context.Context,
-	cfg config.Config, tr transport,
+	cfg config.Config, tr daemonctl.Transport,
 ) (service.SessionService, func(), error) {
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		return servicehttp.NewHTTPBackend(tr.URL, cfg.AuthToken, tr.ReadOnly, tr.BrowserURL),
 			func() {}, nil
 	}
-	d, lock, err := openWriteDB(ctx, cfg)
+	d, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening db: %w", err)
 	}
@@ -97,7 +98,7 @@ func syncService(ctx context.Context,
 	// recomputes flush while the DB is still open.
 	cleanup := func() {
 		engine.Close()
-		closeWriteDB(d, lock)
+		daemonctl.CloseWriteDB(d, lock)
 	}
 	return service.NewDirectBackend(d, engine), cleanup, nil
 }

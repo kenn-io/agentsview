@@ -27,6 +27,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -138,101 +140,22 @@ func forbidPGReadStore(t *testing.T) {
 	t.Cleanup(func() { openPGReadStore = orig })
 }
 
-// seedSession opens the SQLite DB at dataDir/sessions.db, inserts
-// one session with the given id+project (plus sane defaults), and
-// closes the DB. Each subtest gets its own dataDir so parallel
-// runs don't step on each other.
-func seedSession(t *testing.T, dataDir, id, project string) {
-	t.Helper()
-	seedSessionWithOpts(t, dataDir, id, project, nil)
-}
-
 func seedEmptyArchive(t *testing.T, dataDir string) {
 	t.Helper()
 	dbtest.EnsureTestDBAt(t, clitest.SessionsDBPath(dataDir))
-	registerSQLiteDaemonRuntime(t, dataDir)
-}
-
-// seedSessionWithOpts is like seedSession but allows mutation of
-// the db.Session before insert via the optional mut callback.
-// Use this when a test needs to set signal counts or other
-// non-default fields (e.g. ToolFailureSignalCount = 0 to
-// exercise the --min-tool-failures flag's *int handling).
-func seedSessionWithOpts(
-	t *testing.T, dataDir, id, project string,
-	mut func(*db.Session),
-) {
-	t.Helper()
-	seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{
-		ID:      id,
-		Project: project,
-		Mut:     mut,
-	})
-}
-
-func seedSessionsWithOpts(t *testing.T, dataDir string, seeds ...clitest.SessionSeed) string {
-	t.Helper()
-	clitest.SeedSessionArchiveRows(t, dataDir, seeds...)
-	return registerSQLiteDaemonRuntime(t, dataDir)
-}
-
-func registerSQLiteDaemonRuntime(t *testing.T, dataDir string) string {
-	t.Helper()
-	return registerSQLiteDaemonRuntimeWithEngine(t, dataDir, false)
+	daemontest.RegisterSQLiteDaemonRuntime(t, dataDir)
 }
 
 func registerSQLiteWritableDaemonRuntime(t *testing.T, dataDir string) {
 	t.Helper()
-	registerSQLiteDaemonRuntimeWithEngine(t, dataDir, true)
-}
-
-func registerSQLiteDaemonRuntimeWithEngine(
-	t *testing.T, dataDir string, writable bool,
-) string {
-	t.Helper()
-
-	cfg, err := config.LoadMinimal()
-	require.NoError(t, err)
-	if cfg.DataDir != dataDir {
-		cfg.DataDir = dataDir
-		cfg.DBPath = clitest.SessionsDBPath(dataDir)
-	}
-	fixture, err := db.Open(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	clitest.RecordFixtureInstallation(t, fixture)
-	require.NoError(t, fixture.Close())
-	database, err := openDB(t.Context(), cfg)
-	require.NoError(t, err)
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := ln.Addr().(*net.TCPAddr).Port
-	cfg.Host = "127.0.0.1"
-	cfg.Port = port
-	cfg.WriteTimeout = 30 * time.Second
-	var engine *agentsync.Engine
-	if writable {
-		engine = agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
-			Ephemeral: true,
-		})
-	}
-	srv := server.New(cfg, database, engine)
-	ts := httptest.NewUnstartedServer(srv.Handler())
-	ts.Listener = ln
-	ts.Start()
-	t.Cleanup(func() {
-		ts.Close()
-		database.Close()
-		runtimestate.RemoveDaemonRuntime(dataDir)
-	})
-	runtimetest.RegisterSyncRouteTestRuntime(t, dataDir, ts.URL)
-	return ts.URL
+	daemontest.RegisterSQLiteDaemonRuntimeWithEngine(t, dataDir, true)
 }
 
 func TestSessionGetCodebuffMachineSelectors(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("CODEBUFF_DIR", t.TempDir())
 	id := "host-a~codebuff:proj:2026-07-17T06-58-00.000Z"
-	seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: id, Project: "proj", Mut: func(s *db.Session) {
+	daemontest.SeedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: id, Project: "proj", Mut: func(s *db.Session) {
 		s.Agent = "codebuff"
 		s.Machine = "id-a"
 	}})
@@ -254,7 +177,7 @@ func TestSessionGetCodebuffMachineSelectors(t *testing.T) {
 func TestSessionGetVariants(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	bareID := "019da6a6-8c67-7c23-b102-ef48502852d0"
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "s-1", Project: "proj"},
 		clitest.SessionSeed{ID: "s-json", Project: "proj"},
 		clitest.SessionSeed{ID: "s-2", Project: "proj"},
@@ -318,7 +241,7 @@ func TestSessionGetVariants(t *testing.T) {
 
 func TestSessionList_ReadOnlyFixture(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "s-a", Project: "shape"},
 		clitest.SessionSeed{ID: "s-b", Project: "shape"},
 		clitest.SessionSeed{ID: "s-c", Project: "shape"},
@@ -465,7 +388,7 @@ func TestSessionList_ReadOnlyFixture(t *testing.T) {
 
 func TestSessionList_ServerFlagUsesHTTP(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "local-session", "local")
+	daemontest.SeedSession(t, dataDir, "local-session", "local")
 
 	var gotPath, gotProject string
 	ts := httptest.NewServer(http.HandlerFunc(
@@ -504,7 +427,7 @@ func TestSessionAnnotationsKeepExactIDs(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	const worker = "11111111-1111-4111-8111-111111111111"
 	const manager = "22222222-2222-4222-8222-222222222222"
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "codex:" + worker, Project: "proj"},
 		clitest.SessionSeed{ID: "codex:" + manager, Project: "proj"},
 	)
@@ -520,7 +443,7 @@ func TestSessionAnnotationsKeepExactIDs(t *testing.T) {
 	assert.Equal(t, worker, link.SessionID)
 	assert.Equal(t, manager, link.ParentSessionID)
 	assert.False(t, link.Applied)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: worker, Project: "proj"},
 		clitest.SessionSeed{ID: manager, Project: "proj"},
 	)
@@ -633,7 +556,7 @@ func TestSessionList_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {
 	localDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/from-env")
 
-	seedSession(t, localDir, "local-session", "local")
+	daemontest.SeedSession(t, localDir, "local-session", "local")
 
 	forbidPGReadStore(t)
 
@@ -661,7 +584,7 @@ func TestSessionList_PGFlagRequiresURL(t *testing.T) {
 func TestSessionList_DefaultDoesNotOpenPGStore(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "")
-	seedSession(t, dataDir, "local-session", "local")
+	daemontest.SeedSession(t, dataDir, "local-session", "local")
 
 	forbidPGReadStore(t)
 
@@ -704,7 +627,7 @@ func TestPGReadServiceClosesStoreWhenOpenFailsAfterCleanupProvided(t *testing.T)
 // that converts the int flag into a *int on ListFilter.
 func TestSessionList_MinToolFailuresZero(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionWithOpts(t, dataDir, "s-a", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "s-a", "proj",
 		func(s *db.Session) { s.ToolFailureSignalCount = 0 })
 
 	out, err := clitest.ExecuteCommand(newRootCommand(),
@@ -750,7 +673,7 @@ func seedMessages(t *testing.T, dataDir, sessionID string, n int) {
 
 func TestSessionMessagesVariants(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "s-msgs", "proj")
+	daemontest.SeedSession(t, dataDir, "s-msgs", "proj")
 	seedMessages(t, dataDir, "s-msgs", 5)
 
 	t.Run("json shape", func(t *testing.T) {
@@ -831,7 +754,7 @@ func seedMessagesWithToolCalls(
 
 func TestSessionToolCallsVariants(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "s-tc", "proj")
+	daemontest.SeedSession(t, dataDir, "s-tc", "proj")
 	seedMessagesWithToolCalls(t, dataDir, "s-tc", 2)
 
 	t.Run("json shape", func(t *testing.T) {
@@ -869,7 +792,7 @@ func TestSessionExport_StreamsFromDisk(t *testing.T) {
 			body := "{\"type\":\"user\",\"content\":\"hello\"}\n" +
 				"{\"type\":\"assistant\",\"content\":\"hi\"}\n"
 			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-			seedSessionWithOpts(t, dataDir, "s-1", "proj", func(s *db.Session) { s.FilePath = &src })
+			daemontest.SeedSessionWithOpts(t, dataDir, "s-1", "proj", func(s *db.Session) { s.FilePath = &src })
 			if pending {
 				clitest.PromoteScopedUpgrade(t, filepath.Join(dataDir, "sessions.db"))
 			}
@@ -890,7 +813,7 @@ func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {
 		"{\"type\":\"tool_result\",\"content\":\"creds:\\n" + exportFakeAWSKey + "\"}\n" +
 		"{\"type\":\"assistant\",\"content\":\"done\"}\n"
 	require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-	seedSessionWithOpts(t, dataDir, "s-secret", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "s-secret", "proj",
 		func(s *db.Session) { s.FilePath = &src })
 
 	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-secret")
@@ -923,7 +846,7 @@ func TestSessionExportDecodesCompressedSources(t *testing.T) {
 			dataDir := clitest.NewAgentDataDir(t)
 			src := filepath.Join(t.TempDir(), name)
 			require.NoError(t, os.WriteFile(src, compressed, 0o600))
-			seedSessionWithOpts(t, dataDir, "s-zstd", "proj", func(s *db.Session) {
+			daemontest.SeedSessionWithOpts(t, dataDir, "s-zstd", "proj", func(s *db.Session) {
 				s.Agent = string(agent)
 				s.FilePath = &src
 			})
@@ -968,7 +891,7 @@ func TestSessionExportFindsCurrentCodexRollout(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
 			}
 			stored := filepath.Join(dir, tt.stored)
-			seedSessionWithOpts(t, dataDir, "s-rollout", "proj", func(s *db.Session) {
+			daemontest.SeedSessionWithOpts(t, dataDir, "s-rollout", "proj", func(s *db.Session) {
 				s.Agent = string(parser.AgentCodex)
 				s.FilePath = &stored
 			})
@@ -989,7 +912,7 @@ func TestSessionExportRefusesToMaskBinarySource(t *testing.T) {
 			dataDir := clitest.NewAgentDataDir(t)
 			src := filepath.Join(t.TempDir(), name)
 			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-			seedSessionWithOpts(t, dataDir, "s-binary", "proj", func(s *db.Session) { s.FilePath = &src })
+			daemontest.SeedSessionWithOpts(t, dataDir, "s-binary", "proj", func(s *db.Session) { s.FilePath = &src })
 
 			out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-binary")
 			require.ErrorContains(t, err, "pass --reveal to write it unchanged")
@@ -1006,7 +929,7 @@ func TestSessionExportMasksTextWithZeroBytes(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	src := filepath.Join(t.TempDir(), "transcript.txt")
 	require.NoError(t, os.WriteFile(src, []byte("a.txt\x00b.txt\x00 use "+exportFakeAWSKey), 0o600))
-	seedSessionWithOpts(t, dataDir, "s-text", "proj", func(s *db.Session) { s.FilePath = &src })
+	daemontest.SeedSessionWithOpts(t, dataDir, "s-text", "proj", func(s *db.Session) { s.FilePath = &src })
 
 	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "s-text")
 	require.NoError(t, err)
@@ -1019,7 +942,7 @@ func TestSessionExportRefusesSharedDatabase(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	require.NoError(t, os.WriteFile(dbPath, []byte("a chat from another session"), 0o600))
 	virtualPath := dbPath + "#composer-1"
-	seedSessionWithOpts(t, dataDir, "cursor-ide:composer-1", "proj", func(s *db.Session) {
+	daemontest.SeedSessionWithOpts(t, dataDir, "cursor-ide:composer-1", "proj", func(s *db.Session) {
 		s.Agent = string(parser.AgentCursorIDE)
 		s.FilePath = &virtualPath
 	})
@@ -1090,7 +1013,7 @@ func TestSessionExportTraeStateDB(t *testing.T) {
 	dbPath := createTraeExportStateDB(t, root)
 	virtualPath := dbPath + "#session-1"
 
-	seedSessionWithOpts(t, dataDir, "trae:session-1", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "trae:session-1", "proj",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentTrae)
 			s.SourceSessionID = "session-1"
@@ -1183,7 +1106,7 @@ func TestSessionExportHermesStateDB(t *testing.T) {
 	dbPath := createHermesExportStateDB(t, root)
 	t.Setenv("HERMES_SESSIONS_DIR", filepath.Join(wrongRoot, "sessions"))
 
-	seedSessionWithOpts(t, dataDir, "hermes:child", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "hermes:child", "proj",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentHermes)
 			s.SourceSessionID = "child"
@@ -1207,7 +1130,7 @@ func TestSessionExportHermesStateDBWithoutSourceVersion(t *testing.T) {
 	root := t.TempDir()
 	dbPath := createHermesExportStateDB(t, root)
 
-	seedSessionWithOpts(t, dataDir, "hermes:child", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "hermes:child", "proj",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentHermes)
 			s.FilePath = &dbPath
@@ -1229,7 +1152,7 @@ func TestSessionExportAugureDesktopStateDB(t *testing.T) {
 	dbPath := createHermesExportStateDB(t, root)
 	virtualPath := dbPath + "#child"
 
-	seedSessionWithOpts(t, dataDir, "augure-desktop:child", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "augure-desktop:child", "proj",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentAugureDesktop)
 			s.SourceSessionID = "child"
@@ -1253,7 +1176,7 @@ func TestSessionExportAugureDesktopStateDBWithoutSourceSessionID(t *testing.T) {
 	dbPath := createHermesExportStateDB(t, root)
 	virtualPath := dbPath + "#child"
 
-	seedSessionWithOpts(t, dataDir, "augure-desktop:child", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "augure-desktop:child", "proj",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentAugureDesktop)
 			s.FilePath = &virtualPath
@@ -1285,7 +1208,7 @@ func TestSessionExportAugureDesktopDoesNotFallBackToHermesRoots(t *testing.T) {
 	// The fork's stored state.db is gone, so only a root search could
 	// resolve the session.
 	virtualPath := filepath.Join(t.TempDir(), "state.db") + "#child"
-	seedSessionWithOpts(t, dataDir, "augure-desktop:child", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "augure-desktop:child", "proj",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentAugureDesktop)
 			s.SourceSessionID = "child"
@@ -1317,7 +1240,7 @@ func TestSessionExport_AiderVirtualPathStreamsOnlySelectedRun(t *testing.T) {
 	rawID, ok := aider.AiderRawIDAt(history, 1)
 	require.True(t, ok, "run 1 raw ID")
 
-	seedSessionWithOpts(t, dataDir, "aider:"+rawID, "repo",
+	daemontest.SeedSessionWithOpts(t, dataDir, "aider:"+rawID, "repo",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentAider)
 			vp := aider.AiderVirtualPath(history, 1)
@@ -1346,7 +1269,7 @@ func TestSessionExport_AiderStaleIndexReResolvesBySessionID(t *testing.T) {
 	rawID, ok := aider.AiderRawIDAt(history, 1)
 	require.True(t, ok, "run 1 raw ID")
 
-	seedSessionWithOpts(t, dataDir, "aider:"+rawID, "repo",
+	daemontest.SeedSessionWithOpts(t, dataDir, "aider:"+rawID, "repo",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentAider)
 			vp := aider.AiderVirtualPath(history, 1)
@@ -1371,7 +1294,7 @@ func TestSessionExport_FailsWhenSourceMissing(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 
 	nonExistent := filepath.Join(t.TempDir(), "gone.jsonl")
-	seedSessionWithOpts(t, dataDir, "s-1", "proj",
+	daemontest.SeedSessionWithOpts(t, dataDir, "s-1", "proj",
 		func(s *db.Session) { s.FilePath = &nonExistent })
 
 	_, err := clitest.ExecuteCommand(newRootCommand(),
@@ -1503,7 +1426,7 @@ func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
 	port, err := strconv.Atoi(portText)
 	require.NoError(t, err)
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -2233,15 +2156,15 @@ func TestSessionSync_ColdArchiveWriteAutoStartsDaemon(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	rt := runtimetest.DaemonRuntimeFromTestURL(t, ts.URL)
-	oldStart := startBackgroundServeForTransport
-	startBackgroundServeForTransport = func(
+	oldStart := daemonctl.StartBackgroundServeForTransport
+	daemonctl.StartBackgroundServeForTransport = func(
 		_ context.Context, cfg *config.Config, timeout time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		assert.Equal(t, dataDir, cfg.DataDir)
-		assert.Equal(t, backgroundAutoStartReadyTimeout, timeout)
+		assert.Equal(t, daemonctl.BackgroundAutoStartReadyTimeout, timeout)
 		return rt, nil
 	}
-	t.Cleanup(func() { startBackgroundServeForTransport = oldStart })
+	t.Cleanup(func() { daemonctl.StartBackgroundServeForTransport = oldStart })
 
 	out, err := clitest.ExecuteCommand(newRootCommand(),
 		"session", "sync", "some-id")
@@ -2254,7 +2177,7 @@ func TestSessionSync_ColdArchiveWriteAutoStartsDaemon(t *testing.T) {
 // TestSessionWatch_ExitsOnCancel cancels only after the real service subscribes.
 func TestSessionWatch_ExitsOnCancel(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "s-watch", "proj")
+	daemontest.SeedSession(t, dataDir, "s-watch", "proj")
 
 	root := newRootCommand()
 	buf := &bytes.Buffer{}

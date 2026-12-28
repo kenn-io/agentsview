@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
@@ -196,7 +197,7 @@ func openStatsService(
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentRead, 0)
+	tr, err := daemonctl.EnsureTransport(cmd.Context(), &cfg, daemonctl.IntentRead, 0)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -609,9 +610,9 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 }
 
 func TestSharedServerSurvivesFailedStart(t *testing.T) {
-	previousTimeout := vectorsWriteLockRetryTimeout
-	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
+	previousTimeout := daemonctl.VectorsWriteLockRetryTimeout
+	daemonctl.VectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { daemonctl.VectorsWriteLockRetryTimeout = previousTimeout })
 	cases := []struct {
 		name string
 		// start blocks the first start, returns the owner, and returns a
@@ -1211,9 +1212,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 }
 
 func TestLiveEmbeddingsSetupStatusAndExportDuringWriteLockRetry(t *testing.T) {
-	previousTimeout := vectorsWriteLockRetryTimeout
-	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
+	previousTimeout := daemonctl.VectorsWriteLockRetryTimeout
+	daemonctl.VectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { daemonctl.VectorsWriteLockRetryTimeout = previousTimeout })
 	oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint

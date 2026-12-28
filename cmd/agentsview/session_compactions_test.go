@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -20,7 +21,7 @@ import (
 
 func TestSessionCompactions(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "compacted", Project: "project", Mut: func(s *db.Session) { s.EndedAt = new("2024-06-16T00:00:00Z") }},
 		clitest.SessionSeed{ID: "second", Project: "project", Mut: func(s *db.Session) { s.EndedAt = new("2024-06-15T00:00:00Z") }},
 		clitest.SessionSeed{ID: "evener:session", Project: "project", Mut: func(s *db.Session) { s.Agent = "evener"; s.EndedAt = new("2024-06-14T00:00:00Z") }},
@@ -67,7 +68,7 @@ func TestSessionCompactions(t *testing.T) {
 
 func TestSessionCompactionsFilters(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "bot", Project: "project", Mut: func(s *db.Session) {
 			s.EndedAt, s.IsAutomated, s.SessionKind = new("2024-06-20T00:00:00Z"), true, "roborev"
 		}},
@@ -126,7 +127,7 @@ func TestSessionCompactionsInvalidFlags(t *testing.T) {
 
 func TestCompactionLabelsRequireDaemonSupport(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
-	forbidStartBackgroundServeForTransport(t, "use the running daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "use the running daemon")
 	host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/version": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

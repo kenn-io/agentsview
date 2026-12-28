@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -77,10 +78,10 @@ func newFileCommand() *cobra.Command {
 		if rt != nil {
 			base = rt.BrowserURL
 			if base == "" {
-				base = urlFromDaemonRuntime(rt)
+				base = daemonctl.URLFromDaemonRuntime(rt)
 			}
 		}
-		archive, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
+		archive, err := daemonctl.OpenReadOnlyDBAllowScoped(cmd.Context(), cfg)
 		if err != nil {
 			return fmt.Errorf("opening local archive: %w", err)
 		}

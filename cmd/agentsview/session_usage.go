@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -33,7 +34,7 @@ import (
 )
 
 var (
-	sessionUsageWaitTimeout  = startupWaitTimeout
+	sessionUsageWaitTimeout  = daemonctl.StartupWaitTimeout
 	sessionUsagePollInterval = time.Second
 )
 
@@ -448,7 +449,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 			started = true
 			// Startup may become ready before the sync finishes draining sources.
 			go func() {
-				_, err := postDaemonPush[sync.SyncStats, sync.Progress](startupCtx, transport{URL: baseURL}, token, startupSyncOperation, apiclient.DaemonPushRequest{}, nil)
+				_, err := postDaemonPush[sync.SyncStats, sync.Progress](startupCtx, daemonctl.Transport{URL: baseURL}, token, startupSyncOperation, apiclient.DaemonPushRequest{}, nil)
 				result <- err
 			}()
 		}

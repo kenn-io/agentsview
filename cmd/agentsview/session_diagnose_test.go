@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -396,7 +397,7 @@ func TestSessionDiagnoseColdStartPreservesSourceSync(t *testing.T) {
 	port, err := strconv.Atoi(portText)
 	require.NoError(t, err)
 	var noSync []bool
-	stubStartBackgroundServeForTransport(t, func(_ context.Context, cfg *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(_ context.Context, cfg *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 		noSync = append(noSync, cfg.NoSync)
 		return &runtimestate.DaemonRuntime{Host: host, Port: port}, nil
 	})

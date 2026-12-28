@@ -11,65 +11,17 @@ import (
 	stdsync "sync"
 	"time"
 
-	"github.com/cenkalti/backoff/v7"
-
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
 
-	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/vector"
 )
-
-// vectorsWriteLockRetryInterval and vectorsWriteLockRetryTimeout bound how
-// long setupVectorServing waits for vectors.write.lock before giving up and
-// disabling vector serving for this daemon run. Package vars so tests can
-// shrink them.
-var (
-	vectorsWriteLockRetryInterval = 200 * time.Millisecond
-	vectorsWriteLockRetryTimeout  = 5 * time.Second
-)
-
-// acquireVectorsWriteLockWithRetry tries to acquire vectors.write.lock,
-// retrying briefly if another process (typically a long-running direct
-// `embeddings build`) currently holds it. It returns ok=false, err=nil — not
-// an error — once the retry window elapses with the lock still held, so
-// setupVectorServing can degrade (disable vector serving for this run)
-// rather than fail daemon startup: a long direct build must never block the
-// daemon from booting.
-func acquireVectorsWriteLockWithRetry(
-	ctx context.Context, dataDir string,
-) (*runtimestate.WriteOwnerLock, bool, error) {
-	deadline := time.Now().Add(vectorsWriteLockRetryTimeout)
-	lock, err := backoff.Retry(ctx, func() (*runtimestate.WriteOwnerLock, error) {
-		lock, err := runtimestate.TryAcquireNamedLock(dataDir, runtimestate.VectorsWriteLockFile)
-		if err == nil {
-			return lock, nil
-		}
-		if _, ok := errors.AsType[runtimestate.WriteOwnerLockHeldError](err); !ok {
-			return nil, backoff.Permanent(err)
-		}
-		if !time.Now().Before(deadline) {
-			return nil, backoff.Permanent(err)
-		}
-		return nil, err
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(vectorsWriteLockRetryInterval)),
-		backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(0))
-	if err == nil {
-		return lock, true, nil
-	}
-	retryErr := backoff.AsRetryError(err)
-	if errors.Is(retryErr.Cause, backoff.ErrPermanent) {
-		if _, ok := errors.AsType[runtimestate.WriteOwnerLockHeldError](retryErr.LastErr); !ok {
-			return nil, false, retryErr.LastErr
-		}
-	}
-	return nil, false, nil
-}
 
 // embedDebounceInterval bounds the wait from the first sync-completion signal.
 var embedDebounceInterval = 30 * time.Second
@@ -204,7 +156,7 @@ func (s *embedScheduler) run(
 	var waitC <-chan struct{}
 	arm := func(delay time.Duration) {
 		armed = true
-		resetTimer(debounceTimer, delay)
+		debounceTimer.Reset(delay)
 	}
 	retryCollision := func() {
 		var paused bool
@@ -281,7 +233,7 @@ func (s *embedScheduler) run(
 					pendingRelease()
 					pendingRelease = nil
 				}
-				resetTimer(debounceTimer, batteryRecheckInterval)
+				debounceTimer.Reset(batteryRecheckInterval)
 				continue
 			}
 			if pendingRelease == nil {
@@ -345,7 +297,7 @@ func (s *embedScheduler) run(
 				}
 				pendingBackstop = true
 				armed = false
-				resetTimer(debounceTimer, batteryRecheckInterval)
+				debounceTimer.Reset(batteryRecheckInterval)
 				continue
 			}
 			// With no error retry pending, a periodic reconciliation gets a
@@ -419,12 +371,6 @@ func stopTimer(t *time.Timer) {
 		default:
 		}
 	}
-}
-
-// resetTimer rearms t for d. Go 1.23 and later guarantee that Reset prevents a
-// subsequent receive from observing a stale value from the prior settings.
-func resetTimer(t *time.Timer, d time.Duration) {
-	t.Reset(d)
 }
 
 // wrapEmbeddingSyncEmitter connects successful sync and resync events to both
@@ -842,7 +788,7 @@ func setupVectorServing(
 		return vectorServing{}, nil
 	}
 
-	lock, ok, err := acquireVectorsWriteLockWithRetry(ctx, cfg.DataDir)
+	lock, ok, err := daemonctl.AcquireVectorsWriteLockWithRetry(ctx, cfg.DataDir)
 	if err != nil {
 		return vectorServing{}, fmt.Errorf("acquiring vectors write lock: %w", err)
 	}
@@ -850,7 +796,7 @@ func setupVectorServing(
 		log.Printf(
 			"serve: vectors.write.lock held by another process after %s; "+
 				"disabling vector serving for this run",
-			vectorsWriteLockRetryTimeout,
+			daemonctl.VectorsWriteLockRetryTimeout,
 		)
 		// The 501s this leaves behind must say why and how to recover: the
 		// generic "embeddings manager not available" reads like a missing

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
@@ -96,7 +97,7 @@ func TestImportSessionsReplace(t *testing.T) {
 
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
-	database, err := openDB(t.Context(), cfg)
+	database, err := daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	msgs, err := database.GetAllMessages(t.Context(), "claude-ai:replace-001")

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -118,7 +119,7 @@ func TestKataStatusCommandLocalProbeDoesNotStartDaemon(t *testing.T) {
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "0")
 	t.Setenv("AGENTSVIEW_PG_URL", "")
 	started := false
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		context.Context, *config.Config, time.Duration, bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true

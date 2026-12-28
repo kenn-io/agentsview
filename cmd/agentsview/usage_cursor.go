@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
@@ -74,14 +75,14 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	if err != nil {
 		return err
 	}
-	database, writeLock, err := openWriteDB(
+	database, writeLock, err := daemonctl.OpenWriteDB(
 		ctx,
 		appCfg,
 	)
 	if err != nil {
 		return err
 	}
-	defer closeWriteDB(database, writeLock)
+	defer daemonctl.CloseWriteDB(database, writeLock)
 
 	apiKey, err := appCfg.ResolveCursorAdminAPIKey()
 	if err != nil {

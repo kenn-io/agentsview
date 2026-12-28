@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -108,7 +109,7 @@ func TestMain(m *testing.M) {
 	// Match the default daemon fixtures; replacement tests set their own versions.
 	buildinfo.Version = "test"
 	if os.Getenv("AGENTSVIEW_TEST_REAL_CLI") == "1" {
-		startBackgroundServeForTransport = ensureBackgroundServe
+		daemonctl.StartBackgroundServeForTransport = daemonctl.EnsureBackgroundServe
 		disableExternalNetworkForRealCLITest()
 		if os.Getenv("AGENTSVIEW_TEST_FIXED_PRICING") == "1" {
 			// Restart fixtures exercise real syncs, which share a lock with
@@ -120,7 +121,7 @@ func TestMain(m *testing.M) {
 		atomic.StoreInt64(&runtimestate.StartProbeTickNanos, int64(20*time.Millisecond))
 		for name, target := range map[string]*time.Duration{
 			testStartupSyncGraceVar: &deferredStartupSyncGracePeriod,
-			clitest.ServeDrainVar:   &serveDrainTimeout,
+			clitest.ServeDrainVar:   &daemonctl.ServeDrainTimeout,
 		} {
 			if value := os.Getenv(name); value != "" {
 				var err error
@@ -216,7 +217,7 @@ func TestPGRawRuntimeReadinessFailureCleansBeforeReturn(t *testing.T) {
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), Host: "invalid host", Port: 12345, NoBrowser: true, PG: config.PGConfig{URL: "postgres://user@127.0.0.1:1/archive", AllowInsecure: true}}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			startup := replicaServeStartup{cfg: cfg, ctx: ctx, srv: server.New(cfg, nil, nil), rtOpts: serveRuntimeOptions{Mode: "pg-serve", RequestedPort: cfg.Port}, cleanup: func() { cleaned.Store(true) }}
+			startup := replicaServeStartup{cfg: cfg, ctx: ctx, srv: server.New(cfg, nil, nil), rtOpts: daemonctl.ServeRuntimeOptions{Mode: "pg-serve", RequestedPort: cfg.Port}, cleanup: func() { cleaned.Store(true) }}
 			if watch {
 				require.NoError(t, attachReplicaServeWatch(&startup, cancel, pgReplica{}, nil, &ReplicaPushConfig{}))
 			}

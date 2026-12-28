@@ -11,6 +11,7 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -85,7 +86,7 @@ func startupSyncOperation(
 // is decoded directly as the result T.
 func postDaemonPush[T, P any](
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	operation daemonPushOperation,
 	body apiclient.DaemonPushRequest,
@@ -134,7 +135,7 @@ func postDaemonPush[T, P any](
 }
 
 func daemonPushRequestForCapabilities(
-	tr transport, body apiclient.DaemonPushRequest,
+	tr daemonctl.Transport, body apiclient.DaemonPushRequest,
 ) apiclient.DaemonPushRequest {
 	if body.WatchBatch != nil && tr.Runtime != nil && tr.Runtime.API > 0 &&
 		tr.Runtime.API < server.ScopedWatchPushAPIVersion {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -268,7 +269,7 @@ func runRawSyncWatch(ctx context.Context, watchCfg rawSyncWatchConfig) error {
 	if err := validateRawSyncWatchConfig(watchCfg, conn.Credential); err != nil {
 		return err
 	}
-	archiveOnly, err := archiveModeAfterRecovery(ctx, appCfg)
+	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(ctx, appCfg)
 	if err != nil {
 		return err
 	}
@@ -640,12 +641,8 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 
 func rawSyncFilesystemRoots(roots []string) []string {
 	return slices.DeleteFunc(append([]string(nil), roots...), func(root string) bool {
-		return root == "" || rawSyncS3Root(root)
+		return root == "" || daemonctl.RawSyncS3Root(root)
 	})
-}
-
-func rawSyncS3Root(root string) bool {
-	return strings.HasPrefix(strings.ToLower(root), "s3://")
 }
 
 func rawSyncConfiguredRootForPath(configuredRoots []string, watchPath string) string {
@@ -676,7 +673,7 @@ func runRawSyncStatus(ctx context.Context, out io.Writer) error {
 	report := struct {
 		rawcheckpoint.ClientStatus
 		UnsupportedEnabledProviders []string `json:"unsupported_enabled_providers,omitempty"`
-	}{UnsupportedEnabledProviders: unsupportedRawSyncProviders(cfg)}
+	}{UnsupportedEnabledProviders: daemonctl.UnsupportedRawSyncProviders(cfg)}
 	path := rawSyncCheckpointPath(cfg.DataDir)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return writeRawSyncStatus(out, report)

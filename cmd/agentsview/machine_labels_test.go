@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
@@ -132,7 +133,7 @@ func TestSessionListHumanSkipsMachineCatalog(t *testing.T) {
 func TestSessionListJSONIncludesMachineLabelCatalog(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	const machineKey = "machine-key"
-	seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{
+	daemontest.SeedSessionsWithOpts(t, dataDir, clitest.SessionSeed{
 		ID:      "session-with-machine-label",
 		Project: "machine-label-project",
 		Mut: func(s *db.Session) {

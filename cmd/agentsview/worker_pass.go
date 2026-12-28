@@ -15,6 +15,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -452,11 +453,11 @@ func launchSyncWorkerProcess(
 	}
 
 	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...) //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
-	// Config forwarding mirrors startServeBackgroundProcess: the child inherits
+	// Config forwarding mirrors StartServeBackgroundProcess: the child inherits
 	// the parent environment (per-agent dir overrides, AGENTSVIEW_* vars), plus
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards
 	// the parent's serve config flags so CLI overrides also reach the child.
-	cmd.Env = append(os.Environ(), syncWorkerChildEnvVar+"=1")
+	cmd.Env = append(os.Environ(), daemonctl.SyncWorkerChildEnvVar+"=1")
 	privacy, err := json.Marshal(syncWorkerPrivacy{cfg.ArchiveContent, cfg.SyncIncludeCwdPrefixes, cfg.ResultContentBlockedCategories, cfg.ToolResultImages, cfg.NoTrailerScan})
 	if err != nil {
 		return workerResult{}, fmt.Errorf("%w: encoding running privacy policy: %w", errWorkerSpawn, err)

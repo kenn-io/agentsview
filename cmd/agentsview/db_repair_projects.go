@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -30,7 +31,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 			}
 			var report db.RepositoryProjectRepair
 			if apply {
-				database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+				database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
 					cli.ApplyClassifierConfig(cfg)
 					return db.OpenForRepositoryProjectRepair(ctx, cfg.DBPath, cfg.ArchiveContent,
 						repairOpenOptions(cfg)...)
@@ -38,7 +39,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				defer closeWriteDB(database, lock)
+				defer daemonctl.CloseWriteDB(database, lock)
 				if err := requireBoundWorktreeMappings(cfg, database); err != nil {
 					return err
 				}
@@ -47,7 +48,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 					return err
 				}
 			} else {
-				database, err := openReadOnlyDB(cmd.Context(), cfg)
+				database, err := daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
 				if err != nil {
 					return err
 				}
@@ -118,7 +119,7 @@ func repairOpenOptions(cfg config.Config) []db.OpenOption {
 	if cfg.InstallationID == "" {
 		return options
 	}
-	adopt := adoptLocalInstallation(cfg)
+	adopt := daemonctl.AdoptLocalInstallation(cfg)
 	return append(options, db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
 		if err := requireArchiveOwnedByThisInstallation(ctx, cfg, database); err != nil {
 			return err

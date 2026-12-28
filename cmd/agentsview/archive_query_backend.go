@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 
 	"go.kenn.io/agentsview/internal/activity"
@@ -95,7 +96,7 @@ func resolveArchiveQueryBackend(
 			return nil, nil, err
 		}
 		if server != "" {
-			return daemonArchiveQueryBackend{tr: transport{Mode: transportHTTP, URL: server}, authToken: token}, func() {}, nil
+			return daemonArchiveQueryBackend{tr: daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: server}, authToken: token}, func() {}, nil
 		}
 	}
 
@@ -113,14 +114,14 @@ func resolveArchiveQueryBackendWithConfig(
 ) (archiveQueryBackend, func(), error) {
 	hosted := cfg.HostedRawMode()
 	if hosted {
-		fmt.Fprintln(os.Stderr, hostedLocalHistoryWarning)
+		fmt.Fprintln(os.Stderr, daemonctl.HostedLocalHistoryWarning)
 	}
 	if !policy.Offline {
 		tr, err := resolveArchiveQueryTransport(ctx, &cfg, policy)
 		if err != nil {
 			return nil, nil, fmt.Errorf("detecting daemon: %w", err)
 		}
-		if tr.Mode == transportHTTP {
+		if tr.Mode == daemonctl.TransportHTTP {
 			switch {
 			case !tr.ReadOnly,
 				policy.ReadOnlyDaemon == archiveQueryUseReadOnlyDaemon:
@@ -157,7 +158,7 @@ func resolveArchiveQueryBackendWithConfig(
 	if err != nil {
 		return nil, nil, err
 	}
-	cleanup := func() { closeWriteDB(database, writeLock) }
+	cleanup := func() { daemonctl.CloseWriteDB(database, writeLock) }
 	archiveOnly, err := database.IsArchiveOnly(ctx)
 	if err != nil {
 		cleanup()
@@ -176,7 +177,7 @@ func resolveArchiveQueryTransport(
 	ctx context.Context,
 	cfg *config.Config,
 	policy archiveQueryPolicy,
-) (transport, error) {
+) (daemonctl.Transport, error) {
 	hosted := cfg.HostedRawMode()
 	if !hosted {
 		cfg.CollectOnNoSync = true
@@ -185,17 +186,17 @@ func resolveArchiveQueryTransport(
 		// Queries that skip startup ingestion can read committed data
 		// while the daemon syncs after readiness.
 		cfg.SkipInitialSync = policy.SkipInitialSync
-		return ensureTransportContext(ctx, cfg, transportIntentArchiveWrite, 0)
+		return daemonctl.EnsureTransport(ctx, cfg, daemonctl.IntentArchiveWrite, 0)
 	}
 	if policy.NoSync {
 		cfg.NoSync = false
 		cfg.SkipInitialSync = true
 	}
-	return ensureTransportContext(ctx, cfg, transportIntentRead, 0)
+	return daemonctl.EnsureTransport(ctx, cfg, daemonctl.IntentRead, 0)
 }
 
 func directReadOnlyArchiveQueryError(
-	tr transport,
+	tr daemonctl.Transport,
 	policy archiveQueryPolicy,
 ) error {
 	reason := tr.DirectReason
@@ -225,13 +226,13 @@ func openArchiveQueryDB(
 	readOnly bool,
 ) (*db.DB, *runtimestate.WriteOwnerLock, error) {
 	if readOnly || cfg.HostedRawMode() {
-		database, err := openReadOnlyDBAllowScoped(ctx, cfg)
+		database, err := daemonctl.OpenReadOnlyDBAllowScoped(ctx, cfg)
 		if err != nil {
 			return nil, nil, fmt.Errorf("opening database: %w", err)
 		}
 		return database, nil, nil
 	}
-	database, writeLock, err := openWriteDB(ctx, cfg)
+	database, writeLock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening database: %w", err)
 	}
@@ -239,7 +240,7 @@ func openArchiveQueryDB(
 }
 
 type daemonArchiveQueryBackend struct {
-	tr        transport
+	tr        daemonctl.Transport
 	authToken string
 	noSync    bool
 	hosted    bool
@@ -378,7 +379,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
 	hosted := b.cfg.HostedRawMode()
-	applyCustomPricing(b.database, b.cfg)
+	daemonctl.ApplyCustomPricing(b.database, b.cfg)
 	if !hosted {
 		ensureUsagePricing(ctx, b.database, b.offline, b.cfg.CustomModelPricing)
 	}

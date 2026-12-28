@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -157,7 +158,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		})
 	}
 	fail := func(err error) (replicaServeStartup, error) { cleanup(); return replicaServeStartup{}, err }
-	if err = applyRequiredCursorSecret(store, app); err != nil {
+	if err = daemonctl.ApplyRequiredCursorSecret(store, app); err != nil {
 		return fail(err)
 	}
 	store.SetCustomPricing(app.CustomModelPricing)
@@ -231,8 +232,8 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 			return fail(err)
 		}
 	}
-	rtOpts := serveRuntimeOptions{Mode: "pg-serve", BasePath: basePath, RequestedPort: app.Port}
-	app, listener, err = claimServeRuntimeConfig(ctx, app, rtOpts)
+	rtOpts := daemonctl.ServeRuntimeOptions{Mode: "pg-serve", BasePath: basePath, RequestedPort: app.Port}
+	app, listener, err = daemonctl.ClaimServeRuntimeConfig(ctx, app, rtOpts)
 	if err != nil {
 		return fail(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -81,7 +82,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		}
 	}
 
-	files := fmt.Sprintf("%d original transcript file%s from disk", len(removable), pluralSuffix(len(removable)))
+	files := fmt.Sprintf("%d original transcript file%s from disk", len(removable), daemonctl.PluralSuffix(len(removable)))
 	if cfg.DryRun {
 		fmt.Fprintf(p.Out, "\nPruning would delete %s.\n", files)
 		fmt.Fprintln(p.Out, "\nDry run: no changes made.")
@@ -90,7 +91,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	if !cfg.Yes {
 		msg := fmt.Sprintf(
-			"\nDelete %d session%s from the archive and %s?", len(candidates), pluralSuffix(len(candidates)), files,
+			"\nDelete %d session%s from the archive and %s?", len(candidates), daemonctl.PluralSuffix(len(candidates)), files,
 		)
 		if !cli.Confirm(p.In, p.Out, msg) {
 			fmt.Fprintln(p.Out, "Aborted.")
@@ -158,7 +159,7 @@ func (p *Pruner) deleteCandidates(ctx context.Context, candidates []db.Session, 
 	fmt.Fprintf(p.Out,
 		"\nDeleted %d session%s, removed %d file%s"+
 			" (%s reclaimed)",
-		deleted, pluralSuffix(deleted), filesRemoved, pluralSuffix(filesRemoved), cli.FormatBytes(bytesReclaimed),
+		deleted, daemonctl.PluralSuffix(deleted), filesRemoved, daemonctl.PluralSuffix(filesRemoved), cli.FormatBytes(bytesReclaimed),
 	)
 	if filesKept > 0 {
 		writeKeptFiles(p.Out, "left", filesKept)
@@ -206,7 +207,7 @@ func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, 
 		filter.KeepIDs = append(filter.KeepIDs, s.ID)
 	}
 	if kept > 0 {
-		fmt.Fprintf(p.Out, "Keeping %d session%s with a star or pinned messages, plus any parent sessions and subagents.\n", kept, pluralSuffix(kept))
+		fmt.Fprintf(p.Out, "Keeping %d session%s with a star or pinned messages, plus any parent sessions and subagents.\n", kept, daemonctl.PluralSuffix(kept))
 	}
 	if len(filter.KeepIDs) > before {
 		if len(filter.KeepIDs) > before+kept && !slices.ContainsFunc(filter.KeepIDs[:before], func(id string) bool { return !saved[id] }) {
@@ -247,7 +248,7 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) {
 
 	fmt.Fprintf(w,
 		"Found %d session%s (%s on disk)",
-		len(sessions), pluralSuffix(len(sessions)), cli.FormatBytes(totalSize),
+		len(sessions), daemonctl.PluralSuffix(len(sessions)), cli.FormatBytes(totalSize),
 	)
 	if trashed > 0 {
 		fmt.Fprintf(w, ", %d in trash", trashed)
@@ -265,7 +266,7 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) {
 }
 
 func writeKeptFiles(w io.Writer, verb string, count int) {
-	fmt.Fprintf(w, ", %s %d source file%s in place", verb, count, pluralSuffix(count))
+	fmt.Fprintf(w, ", %s %d source file%s in place", verb, count, daemonctl.PluralSuffix(count))
 }
 
 func keepSourceFile(s db.Session, shared map[string]bool) bool {
@@ -434,7 +435,7 @@ func runPrune(ctx context.Context, cfg PruneConfig) {
 		cli.Fatal("loading config: %v", err)
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	database, writeLock, err := daemonctl.OpenWriteDB(ctx, appCfg)
 	if err != nil {
 		cli.Fatal("opening database: %v", err)
 	}
@@ -445,7 +446,7 @@ func runPrune(ctx context.Context, cfg PruneConfig) {
 		In:  os.Stdin,
 	}
 	err = pruner.Prune(ctx, cfg)
-	closeWriteDB(database, writeLock)
+	daemonctl.CloseWriteDB(database, writeLock)
 	if err != nil {
 		cli.Fatal("prune: %v", err)
 	}

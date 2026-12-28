@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/requestsign"
@@ -235,32 +236,32 @@ func newInsightGenerateCommand() *cobra.Command {
 
 func resolveInsightTransport(
 	cmd *cobra.Command,
-) (transport, string, error) {
+) (daemonctl.Transport, string, error) {
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote != "" {
 		token, err := explicitServerToken(cmd)
 		if err != nil {
-			return transport{}, "", err
+			return daemonctl.Transport{}, "", err
 		}
-		return transport{
-			Mode: transportHTTP,
+		return daemonctl.Transport{
+			Mode: daemonctl.TransportHTTP,
 			URL:  remote,
 		}, token, nil
 	}
 
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
-		return transport{}, "", fmt.Errorf("loading config: %w", err)
+		return daemonctl.Transport{}, "", fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(
-		cmd.Context(), &cfg, transportIntentRead, 0,
+	tr, err := daemonctl.EnsureTransport(
+		cmd.Context(), &cfg, daemonctl.IntentRead, 0,
 	)
 	if err != nil {
-		return transport{}, "", err
+		return daemonctl.Transport{}, "", err
 	}
-	if tr.Mode != transportHTTP || strings.TrimSpace(tr.URL) == "" {
-		return transport{}, "", errors.New(
+	if tr.Mode != daemonctl.TransportHTTP || strings.TrimSpace(tr.URL) == "" {
+		return daemonctl.Transport{}, "", errors.New(
 			"insight commands require a running daemon; start one or pass --server",
 		)
 	}
@@ -269,7 +270,7 @@ func resolveInsightTransport(
 
 func doInsightRequest(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	token, method, path string,
 	query url.Values,
 	body io.Reader,
@@ -291,7 +292,7 @@ func doInsightRequest(
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
-		if origin := daemonOriginURL(tr.URL); origin != "" {
+		if origin := daemonctl.DaemonOriginURL(tr.URL); origin != "" {
 			req.Header.Set("Origin", origin)
 		}
 	}
@@ -339,7 +340,7 @@ func insightRequestBaseURL(raw string) string {
 
 func postInsightGenerate(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	token string,
 	req insightGenerateRequest,
 	progress io.Writer,

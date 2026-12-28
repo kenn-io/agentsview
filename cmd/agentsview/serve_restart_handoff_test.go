@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -138,7 +139,7 @@ func startRestartFixtureAt(t *testing.T, dataDir, mode string, args ...string) (
 		defer stop()
 		cfg, err := config.Load(nil)
 		assert.NoError(t, err)
-		_, err = stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir, AuthToken: cfg.AuthToken})
+		_, err = daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir, AuthToken: cfg.AuthToken})
 		assert.NoError(t, err)
 		if done != nil {
 			select {
@@ -161,7 +162,7 @@ func startRestartFixtureAt(t *testing.T, dataDir, mode string, args ...string) (
 func waitForBackgroundLaunchLock(t *testing.T, dataDir string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		lock, acquired := acquireBackgroundLaunchLock(dataDir)
+		lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 		if acquired {
 			assert.NoError(t, lock.Unlock())
 		}
@@ -286,7 +287,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer stop()
-		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 		assert.NoError(t, err)
 		select {
 		case <-done:
@@ -448,7 +449,7 @@ func TestServeRestartRefusesInvalidConfig(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Contains(t, string(body), "parsing config")
-	lock, acquired := acquireBackgroundLaunchLock(dataDir)
+	lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 	require.True(t, acquired, "refused restart must release launch ownership")
 	require.NoError(t, lock.Unlock())
 	require.NoError(t, os.WriteFile(path, saved, 0o600))
@@ -524,7 +525,7 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Contains(t, string(body), fmt.Sprintf("port %d on ::1 is unavailable", port))
-	lock, acquired := acquireBackgroundLaunchLock(dataDir)
+	lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 	require.True(t, acquired, "refused restart must release launch ownership")
 	require.NoError(t, lock.Unlock())
 	current := runtimestate.FindDaemonRuntime(t.Context(), dataDir)
@@ -546,7 +547,7 @@ func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer cancel()
-		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 		assert.NoError(t, err)
 	})
 	output, err := exec.CommandContext(t.Context(), os.Args[0], "session", "list", "--json").CombinedOutput()
@@ -595,7 +596,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	t.Cleanup(func() {
 		stopCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer stop()
-		_, _ = stopWritableDaemonsForUpdate(stopCtx, config.Config{DataDir: dataDir})
+		_, _ = daemonctl.StopWritableDaemonsForUpdate(stopCtx, config.Config{DataDir: dataDir})
 		select {
 		case <-done:
 			if t.Failed() {
@@ -666,7 +667,7 @@ func TestRestartClosesStalledRequestAndRetainsLaunchLock(t *testing.T) {
 			conn, reader := stallRestartSettingsRequest(t, rt.Port, "/example")
 			previous := restartTestInstance(t, base, "")
 			restartTestSend(t, http.MethodPost, base+"/api/v1/daemon/restart", "", "", http.StatusOK)
-			lock, acquired := acquireBackgroundLaunchLock(dataDir)
+			lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 			if acquired {
 				require.NoError(t, lock.Unlock())
 			}
@@ -683,7 +684,7 @@ func TestRestartClosesStalledRequestAndRetainsLaunchLock(t *testing.T) {
 					resultCh <- result{err: err}
 					return
 				}
-				current, err := ensureBackgroundServe(t.Context(), &cfg, 30*time.Second, false)
+				current, err := daemonctl.EnsureBackgroundServe(t.Context(), &cfg, 30*time.Second, false)
 				resultCh <- result{runtime: current, err: err}
 			}()
 			require.Eventually(t, func() bool {
@@ -760,7 +761,7 @@ func TestTerminationDuringRestartStopsServer(t *testing.T) {
 		require.FailNow(t, "server started again after termination during restart")
 	}
 	assert.Empty(t, restartTestInstance(t, base, ""))
-	lock, acquired := acquireBackgroundLaunchLock(dataDir)
+	lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 	require.True(t, acquired, "termination must release restart ownership")
 	require.NoError(t, lock.Unlock())
 }
@@ -782,7 +783,7 @@ func TestServeRestartPortChoiceWhenOccupied(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer stop()
-		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 		assert.NoError(t, err)
 		select {
 		case <-done:
@@ -822,13 +823,13 @@ func TestServeRestartPreservesAutoPortForUpdate(t *testing.T) {
 			if mode == "background" {
 				waitForBackgroundLaunchLock(t, dataDir)
 			}
-			stopped, err := stopWritableDaemonsForUpdate(t.Context(), config.Config{DataDir: dataDir})
+			stopped, err := daemonctl.StopWritableDaemonsForUpdate(t.Context(), config.Config{DataDir: dataDir})
 			require.NoError(t, err)
 			require.True(t, stopped.Stopped)
 			require.Equal(t, rt.Port, stopped.Port)
 			// Simulate another process claiming the previous port before update.
 			stopped.Port = occupiedPort
-			args := serveBackgroundChildArgs(restartDaemonAfterUpdateArgs(config.Config{}, stopped))
+			args := daemonctl.ServeBackgroundChildArgs(daemonctl.RestartDaemonAfterUpdateArgs(config.Config{}, stopped))
 			cmd := newServeCommand()
 			require.NoError(t, cmd.Flags().Parse(args[1:]))
 			cfg, err := config.LoadPFlags(cmd.Flags())
@@ -837,7 +838,7 @@ func TestServeRestartPreservesAutoPortForUpdate(t *testing.T) {
 			require.Zero(t, cfg.Port)
 			port, err := cmd.Flags().GetInt("restart-port")
 			require.NoError(t, err)
-			next, nextOpts, err := prepareRunServeRuntimeConfig(t.Context(), cfg, port, nil)
+			next, nextOpts, err := daemonctl.PrepareRunServeRuntimeConfig(t.Context(), cfg, port, nil)
 			require.NoError(t, err)
 			require.NoError(t, nextOpts.Listener.Close())
 			assert.Positive(t, next.Port)
@@ -1046,7 +1047,7 @@ func restartTestPing(t *testing.T, client *http.Client, base string) (*http.Resp
 
 func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	t.Parallel()
-	assert.Empty(t, serveHandoffPortArgs(0, nil))
+	assert.Empty(t, daemonctl.ServeHandoffPortArgs(0, nil))
 }
 
 func TestSessionExportCollectionOff(t *testing.T) {

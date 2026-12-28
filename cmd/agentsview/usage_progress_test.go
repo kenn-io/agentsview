@@ -18,6 +18,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -45,7 +47,7 @@ func TestUsageCommandsDeferStartupSync(t *testing.T) {
 				ts, _ = clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "codex:session-a"})
 			}
 			started := false
-			stubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
+			daemontest.StubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 				started = true
 				if command == "statusline" {
 					_, ok := ctx.Deadline()
@@ -100,7 +102,7 @@ func TestStatuslineReturnsSavedTotalsDuringStartupSync(t *testing.T) {
 	}()
 	<-held
 	defer func() { close(release); <-finished }()
-	stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 		return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 	})
 	var output bytes.Buffer
@@ -126,7 +128,7 @@ func TestDailyUsageDefersReconciliationUntilFreshQuery(t *testing.T) {
 	ts.Config.Handler = srv.Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)
-	stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, _ bool) (*runtimestate.DaemonRuntime, error) {
 		runtimetest.RegisterTestRuntime(t, cfg.DataDir, ts.URL, false)
 		return runtimetest.DaemonRuntimeFromTestURL(t, ts.URL), nil
 	})
@@ -174,7 +176,7 @@ func TestFetchHTTPDailyUsageStreamsProgressAndResult(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 	var phases []string
-	got, err := fetchHTTPDailyUsage(t.Context(), transport{URL: ts.URL}, "test-token", dailyUsageQuery{
+	got, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: ts.URL}, "test-token", dailyUsageQuery{
 		Progress: func(phase string) { phases = append(phases, phase) },
 	})
 	require.NoError(t, err)
@@ -196,7 +198,7 @@ func TestFetchHTTPDailyUsageReportsStreamFailures(t *testing.T) {
 				fmt.Fprint(w, tc.input)
 			}))
 			t.Cleanup(ts.Close)
-			_, err := fetchHTTPDailyUsage(t.Context(), transport{URL: ts.URL}, "", dailyUsageQuery{
+			_, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: ts.URL}, "", dailyUsageQuery{
 				Progress: func(string) {},
 			})
 			require.ErrorContains(t, err, tc.want)

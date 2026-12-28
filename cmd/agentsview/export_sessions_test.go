@@ -28,6 +28,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -789,7 +791,7 @@ func TestExportSessionsArchiveOnlyPending(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
 			}
-			forbidStartBackgroundServeForTransport(t, "archive-only export must not start a daemon")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "archive-only export must not start a daemon")
 			for _, args := range [][]string{{"export", "sessions"}, {"export", "sessions", "--wait"}} {
 				stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), args...)
 				require.ErrorContains(t, err, "archive-only")
@@ -802,7 +804,7 @@ func TestExportSessionsArchiveOnlyPending(t *testing.T) {
 
 func TestExportSessionsFieldsWithoutProjectIdentitySkipPendingBackfill(t *testing.T) {
 	pendingExportArchive(t, true)
-	forbidStartBackgroundServeForTransport(t, "field export without project must not start a daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "field export without project must not start a daemon")
 	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions",
 		"--format", "ndjson", "--all", "--fields", "id")
 	require.NoError(t, err)
@@ -979,7 +981,7 @@ func stubExportDaemon(t *testing.T, dir string) func() {
 			child = nil
 		}
 	}
-	stubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, replace bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, replace bool) (*runtimestate.DaemonRuntime, error) {
 		if replace {
 			return nil, errors.New("unexpected daemon replacement")
 		}
@@ -1037,7 +1039,7 @@ func TestExportFailureSurvivesInterruptedDaemonStartup(t *testing.T) {
 	_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, last_error) VALUES (?, 'failed', 'disk error')`, db.ProjectIdentityBackfillName)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, err := openDBWithProgress(t.Context(), config.Config{DBPath: path, DataDir: filepath.Dir(path)}, nil)
+	database, err := daemonctl.OpenDBWithProgress(t.Context(), config.Config{DBPath: path, DataDir: filepath.Dir(path)}, nil)
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	status, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "status")
@@ -1145,7 +1147,7 @@ func TestExportDaemonStartupCases(t *testing.T) {
 	t.Run("startup error", func(t *testing.T) {
 		dir := clitest.DataDir(t)
 		failure := errors.New("launch failed")
-		stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
+		daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 			return nil, failure
 		})
 		cfg := config.Config{DataDir: dir}
@@ -1157,7 +1159,7 @@ func TestExportDaemonStartupCases(t *testing.T) {
 		host, port := runtimetest.PingServer(t)
 		runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", true)
 		started := false
-		stubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, replace bool) (*runtimestate.DaemonRuntime, error) {
+		daemontest.StubStartBackgroundServeForTransport(t, func(_ context.Context, _ *config.Config, _ time.Duration, replace bool) (*runtimestate.DaemonRuntime, error) {
 			started = true
 			assert.False(t, replace)
 			return &runtimestate.DaemonRuntime{}, nil
@@ -1173,7 +1175,7 @@ func TestExportDaemonStartupCases(t *testing.T) {
 		host, port := runtimetest.PingServer(t)
 		runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", true)
 		t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-		forbidStartBackgroundServeForTransport(t, "autostart disabled")
+		daemontest.ForbidStartBackgroundServeForTransport(t, "autostart disabled")
 		cfg := config.Config{DataDir: dir}
 		_, err := startExportDaemon(t.Context(), &cfg)
 		assert.ErrorContains(t, err, "agentsview daemon start")
@@ -1191,7 +1193,7 @@ func TestExportWaitRejectsIncompatibleDaemon(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := pendingExportArchive(t, false)
 			runtimetest.WriteLiveRuntime(t, filepath.Dir(path), false, clitest.WithRuntimeVersion(tc.name), runtimetest.WithRuntimeAPIVersion(tc.api))
-			forbidStartBackgroundServeForTransport(t, "incompatible daemon")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "incompatible daemon")
 			stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--wait")
 			require.Error(t, err)
 			if tc.name == "older" {
@@ -1230,7 +1232,7 @@ func TestExportWaitCursorResetSuppressesStubStartupProgress(t *testing.T) {
 	host, port := runtimetest.PingServer(t)
 	started := false
 	polled := make(chan struct{})
-	stubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, replace bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(ctx context.Context, cfg *config.Config, _ time.Duration, replace bool) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		if replace {
 			return nil, errors.New("unexpected replacement")
@@ -1272,7 +1274,7 @@ func TestExportWaitCursorResetSuppressesStubStartupProgress(t *testing.T) {
 
 func TestExportSessionsWaitReadyDoesNotStartDaemon(t *testing.T) {
 	clitest.SeedExportSessionsArchive(t)
-	forbidStartBackgroundServeForTransport(t, "ready export must not start a daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "ready export must not start a daemon")
 	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--wait")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
@@ -1303,7 +1305,7 @@ func TestExportSessionsFailedBackfillDoesNotStartDaemon(t *testing.T) {
 	_, err = raw.ExecContext(t.Context(), `INSERT INTO background_migrations (name, state, total_items, completed_items, last_error) VALUES ('session_project_identity_snapshots_v1', 'failed', 1, 0, 'metadata unavailable')`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	forbidStartBackgroundServeForTransport(t, "failed backfill must not start a daemon")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "failed backfill must not start a daemon")
 	stdout, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "sessions", "--wait")
 	require.ErrorContains(t, err, "project identification failed: metadata unavailable; run `agentsview daemon restart`, then check `agentsview export status`")
 	assert.Empty(t, stdout)

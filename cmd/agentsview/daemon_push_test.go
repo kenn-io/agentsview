@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
@@ -116,7 +117,7 @@ func TestPostDaemonPushConsumesSSE(t *testing.T) {
 
 	var progress []storage.PushProgress
 	result, err := postDaemonPush[storage.PushResult](
-		t.Context(), transport{URL: ts.URL}, "", replicaPushOperations["pg"],
+		t.Context(), daemonctl.Transport{URL: ts.URL}, "", replicaPushOperations["pg"],
 		apiclient.DaemonPushRequest{},
 		func(p storage.PushProgress) { progress = append(progress, p) },
 	)
@@ -137,7 +138,7 @@ func TestPostDaemonPushJSONFallback(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	result, err := postDaemonPush[storage.PushResult, storage.PushProgress](
-		t.Context(), transport{URL: ts.URL}, "", replicaPushOperations["pg"],
+		t.Context(), daemonctl.Transport{URL: ts.URL}, "", replicaPushOperations["pg"],
 		apiclient.DaemonPushRequest{}, nil,
 	)
 	require.NoError(t, err)
@@ -174,7 +175,7 @@ func TestDaemonPushWatchTransportRetriesWithoutScopeForOlderSchema(t *testing.T)
 		DeferredRoots:  []string{"/offline"},
 	}
 	result, err := postDaemonPush[storage.PushResult, storage.PushProgress](
-		t.Context(), transport{URL: ts.URL}, "", replicaPushOperations["pg"],
+		t.Context(), daemonctl.Transport{URL: ts.URL}, "", replicaPushOperations["pg"],
 		apiclient.DaemonPushRequest{WatchBatch: &batch, WatchRecovery: &recovery}, nil,
 	)
 	require.NoError(t, err)
@@ -199,7 +200,7 @@ func TestDaemonPushWatchTransportOmitsScopeForKnownOlderDaemon(t *testing.T) {
 
 	batch := apiclient.SyncWatchBatch{Paths: []string{"/sessions/changed.jsonl"}}
 	result, err := postDaemonPush[storage.PushResult, storage.PushProgress](
-		t.Context(), transport{
+		t.Context(), daemonctl.Transport{
 			URL: ts.URL,
 			Runtime: &runtimestate.DaemonRuntime{
 				API: server.ScopedWatchPushAPIVersion - 1,
@@ -242,7 +243,7 @@ func TestDaemonArchivePushCompatibility(t *testing.T) {
 			t.Cleanup(daemon.Close)
 
 			result, err := postDaemonPush[storage.PushResult, storage.PushProgress](
-				t.Context(), transport{URL: daemon.URL, Runtime: &runtimestate.DaemonRuntime{API: tt.api}},
+				t.Context(), daemonctl.Transport{URL: daemon.URL, Runtime: &runtimestate.DaemonRuntime{API: tt.api}},
 				"", replicaPushOperations["pg"], apiclient.DaemonPushRequest{NoSourceSync: new(true)}, nil,
 			)
 			require.NoError(t, err)
@@ -294,7 +295,7 @@ func TestPostDaemonPushReportsWhetherThePushStarted(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := postDaemonPush[storage.PushResult, storage.PushProgress](
-				t.Context(), transport{URL: tt.url}, "", replicaPushOperations["pg"],
+				t.Context(), daemonctl.Transport{URL: tt.url}, "", replicaPushOperations["pg"],
 				apiclient.DaemonPushRequest{}, nil,
 			)
 			require.Error(t, err)

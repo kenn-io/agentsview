@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -397,13 +398,6 @@ func unpricedNote(models []string) string {
 	return "unpriced: " + cli.SanitizeTerminal(strings.Join(models, ", "))
 }
 
-func applyCustomPricing(database *db.DB, cfg config.Config) {
-	if len(cfg.CustomModelPricing) == 0 {
-		return
-	}
-	database.SetCustomPricing(cfg.CustomModelPricing)
-}
-
 // ensureFreshData makes sure the database reflects recent
 // session file changes before serving a usage query.
 //
@@ -466,7 +460,7 @@ func ensureFreshData(
 	if runtimestate.IsLocalDaemonActive(ctx, appCfg.DataDir, appCfg.AuthToken) {
 		stale := true
 		if rt := runtimestate.FindWritableDaemonRuntime(ctx, appCfg.DataDir, appCfg.AuthToken); rt != nil {
-			api, err := apiclient.NewHTTPClient(transportFromRuntime(rt).URL, appCfg.AuthToken, &http.Client{Timeout: 30 * time.Second})
+			api, err := apiclient.NewHTTPClient(daemonctl.TransportFromRuntime(rt).URL, appCfg.AuthToken, &http.Client{Timeout: 30 * time.Second})
 			if err == nil {
 				ctx, archiveStale := apiclient.TrackArchiveFreshness(ctx, nil)
 				// Wake idle ingestion through an in-memory status read.
@@ -566,47 +560,7 @@ func ensureUsagePricing(
 func applyFallbackPricing(
 	database *db.DB, custom map[string]config.CustomModelRate,
 ) {
-	database.SetEffectivePricing(fallbackPricingRates(custom))
-}
-
-func applyEmptyCatalogPricing(
-	database *db.DB, custom map[string]config.CustomModelRate,
-) {
-	database.SetEmptyCatalogPricing(fallbackPricingRates(custom))
-}
-
-func fallbackPricingRates(
-	custom map[string]config.CustomModelRate,
-) map[string]export.ModelRates {
-	// These keys are the same concrete model-pattern keys that the
-	// model_pricing table stores. SQLite usage lookups run the merged map
-	// through pricing.Resolve, so normalized/canonical aliases still match
-	// when this read-only path cannot seed model_pricing rows.
-	rates := db.FallbackRateMap()
-	for model, rate := range custom {
-		if rate.PriceAs != "" {
-			continue
-		}
-		rates[model] = export.ModelRates{
-			InputPerMTok: money.Money{
-				Microdollars: rate.InputMicrodollarsPerMTok,
-			},
-			OutputPerMTok: money.Money{
-				Microdollars: rate.OutputMicrodollarsPerMTok,
-			},
-			CacheWritePerMTok: money.Money{
-				Microdollars: rate.CacheCreationMicrodollarsPerMTok,
-			},
-			CacheWrite1hPerMTok: money.Money{
-				Microdollars: rate.CacheCreation1hMicrodollarsPerMTok,
-			},
-			CacheReadPerMTok: money.Money{
-				Microdollars: rate.CacheReadMicrodollarsPerMTok,
-			},
-			Source: export.PricingRowSourceCustom,
-		}
-	}
-	return rates
+	database.SetEffectivePricing(daemonctl.FallbackPricingRates(custom))
 }
 
 func bufferedUsageSummaryQuery(q apiclient.GetAPIV1UsageSummaryStreamQuery) apiclient.GetAPIV1UsageSummaryQuery {
@@ -622,7 +576,7 @@ func bufferedUsageSummaryQuery(q apiclient.GetAPIV1UsageSummaryStreamQuery) apic
 
 func fetchHTTPDailyUsage(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	query dailyUsageQuery,
 ) (dailyUsageReport, error) {

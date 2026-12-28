@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -384,14 +385,14 @@ func TestDaemonHostedRawCaptureEndToEndAndCleanShutdown(t *testing.T) {
 	assert.False(t, status.Stalled)
 	assert.Empty(t, status.LastError)
 
-	lines := rawSyncStatusLines(t.Context(), base, "", true)
+	lines := daemonctl.RawSyncStatusLines(t.Context(), base, "", true)
 	require.NotEmpty(t, lines)
 	assert.Contains(t, lines[0], "raw-sync: no queued uploads")
 
 	closedSrv := httptest.NewServer(http.NotFoundHandler())
 	closedSrv.Close()
-	assert.Empty(t, rawSyncStatusLines(t.Context(), closedSrv.URL, "", false))
-	assert.NotEmpty(t, rawSyncStatusLines(t.Context(), closedSrv.URL, "", true))
+	assert.Empty(t, daemonctl.RawSyncStatusLines(t.Context(), closedSrv.URL, "", false))
+	assert.NotEmpty(t, daemonctl.RawSyncStatusLines(t.Context(), closedSrv.URL, "", true))
 
 	_, err := os.Stat(cfg.DBPath)
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -525,7 +526,7 @@ func TestDaemonRawSyncNoSyncAndDualMode(t *testing.T) {
 		assert.Equal(t, rawwatch.StateOffNoSync, status.State)
 		assert.Contains(t, status.Message, "--no-sync")
 
-		lines := rawSyncStatusLines(t.Context(), base, "", true)
+		lines := daemonctl.RawSyncStatusLines(t.Context(), base, "", true)
 		require.NotEmpty(t, lines)
 		assert.Contains(t, lines[0], "raw-sync: off (--no-sync)")
 	})
