@@ -1208,3 +1208,38 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	assert.Nil(t, artifact[0].Identity, "artifact and conversation exports withhold the unproven key")
 	assert.Equal(t, export.ProjectResolutionUnknown, artifact[0].Resolution)
 }
+
+func TestReportingIgnoresShellRepositories(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	coretest.InsertSession(t, d.DB, "s", "notes", func(s *db.Session) {
+		s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/notes"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:02:00Z")
+	})
+	refs := coretest.RepositoryTouchRefs(t, d.DB, export.ProjectIdentityObservation{Project: "payments", Machine: "local", RootPath: "/workspace/payments", GitRemote: "https://example.com/payments.git"})
+	refs[0].Shell = true
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []db.Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []db.ToolCall{{ToolName: "exec_command", Category: "Bash", RepositoryTouches: refs}}},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	require.Len(t, hour.Usage.ByProject, 1)
+	assert.Equal(t, "notes", hour.Usage.ByProject[0].Project)
+	assert.Equal(t, int64(5), hour.Usage.ByProject[0].OutputTokens)
+	encoded, err := json.Marshal(hour)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "payments")
+
+	tx, err := d.Reader().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	selected := []string{"payments/resolved/" + refs[0].Identity.Key}
+	candidates, err := reportingReplyCandidates(ctx, tx, []activity.SessionMeta{{SessionID: "s", Project: "notes"}}, nil, nil, export.IdentityScope{}, nil, selected, nil)
+	require.NoError(t, err)
+	assert.Empty(t, candidates)
+}

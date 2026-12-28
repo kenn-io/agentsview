@@ -3296,6 +3296,7 @@
   "meaning_ollama": "켜짐 · Ollama",
   "meaning_turning_on": "켜는 중",
   "meaning_turn_on": "켜기",
+  "meaning_turn_off": "끄기",
   "meaning_download": "모든 Kenn 앱이 공유할 {size}를 한 번 다운로드합니다",
   "meaning_downloaded": "이 컴퓨터에 이미 있음",
   "meaning_configured": "설정된 서버 사용",
