@@ -411,12 +411,14 @@ func TestClaudeSubagentIndexAttachedInChangedPathPasses(t *testing.T) {
 	t.Parallel()
 	for name, run := range map[string]func(t *testing.T, engine *Engine, fixture *syncfixture.ClaudeIndexFixture){
 		"syncChangedPathsLocked": func(t *testing.T, engine *Engine, fixture *syncfixture.ClaudeIndexFixture) {
+			t.Helper()
 			engine.syncMu.Lock()
 			_, _, err := engine.syncChangedPathsLocked(t.Context(), []string{fixture.First, fixture.Second})
 			engine.syncMu.Unlock()
 			require.NoError(t, err)
 		},
 		"SyncChangedPathPlanWithOptionsContext": func(t *testing.T, engine *Engine, fixture *syncfixture.ClaudeIndexFixture) {
+			t.Helper()
 			var plan ChangedPathPlan
 			for _, path := range []string{fixture.First, fixture.Second} {
 				plan.Files = append(plan.Files, parser.DiscoveredFile{
