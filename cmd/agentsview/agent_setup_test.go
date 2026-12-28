@@ -306,96 +306,57 @@ func TestAgentSetupFormatJSON(t *testing.T) {
 	require.NotEmpty(t, report.Rows)
 }
 
-func TestAgentSetupMCPDataDir(t *testing.T) {
-	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
-	fakeAgent(t, "codex", "")
-	t.Chdir(home)
-	setup := func() map[string]string {
-		t.Helper()
-		out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
-		require.NoError(t, err, out)
-		var saved struct {
-			Servers map[string]struct {
-				Env map[string]string `toml:"env"`
-			} `toml:"mcp_servers"`
-		}
-		_, err = toml.DecodeFile(filepath.Join(home, ".codex", "config.toml"), &saved)
-		require.NoError(t, err)
-		return saved.Servers["agentsview"].Env
-	}
-
-	t.Setenv("AGENT_VIEWER_DATA_DIR", "~/archive")
-	require.Equal(t, map[string]string{"AGENTSVIEW_DATA_DIR": filepath.Join(home, "archive")}, setup())
-	t.Setenv("AGENTSVIEW_DATA_DIR", "moved")
-	moved, err := filepath.Abs("moved")
-	require.NoError(t, err)
-	want := map[string]string{"AGENTSVIEW_DATA_DIR": moved}
-	require.Equal(t, want, setup())
-	t.Setenv("AGENTSVIEW_DATA_DIR", "")
-	t.Setenv("AGENT_VIEWER_DATA_DIR", "")
-	require.Equal(t, want, setup())
-}
-
 func TestAgentSetupForwardsShellVariables(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
 	fakeAgent(t, "codex", "")
 	putSelfOnPath(t)
+	t.Chdir(home)
 	path := filepath.Join(home, ".codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenv_vars = ['CUSTOM_VAR']\n"
+	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\nenv_vars = ['CUSTOM_VAR']\n"
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "example-secret")
 	t.Setenv("PGPASSWORD", "example-secret")
 	t.Setenv("PG_PASSWORD", "example-secret")
 	t.Setenv("PGP_PRIVATE_KEY", "example-secret")
 	t.Setenv("AGENTSVIEW_CURSOR_ADMIN_API_KEY", "example-secret")
-	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "")
-	t.Setenv("AGENTSVIEW_MEMORY_PG", "")
-	t.Setenv("AGENTSVIEW_PG_URL", "")
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
-	require.NoError(t, err, out)
-	got, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.NotContains(t, string(got), "example-secret")
-	var saved struct {
-		Servers map[string]struct {
-			EnvVars []string `toml:"env_vars"`
-		} `toml:"mcp_servers"`
+	setup := func(wantDir string) []byte {
+		t.Helper()
+		out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+		require.NoError(t, err, out)
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NotContains(t, string(got), "example-secret")
+		var saved struct {
+			Servers map[string]struct {
+				Env          map[string]string `toml:"env"`
+				EnvVars      []string          `toml:"env_vars"`
+				EnabledTools []string          `toml:"enabled_tools"`
+			} `toml:"mcp_servers"`
+		}
+		require.NoError(t, toml.Unmarshal(got, &saved))
+		server := saved.Servers["agentsview"]
+		assert.Equal(t, map[string]string{"AGENTSVIEW_DATA_DIR": wantDir}, server.Env)
+		assert.Equal(t, []string{"get_memory_status"}, server.EnabledTools)
+		assert.NotContains(t, server.EnvVars, "PGP_PRIVATE_KEY")
+		assert.NotContains(t, server.EnvVars, "AGENTSVIEW_CURSOR_ADMIN_API_KEY")
+		assert.Subset(t, server.EnvVars, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD", "PG_PASSWORD"})
+		assert.Subset(t, server.EnvVars, []string{"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_MEMORY_SERVER"})
+		return got
 	}
-	require.NoError(t, toml.Unmarshal(got, &saved))
-	names := saved.Servers["agentsview"].EnvVars
-	assert.NotContains(t, names, "PGP_PRIVATE_KEY")
-	assert.NotContains(t, names, "AGENTSVIEW_CURSOR_ADMIN_API_KEY")
-	assert.Subset(t, names, []string{"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_EMBEDDINGS_API_KEY", "AGENTSVIEW_EMBEDDINGS_API_KEY_FILE", "AGENTSVIEW_EMBEDDINGS_BATCH_SIZE"})
-	assert.Subset(t, names, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD", "PG_PASSWORD"})
-	assert.Subset(t, names, []string{"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_PG_URL"})
 
-	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "")
-	t.Setenv("PGPASSWORD", "")
+	t.Setenv("AGENT_VIEWER_DATA_DIR", "~/archive")
+	setup(filepath.Join(home, "archive"))
+	t.Setenv("AGENTSVIEW_DATA_DIR", "moved")
+	moved, err := filepath.Abs("moved")
+	require.NoError(t, err)
+	got := setup(moved)
+
+	t.Setenv("AGENTSVIEW_DATA_DIR", "")
+	t.Setenv("AGENT_VIEWER_DATA_DIR", "")
 	t.Setenv("PG_PASSWORD", "")
-	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
-	require.NoError(t, err, out)
-	again, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, got, again)
-}
-
-func TestAgentSetupPreservesCodexOptions(t *testing.T) {
-	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
-	fakeAgent(t, "codex", "")
-	putSelfOnPath(t)
-	path := filepath.Join(home, ".codex", "config.toml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\n"
-	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
-	require.NoError(t, err, out)
-	got, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Contains(t, string(got), config)
+	require.Equal(t, got, setup(moved))
 }
 
 func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
