@@ -39,7 +39,7 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 	return nil, s.err
 }
 
-func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
+func TestReconcileProviderHistorySkipsPriorReadForNonemptyICodeMateCLI(t *testing.T) {
 	t.Parallel()
 	archive := &providerHistoryReadSpy{}
 	engine := &Engine{db: openTestDB(t), archiveStore: archive}
@@ -47,6 +47,7 @@ func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
 		Session: db.Session{
 			ID: "icodemate:session-1", Agent: string(parser.AgentIcodemate),
 		},
+		Messages: []db.Message{{Role: "user", Content: "hello"}},
 		Parsed: parser.ParseResult{Session: parser.ParsedSession{
 			ID: "session-1", Agent: parser.AgentIcodemate,
 			File: parser.FileInfo{Path: "/synthetic/project/session-1.jsonl"},

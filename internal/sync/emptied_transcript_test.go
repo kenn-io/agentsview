@@ -40,6 +40,7 @@ func TestEmptiedTranscript(t *testing.T) {
 		{"Codex empty", parser.AgentCodex, codexPath, codex, "", false},
 		{"Codex header", parser.AgentCodex, codexPath, codex, meta, false},
 		{"Gemini empty list", parser.AgentGemini, "tmp/abcdef1234567890/chats/session-001.json", gemini(testjsonl.GeminiUserMsg("m1", ts, "old")), gemini([]map[string]any{}...), false},
+		{"Qwen empty", parser.AgentQwen, "project/chats/" + id + ".jsonl", testjsonl.JoinJSONL(`{"uuid":"u1","sessionId":"` + id + `","timestamp":"` + ts + `","type":"user","message":{"role":"user","parts":[{"text":"old"}]}}`), "", false},
 		{"Pi header", parser.AgentPi, "", "", "", false},
 		{"OMP header", parser.AgentOMP, "", "", "", false},
 	} {
@@ -48,13 +49,6 @@ func TestEmptiedTranscript(t *testing.T) {
 			ctx := t.Context()
 			root := t.TempDir()
 			dirs := map[parser.AgentType][]string{tc.agent: {root}}
-			if tc.agent != parser.AgentClaude {
-				dirs[parser.AgentClaude] = []string{t.TempDir()}
-			}
-			// A rebuild needs at least one healthy transcript.
-			healthy := filepath.Join(dirs[parser.AgentClaude][0], "project", "healthy.jsonl")
-			require.NoError(t, os.MkdirAll(filepath.Dir(healthy), 0o755))
-			require.NoError(t, os.WriteFile(healthy, []byte(claude), 0o600))
 			path := filepath.Join(root, tc.path)
 			sid := string(tc.agent) + ":" + id
 			if tc.agent == parser.AgentClaude {
@@ -69,7 +63,7 @@ func TestEmptiedTranscript(t *testing.T) {
 			d := openTestDB(t)
 			e := NewEngine(ctx, d, EngineConfig{AgentDirs: dirs, Machine: "local", DisableFilesystemProjectDiscovery: true})
 			t.Cleanup(e.Close)
-			require.Equal(t, 2, e.SyncAll(ctx, nil).Synced)
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
 			before, err := d.GetAllMessages(ctx, sid)
 			require.NoError(t, err)
 			require.Len(t, before, 1)
@@ -98,7 +92,7 @@ func TestEmptiedTranscript(t *testing.T) {
 				assert.Equal(t, []string{sid}, stars)
 				var count int
 				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
-				assert.Equal(t, 2, count)
+				assert.Equal(t, 1, count)
 			}
 			if tc.path == "" {
 				writePiCopy(t, root, id, 0)
@@ -134,12 +128,13 @@ func TestEmptiedTranscript(t *testing.T) {
 }
 
 func TestCodexForkEmptiedTranscript(t *testing.T) {
+	t.Parallel()
 	e, d, child, parent, meta := forkReviewEngine(t, 1<<30, parser.AgentCodex)
 	replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent", forkReviewTime), testjsonl.CodexMsgJSON("user", "parent prompt", forkReviewTime))
 	own := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", forkReviewTime), testjsonl.CodexMsgJSON("user", "child prompt", forkReviewTime))
 	header := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))
 	require.NoError(t, os.WriteFile(parent, []byte(header+replay), 0o600))
-	for _, content := range []string{meta + replay + own, meta, ""} {
+	for _, content := range []string{meta + replay + own, meta + strings.Repeat(" ", 2000), meta, ""} {
 		require.NoError(t, os.WriteFile(child, []byte(content), 0o600))
 		e.SyncAll(t.Context(), nil)
 		msgs, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)

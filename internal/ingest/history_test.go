@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -1407,6 +1408,7 @@ func TestQwenPawMatchesSavedLinesWithoutID(t *testing.T) {
 }
 
 func TestReconcileEmptiedTranscript(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		agent parser.AgentType
@@ -1416,6 +1418,8 @@ func TestReconcileEmptiedTranscript(t *testing.T) {
 	}{
 		{"saved", parser.AgentClaude, nil, 1, ingest.HistoryPreserve},
 		{"no saved messages", parser.AgentClaude, nil, 0, ingest.HistoryReplace},
+		{"Qwen", parser.AgentQwen, nil, 1, ingest.HistoryPreserve},
+		{"CodeBuddy", parser.AgentCodeBuddy, nil, 1, ingest.HistoryReplace},
 		{"Factory", parser.AgentFactory, nil, 1, ingest.HistoryReplace},
 		{"fork", parser.AgentCodex, &parser.CodexForkInfo{}, 1, ingest.HistoryReplace},
 	} {
@@ -1424,15 +1428,15 @@ func TestReconcileEmptiedTranscript(t *testing.T) {
 				Agent: tc.agent, File: parser.FileInfo{Path: "session.jsonl"}, CodexFork: tc.fork,
 			}}}
 			prior := &ingest.PriorSession{Session: db.Session{MessageCount: tc.count}}
-			if tc.count > 0 {
-				prior.Messages = []db.Message{{Content: "saved"}}
+			prior.LoadMessages = func(context.Context) ([]db.Message, error) {
+				t.Fatal("empty transcript should not load archived messages")
+				return nil, nil
 			}
 			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, result.Action)
 			if tc.want == ingest.HistoryPreserve {
 				assert.True(t, result.PriorContributed)
-				assert.Equal(t, prior.Messages, result.Candidate.Messages)
 			}
 		})
 	}

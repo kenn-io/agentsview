@@ -197,6 +197,11 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		if err != nil {
 			return err
 		}
+		// Hosted projections have no local fork replay reconciliation.
+		if c.Parsed.Session.CodexFork != nil && len(c.Messages) == 0 && old.Session.MessageCount > 0 {
+			decision.Action = ingest.HistoryPreserve
+			decision.PriorContributed = true
+		}
 		var codexCloud *ingest.CodexCloudPrior
 		if exists && c.Session.Agent == string(parser.AgentCodexCloud) {
 			if err := loadOld(ctx); err != nil {

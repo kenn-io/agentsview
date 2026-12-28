@@ -533,13 +533,17 @@ reports truncation, omitted fork branches are not tombstoned as source-missing.
 
 ### Emptied transcripts
 
-Keep the archived messages when a Claude-format, Codex-format, Gemini, or
-Pi-format transcript parses to no messages, even if the file grew. Count
-withdrawn messages as present. Read a refilled transcript from the start.
+Keep archived messages when a transcript parses to no messages, even if the
+file grew. Count withdrawn messages as present. Factory and CodeBuddy allow
+empty replacements. Grok agent-host files follow their own history rules.
+Honor explicit rollbacks in the Hermes database. QwenPaw merges saved
+messages even when its new context is empty.
 
-For a Codex fork with a readable parent, keep the fork's own messages when
-the file shrinks and no messages remain after removing parent replay. A
-refilled fork keeps saved messages alongside new ones.
+On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
+OMP can append messages after the saved message count. A local Codex fork
+keeps its own messages after removing parent replay. If the fork header
+survives, saved messages can remain alongside new ones. A zero-byte file
+loses that header, so a refill can replace the saved messages.
 
 ### Codex deletion scope
 

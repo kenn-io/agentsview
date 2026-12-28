@@ -69,8 +69,13 @@ func IsEmptiedTranscript(c Candidate) bool {
 		return false
 	}
 	agent := cmp.Or(s.Agent, parser.AgentType(c.Session.Agent))
-	return IsClaudeFormatTranscript(agent, s.File.Path) || parser.IsCodexFormatAgent(agent) ||
-		agent == parser.AgentGemini || parser.IsPiRawCaptureAgent(agent) || agent == parser.AgentDirectAPI
+	// Hermes database rows can explicitly roll back all messages.
+	if agent == parser.AgentHermes {
+		_, _, member := parser.ParseVirtualSourcePathForBase(s.File.Path, "state.db")
+		return !member
+	}
+	return agent != parser.AgentFactory && agent != parser.AgentCodeBuddy &&
+		!(agent == parser.AgentGrok && parser.IsGrokAgentHostSourcePath(s.File.Path))
 }
 
 // ReconcileProviderHistory applies provider-specific archive preservation to
@@ -112,9 +117,6 @@ func ReconcileProviderHistory(
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
 	if prior.Session.MessageCount > 0 && IsEmptiedTranscript(candidate) {
-		if err := prior.loadMessages(ctx); err != nil {
-			return HistoryResult{}, err
-		}
 		result.Candidate.Session = prior.Session
 		result.Candidate.Messages = prior.Messages
 		result.Action = HistoryPreserve

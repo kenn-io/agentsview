@@ -2884,7 +2884,7 @@ func resyncSwapAbortReason(
 		stats.TotalSessions > 0 &&
 		stats.Failed == 0 &&
 		(oldFileSessions == 0 || trashedCopied > 0)
-	// Deferred Codex files and preserved Antigravity CLI fallbacks can be mixed
+	// Preserved transcripts and deferred provider results can be mixed
 	// with files intentionally filtered or excluded. Every successful file must
 	// still be accounted for, and the only failures allowed are the preserved
 	// fallbacks, whose saved rows the orphan copy restores.
@@ -9300,6 +9300,11 @@ func (e *Engine) collectAndBatchWithOptions(
 			// User-excluded and trashed members are already resolved by policy;
 			// a crash, veto, or failed active member still leaves the source stale.
 			for i, pw := range pending {
+				// A file can produce several chats. Count it once, and only
+				// when the archive will supply every result from this file.
+				if n := pw.rebuildMemberCount; n > 0 && i+n <= len(outcome.preserved) && !slices.Contains(outcome.preserved[i:i+n], false) {
+					stats.deferredPreservedFiles++
+				}
 				if pw.sourceWriteCount == 0 {
 					continue
 				}
@@ -10128,6 +10133,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 				if i == 0 {
 					pw.staged = r.staged
+					if e.archiveStore != nil {
+						pw.rebuildMemberCount = len(allowed)
+					}
 				}
 				pending = append(pending, pw)
 				pendingBytes += max(pw.sourceBytes, parseResultPayloadBytes(pr))
@@ -12172,6 +12180,7 @@ type pendingWrite struct {
 	// other digest-backed providers currently use one.
 	providerStatHash         *pendingProviderStatHash
 	sourceWriteCount         int
+	rebuildMemberCount       int
 	sourceCompletionEligible bool
 	promoteSourceOnComplete  bool
 	// sourceCompletionSkipped marks a user-excluded or trashed member that
@@ -12329,9 +12338,17 @@ type writeBatchOutcome struct {
 	failedSessions  int
 	cwdFiltered     int
 	written         []bool
+	preserved       []bool
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	resolved []bool
+}
+
+func (o *writeBatchOutcome) markPreserved(i int) {
+	if o.preserved == nil {
+		o.preserved = make([]bool, len(o.written))
+	}
+	o.preserved[i] = true
 }
 
 type skipCacheWrite struct {
@@ -12761,6 +12778,9 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.cwdFiltered += written.cwdFiltered
 			outcome.written[i] = written.written[0]
 			outcome.resolved[i] = written.resolved[0]
+			if len(written.preserved) > 0 {
+				outcome.markPreserved(i)
+			}
 			if written.err != nil {
 				outcome.err = errors.Join(outcome.err, written.err)
 			}
@@ -12776,6 +12796,8 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		}
 		if verdict != sessionWriteOK {
 			switch verdict {
+			case sessionWritePreservedFromArchive:
+				outcome.markPreserved(i)
 			case sessionWriteOK, sessionWritePreserved:
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
@@ -13019,6 +13041,7 @@ const (
 	sessionWriteOK sessionWriteVerdict = iota
 	sessionWritePreserved
 	sessionWritePreservedNeedsFullReparse
+	sessionWritePreservedFromArchive
 	sessionWriteCwdFiltered
 	sessionWriteLongerCopyKept
 )
@@ -13142,6 +13165,9 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	history, err := e.reconcileProviderHistoryContext(ctx, candidate)
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
+	}
+	if e.archiveStore != nil && history.Action == ingest.HistoryPreserve && ingest.IsEmptiedTranscript(candidate) {
+		return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
 	}
 	if candidate.Parsed.Session.HasOpenClawStrippedNavigation &&
 		len(history.Candidate.Messages) == 0 {
@@ -13442,18 +13468,18 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) {
+	// QwenPaw merges retained rows and records its source version even on a clear.
+	empty := agent != parser.AgentQwenPaw && ingest.IsEmptiedTranscript(candidate)
+	if candidate.Parsed.Session.KeepStoredGroupKey || empty {
 		store := e.historyStore()
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
-			prior = &ingest.PriorSession{
-				Session: *stored,
-				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-					return store.GetAllMessages(ctx, candidate.Session.ID)
-				},
+			prior = &ingest.PriorSession{Session: *stored}
+			if stored.MessageCount > 0 && empty {
+				return ingest.ReconcileProviderHistory(ctx, candidate, prior, options)
 			}
 		}
 	}
@@ -14155,6 +14181,8 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			}
 			if item.verdict != sessionWriteOK {
 				switch item.verdict {
+				case sessionWritePreservedFromArchive:
+					outcome.markPreserved(pendingIndex)
 				case sessionWriteOK, sessionWritePreserved:
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
