@@ -110,6 +110,9 @@ func TestArtifactRepositoryReferenceHidesLocalPath(t *testing.T) {
 	source := testDB(t)
 	observation := &export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder", WorktreeRootPath: "/workspace/private-folder", WorktreeRelationship: export.WorktreeMain}
 	localRefs := artifactTouchRefs(t, source, *observation)
+	shell := artifactTouchRefs(t, source, export.ProjectIdentityObservation{Project: "payments", Machine: "local", RootPath: "/workspace/payments", GitRemote: "https://example.com/payments.git"})
+	shell[0].Shell = true
+	localRefs = append(localRefs, shell...)
 	localRefs[0].LocalAncestorRootKeys = []string{"local-ancestor"}
 	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes"}, ReplaceMessages: true,

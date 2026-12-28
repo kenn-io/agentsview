@@ -323,6 +323,20 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // MergeRepositoryTouchEvidence keeps saved checkouts unless fresh evidence
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
+	// Both observation and merging put command-only references last. They
+	// must never replace or invalidate evidence used to charge a reply.
+	i, j := structuredTouchCount(saved), structuredTouchCount(observed)
+	return append(mergeTouchGroup(saved[:i], observed[:j]), mergeTouchGroup(saved[i:], observed[j:])...)
+}
+
+func structuredTouchCount(refs []export.ProjectReference) int {
+	if i := slices.IndexFunc(refs, func(ref export.ProjectReference) bool { return ref.Shell }); i >= 0 {
+		return i
+	}
+	return len(refs)
+}
+
+func mergeTouchGroup(saved, observed []export.ProjectReference) []export.ProjectReference {
 	matched := make([]int, len(observed))
 	replaced := make([]bool, len(saved))
 	for i, old := range saved {

@@ -172,6 +172,9 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 			}
 			callReadOnly := IsReadOnlyRepositoryTouchCall(category, toolName)
 			for _, ref := range references {
+				if ref.Shell {
+					continue
+				}
 				touch.reference = ref
 				touch.readOnly = callReadOnly || ref.ReadOnly
 				replies[i].touches = append(replies[i].touches, touch)

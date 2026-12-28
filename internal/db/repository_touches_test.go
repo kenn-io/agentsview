@@ -435,3 +435,16 @@ func TestReplacementCheckoutTouchRemainsUnknown(t *testing.T) {
 		assert.Equal(t, export.ProjectResolutionResolved, merged[1].Resolution)
 	})
 }
+
+func TestMergeRepositoryTouchEvidenceAfterWorkdirDeleted(t *testing.T) {
+	t.Parallel()
+	workdir, payments := testTouch("workdir")[0], testTouch("payments")[0]
+	workdir.Identity.RootKey, payments.Identity.RootKey = "worktree", "payments"
+	payments.Shell = true
+	saved := []export.ProjectReference{workdir}
+	fresh := []export.ProjectReference{payments}
+	want := []export.ProjectReference{workdir, payments}
+	assert.Equal(t, want, MergeRepositoryTouchEvidence(saved, fresh))
+	payments.LocalAncestorRootKeys = []string{"worktree"}
+	assert.Equal(t, []export.ProjectReference{workdir, payments}, MergeRepositoryTouchEvidence(saved, []export.ProjectReference{payments}))
+}

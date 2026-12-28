@@ -295,6 +295,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		outcome string
 	}
 	calls := make(map[string][]call, len(ids))
+	shellRefs := make(map[string][]export.ProjectReference)
 	refsBySession := make(map[string][]export.ProjectReference)
 	seen := make(map[string]map[string]bool)
 	touchColumn, order := "NULL", ""
@@ -342,14 +343,27 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 				if ref.Identity == nil || seen[sessionID][ref.Identity.Key] {
 					continue
 				}
-				seen[sessionID][ref.Identity.Key] = true
 				ref.ReadOnly = false
+				if ref.Shell {
+					ref.Shell = false
+					shellRefs[sessionID] = append(shellRefs[sessionID], ref)
+					continue
+				}
+				seen[sessionID][ref.Identity.Key] = true
 				refsBySession[sessionID] = append(refsBySession[sessionID], ref)
 			}
 		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
+	}
+	for id, refs := range shellRefs {
+		for _, ref := range refs {
+			if !seen[id][ref.Identity.Key] {
+				seen[id][ref.Identity.Key] = true
+				refsBySession[id] = append(refsBySession[id], ref)
+			}
+		}
 	}
 	for i := range changes {
 		change := &changes[i]

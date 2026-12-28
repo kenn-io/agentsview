@@ -116,23 +116,38 @@ func TestNativeParserRepositoryTouches(t *testing.T) {
 
 func TestConversationExportRepositoryTouches(t *testing.T) {
 	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			checkConversationRepositoryTouches(t, agent)
+		})
+	}
+}
+
+func checkConversationRepositoryTouches(t *testing.T, agent parser.AgentType) {
+	t.Helper()
 	root := t.TempDir()
-	for _, name := range []string{"app", "lib"} {
+	for _, name := range []string{"app", "lib", "payments"} {
 		dir := filepath.Join(root, name, ".git")
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
 	}
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	sourceRoot := filepath.Join(root, "sources")
+	app := filepath.Join(root, "app")
 	path := filepath.Join(sourceRoot, "project", uuid+".jsonl")
-	content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", "2026-07-28T12:00:00Z", root), testjsonl.ClaudeAssistantJSON([]map[string]any{
-		{"type": "tool_use", "id": "a", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
+	content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", "2026-07-28T12:00:00Z", app), testjsonl.ClaudeAssistantJSON([]map[string]any{
+		{"type": "tool_use", "id": "a", "name": "Bash", "input": map[string]any{"command": "cat ../lib/file; cd ../payments && cat secret.go"}},
 		{"type": "tool_use", "id": "b", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "app", "file")}},
-		{"type": "tool_use", "id": "c", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
+		{"type": "tool_use", "id": "c", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
 	}, "2026-07-28T12:01:00Z"))
+	if agent == parser.AgentCodex {
+		path = filepath.Join(sourceRoot, "2026", "07", "28", "rollout-2026-07-28T12-00-00-"+uuid+".jsonl")
+		content = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(uuid, app, "codex_cli_rs", "2026-07-28T12:00:00Z"), testjsonl.CodexMsgJSON("user", "work", "2026-07-28T12:00:00Z"), testjsonl.CodexFunctionCallArgsJSON("exec_command", map[string]any{"cmd": "git -C ../payments log"}, "2026-07-28T12:01:00Z"))
+	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
+	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -156,9 +171,17 @@ func TestConversationExportRepositoryTouches(t *testing.T) {
 			refs = change.Repositories
 		}
 	}
-	require.Len(t, refs, 2)
-	assert.Equal(t, "lib", refs[0].DisplayLabel)
-	assert.Equal(t, "app", refs[1].DisplayLabel)
+	if agent == parser.AgentClaude {
+		require.Len(t, refs, 3)
+		assert.Equal(t, "app", refs[0].DisplayLabel)
+		assert.Equal(t, "lib", refs[1].DisplayLabel)
+	} else {
+		require.Len(t, refs, 1)
+	}
+	assert.Equal(t, "payments", refs[len(refs)-1].DisplayLabel)
+	encoded, err := json.Marshal(refs)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), `"shell"`)
 	var streamed []export.ProjectReference
 	err = database.ExportConversationSession(t.Context(), db.ConversationSessionOptions{SessionID: result.Session.ID, ToolSummaries: true, Repositories: true}, func(record any) error {
 		if change, ok := record.(db.ConversationSessionChange); ok && change.Type == "tool_summary" {
@@ -227,6 +250,21 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
+	session := db.Session{Agent: "claude", Machine: "local", Cwd: filepath.Join(root, "app")}
+	shell := []db.Message{{ToolCalls: []db.ToolCall{
+		{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cat ./file; cd ../lib; cat ./file"}`},
+		{ToolName: "Bash", Category: "Bash", InputJSON: `{"cwd":"..","command":"cat lib/file"}`},
+	}}}
+	require.NoError(t, e.observeRepositoryTouches(t.Context(), session, shell))
+	for _, call := range shell[0].ToolCalls {
+		require.Equal(t, []string{"lib"}, touchLabels(call))
+		assert.True(t, call.RepositoryTouches[0].Shell)
+	}
+	database.SetArchiveContent(config.ArchiveContentUsage)
+	usage := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cd ../lib"}`}}}}
+	require.NoError(t, e.observeRepositoryTouches(t.Context(), session, usage))
+	assert.Empty(t, usage[0].ToolCalls[0].RepositoryTouches)
+	database.SetArchiveContent(config.ArchiveContentFull)
 	foreign := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: `{"path":"app"}`}}}}
 	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign))
 	assert.Empty(t, foreign[0].ToolCalls[0].RepositoryTouches)
@@ -786,7 +824,9 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"top-level return statement", fmt.Sprintf(`const dir = %q; return await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir), []string{"lib"}, false},
 			{"block-scoped const resolves inner and outer separately", fmt.Sprintf(`const dir = %q; { const dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); } await tools.exec_command({ cmd: "pwd", workdir: dir });`, libDir, docsDir), []string{"docs", "lib"}, false},
 			{"with body skipped while outer call still extracted", fmt.Sprintf(`with ({ tools: { exec_command() {} } }) { tools.exec_command({ cmd: "pwd", workdir: %q }); } await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir, docsDir), []string{"docs"}, false},
-			// Negative cases: malformed syntax, shadowed/redeclared names, shell text, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.
+			{"shell cd", `await tools.exec_command({ cmd: "cd lib && ls" });`, []string{"lib"}, false},
+			{"shell bases", `await tools.exec_command({cmd:"cat ../lib/file",workdir:"app"}); await tools.exec_command({cmd:"cat ../docs/file",cwd:"lib"})`, []string{"app", "lib", "docs"}, false},
+			// Negative cases: malformed syntax, shadowed/redeclared names, comments, dynamic expressions inside an existing repo, nested objects, and overridden object keys.
 			{"malformed array destructuring", `const [x}`, nil, false},
 			{"malformed destructuring with trailing call rejected", fmt.Sprintf(`const [x} await tools.exec_command({ cmd: "pwd", workdir: %q });`, libDir), nil, false},
 			{"malformed object destructuring", `const {x] = value;`, nil, false},
@@ -811,7 +851,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 			{"shadowed const by arrow param inside destructuring default", fmt.Sprintf(`const dir = %q; const { x = ((dir) => tools.exec_command({ cmd: "pwd", workdir: dir }))(%q) } = {};`, libDir, docsDir), nil, false},
 			{"shadowed const by let", fmt.Sprintf(`const dir = %q; { let dir = %q; await tools.exec_command({ cmd: "pwd", workdir: dir }); }`, libDir, docsDir), nil, false},
 			{"shadowed const by hoisted var", fmt.Sprintf(`const dir = %q; async function run() { { var dir = %q; } await tools.exec_command({ cmd: "pwd", workdir: dir }); } await run();`, libDir, docsDir), nil, false},
-			{"shell cd text ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "cd %s && ls" });`, libDir), nil, false},
+
 			{"commented call ignored", fmt.Sprintf(`// await tools.exec_command({ workdir: %q });`, libDir), nil, false},
 			{"interpolated template inside repo ignored", fmt.Sprintf("await tools.exec_command({ cmd: \"ls\", workdir: `%s/${sub}` });", filepath.ToSlash(libDir)), nil, false},
 			{"concatenated literal inside repo ignored", fmt.Sprintf(`await tools.exec_command({ cmd: "ls", workdir: %q + "/sub" });`, libDir), nil, false},

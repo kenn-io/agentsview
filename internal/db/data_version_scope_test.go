@@ -757,3 +757,8 @@ func TestRewindVersionScope(t *testing.T) {
 		}
 	}
 }
+
+func TestShellRepositoryTouchUpgradeScope(t *testing.T) {
+	t.Parallel()
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(287, 288))
+}
