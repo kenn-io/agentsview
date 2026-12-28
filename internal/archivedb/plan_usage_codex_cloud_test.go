@@ -1,4 +1,4 @@
-package db_test
+package archivedb_test
 
 import (
 	"database/sql"
@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -80,7 +81,7 @@ func TestUnpricedChatUpgradeReparsesCodexCloudInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(138, 139)
 	assert.Equal(t, []parser.AgentType{parser.AgentCodexCloud}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root, source := writeUnpricedChat(t)

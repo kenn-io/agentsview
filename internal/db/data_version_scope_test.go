@@ -85,7 +85,7 @@ func TestTranscriptContains(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got bool
-			query := "SELECT " + transcriptContains(tc.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
+			query := "SELECT " + TranscriptContains(tc.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
 			require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), tc.path).Scan(&got))
 			assert.Equal(t, tc.want, got)
 		})
@@ -113,14 +113,14 @@ func TestTranscriptContains(t *testing.T) {
 				want bool
 			}{{"marker", true}, {"absent", false}} {
 				var got bool
-				query := "SELECT " + transcriptContains(check.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
+				query := "SELECT " + TranscriptContains(check.text) + " FROM (SELECT ? AS agent, ? AS file_path)"
 				require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(agent), file).Scan(&got))
 				assert.Equal(t, check.want, got)
 			}
 		})
 	}
 	var got bool
-	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+transcriptContains("absent")+" FROM (SELECT 'codex' AS agent, NULL AS file_path)").Scan(&got))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT "+TranscriptContains("absent")+" FROM (SELECT 'codex' AS agent, NULL AS file_path)").Scan(&got))
 	assert.True(t, got)
 }
 
@@ -142,7 +142,7 @@ func TestTranscriptContainsEscapedDependencies(t *testing.T) {
 			path := filepath.Join(root, tc.name+".jsonl")
 			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
 			var got bool
-			query := "SELECT " + transcriptContains("missing-marker") + " FROM (SELECT ? AS agent, ? AS file_path)"
+			query := "SELECT " + TranscriptContains("missing-marker") + " FROM (SELECT ? AS agent, ? AS file_path)"
 			require.NoError(t, d.Reader().QueryRow(t.Context(), query, string(tc.agent), path).Scan(&got))
 			assert.Equal(t, tc.want, got)
 		})
@@ -752,7 +752,7 @@ func TestRewindVersionScope(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "example.jsonl")
 			require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 			var matched bool
-			query := "SELECT " + dataVersionSessionScopes[263] + " FROM (SELECT ? AS agent, ? AS file_path)"
+			query := "SELECT " + DataVersionSessionScopes[263] + " FROM (SELECT ? AS agent, ? AS file_path)"
 			require.NoError(t, d.Reader().QueryRow(t.Context(), query, agent, path).Scan(&matched))
 			assert.Equal(t, agent == "qwen" || text == marker, matched, agent)
 		}

@@ -664,3 +664,24 @@ func UserMsgAt(
 	m.Timestamp = ts
 	return m
 }
+
+// InstallDataVersionScopesForTest replaces every version's scope until the
+// returned function runs.
+func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
+	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders
+	db.DataVersionScopes = scopes
+	db.DataVersionSessionScopes = nil
+	db.DataVersionUsageOnlyScopes = nil
+	db.DataVersionUsageOnlyProviders = nil
+	return func() {
+		db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders
+	}
+}
+
+// InstallDataVersionSessionScopesForTest replaces the per-session conditions
+// until the returned function runs.
+func InstallDataVersionSessionScopesForTest(scopes map[int]string) func() {
+	previous := db.DataVersionSessionScopes
+	db.DataVersionSessionScopes = scopes
+	return func() { db.DataVersionSessionScopes = previous }
+}
