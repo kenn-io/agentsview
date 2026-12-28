@@ -1978,3 +1978,37 @@ func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncCodebuffReportedCountWithoutMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root, chatPath := createCodebuffSingleSession(t)
+	require.NoError(t, os.WriteFile(chatPath, []byte("[]"), 0o600))
+	d := dbtest.OpenTestDB(t)
+	e := sync.NewEngine(ctx, d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(e.Close)
+	const id = "freebuff:project-0:2026-07-15T10-00-00.000Z"
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	messages, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Empty(t, messages)
+	check := func(count int, prompt string) {
+		t.Helper()
+		s, err := d.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, count, s.MessageCount)
+		assert.Equal(t, new(prompt), s.FirstMessage)
+	}
+	check(1, "Single source")
+	meta := filepath.Join(filepath.Dir(chatPath), "chat-meta.json")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":2,"firstPrompt":"Changed"}`), 0o600))
+	e.SyncAll(ctx, nil)
+	check(2, "Changed")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":3,"firstPrompt":"Rebuilt"}`), 0o600))
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+	check(3, "Rebuilt")
+}

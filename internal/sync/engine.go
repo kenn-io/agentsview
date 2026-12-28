@@ -13466,7 +13466,12 @@ func (e *Engine) reconcileProviderHistoryContext(
 			return ingest.HistoryResult{}, err
 		}
 		if stored != nil {
-			prior = &ingest.PriorSession{Session: *stored}
+			prior = &ingest.PriorSession{
+				Session: *stored,
+				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+					return store.GetAllMessages(ctx, candidate.Session.ID)
+				},
+			}
 		}
 	}
 	if ingest.RestoresPersistedToolResults(
