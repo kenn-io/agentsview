@@ -17,6 +17,7 @@ import (
 	analyticsdb "go.kenn.io/agentsview/internal/db/analyticsdb"
 	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
 	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
+	recalldb "go.kenn.io/agentsview/internal/db/recalldb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
@@ -30078,7 +30079,7 @@ type GetAPIV1RecallEntriesErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1RecallEntriesErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1RecallEntriesIDResponse = db.RecallEntry
+type GetAPIV1RecallEntriesIDResponse = recalldb.RecallEntry
 
 type GetAPIV1RecallEntriesIDErrorResponse = APIErrorResponse
 
@@ -30098,7 +30099,7 @@ type GetAPIV1RecallEntriesIDErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1RecallEntriesIDErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1RecallImportResponse = db.RecallImportResult
+type PostAPIV1RecallImportResponse = recalldb.RecallImportResult
 
 type PostAPIV1RecallImportErrorResponse = APIErrorResponse
 
@@ -33851,7 +33852,7 @@ type DBQualitySignals struct {
 	Version                     int64 `json:"version"`
 }
 
-type DBRecallEntry = db.RecallEntry
+type DBRecallEntry = recalldb.RecallEntry
 
 type DBRecallEvidence struct {
 	ContentDigest          *string `json:"content_digest,omitempty"`
@@ -33883,9 +33884,9 @@ func (d DBRecallImportItem) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBRecallImportResult = db.RecallImportResult
+type DBRecallImportResult = recalldb.RecallImportResult
 
-type DBRecallResult = db.RecallResult
+type DBRecallResult = recalldb.RecallResult
 
 type DBRecentFileActivityResult = analyticsdb.RecentFileActivityResult
 

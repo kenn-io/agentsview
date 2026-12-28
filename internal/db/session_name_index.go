@@ -144,7 +144,7 @@ func buildSessionNameBatchTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return true, nil
 }
 
-func hasSessionNameIndex(ctx context.Context, q recallQueryRower) bool {
+func hasSessionNameIndex(ctx context.Context, q RecallQueryRower) bool {
 	return hasBuiltIndex(ctx, q, sessionNameIndexStateKey, sessionNameIndexReady, sessionNameIndexTable)
 }
 

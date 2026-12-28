@@ -259,7 +259,7 @@ WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
 END;
 `
 
-const recallEntriesFTS = `
+const RecallEntriesFTS = `
 CREATE VIRTUAL TABLE IF NOT EXISTS recall_entries_fts USING fts5(
     title,
     body,
@@ -285,7 +285,7 @@ CREATE TRIGGER IF NOT EXISTS recall_entries_au AFTER UPDATE ON recall_entries BE
 END;
 `
 
-const recallEvidenceFTS = `
+const RecallEvidenceFTS = `
 CREATE VIRTUAL TABLE IF NOT EXISTS recall_evidence_fts USING fts5(
     snippet,
     content='recall_evidence',
@@ -393,7 +393,7 @@ type DB struct {
 	// finding blocks) until then, so read-only tools and archives without
 	// extraction keep the strict boundary.
 	extractAllowCandidateFindings atomic.Bool
-	extractProjects               atomic.Pointer[extractProjectScope]
+	ExtractProjects               atomic.Pointer[ExtractProjectScope]
 
 	CursorMu     sync.RWMutex
 	CursorSecret []byte
@@ -1769,11 +1769,11 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 }
 
 func initializeSchemaUpgradeMetadata(ctx context.Context, tx *sql.Tx) error {
-	databaseID, err := newUUIDv4()
+	databaseID, err := NewUUIDv4()
 	if err != nil {
 		return fmt.Errorf("generating database id: %w", err)
 	}
-	archiveID, err := newUUIDv4()
+	archiveID, err := NewUUIDv4()
 	if err != nil {
 		return fmt.Errorf("generating archive id: %w", err)
 	}
@@ -5484,7 +5484,7 @@ func openAndInitDSN(
 		return nil, err
 	}
 	db.Mu.Lock()
-	err = migrateRecallReviewStateConstraintLocked(ctx, db.Writer())
+	err = MigrateRecallReviewStateConstraintLocked(ctx, db.Writer())
 	db.Mu.Unlock()
 	if err != nil {
 		_ = db.CloseContext(ctx)
@@ -5971,7 +5971,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 		db.searchIndexRepairPending.Store(true)
 	}
 
-	deferredRecall, err := ensureRecallFTSLocked(ctx, w, deferMessageFTSRepair)
+	deferredRecall, err := EnsureRecallFTSLocked(ctx, w, deferMessageFTSRepair)
 	if err != nil {
 		return err
 	}

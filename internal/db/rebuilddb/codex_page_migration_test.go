@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/recalldb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -74,7 +76,7 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 			require.Len(t, messages, 1)
 			_, err = src.PinMessage(ctx, oldID, messages[0].ID, new("Saved page note"))
 			require.NoError(t, err)
-			coretest.InsertVerifiedRecallSelection(t, src.DB, "saved-page", oldID, 0, 0, nil)
+			insertVerifiedRecallSelection(t, src.DB, "saved-page", oldID, 0, 0, nil)
 			before, err := src.ExportConversationChanges(ctx, db.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, before.Changes, 1)
@@ -89,12 +91,12 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 			coretest.InsertMessages(t, dst.DB, db.Message{SessionID: page, Role: "user", Content: "Page question"})
 			_, err = dst.CopyOrphanedDataFrom(t.Context(), src.Path())
 			require.NoError(t, err)
-			require.NoError(t, dst.CopyRecallEntriesFrom(t.Context(), src.Path()))
+			require.NoError(t, recalldb.New(dst.DB).CopyRecallEntriesFrom(t.Context(), src.Path()))
 			require.NoError(t, dst.CopySessionMetadataFrom(t.Context(), src.Path()))
 			pins, err := dst.ListPinnedMessages(ctx, page, "")
 			require.NoError(t, err)
 			assert.Len(t, pins, 1)
-			recall, err := dst.GetRecallEntry(ctx, "saved-page")
+			recall, err := recalldb.New(dst.DB).GetRecallEntry(ctx, "saved-page")
 			require.NoError(t, err)
 			require.NotNil(t, recall)
 			assert.Equal(t, page, recall.SourceSessionID)

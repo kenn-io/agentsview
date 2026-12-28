@@ -84,9 +84,9 @@ func (db *DB) SecretScanCandidates(
 	if !f.EndedBefore.IsZero() {
 		// A NULL or empty ended_at yields NULL here and is excluded.
 		preds = append(preds, "strftime('%Y-%m-%dT%H:%M:%fZ', ended_at) <= ?")
-		args = append(args, f.EndedBefore.UTC().Format(extractTimeLayout))
+		args = append(args, f.EndedBefore.UTC().Format(ExtractTimeLayout))
 	}
-	if scope, scopeArgs := projectScopeSQL("project", f.Projects, f.ExcludeProjects); scope != "" {
+	if scope, scopeArgs := ProjectScopeSQL("project", f.Projects, f.ExcludeProjects); scope != "" {
 		preds = append(preds, scope)
 		args = append(args, scopeArgs...)
 	}

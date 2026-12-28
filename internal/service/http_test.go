@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -120,8 +121,8 @@ type recallUnavailableHTTPStore struct {
 }
 
 func (recallUnavailableHTTPStore) ListRecallEntries(
-	context.Context, db.RecallQuery,
-) ([]db.RecallEntry, error) {
+	context.Context, recalldb.RecallQuery,
+) ([]recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
@@ -130,23 +131,23 @@ type recallTransientHTTPStore struct {
 }
 
 func (recallTransientHTTPStore) QueryRecallEntries(
-	context.Context, db.RecallQuery,
-) (db.RecallPage, error) {
-	return db.RecallPage{}, fmt.Errorf(
+	context.Context, recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
+	return recalldb.RecallPage{}, fmt.Errorf(
 		"%w: embedding endpoint unavailable", db.ErrSemanticTransient,
 	)
 }
 
 func (recallUnavailableHTTPStore) GetRecallEntry(
 	context.Context, string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 func (recallUnavailableHTTPStore) QueryRecallEntries(
-	context.Context, db.RecallQuery,
-) (db.RecallPage, error) {
-	return db.RecallPage{}, db.ErrReadOnly
+	context.Context, recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
+	return recalldb.RecallPage{}, db.ErrReadOnly
 }
 
 // requireWatchEvent reads from ch until an event with the given name
@@ -437,7 +438,7 @@ func TestHTTPBackend_QueryRecallEntriesTransportsSkipRecording(t *testing.T) {
 		assert.True(t, got.SkipRecording)
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			Mode: db.RecallQueryModeLexical, RecallEntries: []db.RecallResult{},
+			Mode: recalldb.RecallQueryModeLexical, RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
@@ -481,7 +482,7 @@ func TestHTTPBackend_QueryRecallEntriesBuildsMissingSummaries(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{{
+			RecallEntries: []recalldb.RecallResult{{
 				ID:              "m-http-summary",
 				Type:            "procedure",
 				Scope:           "project",
@@ -532,7 +533,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsInconsistentContextEntries(t *test
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{
+			RecallEntries: []recalldb.RecallResult{
 				{ID: "m-packed"},
 				{ID: "m-other"},
 			},
@@ -541,7 +542,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsInconsistentContextEntries(t *test
 				EntryCount:  1,
 				IncludedIDs: []string{"m-packed"},
 			},
-			ContextEntries: []db.RecallResult{
+			ContextEntries: []recalldb.RecallResult{
 				{ID: "m-other"},
 			},
 		}))
@@ -567,7 +568,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsMissingContextRecallEntryRows(t *t
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{},
+			RecallEntries: []recalldb.RecallResult{},
 			Context:       "Relevant prior agentsview entries",
 			ContextMeta: &service.RecallContextMeta{
 				EntryCount:  1,
@@ -601,7 +602,7 @@ func TestHTTPBackend_QueryRecallEntriesReportsTrustedOnlyFallback(t *testing.T) 
 		assert.True(t, req.TrustedOnly)
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{},
+			RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
@@ -802,7 +803,7 @@ func TestHTTPBackend_ImportRecallEntries_ReadOnly(t *testing.T) {
 	_, err := svc.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{DryRun: true},
+		recalldb.RecallImportOptions{DryRun: true},
 	)
 	require.Error(t, err)
 	// Mirrors Sync/ScanSecrets: a read-only backend short-circuits to the
@@ -827,7 +828,7 @@ func TestHTTPBackend_ImportRecallEntries_RemoteReadOnly(t *testing.T) {
 	_, err := be.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{},
+		recalldb.RecallImportOptions{},
 	)
 	require.Error(t, err)
 	require.ErrorIs(t, err, db.ErrReadOnly,
@@ -911,7 +912,7 @@ func TestHTTPBackend_QueryRecallVector503PreservesTransientCause(t *testing.T) {
 
 	_, err := env.Backend("", false).QueryRecallEntries(
 		t.Context(),
-		service.RecallQuery{Query: "retry policy", Mode: db.RecallQueryModeVector},
+		service.RecallQuery{Query: "retry policy", Mode: recalldb.RecallQueryModeVector},
 	)
 
 	require.Error(t, err)
@@ -924,15 +925,15 @@ func TestHTTPBackend_QueryRecallRejectsResponseModeMismatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			Mode:          db.RecallQueryModeLexical,
-			RecallEntries: []db.RecallResult{},
+			Mode:          recalldb.RecallQueryModeLexical,
+			RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
 
 	be := servicehttp.NewHTTPBackend(srv.URL, "", false, "")
 	_, err := be.QueryRecallEntries(t.Context(), service.RecallQuery{
-		Query: "retry policy", Mode: db.RecallQueryModeHybrid,
+		Query: "retry policy", Mode: recalldb.RecallQueryModeHybrid,
 	})
 
 	require.Error(t, err)
@@ -1054,7 +1055,7 @@ func TestHTTPImportRecallEntriesPassesAllowProductionImport(t *testing.T) {
 	_, err := be.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{AllowProductionImport: true},
+		recalldb.RecallImportOptions{AllowProductionImport: true},
 	)
 
 	require.NoError(t, err)

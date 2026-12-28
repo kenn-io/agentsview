@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"fmt"
@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestRecallQueryEventRecordsRankedExposureSnapshot(t *testing.T) {
@@ -206,7 +208,7 @@ func TestRecallQueryEventLateDuplicateRankRollsBackAtomically(t *testing.T) {
 func TestRecallQueryEventSurvivesRecallAndSessionDeletion(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 		ID:              "m1",
 		Type:            "fact",
@@ -244,8 +246,9 @@ func TestRecallQueryEventSurvivesFullResyncWithoutExposedEntry(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-query-events.db")
-	src, err := Open(t.Context(), srcPath)
+	srcCore, err := db.Open(t.Context(), srcPath)
 	require.NoError(t, err)
+	src := New(srcCore)
 	_, err = src.RecordRecallQueryEvent(t.Context(), RecallQueryEvent{
 		QueryID:     "query-orphan-exposure",
 		Query:       "missing entry query",
@@ -263,8 +266,9 @@ func TestRecallQueryEventSurvivesFullResyncWithoutExposedEntry(t *testing.T) {
 	require.NoError(t, src.Close())
 
 	dstPath := filepath.Join(dir, "new-query-events.db")
-	dst, err := Open(t.Context(), dstPath)
+	dstCore, err := db.Open(t.Context(), dstPath)
 	require.NoError(t, err)
+	dst := New(dstCore)
 	defer dst.Close()
 	require.NoError(t, dst.CopyRecallEntriesFrom(t.Context(), srcPath))
 
@@ -284,15 +288,16 @@ func TestRecallQueryEventCopyToleratesArchiveWithoutLedger(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old-without-ledger.db")
-	src, err := Open(t.Context(), srcPath)
+	src, err := db.Open(t.Context(), srcPath)
 	require.NoError(t, err)
 	require.NoError(t, src.Close())
-	execRawSQLite(t, srcPath, "DROP TABLE recall_query_exposures")
-	execRawSQLite(t, srcPath, "DROP TABLE recall_query_events")
+	coretest.ExecRawSQLite(t, srcPath, "DROP TABLE recall_query_exposures")
+	coretest.ExecRawSQLite(t, srcPath, "DROP TABLE recall_query_events")
 
 	dstPath := filepath.Join(dir, "new-with-ledger.db")
-	dst, err := Open(t.Context(), dstPath)
+	dstCore, err := db.Open(t.Context(), dstPath)
 	require.NoError(t, err)
+	dst := New(dstCore)
 	defer dst.Close()
 
 	assert.NoError(t, dst.CopyRecallEntriesFrom(t.Context(), srcPath))

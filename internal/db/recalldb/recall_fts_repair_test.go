@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"fmt"
@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
@@ -16,28 +17,29 @@ func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
 		t.Run(index, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d, err := OpenIsolated(ctx, path)
+			d, err := db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
 			for i := range 3 {
-				insertRecallSearchEntry(t, d, fmt.Sprintf("entry-%d", i), index == "entries", index == "evidence")
+				insertRecallSearchEntry(t, New(d), fmt.Sprintf("entry-%d", i), index == "entries", index == "evidence")
 			}
-			leaveRecallFTSUnfilled(t, d, index)
+			leaveRecallFTSUnfilled(t, New(d), index)
 			require.NoError(t, d.Close())
 
-			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			daemonCore, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
+			daemon := New(daemonCore)
 			t.Cleanup(func() { assert.NoError(t, daemon.Close()) })
 			assert.True(t, daemon.SearchRepairPending())
 
 			require.NoError(t, daemon.RepairMessageFTS(ctx))
-			insertRecallSearchEntry(t, daemon, "entry-3", index == "entries", index == "evidence")
+			insertRecallSearchEntry(t, New(daemon.DB), "entry-3", index == "entries", index == "evidence")
 			page, err := daemon.QueryRecallEntries(ctx, RecallQuery{Text: "heliotrope"})
 			require.NoError(t, err)
 			require.Len(t, page.RecallEntries, 4)
 			require.NoError(t, daemon.Close())
 
-			reopened, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			reopened, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
 			assert.False(t, reopened.SearchRepairPending())
 			require.NoError(t, reopened.Close())
@@ -49,7 +51,7 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
 	insertRecallSearchEntry(t, d, "saved", true, false)
 	dropRecallFTS(t, d, "entries")
 	conn, err := d.Writer().Conn(ctx)
@@ -64,7 +66,7 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 		return nil
 	}))
 	require.NoError(t, conn.Close())
-	_, err = ensureRecallFTSLocked(ctx, d.Writer(), false)
+	_, err = db.EnsureRecallFTSLocked(ctx, d.Writer(), false)
 	require.ErrorContains(t, err, "backfilling recall entries FTS")
 	conn, err = d.Writer().Conn(ctx)
 	require.NoError(t, err)
@@ -85,7 +87,7 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
 	for _, index := range []string{"entries", "evidence"} {
 		t.Run(index, func(t *testing.T) {
-			searcher := openRecallFallbackSearcher(t, index, func(d *DB) {
+			searcher := openRecallFallbackSearcher(t, index, func(d *Recall) {
 				for _, item := range []struct{ id, text, updatedAt string }{
 					{"a-lookalike", "Kdragon", "2026-02-07T00:00:00Z"},
 					{"b-lookalike", "dragonfly", "2026-02-06T00:00:00Z"},
@@ -124,25 +126,25 @@ func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
 	}
 }
 
-func openRecallFallbackSearcher(t *testing.T, index string, seed func(*DB)) *DB {
+func openRecallFallbackSearcher(t *testing.T, index string, seed func(*Recall)) *Recall {
 	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(ctx, path)
+	d, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
-	seed(d)
-	dropRecallFTS(t, d, index)
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
+	seed(New(d))
+	dropRecallFTS(t, New(d), index)
 	require.NoError(t, d.Close())
 
-	searcher, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	searcher, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	require.True(t, searcher.SearchRepairPending())
 	t.Cleanup(func() { assert.NoError(t, searcher.Close()) })
-	return searcher
+	return New(searcher)
 }
 
-func insertRecallSearchEntry(t *testing.T, d *DB, id string, entryText, evidenceText bool) {
+func insertRecallSearchEntry(t *testing.T, d *Recall, id string, entryText, evidenceText bool) {
 	t.Helper()
 	entry := RecallEntry{
 		ID: id, Type: "fact", Scope: "project", Status: "accepted",
@@ -158,7 +160,7 @@ func insertRecallSearchEntry(t *testing.T, d *DB, id string, entryText, evidence
 	require.NoError(t, err)
 }
 
-func dropRecallFTS(t *testing.T, d *DB, index string) {
+func dropRecallFTS(t *testing.T, d *Recall, index string) {
 	t.Helper()
 	table := "recall_entries_fts"
 	triggerPrefix := "recall_entries"
@@ -174,12 +176,12 @@ func dropRecallFTS(t *testing.T, d *DB, index string) {
 	require.NoError(t, err)
 }
 
-func leaveRecallFTSUnfilled(t *testing.T, d *DB, index string) {
+func leaveRecallFTSUnfilled(t *testing.T, d *Recall, index string) {
 	t.Helper()
 	dropRecallFTS(t, d, index)
-	ddl := recallEntriesFTS
+	ddl := db.RecallEntriesFTS
 	if index == "evidence" {
-		ddl = recallEvidenceFTS
+		ddl = db.RecallEvidenceFTS
 	}
 	_, err := d.Writer().ExecContext(t.Context(), ddl)
 	require.NoError(t, err)

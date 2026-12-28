@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/parser"
 	recall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -133,9 +134,9 @@ type PassResult struct {
 
 // Status reports one generation's coverage for CLI display.
 type Status struct {
-	Fingerprint string                  `json:"fingerprint"`
-	Generations []db.ExtractGeneration  `json:"generations"`
-	Stats       db.ExtractProgressStats `json:"stats"`
+	Fingerprint string                        `json:"fingerprint"`
+	Generations []recalldb.ExtractGeneration  `json:"generations"`
+	Stats       recalldb.ExtractProgressStats `json:"stats"`
 	// EligibleBacklog counts sessions currently eligible but not covered:
 	// never extracted, pending, partial, failed, or done with writes past
 	// their coverage stamp.
@@ -284,7 +285,7 @@ func (m *Manager) runPassLocked(
 	// While the generation is still building, its entries are staged as
 	// archived so an unfinished corpus never serves; activation promotes
 	// them atomically.
-	staged := generation.State != db.ExtractGenerationActive
+	staged := generation.State != recalldb.ExtractGenerationActive
 	if err := m.extractSessions(
 		ctx, sessionIDs, staged, opts.SessionID != "", &result,
 	); err != nil {
@@ -453,7 +454,7 @@ func (m *Manager) ensureGeneration(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("encoding segmenter params: %w", err)
 	}
-	_, err = m.cfg.DB.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+	_, err = m.cfg.DB.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 		Fingerprint: m.fingerprint,
 		Model:       m.cfg.Identity.Model,
 		Segmenter:   m.cfg.Segmenter.Name(),
@@ -488,7 +489,7 @@ func (m *Manager) passSessions(
 	// rather than the archive. Unbounded reconciliation is the
 	// fresh-manager path: a daemon restart or a manual CLI run starts with
 	// zero watermarks.
-	q := db.ExtractCandidateQuery{
+	q := recalldb.ExtractCandidateQuery{
 		Fingerprint:       m.fingerprint,
 		QuietCutoff:       now.Add(-m.cfg.QuietPeriod),
 		FailedRetryCutoff: now.Add(-m.cfg.FailureBackoff),
@@ -792,7 +793,7 @@ func (m *Manager) extractSession(
 			cursor = previous.UnitCursor
 		} else {
 			created, err := m.cfg.DB.UpsertExtractProgress(
-				ctx, db.ExtractProgressUpsert{
+				ctx, recalldb.ExtractProgressUpsert{
 					SessionID:     sessionID,
 					Fingerprint:   m.fingerprint,
 					ContentDigest: digest,
@@ -828,7 +829,7 @@ func (m *Manager) extractSession(
 		// A same-digest upsert preserves done and settles the stamp,
 		// which would claim the inconsistent state as covered forever.
 		// Reopen demotes such a row back into the retry queue.
-		if markErr := m.cfg.DB.MarkExtractProgressFailed(ctx, db.ExtractFailure{
+		if markErr := m.cfg.DB.MarkExtractProgressFailed(ctx, recalldb.ExtractFailure{
 			SessionID:      sessionID,
 			Fingerprint:    m.fingerprint,
 			ExpectedDigest: digest,
@@ -838,13 +839,13 @@ func (m *Manager) extractSession(
 				len(rows), session.MessageCount,
 			),
 			Reopen: true,
-		}); markErr != nil && !errors.Is(markErr, db.ErrStaleExtractProgress) {
+		}); markErr != nil && !errors.Is(markErr, recalldb.ErrStaleExtractProgress) {
 			return outcome, markErr
 		}
 		outcome.failed = true
 		return outcome, nil
 	}
-	var progress db.ExtractProgress
+	var progress recalldb.ExtractProgress
 	// Zero-unit sessions take the upsert path even on a same-digest
 	// revisit: they hold no entries for the refresh to maintain, and a row
 	// reopened as failed (say, by a corrected count mismatch) can only be
@@ -861,7 +862,7 @@ func (m *Manager) extractSession(
 		// a transcript write mid-refresh must not see stale entries
 		// rebound to it, marked verified, and stamped covered.
 		progress, err = m.cfg.DB.RefreshExtractedSessionCoverage(
-			ctx, db.ExtractCoverageRefresh{
+			ctx, recalldb.ExtractCoverageRefresh{
 				Fingerprint:  m.fingerprint,
 				Digest:       digest,
 				StampedAt:    readCutoff,
@@ -870,7 +871,7 @@ func (m *Manager) extractSession(
 			},
 		)
 		switch {
-		case errors.Is(err, db.ErrExtractSessionDrifted):
+		case errors.Is(err, recalldb.ErrExtractSessionDrifted):
 			eligible, _, rerr := m.recheckExtraction(ctx, sessionID, session)
 			if rerr != nil {
 				return outcome, rerr
@@ -886,7 +887,7 @@ func (m *Manager) extractSession(
 			// Still eligible: a concurrent write bumped the snapshot, so
 			// the next pass retries against a settled view.
 			return outcome, nil
-		case errors.Is(err, db.ErrStaleExtractProgress):
+		case errors.Is(err, recalldb.ErrStaleExtractProgress):
 			// Another writer reset or took over the row; its view wins.
 			return outcome, nil
 		case err != nil:
@@ -894,7 +895,7 @@ func (m *Manager) extractSession(
 		}
 	} else {
 		progress, err = m.cfg.DB.UpsertExtractProgress(
-			ctx, db.ExtractProgressUpsert{
+			ctx, recalldb.ExtractProgressUpsert{
 				SessionID:     sessionID,
 				Fingerprint:   m.fingerprint,
 				ContentDigest: digest,
@@ -906,7 +907,7 @@ func (m *Manager) extractSession(
 			return outcome, err
 		}
 	}
-	if progress.State == db.ExtractProgressDone {
+	if progress.State == recalldb.ExtractProgressDone {
 		return outcome, nil
 	}
 	for i := progress.UnitCursor; i < len(units); i++ {
@@ -964,13 +965,13 @@ func (m *Manager) extractSession(
 				// The claim cancelled ctx; the mark must still land.
 				markCtx = context.WithoutCancel(ctx)
 			}
-			if markErr := m.cfg.DB.MarkExtractProgressFailed(markCtx, db.ExtractFailure{
+			if markErr := m.cfg.DB.MarkExtractProgressFailed(markCtx, recalldb.ExtractFailure{
 				SessionID:      sessionID,
 				Fingerprint:    m.fingerprint,
 				ExpectedDigest: digest,
 				ExpectedCursor: i,
 				LastError:      boundedLastError(err),
-			}); markErr != nil && !errors.Is(markErr, db.ErrStaleExtractProgress) {
+			}); markErr != nil && !errors.Is(markErr, recalldb.ErrStaleExtractProgress) {
 				if transient {
 					abort.replace(markErr)
 				}
@@ -997,7 +998,7 @@ func (m *Manager) extractSession(
 		// stable endpoint UUIDs) so the evidence reconciler can re-verify
 		// provenance instead of revoking it. The pre-call recheck above
 		// only saves a wasted model call; this is the enforcement point.
-		inserted, err := m.cfg.DB.CommitExtractedUnit(ctx, db.ExtractUnitCommit{
+		inserted, err := m.cfg.DB.CommitExtractedUnit(ctx, recalldb.ExtractUnitCommit{
 			SessionID:          sessionID,
 			Fingerprint:        m.fingerprint,
 			Digest:             digest,
@@ -1010,7 +1011,7 @@ func (m *Manager) extractSession(
 			Entries:            m.extractedEntries(session, unit, i, entries, staged),
 		})
 		switch {
-		case errors.Is(err, db.ErrExtractSessionDrifted):
+		case errors.Is(err, recalldb.ErrExtractSessionDrifted):
 			eligible, unchanged, rerr := m.recheckExtraction(
 				ctx, sessionID, session,
 			)
@@ -1033,7 +1034,7 @@ func (m *Manager) extractSession(
 				// retrying next pass would spend another model call to
 				// fail the same way. Record it so the backoff applies.
 				if markErr := m.cfg.DB.MarkExtractProgressFailed(
-					ctx, db.ExtractFailure{
+					ctx, recalldb.ExtractFailure{
 						SessionID:      sessionID,
 						Fingerprint:    m.fingerprint,
 						ExpectedDigest: digest,
@@ -1041,7 +1042,7 @@ func (m *Manager) extractSession(
 						LastError:      boundedLastError(err),
 					},
 				); markErr != nil &&
-					!errors.Is(markErr, db.ErrStaleExtractProgress) {
+					!errors.Is(markErr, recalldb.ErrStaleExtractProgress) {
 					return outcome, markErr
 				}
 				outcome.failed = true
@@ -1050,7 +1051,7 @@ func (m *Manager) extractSession(
 			// A concurrent write bumped the snapshot: the next pass
 			// retries against a settled view.
 			return outcome, nil
-		case errors.Is(err, db.ErrStaleExtractProgress):
+		case errors.Is(err, recalldb.ErrStaleExtractProgress):
 			// Another writer reset or took over this session; its view
 			// wins and this pass simply stops contributing to it.
 			return outcome, nil
@@ -1123,7 +1124,7 @@ func (m *Manager) discardSessionOutput(
 	ctx context.Context, sessionID, digest string, cursor int,
 	lastError string,
 ) error {
-	err := m.cfg.DB.DiscardExtractedSessionOutput(ctx, db.ExtractFailure{
+	err := m.cfg.DB.DiscardExtractedSessionOutput(ctx, recalldb.ExtractFailure{
 		SessionID:      sessionID,
 		Fingerprint:    m.fingerprint,
 		ExpectedDigest: digest,
@@ -1131,7 +1132,7 @@ func (m *Manager) discardSessionOutput(
 		LastError:      lastError,
 		Reopen:         true,
 	})
-	if err != nil && !errors.Is(err, db.ErrStaleExtractProgress) {
+	if err != nil && !errors.Is(err, recalldb.ErrStaleExtractProgress) {
 		return err
 	}
 	return nil
@@ -1242,20 +1243,20 @@ func (m *Manager) distillSplitBounded(
 
 func (m *Manager) extractedEntries(
 	session *db.Session, unit Unit, unitIndex int, entries []Entry, staged bool,
-) []db.RecallEntry {
+) []recalldb.RecallEntry {
 	// Staged entries carry the archived status until activation promotes
 	// them: an unfinished generation must not serve a partial corpus.
 	status := recall.StatusAccepted
 	if staged {
 		status = recall.StatusArchived
 	}
-	rows := make([]db.RecallEntry, 0, len(entries))
+	rows := make([]recalldb.RecallEntry, 0, len(entries))
 	for i, entry := range entries {
 		body := entry.Body
 		if len(entry.Entities) > 0 {
 			body += "\nEntities: " + strings.Join(entry.Entities, "; ")
 		}
-		rows = append(rows, db.RecallEntry{
+		rows = append(rows, recalldb.RecallEntry{
 			ID:              EntryID(m.fingerprint, session.ID, unitIndex, i),
 			Type:            entry.Type,
 			Scope:           recall.ScopeProject,
@@ -1272,7 +1273,7 @@ func (m *Manager) extractedEntries(
 			ExtractorMethod: m.cfg.Segmenter.Name(),
 			Model:           m.cfg.Identity.Model,
 			ProvenanceOK:    true,
-			Evidence: []db.RecallEvidence{{
+			Evidence: []recalldb.RecallEvidence{{
 				SessionID:           session.ID,
 				MessageStartOrdinal: unit.OrdinalStart,
 				MessageEndOrdinal:   unit.OrdinalEnd,
@@ -1291,7 +1292,7 @@ func (m *Manager) maybeActivate(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !ok || generation.State != db.ExtractGenerationBuilding {
+	if !ok || generation.State != recalldb.ExtractGenerationBuilding {
 		return false, nil
 	}
 	stats, err := m.cfg.DB.ExtractProgressStats(ctx, m.fingerprint)
@@ -1316,7 +1317,7 @@ func (m *Manager) maybeActivate(ctx context.Context) (bool, error) {
 	// unit snapshot is uncovered work — activating over it would promote a
 	// corpus that is already stale. Failed sessions stay excluded (zero
 	// FailedRetryCutoff): they retry later and top the corpus up.
-	backlog, err := m.cfg.DB.ExtractCandidates(ctx, db.ExtractCandidateQuery{
+	backlog, err := m.cfg.DB.ExtractCandidates(ctx, recalldb.ExtractCandidateQuery{
 		Fingerprint:  m.fingerprint,
 		QuietCutoff:  time.Now().Add(-m.cfg.QuietPeriod),
 		ScanVersions: []string{secrets.RulesVersion()},
@@ -1333,7 +1334,7 @@ func (m *Manager) maybeActivate(ctx context.Context) (bool, error) {
 		ctx, m.fingerprint, []string{secrets.RulesVersion()},
 		time.Now().Add(-m.cfg.QuietPeriod),
 	)
-	if errors.Is(err, db.ErrExtractActivationBlocked) {
+	if errors.Is(err, recalldb.ErrExtractActivationBlocked) {
 		// Coverage moved between the checks above and the activation
 		// transaction's own guards; the next pass re-extracts and retries.
 		return false, nil
@@ -1360,14 +1361,14 @@ func (m *Manager) Activate(ctx context.Context) error {
 	if stats.Done == 0 {
 		return fmt.Errorf(
 			"refusing to activate generation %s: no completed sessions: %w",
-			m.fingerprint, db.ErrExtractActivationBlocked,
+			m.fingerprint, recalldb.ErrExtractActivationBlocked,
 		)
 	}
 	if stats.Entries == 0 {
 		return fmt.Errorf(
 			"refusing to activate generation %s: no extracted entries — "+
 				"activating would serve an empty corpus: %w", m.fingerprint,
-			db.ErrExtractActivationBlocked,
+			recalldb.ErrExtractActivationBlocked,
 		)
 	}
 	return m.cfg.DB.ActivateExtractGeneration(
@@ -1404,7 +1405,7 @@ func (m *Manager) Status(ctx context.Context) (Status, error) {
 	now := time.Now()
 	quietCutoff := now.Add(-m.cfg.QuietPeriod)
 	scanVersions := []string{secrets.RulesVersion()}
-	backlog, err := m.cfg.DB.ExtractCandidates(ctx, db.ExtractCandidateQuery{
+	backlog, err := m.cfg.DB.ExtractCandidates(ctx, recalldb.ExtractCandidateQuery{
 		Fingerprint:       m.fingerprint,
 		QuietCutoff:       quietCutoff,
 		FailedRetryCutoff: now.Add(-m.cfg.FailureBackoff),
@@ -1422,17 +1423,17 @@ func (m *Manager) Status(ctx context.Context) (Status, error) {
 
 func (m *Manager) generation(
 	ctx context.Context,
-) (db.ExtractGeneration, bool, error) {
+) (recalldb.ExtractGeneration, bool, error) {
 	generations, err := m.cfg.DB.ExtractGenerations(ctx)
 	if err != nil {
-		return db.ExtractGeneration{}, false, err
+		return recalldb.ExtractGeneration{}, false, err
 	}
 	for _, generation := range generations {
 		if generation.Fingerprint == m.fingerprint {
 			return generation, true, nil
 		}
 	}
-	return db.ExtractGeneration{}, false, nil
+	return recalldb.ExtractGeneration{}, false, nil
 }
 
 // unitsDigest fingerprints a session's derived unit list so growth or

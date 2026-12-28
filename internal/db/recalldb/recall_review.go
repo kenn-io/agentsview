@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"context"
@@ -36,15 +36,15 @@ func (a RecallReviewAction) Validate() error {
 // ReviewRecallEntry records a terminal human decision for one automatic
 // entry. The transition and returned representation share one transaction so
 // callers never receive a failure after a decision was durably committed.
-func (db *DB) ReviewRecallEntry(
+func (store *Recall) ReviewRecallEntry(
 	ctx context.Context,
 	id string,
 	action RecallReviewAction,
 ) (RecallEntry, error) {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return RecallEntry{}, err
 	}
-	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
+	if err := store.RequireDerivedTextStorage("recall entries"); err != nil {
 		return RecallEntry{}, err
 	}
 	id = strings.TrimSpace(id)
@@ -59,9 +59,9 @@ func (db *DB) ReviewRecallEntry(
 		ctx = context.Background()
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return RecallEntry{}, fmt.Errorf("begin recall review: %w", err)
 	}

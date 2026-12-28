@@ -604,10 +604,10 @@ type recallFTSSpec struct {
 	ddl      string
 }
 
-func ensureRecallFTSLocked(ctx context.Context, w *WriteHandle, deferRepair bool) (deferred bool, err error) {
+func EnsureRecallFTSLocked(ctx context.Context, w *WriteHandle, deferRepair bool) (deferred bool, err error) {
 	specs := []recallFTSSpec{
-		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS},
-		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS},
+		{"recall entries", "recall_entries", "recall_entries_fts", RecallEntriesFTS},
+		{"recall evidence", "recall_evidence", "recall_evidence_fts", RecallEvidenceFTS},
 	}
 	for _, spec := range specs {
 		specDeferred, err := ensureRecallFTSSpecLocked(ctx, w, spec, deferRepair)

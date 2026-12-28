@@ -1063,7 +1063,7 @@ func ReduceEmbeddableUnitRows(rows *sql.Rows, maxRunRunes int, fn func(Embeddabl
 		); err != nil {
 			return "", fmt.Errorf("scanning embeddable unit row: %w", err)
 		}
-		if ended.Valid && endedAfter(ended.String, maxEnded) {
+		if ended.Valid && EndedAfter(ended.String, maxEnded) {
 			maxEnded = ended.String
 		}
 		row.subordinateSession = isSubordinateSession(relationshipType, parentSessionID)
@@ -1331,12 +1331,12 @@ func sinceSessionScopeClause(since string, includeAutomated bool, agents []strin
 			 WHERE ` + strings.Join(preds, "\n\t\t\t   AND ") + `)`
 }
 
-// endedAfter reports whether candidate is chronologically after current,
+// EndedAfter reports whether candidate is chronologically after current,
 // comparing parsed RFC3339/RFC3339Nano timestamps rather than raw strings
 // so variable fractional-second precision can't produce a wrong ordering.
 // An empty current is always considered older. Falls back to a
 // lexicographic comparison if either value fails to parse.
-func endedAfter(candidate, current string) bool {
+func EndedAfter(candidate, current string) bool {
 	if current == "" {
 		return true
 	}

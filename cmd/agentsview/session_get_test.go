@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
@@ -297,7 +298,7 @@ func (s *stubGetService) ListRecallEntries(context.Context, service.RecallFilter
 	panic("ListRecallEntries not expected")
 }
 
-func (s *stubGetService) GetRecallEntry(context.Context, string) (*db.RecallEntry, error) {
+func (s *stubGetService) GetRecallEntry(context.Context, string) (*recalldb.RecallEntry, error) {
 	panic("GetRecallEntry not expected")
 }
 
@@ -305,7 +306,7 @@ func (s *stubGetService) QueryRecallEntries(context.Context, service.RecallQuery
 	panic("QueryRecallEntries not expected")
 }
 
-func (s *stubGetService) ImportRecallEntries(context.Context, io.Reader, db.RecallImportOptions) (*db.RecallImportResult, error) {
+func (s *stubGetService) ImportRecallEntries(context.Context, io.Reader, recalldb.RecallImportOptions) (*recalldb.RecallImportResult, error) {
 	panic("ImportRecallEntries not expected")
 }
 

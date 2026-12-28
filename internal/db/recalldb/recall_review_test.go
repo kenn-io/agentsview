@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"testing"
@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -14,7 +16,7 @@ func TestReviewRecallEntryRejectsUsageOnlyStorage(t *testing.T) {
 	for _, action := range []RecallReviewAction{RecallReviewApprove, RecallReviewArchive} {
 		t.Run(string(action), func(t *testing.T) {
 			d := testDB(t)
-			insertSession(t, d, "review-session", "project-a")
+			coretest.InsertSession(t, d.DB, "review-session", "project-a")
 			_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 				ID: "entry", Type: "fact", Scope: "project",
 				Status: "accepted", ReviewState: "unreviewed_auto",
@@ -28,7 +30,7 @@ func TestReviewRecallEntryRejectsUsageOnlyStorage(t *testing.T) {
 
 			entry, err := d.ReviewRecallEntry(t.Context(), "entry", action)
 
-			require.ErrorIs(t, err, ErrArchiveContentExcluded)
+			require.ErrorIs(t, err, db.ErrArchiveContentExcluded)
 			assert.Empty(t, entry)
 			after, err := d.GetRecallEntry(t.Context(), "entry")
 			require.NoError(t, err)
@@ -73,7 +75,7 @@ func TestReviewRecallEntryTransitions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			insertSession(t, d, "review-session", "agentsview")
+			coretest.InsertSession(t, d.DB, "review-session", "agentsview")
 			confidence := 0.73
 			_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 				ID: "review-entry", Type: "preference", Scope: "project",
@@ -187,7 +189,7 @@ func TestReviewRecallEntryRejectsInvalidTransitions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
-			insertSession(t, d, "review-session", "agentsview")
+			coretest.InsertSession(t, d.DB, "review-session", "agentsview")
 			if tt.id != "missing" {
 				_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 					ID: tt.id, Type: "fact", Scope: "project",
@@ -207,7 +209,7 @@ func TestReviewRecallEntryAdvancesRelevantRevisions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "review-session", "agentsview")
+	coretest.InsertSession(t, d.DB, "review-session", "agentsview")
 	insert := func(id string) {
 		t.Helper()
 		_, err := d.InsertRecallEntry(t.Context(), RecallEntry{

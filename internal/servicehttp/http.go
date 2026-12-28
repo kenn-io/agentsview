@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
@@ -1545,7 +1546,7 @@ func (b *httpBackend) ListRecallEntries(
 	}
 	out := service.RecallList{RecallEntries: response.JSON200.Entries, TrustedOnly: response.JSON200.TrustedOnly, NextCursor: response.JSON200.NextCursor}
 	if out.RecallEntries == nil {
-		out.RecallEntries = []db.RecallResult{}
+		out.RecallEntries = []recalldb.RecallResult{}
 	}
 	if f.TrustedOnly {
 		out.TrustedOnly = true
@@ -1555,7 +1556,7 @@ func (b *httpBackend) ListRecallEntries(
 
 func (b *httpBackend) GetRecallEntry(
 	ctx context.Context, id string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return nil, err
@@ -1597,9 +1598,9 @@ func (b *httpBackend) QueryRecallEntries(
 	if req.StrictRecording {
 		return nil, errors.New("strict recall recording requires a direct backend")
 	}
-	mode := db.NormalizeRecallQuery(db.RecallQuery{Mode: req.Mode}).Mode
+	mode := recalldb.NormalizeRecallQuery(recalldb.RecallQuery{Mode: req.Mode}).Mode
 	httpClient := b.client
-	if mode == db.RecallQueryModeVector || mode == db.RecallQueryModeHybrid {
+	if mode == recalldb.RecallQueryModeVector || mode == recalldb.RecallQueryModeHybrid {
 		httpClient = b.longRunningClient
 	}
 	api, err := b.apiClient(httpClient)
@@ -1614,8 +1615,8 @@ func (b *httpBackend) QueryRecallEntries(
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
 		if errors.Is(err, errHTTPNotImplemented) {
 			notImpl, hasNotImpl := errors.AsType[*notImplementedBodyError](err)
-			if (mode == db.RecallQueryModeVector ||
-				mode == db.RecallQueryModeHybrid) &&
+			if (mode == recalldb.RecallQueryModeVector ||
+				mode == recalldb.RecallQueryModeHybrid) &&
 				hasNotImpl &&
 				notImpl.message != "not available in remote mode" {
 				return nil, wrapSemanticUnavailable(notImpl.message)
@@ -1625,8 +1626,8 @@ func (b *httpBackend) QueryRecallEntries(
 			)
 		}
 		statusErr, hasStatusErr := errors.AsType[*httpStatusError](err)
-		if (mode == db.RecallQueryModeVector ||
-			mode == db.RecallQueryModeHybrid) &&
+		if (mode == recalldb.RecallQueryModeVector ||
+			mode == recalldb.RecallQueryModeHybrid) &&
 			hasStatusErr &&
 			statusErr.statusCode == http.StatusServiceUnavailable {
 			return nil, wrapSemanticTransient(statusErr.message())
@@ -1634,10 +1635,10 @@ func (b *httpBackend) QueryRecallEntries(
 		return nil, err
 	}
 	if out.RecallEntries == nil {
-		out.RecallEntries = []db.RecallResult{}
+		out.RecallEntries = []recalldb.RecallResult{}
 	}
 	requestedMode := mode
-	returnedMode := db.NormalizeRecallQuery(db.RecallQuery{Mode: out.Mode}).Mode
+	returnedMode := recalldb.NormalizeRecallQuery(recalldb.RecallQuery{Mode: out.Mode}).Mode
 	if returnedMode != requestedMode {
 		return nil, fmt.Errorf(
 			"recall query: requested recall mode %s but daemon returned %s",
@@ -1670,8 +1671,8 @@ func (b *httpBackend) QueryRecallEntries(
 }
 
 func (b *httpBackend) ImportRecallEntries(
-	ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-) (*db.RecallImportResult, error) {
+	ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+) (*recalldb.RecallImportResult, error) {
 	if b.readOnly {
 		// Surface the shared sentinel so callers can errors.Is it,
 		// matching Sync/ScanSecrets instead of posting to a read-only

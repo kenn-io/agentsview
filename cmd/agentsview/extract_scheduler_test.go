@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -545,7 +546,7 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 
 func scanEligibleIDs(t *testing.T, database *archivedb.DB) []string {
 	t.Helper()
-	ids, err := database.ExtractCandidates(t.Context(), db.ExtractCandidateQuery{
+	ids, err := database.ExtractCandidates(t.Context(), recalldb.ExtractCandidateQuery{
 		Fingerprint:  "test",
 		QuietCutoff:  time.Now().Add(-time.Hour),
 		ScanVersions: []string{secrets.RulesVersion()},

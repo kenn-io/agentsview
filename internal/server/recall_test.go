@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	recallextract "go.kenn.io/agentsview/internal/recall/extract"
@@ -28,21 +29,21 @@ import (
 )
 
 type listRecallEntriesResponse struct {
-	RecallEntries []db.RecallResult `json:"entries"`
-	TrustedOnly   bool              `json:"trusted_only"`
-	NextCursor    string            `json:"next_cursor"`
-	ResultCap     int               `json:"result_cap"`
+	RecallEntries []recalldb.RecallResult `json:"entries"`
+	TrustedOnly   bool                    `json:"trusted_only"`
+	NextCursor    string                  `json:"next_cursor"`
+	ResultCap     int                     `json:"result_cap"`
 }
 
 type queryRecallEntriesResponse struct {
 	QueryID        string                      `json:"query_id"`
 	MissReason     string                      `json:"miss_reason"`
-	RecallEntries  []db.RecallResult           `json:"entries"`
+	RecallEntries  []recalldb.RecallResult     `json:"entries"`
 	TrustedOnly    bool                        `json:"trusted_only"`
 	Summary        *service.RecallQuerySummary `json:"summary,omitempty"`
 	Context        string                      `json:"context,omitempty"`
 	ContextMeta    *service.RecallContextMeta  `json:"context_meta,omitempty"`
-	ContextEntries []db.RecallResult           `json:"context_entries,omitempty"`
+	ContextEntries []recalldb.RecallResult     `json:"context_entries,omitempty"`
 }
 
 type listRecallExtractProgressResponse struct {
@@ -69,10 +70,10 @@ type readOnlyRecallQueryStore struct {
 }
 
 func (s *readOnlyRecallQueryStore) QueryRecallEntries(
-	context.Context, db.RecallQuery,
-) (db.RecallPage, error) {
+	context.Context, recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
 	s.queryCalls++
-	return db.RecallPage{}, db.ErrReadOnly
+	return recalldb.RecallPage{}, db.ErrReadOnly
 }
 
 func (*readOnlyRecallQueryStore) ReadOnly() bool { return true }
@@ -159,14 +160,14 @@ func TestQueryRecallHybridWithFilterReturnsPartialAtVectorCandidateCeiling(t *te
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "eligible",
 		Title:           "Status recovery",
 		Body:            "Check status before retrying the operation.",
 		Project:         "agentsview",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "filtered",
 		Title:           "Status from another project",
 		Body:            "This result should be removed by the project filter.",
@@ -234,7 +235,7 @@ func TestListRecallEntriesFiltersByProject(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m1",
 		Title:           "Check cwd before file reads",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -242,7 +243,7 @@ func TestListRecallEntriesFiltersByProject(t *testing.T) {
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m2",
 		Title:           "Other project note",
 		Body:            "Unrelated note.",
@@ -266,7 +267,7 @@ func TestListRecallExtractProgressPaginatesActionableSessionsWithoutManager(
 		cfg.Recall.Extract.FailureBackoff = "1h"
 	})
 	ctx := t.Context()
-	_, err := te.db.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+	_, err := te.db.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 		Fingerprint: "generation-building",
 		Model:       "distiller",
 		Segmenter:   "turns-v1",
@@ -288,7 +289,7 @@ func TestListRecallExtractProgressPaginatesActionableSessionsWithoutManager(
 			s.Agent = "codex"
 			s.FirstMessage = new("Investigate " + state.project)
 		})
-		_, err := te.db.UpsertExtractProgress(ctx, db.ExtractProgressUpsert{
+		_, err := te.db.UpsertExtractProgress(ctx, recalldb.ExtractProgressUpsert{
 			SessionID:     state.sessionID,
 			Fingerprint:   "generation-building",
 			ContentDigest: "digest-" + state.sessionID,
@@ -303,7 +304,7 @@ func TestListRecallExtractProgressPaginatesActionableSessionsWithoutManager(
 				"digest-"+state.sessionID, 1,
 			)
 		case "failed":
-			err = te.db.MarkExtractProgressFailed(ctx, db.ExtractFailure{
+			err = te.db.MarkExtractProgressFailed(ctx, recalldb.ExtractFailure{
 				SessionID:      state.sessionID,
 				Fingerprint:    "generation-building",
 				ExpectedDigest: "digest-" + state.sessionID,
@@ -362,14 +363,14 @@ func TestListRecallEntriesFiltersByReviewState(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "reviewed",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Reviewed project convention",
 		Body:            "This convention was checked by a person.",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "automatic",
 		ReviewState:     corerecall.ReviewStateUnreviewedAuto,
 		Title:           "Automatic project convention",
@@ -391,7 +392,7 @@ func TestListRecallEntriesPaginatesWithoutRepeatingEntries(t *testing.T) {
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	for _, id := range []string{"page-a", "page-b", "page-c"} {
-		seedRecallEntry(t, te, db.RecallEntry{
+		seedRecallEntry(t, te, recalldb.RecallEntry{
 			ID:              id,
 			Title:           "Paged entry " + id,
 			Body:            "Each entry must appear on exactly one page.",
@@ -428,7 +429,7 @@ func TestListRecallEntriesPaginatesStableDiversifiedRankedResults(t *testing.T) 
 			s.Agent = "codex"
 		})
 	}
-	for _, entry := range []db.RecallEntry{
+	for _, entry := range []recalldb.RecallEntry{
 		{
 			ID:              "shared-a",
 			Title:           "Heliotrope retry policy",
@@ -462,12 +463,12 @@ func TestListRecallEntriesPaginatesStableDiversifiedRankedResults(t *testing.T) 
 	firstPage := decode[listRecallEntriesResponse](t, first)
 	require.Len(t, firstPage.RecallEntries, 2)
 	require.NotEmpty(t, firstPage.NextCursor)
-	assert.Equal(t, db.MaxRecallEntryLimit, firstPage.ResultCap)
+	assert.Equal(t, recalldb.MaxRecallEntryLimit, firstPage.ResultCap)
 	assert.Equal(t, []string{"shared-a", "unique-b"}, []string{
 		firstPage.RecallEntries[0].ID,
 		firstPage.RecallEntries[1].ID,
 	})
-	direct, err := te.db.QueryRecallEntries(t.Context(), db.RecallQuery{
+	direct, err := te.db.QueryRecallEntries(t.Context(), recalldb.RecallQuery{
 		Text:  "heliotrope",
 		Limit: 2,
 	})
@@ -507,7 +508,7 @@ func TestListRecallEntriesRejectsRankedCursorAfterCorpusMutation(t *testing.T) {
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	for _, id := range []string{"ranked-a", "ranked-b", "ranked-c"} {
-		seedRecallEntry(t, te, db.RecallEntry{
+		seedRecallEntry(t, te, recalldb.RecallEntry{
 			ID:              id,
 			Title:           "Heliotrope entry " + id,
 			Body:            "Use heliotrope recovery.",
@@ -519,7 +520,7 @@ func TestListRecallEntriesRejectsRankedCursorAfterCorpusMutation(t *testing.T) {
 	cursor := decode[listRecallEntriesResponse](t, first).NextCursor
 	require.NotEmpty(t, cursor)
 
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "ranked-new",
 		Title:           "Heliotrope",
 		Body:            "A newly distilled heliotrope result.",
@@ -571,12 +572,12 @@ func TestListRecallEntriesRejectsRankedCursorAfterRankingFieldMutation(
 			te := setup(t)
 			seedRecallEntrySession(t, te)
 			for _, id := range []string{"ranked-a", "ranked-b", "ranked-c"} {
-				seedRecallEntry(t, te, db.RecallEntry{
+				seedRecallEntry(t, te, recalldb.RecallEntry{
 					ID:              id,
 					Title:           "Heliotrope entry " + id,
 					Body:            "Use heliotrope recovery.",
 					SourceSessionID: "recall-session",
-					Evidence: []db.RecallEvidence{{
+					Evidence: []recalldb.RecallEvidence{{
 						SessionID:           "recall-session",
 						MessageStartOrdinal: 1,
 						MessageEndOrdinal:   2,
@@ -612,12 +613,12 @@ func TestListRecallEntriesQueryMatchesEvidenceAndReturnsScores(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "evidence-match",
 		Title:           "Recovery procedure",
 		Body:            "Follow the source transcript.",
 		SourceSessionID: "recall-session",
-		Evidence: []db.RecallEvidence{{
+		Evidence: []recalldb.RecallEvidence{{
 			SessionID:           "recall-session",
 			MessageStartOrdinal: 1,
 			MessageEndOrdinal:   2,
@@ -639,7 +640,7 @@ func TestListRecallEntriesQueryMatchesMetadata(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "metadata-match",
 		Title:           "Recovery procedure",
 		Body:            "Follow the documented recovery steps.",
@@ -660,7 +661,7 @@ func TestListRecallEntriesIgnoredQueryReturnsNoEntries(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "unrelated",
 		Title:           "Retry policy",
 		Body:            "Retry flaky commands twice.",
@@ -692,7 +693,7 @@ func TestListRecallEntriesRejectsCursorWithDifferentFilters(t *testing.T) {
 	te := setup(t)
 	seedRecallEntrySession(t, te)
 	for _, id := range []string{"filtered-a", "filtered-b"} {
-		seedRecallEntry(t, te, db.RecallEntry{
+		seedRecallEntry(t, te, recalldb.RecallEntry{
 			ID:              id,
 			Title:           "Filtered entry " + id,
 			Body:            "Cursor filters must remain stable.",
@@ -757,7 +758,7 @@ func TestRecallExtractionStatusReportsServedSourceRunsWithoutManager(
 ) {
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	for _, entry := range []db.RecallEntry{
+	for _, entry := range []recalldb.RecallEntry{
 		{
 			ID: "accepted-retired", Title: "Accepted retired entry",
 			Body:            "Still served after review.",
@@ -794,14 +795,14 @@ func TestRecallExtractionStatusReportsManagerCoverage(t *testing.T) {
 	provider := recallExtractionStatusProvider{
 		status: recallextract.Status{
 			Fingerprint: "generation-a",
-			Generations: []db.ExtractGeneration{{
+			Generations: []recalldb.ExtractGeneration{{
 				Fingerprint: "generation-a",
-				State:       db.ExtractGenerationActive,
+				State:       recalldb.ExtractGenerationActive,
 				Model:       "model-a",
 				Segmenter:   "turns-v1",
 				ParamsJSON:  `{"private_request_configuration":true}`,
 			}},
-			Stats: db.ExtractProgressStats{
+			Stats: recalldb.ExtractProgressStats{
 				Done:       8,
 				Failed:     1,
 				UnitsDone:  18,
@@ -819,20 +820,20 @@ func TestRecallExtractionStatusReportsManagerCoverage(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 
 	status := decode[struct {
-		Configured          bool                    `json:"configured"`
-		ManagementAvailable bool                    `json:"management_available"`
-		ProgressAvailable   bool                    `json:"progress_available"`
-		Fingerprint         string                  `json:"fingerprint"`
-		Generations         []db.ExtractGeneration  `json:"generations"`
-		Stats               db.ExtractProgressStats `json:"stats"`
-		EligibleBacklog     int                     `json:"eligible_backlog"`
+		Configured          bool                          `json:"configured"`
+		ManagementAvailable bool                          `json:"management_available"`
+		ProgressAvailable   bool                          `json:"progress_available"`
+		Fingerprint         string                        `json:"fingerprint"`
+		Generations         []recalldb.ExtractGeneration  `json:"generations"`
+		Stats               recalldb.ExtractProgressStats `json:"stats"`
+		EligibleBacklog     int                           `json:"eligible_backlog"`
 	}](t, w)
 	assert.True(t, status.Configured)
 	assert.False(t, status.ManagementAvailable)
 	assert.True(t, status.ProgressAvailable)
 	assert.Equal(t, "generation-a", status.Fingerprint)
 	require.Len(t, status.Generations, 1)
-	assert.Equal(t, db.ExtractGenerationActive,
+	assert.Equal(t, recalldb.ExtractGenerationActive,
 		status.Generations[0].State)
 	assert.Equal(t, 8, status.Stats.Done)
 	assert.Equal(t, 1, status.Stats.Failed)
@@ -884,7 +885,7 @@ func TestRecallExtractionActivationRefusalReturnsConflict(t *testing.T) {
 	t.Parallel()
 	provider := &recallExtractionLifecycleProvider{
 		status:      recallextract.Status{Fingerprint: "generation-building"},
-		activateErr: db.ErrExtractActivationBlocked,
+		activateErr: recalldb.ErrExtractActivationBlocked,
 	}
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithRecallExtractionStatusProvider(provider),
@@ -916,7 +917,7 @@ func TestListRecallEntriesFiltersBySourceSessionID(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-session",
 		Title:           "Session scoped cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -924,7 +925,7 @@ func TestListRecallEntriesFiltersBySourceSessionID(t *testing.T) {
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-other-session",
 		Title:           "Other session cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -945,7 +946,7 @@ func TestListRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-episode",
 		Title:           "Episode scoped cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -954,7 +955,7 @@ func TestListRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
 		SourceSessionID: "recall-session",
 		SourceEpisodeID: "recall-session:chunk:0001",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-other-episode",
 		Title:           "Other episode cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -976,7 +977,7 @@ func TestListRecallEntriesFiltersTrustedOnly(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "trusted",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Trusted cwd recall",
@@ -987,7 +988,7 @@ func TestListRecallEntriesFiltersTrustedOnly(t *testing.T) {
 		Transferable:    true,
 		ProvenanceOK:    true,
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "untrusted",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Untrusted cwd recall",
@@ -1012,7 +1013,7 @@ func TestListRecallEntriesTrustedOnlyRejectsArchivedStatus(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "trusted-status-control",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Trusted cwd control",
@@ -1068,7 +1069,7 @@ func TestListRecallEntriesFiltersBySupersessionLinks(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "old-a",
 		Title:           "Old retry policy A",
 		Body:            "Retry flaky command once.",
@@ -1076,7 +1077,7 @@ func TestListRecallEntriesFiltersBySupersessionLinks(t *testing.T) {
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "old-b",
 		Title:           "Old retry policy B",
 		Body:            "Retry flaky command twice.",
@@ -1084,7 +1085,7 @@ func TestListRecallEntriesFiltersBySupersessionLinks(t *testing.T) {
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
 	})
-	_, err := te.db.SupersedeRecallEntry(t.Context(), "old-a", db.RecallEntry{
+	_, err := te.db.SupersedeRecallEntry(t.Context(), "old-a", recalldb.RecallEntry{
 		ID:              "new-a",
 		Type:            "procedure",
 		Scope:           "project",
@@ -1095,7 +1096,7 @@ func TestListRecallEntriesFiltersBySupersessionLinks(t *testing.T) {
 		SourceSessionID: "recall-session",
 	})
 	require.NoError(t, err)
-	_, err = te.db.SupersedeRecallEntry(t.Context(), "old-b", db.RecallEntry{
+	_, err = te.db.SupersedeRecallEntry(t.Context(), "old-b", recalldb.RecallEntry{
 		ID:              "new-b",
 		Type:            "procedure",
 		Scope:           "project",
@@ -1126,7 +1127,7 @@ func TestListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "older-source-first",
 		Title:           "Older recall",
 		Body:            "Generic accepted recall.",
@@ -1135,7 +1136,7 @@ func TestListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.T) {
 		SourceSessionID: "recall-session",
 		SourceEpisodeID: "a-source",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "newer-source-second",
 		Title:           "Newer recall",
 		Body:            "Generic accepted recall.",
@@ -1169,14 +1170,14 @@ func TestGetRecallEntryFoundAndMissing(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m1",
 		Title:           "Check cwd before file reads",
 		Body:            "Verify cwd before retrying failed reads.",
 		Project:         "agentsview",
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
-		Evidence: []db.RecallEvidence{
+		Evidence: []recalldb.RecallEvidence{
 			{
 				SessionID:           "recall-session",
 				MessageStartOrdinal: 3,
@@ -1189,7 +1190,7 @@ func TestGetRecallEntryFoundAndMissing(t *testing.T) {
 	w := te.get(t, "/api/v1/recall/entries/m1")
 	assertStatus(t, w, http.StatusOK)
 
-	got := decode[db.RecallEntry](t, w)
+	got := decode[recalldb.RecallEntry](t, w)
 	assert.Equal(t, "m1", got.ID)
 	require.Len(t, got.Evidence, 1)
 	assert.Equal(t, "toolu_1", got.Evidence[0].ToolUseID)
@@ -1229,7 +1230,7 @@ func TestReviewRecallEntryApproveAndArchive(t *testing.T) {
 				`{"action":"`+tt.action+`"}`)
 
 			assertStatus(t, w, http.StatusOK)
-			got := decode[db.RecallEntry](t, w)
+			got := decode[recalldb.RecallEntry](t, w)
 			assert.Equal(t, tt.wantStatus, got.Status)
 			assert.Equal(t, tt.wantReview, got.ReviewState)
 			require.Len(t, got.Evidence, 1)
@@ -1329,7 +1330,7 @@ func TestReviewRecallEntryAllowsRevokedArchive(t *testing.T) {
 		`{"action":"archive"}`)
 
 	assertStatus(t, w, http.StatusOK)
-	got := decode[db.RecallEntry](t, w)
+	got := decode[recalldb.RecallEntry](t, w)
 	assert.Equal(t, corerecall.ReviewStateHumanRejected, got.ReviewState)
 }
 
@@ -1388,7 +1389,7 @@ func TestQueryRecallEntriesReturnsContext(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m1",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Check cwd before file reads",
@@ -1396,7 +1397,7 @@ func TestQueryRecallEntriesReturnsContext(t *testing.T) {
 		Project:         "agentsview",
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
-		Evidence: []db.RecallEvidence{
+		Evidence: []recalldb.RecallEvidence{
 			{
 				SessionID:           "recall-session",
 				MessageStartOrdinal: 3,
@@ -1447,7 +1448,7 @@ func TestQueryRecallEntriesFiltersBySourceSessionID(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-session",
 		Title:           "Session scoped cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -1455,7 +1456,7 @@ func TestQueryRecallEntriesFiltersBySourceSessionID(t *testing.T) {
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-other-session",
 		Title:           "Other session cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -1480,7 +1481,7 @@ func TestQueryRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-episode",
 		Title:           "Episode scoped cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -1489,7 +1490,7 @@ func TestQueryRecallEntriesFiltersBySourceEpisodeID(t *testing.T) {
 		SourceSessionID: "recall-session",
 		SourceEpisodeID: "recall-session:chunk:0001",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m-other-episode",
 		Title:           "Other episode cwd recall",
 		Body:            "Verify cwd before retrying failed reads.",
@@ -1515,7 +1516,7 @@ func TestQueryRecallEntriesFiltersTrustedOnly(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "trusted",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Trusted cwd recall",
@@ -1526,7 +1527,7 @@ func TestQueryRecallEntriesFiltersTrustedOnly(t *testing.T) {
 		Transferable:    true,
 		ProvenanceOK:    true,
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "untrusted",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Untrusted cwd recall",
@@ -1555,7 +1556,7 @@ func TestQueryRecallEntriesTrustedOnlyRejectsArchivedStatus(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "trusted-status-control",
 		ReviewState:     corerecall.ReviewStateHumanReviewed,
 		Title:           "Trusted cwd control",
@@ -1590,7 +1591,7 @@ func TestQueryRecallEntriesPacksMultipleFocusedContextEntries(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:    "m1",
 		Title: "Incident filters labels overview",
 		Body: "Incident filters labels summary. " +
@@ -1599,7 +1600,7 @@ func TestQueryRecallEntriesPacksMultipleFocusedContextEntries(t *testing.T) {
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "m2",
 		Title:           "Incident label details",
 		Body:            "Incident Mobile and Incident Portal are the useful labels.",
@@ -1630,7 +1631,7 @@ func TestQueryRecallEntriesReturnsOnlyPackedContextEntries(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "packed",
 		Title:           "Needle packed cwd recall",
 		Body:            "Short needle cwd note.",
@@ -1638,7 +1639,7 @@ func TestQueryRecallEntriesReturnsOnlyPackedContextEntries(t *testing.T) {
 		Agent:           "codex",
 		SourceSessionID: "recall-session",
 	})
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID:              "omitted",
 		Title:           "Omitted cwd recall",
 		Body:            strings.Repeat("Long cwd detail ", 120),
@@ -1733,12 +1734,12 @@ func TestImportRecallEntriesJSONL(t *testing.T) {
 `)
 	assertStatus(t, w, http.StatusOK)
 
-	got := decode[db.RecallImportResult](t, w)
+	got := decode[recalldb.RecallImportResult](t, w)
 	assert.Equal(t, 1, got.Imported)
 
 	w = te.get(t, "/api/v1/recall/entries/m1")
 	assertStatus(t, w, http.StatusOK)
-	recall := decode[db.RecallEntry](t, w)
+	recall := decode[recalldb.RecallEntry](t, w)
 	assert.Equal(t, "Check cwd before file reads", recall.Title)
 }
 
@@ -1904,7 +1905,7 @@ func TestImportRecallEntriesAllowsDefaultDataDirWithOverride(t *testing.T) {
 `)
 
 	assertStatus(t, w, http.StatusOK)
-	got := decode[db.RecallImportResult](t, w)
+	got := decode[recalldb.RecallImportResult](t, w)
 	assert.Equal(t, 1, got.Imported)
 }
 
@@ -1954,12 +1955,12 @@ func TestImportRecallEntriesAllowsPlaceholderSessionsWhenExplicit(t *testing.T) 
 `)
 	assertStatus(t, w, http.StatusOK)
 
-	got := decode[db.RecallImportResult](t, w)
+	got := decode[recalldb.RecallImportResult](t, w)
 	assert.Equal(t, 1, got.Imported)
 
 	w = te.get(t, "/api/v1/recall/entries/m-placeholder")
 	assertStatus(t, w, http.StatusOK)
-	recall := decode[db.RecallEntry](t, w)
+	recall := decode[recalldb.RecallEntry](t, w)
 	assert.Equal(t, "s-placeholder", recall.SourceSessionID)
 }
 
@@ -1996,7 +1997,7 @@ func seedRecallImportEvidence(t *testing.T, te *testEnv) {
 	dbtest.SeedMessages(t, te.db, messages...)
 }
 
-func seedRecallEntry(t *testing.T, te *testEnv, m db.RecallEntry) {
+func seedRecallEntry(t *testing.T, te *testEnv, m recalldb.RecallEntry) {
 	t.Helper()
 	if m.Type == "" {
 		m.Type = "procedure"
@@ -2021,11 +2022,11 @@ func seedReviewableRecallEntry(
 ) {
 	t.Helper()
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{
+	seedRecallEntry(t, te, recalldb.RecallEntry{
 		ID: id, Type: "fact", Scope: "project", Status: status,
 		ReviewState: reviewState, Title: "Review this fact", Body: "Fact body",
 		SourceSessionID: "recall-session", ProvenanceOK: provenance,
-		Evidence: []db.RecallEvidence{{
+		Evidence: []recalldb.RecallEvidence{{
 			SessionID: "recall-session", MessageStartOrdinal: 1,
 			MessageEndOrdinal: 2, Snippet: "Supporting transcript range.",
 		}},
@@ -2036,7 +2037,7 @@ func TestListRecallEntriesTimeBounds(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	seedRecallEntrySession(t, te)
-	seedRecallEntry(t, te, db.RecallEntry{ID: "bounds", Title: "bounds", Body: "bounds", SourceSessionID: "recall-session"})
+	seedRecallEntry(t, te, recalldb.RecallEntry{ID: "bounds", Title: "bounds", Body: "bounds", SourceSessionID: "recall-session"})
 	for _, param := range []string{"updated_since", "created_since"} {
 		bad := te.get(t, "/api/v1/recall/entries?"+param+"=invalid")
 		assertStatus(t, bad, http.StatusBadRequest)

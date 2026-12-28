@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -152,47 +153,47 @@ func (h *HostedStore) DeleteInsight(ctx context.Context, id int64) error {
 	return h.physical.DeleteInsight(ctx, id)
 }
 
-func (h *HostedStore) ListRecallEntries(ctx context.Context, q db.RecallQuery) ([]db.RecallEntry, error) {
+func (h *HostedStore) ListRecallEntries(ctx context.Context, q recalldb.RecallQuery) ([]recalldb.RecallEntry, error) {
 	return h.physical.ListRecallEntries(ctx, q)
 }
 
-func (h *HostedStore) GetRecallEntry(ctx context.Context, id string) (*db.RecallEntry, error) {
+func (h *HostedStore) GetRecallEntry(ctx context.Context, id string) (*recalldb.RecallEntry, error) {
 	return h.physical.GetRecallEntry(ctx, id)
 }
 
 func (h *HostedStore) ReviewRecallEntry(
-	ctx context.Context, id string, action db.RecallReviewAction,
-) (db.RecallEntry, error) {
+	ctx context.Context, id string, action recalldb.RecallReviewAction,
+) (recalldb.RecallEntry, error) {
 	return h.physical.ReviewRecallEntry(ctx, id, action)
 }
 
-func (h *HostedStore) QueryRecallEntries(ctx context.Context, q db.RecallQuery) (db.RecallPage, error) {
+func (h *HostedStore) QueryRecallEntries(ctx context.Context, q recalldb.RecallQuery) (recalldb.RecallPage, error) {
 	return h.physical.QueryRecallEntries(ctx, q)
 }
 
 func (h *HostedStore) RecordRecallQueryEvent(
-	ctx context.Context, event db.RecallQueryEvent,
+	ctx context.Context, event recalldb.RecallQueryEvent,
 ) (string, error) {
 	return h.physical.RecordRecallQueryEvent(ctx, event)
 }
 
-func (h *HostedStore) InsertRecallEntry(ctx context.Context, m db.RecallEntry) (string, error) {
+func (h *HostedStore) InsertRecallEntry(ctx context.Context, m recalldb.RecallEntry) (string, error) {
 	return h.physical.InsertRecallEntry(ctx, m)
 }
 
-func (h *HostedStore) ImportAcceptedRecallEntriesJSONL(ctx context.Context, r io.Reader) (db.RecallImportResult, error) {
+func (h *HostedStore) ImportAcceptedRecallEntriesJSONL(ctx context.Context, r io.Reader) (recalldb.RecallImportResult, error) {
 	return h.physical.ImportAcceptedRecallEntriesJSONL(ctx, r)
 }
 
 func (h *HostedStore) ImportAcceptedRecallEntriesJSONLWithOptions(
-	ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-) (db.RecallImportResult, error) {
+	ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+) (recalldb.RecallImportResult, error) {
 	return h.physical.ImportAcceptedRecallEntriesJSONLWithOptions(ctx, r, opts)
 }
 
 func (h *HostedStore) IngestEvalTrajectory(
-	ctx context.Context, in db.EvalTrajectoryIngest,
-) (db.EvalTrajectoryIngestResult, error) {
+	ctx context.Context, in recalldb.EvalTrajectoryIngest,
+) (recalldb.EvalTrajectoryIngestResult, error) {
 	return h.physical.IngestEvalTrajectory(ctx, in)
 }
 

@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -125,23 +126,23 @@ type Store interface {
 	DeleteInsight(ctx context.Context, id int64) error
 
 	// RecallEntries.
-	ListRecallEntries(ctx context.Context, q db.RecallQuery) ([]db.RecallEntry, error)
-	GetRecallEntry(ctx context.Context, id string) (*db.RecallEntry, error)
+	ListRecallEntries(ctx context.Context, q recalldb.RecallQuery) ([]recalldb.RecallEntry, error)
+	GetRecallEntry(ctx context.Context, id string) (*recalldb.RecallEntry, error)
 	ReviewRecallEntry(
-		ctx context.Context, id string, action db.RecallReviewAction,
-	) (db.RecallEntry, error)
-	QueryRecallEntries(ctx context.Context, q db.RecallQuery) (db.RecallPage, error)
+		ctx context.Context, id string, action recalldb.RecallReviewAction,
+	) (recalldb.RecallEntry, error)
+	QueryRecallEntries(ctx context.Context, q recalldb.RecallQuery) (recalldb.RecallPage, error)
 	RecordRecallQueryEvent(
-		ctx context.Context, event db.RecallQueryEvent,
+		ctx context.Context, event recalldb.RecallQueryEvent,
 	) (string, error)
-	InsertRecallEntry(ctx context.Context, m db.RecallEntry) (string, error)
-	ImportAcceptedRecallEntriesJSONL(ctx context.Context, r io.Reader) (db.RecallImportResult, error)
+	InsertRecallEntry(ctx context.Context, m recalldb.RecallEntry) (string, error)
+	ImportAcceptedRecallEntriesJSONL(ctx context.Context, r io.Reader) (recalldb.RecallImportResult, error)
 	ImportAcceptedRecallEntriesJSONLWithOptions(
-		ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-	) (db.RecallImportResult, error)
+		ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+	) (recalldb.RecallImportResult, error)
 	IngestEvalTrajectory(
-		ctx context.Context, in db.EvalTrajectoryIngest,
-	) (db.EvalTrajectoryIngestResult, error)
+		ctx context.Context, in recalldb.EvalTrajectoryIngest,
+	) (recalldb.EvalTrajectoryIngestResult, error)
 
 	// Session management.
 	RenameSession(ctx context.Context, id string, displayName *string) error

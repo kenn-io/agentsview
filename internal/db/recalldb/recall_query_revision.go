@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"context"
@@ -14,8 +14,8 @@ const recallQueryRevisionPrefix = "query-v1:"
 // An empty revision means the read-only archive predates query revision
 // tracking. Callers may still serve one ranked page, but must not issue a
 // continuation cursor they cannot validate.
-func (db *DB) RecallQueryRevision(ctx context.Context) (string, error) {
-	hasState, err := db.recallTableExists(ctx, "recall_query_state")
+func (store *Recall) RecallQueryRevision(ctx context.Context) (string, error) {
+	hasState, err := store.recallTableExists(ctx, "recall_query_state")
 	if err != nil {
 		return "", err
 	}
@@ -23,7 +23,7 @@ func (db *DB) RecallQueryRevision(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	var revision int64
-	if err := db.Reader().QueryRowContext(ctx, `
+	if err := store.Reader().QueryRowContext(ctx, `
 		SELECT revision FROM recall_query_state WHERE singleton = 1
 	`).Scan(&revision); err != nil {
 		return "", fmt.Errorf("reading recall query revision: %w", err)

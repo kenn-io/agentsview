@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -193,7 +194,7 @@ func TestReadOnlyBackendRefusesWritesWithoutRequest(t *testing.T) {
 			return err
 		}},
 		{"recall import", func(ctx context.Context, b *httpBackend) error {
-			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), db.RecallImportOptions{})
+			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), recalldb.RecallImportOptions{})
 			return err
 		}},
 		{"secret scan", func(ctx context.Context, b *httpBackend) error {
@@ -253,7 +254,7 @@ func TestNotImplementedDaemonMapsToReadOnly(t *testing.T) {
 			return err
 		}},
 		{"recall import", func(ctx context.Context, b *httpBackend) error {
-			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), db.RecallImportOptions{})
+			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), recalldb.RecallImportOptions{})
 			return err
 		}},
 		{"secret scan", func(ctx context.Context, b *httpBackend) error {

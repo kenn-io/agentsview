@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"database/sql"
@@ -8,12 +8,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestScanRecallEmbeddingUnitsIncludesCompleteServedCorpus(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	for _, entry := range []RecallEntry{
 		{
 			ID: "active-entry", Type: "fact", Scope: "project", Status: "accepted",
@@ -42,10 +44,10 @@ func TestScanRecallEmbeddingUnitsIncludesCompleteServedCorpus(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	var units []EmbeddableUnit
+	var units []db.EmbeddableUnit
 	watermark, err := d.ScanRecallEmbeddingUnits(
 		t.Context(), "",
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			units = append(units, unit)
 			return nil
 		},
@@ -66,7 +68,7 @@ func TestScanRecallEmbeddingUnitsIncludesCompleteServedCorpus(t *testing.T) {
 func TestScanRecallEmbeddingUnitsFullSupportsArchiveWithoutDeletionJournal(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 		ID: "legacy-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Legacy archive", Body: "Still available.", SourceSessionID: "s1",
@@ -98,7 +100,7 @@ func TestScanRecallEmbeddingUnitsFullSupportsArchiveWithoutDeletionJournal(t *te
 	var ids []string
 	watermark, err := d.ScanRecallEmbeddingUnits(
 		t.Context(), "",
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			ids = append(ids, unit.SessionID)
 			return nil
 		},
@@ -115,7 +117,7 @@ func TestScanRecallEmbeddingUnitsFullSupportsArchiveWithoutDeletionJournal(t *te
 func TestRecallCorpusRevisionTracksServedEntryMutations(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 
 	revision, err := d.RecallCorpusRevision(t.Context())
 	require.NoError(t, err)
@@ -156,7 +158,7 @@ func TestRecallCorpusRevisionTracksServedEntryMutations(t *testing.T) {
 func TestRecallCorpusRevisionIgnoresUnservedEntryMutations(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 		ID: "staging-entry", Type: "fact", Scope: "project", Status: "archived",
@@ -178,7 +180,7 @@ func TestRecallCorpusRevisionIgnoresUnservedEntryMutations(t *testing.T) {
 func TestRecallCorpusRevisionTracksServedStatusBoundary(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 		ID: "promoted-entry", Type: "fact", Scope: "project", Status: "archived",
 		Title: "Draft", Body: "Promote later", SourceSessionID: "s1",
@@ -210,7 +212,7 @@ func TestRecallCorpusRevisionTracksServedStatusBoundary(t *testing.T) {
 func TestScanRecallEmbeddingUnitsFindsBackdatedMutationByRevision(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 		ID: "backdated", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Initial", Body: "Body", SourceSessionID: "s1",
@@ -218,7 +220,7 @@ func TestScanRecallEmbeddingUnitsFindsBackdatedMutationByRevision(t *testing.T) 
 	require.NoError(t, err)
 
 	watermark, err := d.ScanRecallEmbeddingUnits(
-		t.Context(), "", func(EmbeddableUnit) error { return nil },
+		t.Context(), "", func(db.EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(watermark, "counter-v1:"))
@@ -229,10 +231,10 @@ func TestScanRecallEmbeddingUnitsFindsBackdatedMutationByRevision(t *testing.T) 
 		WHERE id = 'backdated'`)
 	require.NoError(t, err)
 
-	var units []EmbeddableUnit
+	var units []db.EmbeddableUnit
 	next, err := d.ScanRecallEmbeddingUnits(
 		t.Context(), watermark,
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			units = append(units, unit)
 			return nil
 		},
@@ -250,7 +252,7 @@ func TestRecallEmbeddingIncrementalPlanStaysBoundedAcrossCorpusSizes(t *testing.
 	for _, size := range []int{10, 5000} {
 		t.Run(fmt.Sprintf("entries_%d", size), func(t *testing.T) {
 			d := testDB(t)
-			insertSession(t, d, "s1", "agentsview")
+			coretest.InsertSession(t, d.DB, "s1", "agentsview")
 			tx, err := d.Writer().Begin(t.Context())
 			require.NoError(t, err)
 			stmt, err := tx.PrepareContext(t.Context(), `
@@ -296,7 +298,7 @@ func TestRecallEmbeddingIncrementalPlanStaysBoundedAcrossCorpusSizes(t *testing.
 func TestScanRecallEmbeddingUnitsHonorsUpdatedWatermark(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	for _, id := range []string{"older", "newer"} {
 		_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 			ID: id, Type: "fact", Scope: "project", Status: "accepted",
@@ -306,7 +308,7 @@ func TestScanRecallEmbeddingUnitsHonorsUpdatedWatermark(t *testing.T) {
 		require.NoError(t, err)
 	}
 	watermark, err := d.ScanRecallEmbeddingUnits(
-		t.Context(), "", func(EmbeddableUnit) error { return nil },
+		t.Context(), "", func(db.EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
 	_, err = d.Writer().Exec(t.Context(), `
@@ -318,7 +320,7 @@ func TestScanRecallEmbeddingUnitsHonorsUpdatedWatermark(t *testing.T) {
 	var ids []string
 	next, err := d.ScanRecallEmbeddingUnits(
 		t.Context(), watermark,
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			ids = append(ids, unit.SessionID)
 			return nil
 		},
@@ -332,7 +334,7 @@ func TestScanRecallEmbeddingUnitsHonorsUpdatedWatermark(t *testing.T) {
 func TestScanRecallEmbeddingUnitsFullWatermarkSkipsOlderChangesIncrementally(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	for _, entry := range []RecallEntry{
 		{
 			ID: "accepted-old", Type: "fact", Scope: "project", Status: "accepted",
@@ -368,7 +370,7 @@ func TestScanRecallEmbeddingUnitsFullWatermarkSkipsOlderChangesIncrementally(t *
 	var fullIDs []string
 	watermark, err := d.ScanRecallEmbeddingUnits(
 		t.Context(), "",
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			fullIDs = append(fullIDs, unit.SessionID)
 			return nil
 		},
@@ -380,7 +382,7 @@ func TestScanRecallEmbeddingUnitsFullWatermarkSkipsOlderChangesIncrementally(t *
 	var incrementalIDs []string
 	_, err = d.ScanRecallEmbeddingUnits(
 		t.Context(), watermark,
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			incrementalIDs = append(incrementalIDs, unit.SessionID)
 			return nil
 		},
@@ -393,14 +395,14 @@ func TestScanRecallEmbeddingUnitsFullWatermarkSkipsOlderChangesIncrementally(t *
 func TestScanRecallEmbeddingUnitsEmitsChangedArchivedEntryAsTombstone(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 		ID: "archived", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Old entry", Body: "Initially served.", SourceSessionID: "s1",
 	})
 	require.NoError(t, err)
 	watermark, err := d.ScanRecallEmbeddingUnits(
-		t.Context(), "", func(EmbeddableUnit) error { return nil },
+		t.Context(), "", func(db.EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
 	_, err = d.Writer().Exec(t.Context(), `
@@ -409,10 +411,10 @@ func TestScanRecallEmbeddingUnitsEmitsChangedArchivedEntryAsTombstone(t *testing
 		WHERE id = 'archived'`)
 	require.NoError(t, err)
 
-	var units []EmbeddableUnit
+	var units []db.EmbeddableUnit
 	next, err := d.ScanRecallEmbeddingUnits(
 		t.Context(), watermark,
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			units = append(units, unit)
 			return nil
 		},
@@ -428,7 +430,7 @@ func TestScanRecallEmbeddingUnitsEmitsChangedArchivedEntryAsTombstone(t *testing
 func TestScanRecallEmbeddingUnitsTracksDeleteAndReinsert(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 		ID: "retracted", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Private entry", Body: "Must leave semantic search.",
@@ -436,17 +438,17 @@ func TestScanRecallEmbeddingUnitsTracksDeleteAndReinsert(t *testing.T) {
 	})
 	require.NoError(t, err)
 	watermark, err := d.ScanRecallEmbeddingUnits(
-		t.Context(), "", func(EmbeddableUnit) error { return nil },
+		t.Context(), "", func(db.EmbeddableUnit) error { return nil },
 	)
 	require.NoError(t, err)
 	_, err = d.Writer().Exec(t.Context(),
 		"DELETE FROM recall_entries WHERE id = 'retracted'")
 	require.NoError(t, err)
 
-	var units []EmbeddableUnit
+	var units []db.EmbeddableUnit
 	watermark, err = d.ScanRecallEmbeddingUnits(
 		t.Context(), watermark,
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			units = append(units, unit)
 			return nil
 		},
@@ -466,7 +468,7 @@ func TestScanRecallEmbeddingUnitsTracksDeleteAndReinsert(t *testing.T) {
 	units = nil
 	_, err = d.ScanRecallEmbeddingUnits(
 		t.Context(), watermark,
-		func(unit EmbeddableUnit) error {
+		func(unit db.EmbeddableUnit) error {
 			units = append(units, unit)
 			return nil
 		},

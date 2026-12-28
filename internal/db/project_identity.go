@@ -490,7 +490,7 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("reading database id: %w", err)
 	}
-	id, err = newUUIDv4()
+	id, err = NewUUIDv4()
 	if err != nil {
 		return "", err
 	}
@@ -565,7 +565,7 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("reading archive id: %w", err)
 	}
-	id, err = newUUIDv4()
+	id, err = NewUUIDv4()
 	if err != nil {
 		return "", err
 	}
@@ -2522,7 +2522,7 @@ func (db *DB) BuildProjectIdentityMap(
 	}), nil
 }
 
-func newUUIDv4() (string, error) {
+func NewUUIDv4() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", fmt.Errorf("generating database id: %w", err)

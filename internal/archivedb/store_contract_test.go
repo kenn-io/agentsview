@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -566,8 +567,8 @@ func contractLocalOnlyMethods(
 		_, err = store.InsertInsight(ctx, db.Insight{})
 		requireReadOnly(t, err)
 		requireReadOnly(t, store.DeleteInsight(ctx, 1))
-		_, err = store.RecordRecallQueryEvent(ctx, db.RecallQueryEvent{
-			Surface: db.RecallQuerySurfaceQuery,
+		_, err = store.RecordRecallQueryEvent(ctx, recalldb.RecallQueryEvent{
+			Surface: recalldb.RecallQuerySurfaceQuery,
 		})
 		requireReadOnly(t, err)
 		return
@@ -619,9 +620,9 @@ func contractLocalOnlyMethods(
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.NoError(t, store.DeleteInsight(ctx, insightID))
-	queryID, err := store.RecordRecallQueryEvent(ctx, db.RecallQueryEvent{
+	queryID, err := store.RecordRecallQueryEvent(ctx, recalldb.RecallQueryEvent{
 		Query:   "store contract recall query",
-		Surface: db.RecallQuerySurfaceQuery,
+		Surface: recalldb.RecallQuerySurfaceQuery,
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, queryID)

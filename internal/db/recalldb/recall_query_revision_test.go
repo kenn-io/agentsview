@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"strings"
@@ -6,13 +6,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestRecallQueryRevisionTracksEntryAndEvidenceMutations(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "query-revision-session", "project-a")
+	coretest.InsertSession(t, d.DB, "query-revision-session", "project-a")
 
 	revision, err := d.RecallQueryRevision(ctx)
 	require.NoError(t, err)
@@ -68,7 +69,7 @@ func TestRecallQueryRevisionTracksEntryAndEvidenceMutations(t *testing.T) {
 
 func requireRecallQueryRevisionChanged(
 	t *testing.T,
-	d *DB,
+	d *Recall,
 	previous string,
 ) string {
 	t.Helper()

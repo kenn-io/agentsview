@@ -2199,7 +2199,7 @@ func SelectSurvivingVectorHits(
 	if ceiling <= 0 || ceiling > maxActivityExpansionCandidates {
 		ceiling = maxActivityExpansionCandidates
 	}
-	k = clampRecallVectorCandidates(k, ceiling)
+	k = ClampRecallVectorCandidates(k, ceiling)
 	for {
 		hits, exhausted, err := search(ctx, k)
 		if err != nil {
@@ -2216,7 +2216,7 @@ func SelectSurvivingVectorHits(
 		if f.Candidates != nil {
 			f.Candidates.Exhausted = exhausted
 		}
-		next := clampRecallVectorCandidates(k*2, ceiling)
+		next := ClampRecallVectorCandidates(k*2, ceiling)
 		expand := activityRejected || f.Candidates != nil
 		if !expand || units >= f.Limit || exhausted || next <= k {
 			return surviving, nil
@@ -2359,7 +2359,7 @@ func (db *DB) searchContentSemantic(
 	}
 	searcher := db.getVectorSearcher()
 	if searcher == nil {
-		if err := db.vectorUnavailableError(); err != nil {
+		if err := db.VectorUnavailableError(); err != nil {
 			return ContentSearchPage{}, err
 		}
 		return ContentSearchPage{}, ErrSemanticUnavailable
@@ -2578,7 +2578,7 @@ func (db *DB) searchContentHybrid(
 	var searcher VectorSearcher
 	if !f.KeywordOnly {
 		if searcher = db.getVectorSearcher(); searcher == nil {
-			if err := db.vectorUnavailableError(); err != nil {
+			if err := db.VectorUnavailableError(); err != nil {
 				return ContentSearchPage{}, err
 			}
 			return ContentSearchPage{}, ErrSemanticUnavailable

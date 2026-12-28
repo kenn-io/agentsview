@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -50,14 +51,14 @@ type RecallQueryExposure struct {
 
 // RecordRecallQueryEvent inserts an event and all exposures atomically. An
 // empty query ID receives a cryptographically random UUID.
-func (db *DB) RecordRecallQueryEvent(
+func (store *Recall) RecordRecallQueryEvent(
 	ctx context.Context,
 	event RecallQueryEvent,
 ) (string, error) {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return "", err
 	}
-	if err := db.RequireDerivedTextStorage("recall query events"); err != nil {
+	if err := store.RequireDerivedTextStorage("recall query events"); err != nil {
 		return "", err
 	}
 	if ctx == nil {
@@ -76,16 +77,16 @@ func (db *DB) RecordRecallQueryEvent(
 		event.ScorePolicyVersion = RecallLexicalScorePolicyVersion
 	}
 	if event.QueryID == "" {
-		id, err := newUUIDv4()
+		id, err := db.NewUUIDv4()
 		if err != nil {
 			return "", fmt.Errorf("generating recall query id: %w", err)
 		}
 		event.QueryID = id
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return "", fmt.Errorf("beginning recall query event: %w", err)
 	}
@@ -165,7 +166,7 @@ func insertRecallQueryExposureBatch(
 // GetRecallQueryEvent returns one event with exposures ordered by rank. It is
 // intentionally a concrete SQLite API rather than a server Store capability;
 // calibration and proposal lookup can expose a narrower contract later.
-func (db *DB) GetRecallQueryEvent(
+func (store *Recall) GetRecallQueryEvent(
 	ctx context.Context,
 	queryID string,
 ) (*RecallQueryEvent, error) {
@@ -173,7 +174,7 @@ func (db *DB) GetRecallQueryEvent(
 		ctx = context.Background()
 	}
 	var event RecallQueryEvent
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT id, query_text, surface, filters_json, trusted_only,
 		       score_policy_version, result_count, packed_count,
 		       top_score, miss_reason, created_at
@@ -199,7 +200,7 @@ func (db *DB) GetRecallQueryEvent(
 		}
 		return nil, fmt.Errorf("getting recall query event %s: %w", queryID, err)
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT query_id, rank, entry_id, score, packed
 		FROM recall_query_exposures
 		WHERE query_id = ?

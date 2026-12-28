@@ -159,7 +159,7 @@ func (db *DB) GetGenAIPricing(
 }
 
 func getGenAIPricingFrom(
-	ctx context.Context, q recallQueryRower,
+	ctx context.Context, q RecallQueryRower,
 ) (*GenAIPricingDocument, error) {
 	var document GenAIPricingDocument
 	err := q.QueryRowContext(ctx, `

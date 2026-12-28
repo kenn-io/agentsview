@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -213,14 +214,14 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
-		_, err = d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+		_, err = d.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 			Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 		})
 		require.NoError(t, err)
 		require.NoError(t, d.UpsertSession(ctx, db.Session{
 			ID: "sess-gone", Project: "p", Machine: "m", Agent: "claude",
 		}))
-		_, err = d.InsertExtractedRecallEntries(ctx, []db.RecallEntry{{
+		_, err = d.InsertExtractedRecallEntries(ctx, []recalldb.RecallEntry{{
 			ID: "e-gone", Type: "fact", ReviewState: "unreviewed_auto",
 			Status: "accepted", Title: "t", Body: "b",
 			SourceSessionID: "sess-gone", SourceRunID: "fp-a",
@@ -249,14 +250,14 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
-		_, err = d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+		_, err = d.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 			Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 		})
 		require.NoError(t, err)
 		require.NoError(t, d.UpsertSession(ctx, db.Session{
 			ID: "sess-scratch", Project: "scratch", Machine: "m", Agent: "claude",
 		}))
-		_, err = d.InsertExtractedRecallEntries(ctx, []db.RecallEntry{{
+		_, err = d.InsertExtractedRecallEntries(ctx, []recalldb.RecallEntry{{
 			ID: "e-scratch", Type: "fact", ReviewState: "unreviewed_auto",
 			Status: "accepted", Title: "t", Body: "b",
 			SourceSessionID: "sess-scratch", SourceRunID: "fp-a",
@@ -282,14 +283,14 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
-		_, err = d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+		_, err = d.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 			Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 		})
 		require.NoError(t, err)
 		require.NoError(t, d.UpsertSession(ctx, db.Session{
 			ID: "sess-candidate", Project: "p", Machine: "m", Agent: "claude",
 		}))
-		_, err = d.InsertExtractedRecallEntries(ctx, []db.RecallEntry{{
+		_, err = d.InsertExtractedRecallEntries(ctx, []recalldb.RecallEntry{{
 			ID: "e-candidate", Type: "fact", ReviewState: "unreviewed_auto",
 			Status: "accepted", Title: "t", Body: "b",
 			SourceSessionID: "sess-candidate", SourceRunID: "fp-a",

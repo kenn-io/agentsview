@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	recallextract "go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -40,7 +41,7 @@ func (s *Server) handleReadOnly(w http.ResponseWriter, err error) bool {
 }
 
 func handleInvalidRecallQuery(w http.ResponseWriter, err error) bool {
-	if errors.Is(err, db.ErrInvalidRecallQuery) {
+	if errors.Is(err, recalldb.ErrInvalidRecallQuery) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return true
 	}
@@ -53,8 +54,8 @@ type servedRecallSourceRunLister interface {
 
 type recallExtractProgressLister interface {
 	ListExtractProgress(
-		context.Context, db.ExtractProgressListQuery,
-	) (db.ExtractProgressList, error)
+		context.Context, recalldb.ExtractProgressListQuery,
+	) (recalldb.ExtractProgressList, error)
 }
 
 func (s *Server) handleListRecallEntries(
@@ -73,7 +74,7 @@ func (s *Server) handleListRecallEntries(
 	if !ok {
 		return
 	}
-	query := db.RecallQuery{
+	query := recalldb.RecallQuery{
 		Text:                q.Get("q"),
 		UpdatedSince:        q.Get("updated_since"),
 		CreatedSince:        q.Get("created_since"),
@@ -94,14 +95,14 @@ func (s *Server) handleListRecallEntries(
 		TrustedOnly:         trustedOnly,
 		Limit:               limit,
 	}
-	if err := db.ValidateRecallQuery(query); err != nil {
+	if err := recalldb.ValidateRecallQuery(query); err != nil {
 		if handleInvalidRecallQuery(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	query = db.NormalizeRecallQuery(query)
+	query = recalldb.NormalizeRecallQuery(query)
 	var cursor *service.RecallListCursor
 	if rawCursor := q.Get("cursor"); rawCursor != "" {
 		decoded, err := service.DecodeRecallListCursor(rawCursor)
@@ -136,16 +137,16 @@ func (s *Server) handleListRecallEntries(
 		"next_cursor":  nextCursor,
 	}
 	if strings.TrimSpace(query.Text) != "" {
-		response["result_cap"] = db.MaxRecallEntryLimit
+		response["result_cap"] = recalldb.MaxRecallEntryLimit
 	}
 	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) listRecallEntriesPage(
 	ctx context.Context,
-	query db.RecallQuery,
+	query recalldb.RecallQuery,
 	cursor *service.RecallListCursor,
-) ([]db.RecallResult, string, error) {
+) ([]recalldb.RecallResult, string, error) {
 	if err := service.ValidateRecallListQuery(query); err != nil {
 		return nil, "", err
 	}
@@ -157,22 +158,22 @@ func (s *Server) listRecallEntriesPage(
 
 func (s *Server) listRankedRecallEntriesPage(
 	ctx context.Context,
-	query db.RecallQuery,
+	query recalldb.RecallQuery,
 	cursor *service.RecallListCursor,
-) ([]db.RecallResult, string, error) {
-	pageLimit := db.RecallLimit(query.Limit)
+) ([]recalldb.RecallResult, string, error) {
+	pageLimit := recalldb.RecallLimit(query.Limit)
 	filterHash := service.RecallListFilterHash(query)
 	offset := 0
 	if cursor != nil {
 		if cursor.Kind != service.RecallListCursorRanked {
-			return nil, "", db.ErrInvalidRecallQuery
+			return nil, "", recalldb.ErrInvalidRecallQuery
 		}
 		offset = cursor.Offset
 	}
 	revisionProvider, ok := s.db.(service.RecallQueryRevisionProvider)
 	if !ok {
 		if cursor != nil {
-			return nil, "", db.ErrInvalidRecallQuery
+			return nil, "", recalldb.ErrInvalidRecallQuery
 		}
 		query.Limit = pageLimit
 		page, err := s.db.QueryRecallEntries(ctx, query)
@@ -184,7 +185,7 @@ func (s *Server) listRankedRecallEntriesPage(
 	}
 	if revision == "" {
 		if cursor != nil {
-			return nil, "", db.ErrInvalidRecallQuery
+			return nil, "", recalldb.ErrInvalidRecallQuery
 		}
 		query.Limit = pageLimit
 		page, err := s.db.QueryRecallEntries(ctx, query)
@@ -193,7 +194,7 @@ func (s *Server) listRankedRecallEntriesPage(
 	if cursor != nil && cursor.Revision != revision {
 		return nil, "", service.ErrStaleRecallPagination
 	}
-	query.Limit = min(offset+pageLimit+1, db.MaxRecallEntryLimit)
+	query.Limit = min(offset+pageLimit+1, recalldb.MaxRecallEntryLimit)
 	page, err := s.db.QueryRecallEntries(ctx, query)
 	if err != nil {
 		return nil, "", err
@@ -206,7 +207,7 @@ func (s *Server) listRankedRecallEntriesPage(
 		return nil, "", service.ErrStaleRecallPagination
 	}
 	if offset >= len(page.RecallEntries) {
-		return []db.RecallResult{}, "", nil
+		return []recalldb.RecallResult{}, "", nil
 	}
 	end := min(offset+pageLimit, len(page.RecallEntries))
 	results := page.RecallEntries[offset:end]
@@ -297,7 +298,7 @@ type recallExtractionStatusResponse struct {
 	Fingerprint         string                          `json:"fingerprint,omitempty"`
 	Generations         []recallExtractGenerationStatus `json:"generations,omitempty"`
 	SourceRuns          []string                        `json:"source_runs,omitempty"`
-	Stats               db.ExtractProgressStats         `json:"stats" required:"false"`
+	Stats               recalldb.ExtractProgressStats   `json:"stats" required:"false"`
 	EligibleBacklog     int                             `json:"eligible_backlog" required:"false"`
 }
 
@@ -355,13 +356,13 @@ func (s *Server) handleRecallExtractionLifecycleError(
 	if handleContextError(w, err) || s.handleReadOnly(w, err) {
 		return
 	}
-	if errors.Is(err, db.ErrExtractActivationBlocked) ||
-		errors.Is(err, db.ErrExtractGenerationActive) ||
+	if errors.Is(err, recalldb.ErrExtractActivationBlocked) ||
+		errors.Is(err, recalldb.ErrExtractGenerationActive) ||
 		errors.Is(err, recallextract.ErrPassRunning) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if errors.Is(err, db.ErrExtractGenerationNotFound) {
+	if errors.Is(err, recalldb.ErrExtractGenerationNotFound) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -431,8 +432,8 @@ func (s *Server) handleRecallExtractionProgress(
 	}
 	state := strings.TrimSpace(query.Get("state"))
 	switch state {
-	case "", db.ExtractProgressPending, db.ExtractProgressPartial,
-		db.ExtractProgressFailed:
+	case "", recalldb.ExtractProgressPending, recalldb.ExtractProgressPartial,
+		recalldb.ExtractProgressFailed:
 	default:
 		writeError(w, http.StatusBadRequest,
 			"recall extraction progress state must be pending, partial, or failed")
@@ -455,7 +456,7 @@ func (s *Server) handleRecallExtractionProgress(
 	}
 
 	page, err := lister.ListExtractProgress(
-		r.Context(), db.ExtractProgressListQuery{
+		r.Context(), recalldb.ExtractProgressListQuery{
 			GenerationFingerprint: fingerprint,
 			State:                 state,
 			CursorUpdatedAt:       cursor.UpdatedAt,
@@ -495,7 +496,7 @@ func (s *Server) handleRecallExtractionProgress(
 			Project:               progress.Project,
 			Agent:                 progress.Agent,
 		}
-		if progress.State == db.ExtractProgressFailed && backoff > 0 {
+		if progress.State == recalldb.ExtractProgressFailed && backoff > 0 {
 			if updatedAt, err := time.Parse(
 				time.RFC3339Nano, progress.UpdatedAt,
 			); err == nil {
@@ -546,8 +547,8 @@ func decodeRecallExtractProgressCursor(
 			"incomplete recall extraction progress cursor")
 	}
 	switch cursor.State {
-	case "", db.ExtractProgressPending, db.ExtractProgressPartial,
-		db.ExtractProgressFailed:
+	case "", recalldb.ExtractProgressPending, recalldb.ExtractProgressPartial,
+		recalldb.ExtractProgressFailed:
 		return cursor, nil
 	default:
 		return recallExtractProgressCursor{}, errors.New(
@@ -659,7 +660,7 @@ func (s *Server) handleImportRecallEntries(
 	result, err := s.db.ImportAcceptedRecallEntriesJSONLWithOptions(
 		r.Context(),
 		r.Body,
-		db.RecallImportOptions{
+		recalldb.RecallImportOptions{
 			DryRun:                  dryRun,
 			RequireExistingSessions: requireExistingSessions,
 			AllowProductionImport:   allowProductionImport,

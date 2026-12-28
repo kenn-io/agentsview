@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/recalldb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
@@ -126,7 +128,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 		}, nil, false},
 		{"recall embedding units", func(ctx context.Context) error {
 			var units []db.EmbeddableUnit
-			_, err := database.ScanRecallEmbeddingUnits(ctx, "", func(unit db.EmbeddableUnit) error {
+			_, err := recalldb.New(database.DB).ScanRecallEmbeddingUnits(ctx, "", func(unit db.EmbeddableUnit) error {
 				units = append(units, unit)
 				return nil
 			})

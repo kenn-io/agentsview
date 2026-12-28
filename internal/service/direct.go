@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1746,10 +1747,10 @@ func (b *directBackend) ListRecallEntries(
 		return nil, err
 	}
 	query := recallFilterToDB(f)
-	if err := db.ValidateRecallQuery(query); err != nil {
+	if err := recalldb.ValidateRecallQuery(query); err != nil {
 		return nil, err
 	}
-	query = db.NormalizeRecallQuery(query)
+	query = recalldb.NormalizeRecallQuery(query)
 	if err := ValidateRecallListQuery(query); err != nil {
 		return nil, err
 	}
@@ -1758,7 +1759,7 @@ func (b *directBackend) ListRecallEntries(
 		if f.Cursor != "" {
 			decoded, err := DecodeRecallListCursor(f.Cursor)
 			if err != nil || decoded.FilterHash != RecallListFilterHash(query) {
-				return nil, db.ErrInvalidRecallQuery
+				return nil, recalldb.ErrInvalidRecallQuery
 			}
 			cursor = &decoded
 		}
@@ -1769,14 +1770,14 @@ func (b *directBackend) ListRecallEntries(
 		return &RecallList{RecallEntries: entries, TrustedOnly: f.TrustedOnly, NextCursor: next}, nil
 	}
 	if f.Cursor != "" {
-		return nil, db.ErrInvalidRecallQuery
+		return nil, recalldb.ErrInvalidRecallQuery
 	}
 	page, err := b.db.QueryRecallEntries(ctx, query)
 	if err != nil {
 		return nil, err
 	}
 	if page.RecallEntries == nil {
-		page.RecallEntries = []db.RecallResult{}
+		page.RecallEntries = []recalldb.RecallResult{}
 	}
 	return &RecallList{
 		RecallEntries: page.RecallEntries,
@@ -1786,7 +1787,7 @@ func (b *directBackend) ListRecallEntries(
 
 func (b *directBackend) GetRecallEntry(
 	ctx context.Context, id string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	return b.db.GetRecallEntry(ctx, id)
 }
 
@@ -1797,8 +1798,8 @@ func (b *directBackend) QueryRecallEntries(
 }
 
 func (b *directBackend) ImportRecallEntries(
-	ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-) (*db.RecallImportResult, error) {
+	ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+) (*recalldb.RecallImportResult, error) {
 	if b.local == nil {
 		return nil, db.ErrReadOnly
 	}
@@ -1811,8 +1812,8 @@ func (b *directBackend) ImportRecallEntries(
 	return &result, nil
 }
 
-func recallFilterToDB(f RecallFilter) db.RecallQuery {
-	return db.RecallQuery{
+func recallFilterToDB(f RecallFilter) recalldb.RecallQuery {
+	return recalldb.RecallQuery{
 		Text:                f.Query,
 		UpdatedSince:        f.UpdatedSince,
 		CreatedSince:        f.CreatedSince,

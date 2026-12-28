@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 const (
@@ -31,14 +33,14 @@ func RecallCorpusRevisionLag(completed, current string) (lag int64, ok bool) {
 // Current archives maintain a monotonic counter through recall_entries
 // triggers. Read-only archives created before that schema addition fall back
 // to their indexed timestamp watermarks so explicit builds remain usable.
-func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
-	hasState, err := db.recallTableExists(ctx, "recall_corpus_state")
+func (store *Recall) RecallCorpusRevision(ctx context.Context) (string, error) {
+	hasState, err := store.recallTableExists(ctx, "recall_corpus_state")
 	if err != nil {
 		return "", err
 	}
 	if hasState {
 		var revision int64
-		if err := db.Reader().QueryRowContext(ctx, `
+		if err := store.Reader().QueryRowContext(ctx, `
 			SELECT revision FROM recall_corpus_state WHERE singleton = 1
 		`).Scan(&revision); err != nil {
 			return "", fmt.Errorf("reading recall corpus revision: %w", err)
@@ -47,7 +49,7 @@ func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
 	}
 
 	var maxUpdated string
-	if err := db.Reader().QueryRowContext(ctx, `
+	if err := store.Reader().QueryRowContext(ctx, `
 		SELECT COALESCE((
 			SELECT updated_at
 			FROM recall_entries INDEXED BY idx_recall_entries_updated
@@ -57,13 +59,13 @@ func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
 	`).Scan(&maxUpdated); err != nil {
 		return "", fmt.Errorf("reading legacy recall corpus revision: %w", err)
 	}
-	hasDeletions, err := db.recallTableExists(ctx, "recall_embedding_deletions")
+	hasDeletions, err := store.recallTableExists(ctx, "recall_embedding_deletions")
 	if err != nil {
 		return "", err
 	}
 	if hasDeletions {
 		var maxDeleted string
-		if err := db.Reader().QueryRowContext(ctx, `
+		if err := store.Reader().QueryRowContext(ctx, `
 			SELECT COALESCE((
 				SELECT deleted_at
 				FROM recall_embedding_deletions
@@ -74,16 +76,16 @@ func (db *DB) RecallCorpusRevision(ctx context.Context) (string, error) {
 		`).Scan(&maxDeleted); err != nil {
 			return "", fmt.Errorf("reading legacy recall deletion revision: %w", err)
 		}
-		if endedAfter(maxDeleted, maxUpdated) {
+		if db.EndedAfter(maxDeleted, maxUpdated) {
 			maxUpdated = maxDeleted
 		}
 	}
 	return "watermark-v1:" + maxUpdated, nil
 }
 
-func (db *DB) recallTableExists(ctx context.Context, name string) (bool, error) {
+func (store *Recall) recallTableExists(ctx context.Context, name string) (bool, error) {
 	var exists bool
-	if err := db.Reader().QueryRowContext(ctx, `
+	if err := store.Reader().QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?
 		)`, name).Scan(&exists); err != nil {
@@ -96,47 +98,47 @@ func (db *DB) recallTableExists(ctx context.Context, name string) (bool, error) 
 // as one embedding document per entry. SessionID and SourceUUID both carry the
 // entry ID so the generic vector mirror can retain its stable document identity
 // and return the entry ID from semantic hits.
-func (db *DB) ScanRecallEmbeddingUnits(
+func (store *Recall) ScanRecallEmbeddingUnits(
 	ctx context.Context,
 	since string,
-	fn func(EmbeddableUnit) error,
+	fn func(db.EmbeddableUnit) error,
 ) (maxUpdated string, err error) {
-	release, err := db.AcquireBulkRead(ctx)
+	release, err := store.AcquireBulkRead(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer release()
 
-	hasChanges, err := db.recallTableExists(ctx, "recall_embedding_changes")
+	hasChanges, err := store.recallTableExists(ctx, "recall_embedding_changes")
 	if err != nil {
 		return "", err
 	}
 	if hasChanges {
 		if since == "" {
-			return db.scanRecallEmbeddingRevision(ctx, 0, true, fn)
+			return store.scanRecallEmbeddingRevision(ctx, 0, true, fn)
 		}
 		if revision, ok := parseRecallCorpusRevision(since); ok {
-			return db.scanRecallEmbeddingRevision(ctx, revision, false, fn)
+			return store.scanRecallEmbeddingRevision(ctx, revision, false, fn)
 		}
 		// A vectors.db created before revision watermarks may still carry an
 		// RFC3339 cursor. Reconcile every surviving identity once, including
 		// tombstones, then advance it into the monotonic revision domain.
-		return db.scanRecallEmbeddingCompatibility(ctx, fn)
+		return store.scanRecallEmbeddingCompatibility(ctx, fn)
 	}
 	if strings.HasPrefix(since, recallCorpusRevisionPrefix) {
 		// Transitional read-only archives can have the corpus counter from an
 		// earlier binary but not the compact change table. A complete delta is
 		// the only safe way to avoid blessing skipped backdated mutations.
-		return db.scanRecallEmbeddingCompatibility(ctx, fn)
+		return store.scanRecallEmbeddingCompatibility(ctx, fn)
 	}
 
-	includeDeletions, err := db.recallTableExists(ctx, "recall_embedding_deletions")
+	includeDeletions, err := store.recallTableExists(ctx, "recall_embedding_deletions")
 	if err != nil {
 		return "", err
 	}
 	query, args := recallEmbeddingScanSQL(since, includeDeletions)
 
-	rows, err := db.Reader().QueryContext(ctx, query, args...)
+	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return "", fmt.Errorf("scanning recall embedding units: %w", err)
 	}
@@ -148,7 +150,7 @@ func (db *DB) ScanRecallEmbeddingUnits(
 		); err != nil {
 			return "", fmt.Errorf("scanning recall embedding unit: %w", err)
 		}
-		if endedAfter(updatedAt, maxUpdated) {
+		if db.EndedAfter(updatedAt, maxUpdated) {
 			maxUpdated = updatedAt
 		}
 		if status == recallEmbeddingWatermarkStatus {
@@ -158,7 +160,7 @@ func (db *DB) ScanRecallEmbeddingUnits(
 		if trigger != "" {
 			content += "\n\n" + trigger
 		}
-		if err := fn(EmbeddableUnit{
+		if err := fn(db.EmbeddableUnit{
 			SessionID:  id,
 			Kind:       "user",
 			SourceUUID: id,
@@ -184,12 +186,12 @@ func parseRecallCorpusRevision(value string) (int64, bool) {
 	return revision, err == nil && revision >= 0
 }
 
-func (db *DB) scanRecallEmbeddingRevision(
+func (store *Recall) scanRecallEmbeddingRevision(
 	ctx context.Context, since int64, full bool,
-	fn func(EmbeddableUnit) error,
+	fn func(db.EmbeddableUnit) error,
 ) (string, error) {
 	query, args := recallEmbeddingRevisionScanSQL(since, full)
-	rows, err := db.Reader().QueryContext(ctx, query, args...)
+	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return "", fmt.Errorf("scanning recall embedding revisions: %w", err)
 	}
@@ -254,17 +256,17 @@ func recallEmbeddingRevisionScanSQL(since int64, full bool) (string, []any) {
 		ORDER BY revision ASC, entry_id ASC`, []any{since}
 }
 
-func (db *DB) scanRecallEmbeddingCompatibility(
-	ctx context.Context, fn func(EmbeddableUnit) error,
+func (store *Recall) scanRecallEmbeddingCompatibility(
+	ctx context.Context, fn func(db.EmbeddableUnit) error,
 ) (string, error) {
-	hasState, err := db.recallTableExists(ctx, "recall_corpus_state")
+	hasState, err := store.recallTableExists(ctx, "recall_corpus_state")
 	if err != nil {
 		return "", err
 	}
 	if !hasState {
 		return "", errors.New("recall corpus revision state is unavailable")
 	}
-	hasDeletions, err := db.recallTableExists(ctx, "recall_embedding_deletions")
+	hasDeletions, err := store.recallTableExists(ctx, "recall_embedding_deletions")
 	if err != nil {
 		return "", err
 	}
@@ -285,7 +287,7 @@ func (db *DB) scanRecallEmbeddingCompatibility(
 		SELECT '', '', '', '', '` + recallEmbeddingWatermarkStatus + `', revision
 		FROM current_revision
 		ORDER BY id ASC`
-	rows, err := db.Reader().QueryContext(ctx, query)
+	rows, err := store.Reader().QueryContext(ctx, query)
 	if err != nil {
 		return "", fmt.Errorf("scanning recall embedding compatibility delta: %w", err)
 	}
@@ -310,14 +312,14 @@ func (db *DB) scanRecallEmbeddingCompatibility(
 }
 
 func emitRecallEmbeddingUnit(
-	fn func(EmbeddableUnit) error,
+	fn func(db.EmbeddableUnit) error,
 	id, title, body, trigger, status string,
 ) error {
 	content := title + "\n\n" + body
 	if trigger != "" {
 		content += "\n\n" + trigger
 	}
-	return fn(EmbeddableUnit{
+	return fn(db.EmbeddableUnit{
 		SessionID:  id,
 		Kind:       "user",
 		SourceUUID: id,

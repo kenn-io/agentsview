@@ -157,7 +157,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				db.searchIndexRepairPending.Store(false)
 			}
 			if db.recallFTSRepairPending.Load() {
-				if _, err := ensureRecallFTSLocked(ctx, w, false); err != nil {
+				if _, err := EnsureRecallFTSLocked(ctx, w, false); err != nil {
 					return false, err
 				}
 				db.recallFTSRepairPending.Store(false)

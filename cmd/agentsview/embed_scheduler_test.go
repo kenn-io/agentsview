@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/vector"
@@ -1402,7 +1403,7 @@ func TestRecallSchedulerBackstopRemovesArchivedEntryVectors(t *testing.T) {
 			VALUES ('extract-active', 'active', 'extract-model', 'turns-v1', '{}')`)
 		return err
 	}))
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "recall-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Database pool", Body: "Reuse idle connections.",
 		SourceSessionID: "s1", SourceRunID: "extract-active",
@@ -1453,7 +1454,7 @@ func TestRecallSchedulerSyncRemovesDeletedEntryWithoutExtraction(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "recall-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Database pool", Body: "Reuse idle connections.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1517,7 +1518,7 @@ func TestRecallSchedulerSessionDeletionRemovesImportedEntryWithoutExtraction(t *
 			dataDir := t.TempDir()
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			dbtest.SeedSession(t, database, "s1", "agentsview")
-			_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+			_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 				ID: "imported-entry", Type: "fact", Scope: "project", Status: "accepted",
 				Title: "Imported policy", Body: "Remove this with its source session.",
 				SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1627,7 +1628,7 @@ func TestRecallSchedulerStartupBuildsOfflineImportedCorpus(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "offline-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Offline policy", Body: "Refresh this entry after daemon restart.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1664,7 +1665,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "offline-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Offline policy", Body: "Refresh Recall independently of session sync.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1700,7 +1701,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 		return listErr == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "Recall startup reconciliation must not depend on run_after_sync")
 
-	_, err = database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "runtime-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Runtime policy", Body: "Refresh this non-sync mutation too.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1729,7 +1730,7 @@ func newLaggedRecallSearch(t *testing.T, maxLag int) laggedRecallSearch {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	for _, entry := range []db.RecallEntry{
+	for _, entry := range []recalldb.RecallEntry{
 		{ID: "entry-1", Title: "Database pool", Body: "Reuse idle connections."},
 		{ID: "entry-2", Title: "Connection reuse", Body: "Keep idle connections open."},
 	} {
@@ -1852,7 +1853,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "offline-import", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Offline policy", Body: "Do not send this entry automatically.",
 		SourceSessionID: "s1", ExtractorMethod: "import-v1",
@@ -1905,7 +1906,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	var imported db.RecallImportResult
+	var imported recalldb.RecallImportResult
 	require.NoError(t, json.UnmarshalRead(resp.Body, &imported))
 	assert.Equal(t, 1, imported.Imported)
 
@@ -1965,7 +1966,7 @@ func TestRecallImportSchedulesEmbeddingRefresh(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	var imported db.RecallImportResult
+	var imported recalldb.RecallImportResult
 	require.NoError(t, json.UnmarshalRead(resp.Body, &imported))
 	assert.Equal(t, 1, imported.Imported)
 
@@ -2014,7 +2015,7 @@ func TestVectorServingCloseCancelsAPIStartedRecallBuild(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "manual-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Manual build", Body: "Keep the index open.", SourceSessionID: "s1",
 	})

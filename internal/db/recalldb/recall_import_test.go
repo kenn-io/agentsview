@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"database/sql"
@@ -10,12 +10,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestImportAcceptedRecallEntriesJSONLImportsReviewedKeepers(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "s1", "agentsview", func(s *db.Session) {
 		s.Agent = "codex"
 		s.Cwd = "/repo/agentsview"
 		s.GitBranch = "main"
@@ -53,7 +55,7 @@ func TestImportAcceptedRecallEntriesJSONLImportsReviewedKeepers(t *testing.T) {
 func TestImportAcceptedRecallEntriesJSONLDeduplicatesEvidenceToolUses(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m-dedup","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7,"tool_use_ids":[" toolu_1 ","toolu_1","toolu_2","  "],"snippets":["Verify cwd","before retrying"]}}
 `)
@@ -75,7 +77,7 @@ func TestImportAcceptedRecallEntriesJSONLDeduplicatesEvidenceToolUses(t *testing
 func TestImportAcceptedRecallEntriesJSONLRejectsMissingEvidence(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"No evidence","body":"Missing ordinal evidence.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{}}
 `)
@@ -89,7 +91,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsMissingEvidence(t *testing.T) {
 func TestImportAcceptedRecallEntriesJSONLRejectsNegativeEvidenceOrdinal(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":-1,"ordinal_end":0}}
 `)
@@ -106,7 +108,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsNegativeEvidenceOrdinal(t *testi
 func TestImportAcceptedRecallEntriesJSONLRejectsInvalidType(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"local_fix","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7}}
 `)
@@ -123,7 +125,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsInvalidType(t *testing.T) {
 func TestImportAcceptedRecallEntriesJSONLRejectsInvalidScope(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"workspace","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7}}
 `)
@@ -140,7 +142,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsInvalidScope(t *testing.T) {
 func TestImportAcceptedRecallEntriesJSONLRejectsInvalidConfidence(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","confidence":1.2,"project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7}}
 `)
@@ -196,7 +198,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsControlCharactersInIdentityField
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
-			insertSession(t, d, "s1", "agentsview")
+			coretest.InsertSession(t, d.DB, "s1", "agentsview")
 
 			_, err := d.ImportAcceptedRecallEntriesJSONL(
 				t.Context(), strings.NewReader(tc.input+"\n"),
@@ -248,12 +250,12 @@ func TestImportAcceptedRecallEntriesJSONLPlaceholderSessionStateParity(
 	states := []struct {
 		name string
 		want error
-		seed func(*testing.T, *DB)
+		seed func(*testing.T, *Recall)
 	}{
 		{
 			name: "excluded",
-			want: ErrSessionExcluded,
-			seed: func(t *testing.T, d *DB) {
+			want: db.ErrSessionExcluded,
+			seed: func(t *testing.T, d *Recall) {
 				t.Helper()
 
 				_, err := d.Writer().Exec(t.Context(),
@@ -265,11 +267,11 @@ func TestImportAcceptedRecallEntriesJSONLPlaceholderSessionStateParity(
 		},
 		{
 			name: "trashed",
-			want: ErrSessionTrashed,
-			seed: func(t *testing.T, d *DB) {
+			want: db.ErrSessionTrashed,
+			seed: func(t *testing.T, d *Recall) {
 				t.Helper()
 
-				insertSession(t, d, "s-blocked", "agentsview")
+				coretest.InsertSession(t, d.DB, "s-blocked", "agentsview")
 				_, err := d.Writer().Exec(t.Context(), `
 					UPDATE sessions
 					SET deleted_at = '2026-07-09T00:00:00Z'
@@ -388,8 +390,8 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsTrashedSe
 	t *testing.T,
 ) {
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
-	insertMessages(t, d, userMsg("s1", 0, "Evidence remains in the archive."))
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
+	coretest.InsertMessages(t, d.DB, coretest.UserMsg("s1", 0, "Evidence remains in the archive."))
 	_, err := d.Writer().Exec(t.Context(), `
 		UPDATE sessions
 		SET deleted_at = '2026-07-09T00:00:00Z'
@@ -414,7 +416,7 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsTrashedSe
 func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingEvidenceRange(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","cwd":"/repo/agentsview","git_branch":"main","agent":"codex","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7}}
 `)
@@ -435,16 +437,16 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingEv
 func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsValidatesEvidenceAndToolUse(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
-	messages := []Message{
-		userMsg("s1", 3, "User saw cwd failure."),
-		asstMsg("s1", 4, "I will inspect cwd."),
-		userMsg("s1", 5, "Retry failed."),
-		asstMsg("s1", 6, "[Read: main.go]"),
-		userMsg("s1", 7, "That fixed it."),
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
+	messages := []db.Message{
+		coretest.UserMsg("s1", 3, "User saw cwd failure."),
+		coretest.AsstMsg("s1", 4, "I will inspect cwd."),
+		coretest.UserMsg("s1", 5, "Retry failed."),
+		coretest.AsstMsg("s1", 6, "[Read: main.go]"),
+		coretest.UserMsg("s1", 7, "That fixed it."),
 	}
 	messages[3].HasToolUse = true
-	messages[3].ToolCalls = []ToolCall{
+	messages[3].ToolCalls = []db.ToolCall{
 		{
 			SessionID: "s1",
 			ToolName:  "Read",
@@ -455,7 +457,7 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsValidatesEvidenc
 	for i := range messages {
 		messages[i].SourceUUID = fmt.Sprintf("source-%d", messages[i].Ordinal)
 	}
-	insertMessages(t, d, messages...)
+	coretest.InsertMessages(t, d.DB, messages...)
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","cwd":"/repo/agentsview","git_branch":"main","agent":"codex","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7,"tool_use_ids":["toolu_1"]}}
 `)
@@ -484,16 +486,16 @@ func TestImportAcceptedRecallEntriesJSONLNeverCommitsStaleEvidenceSnapshot(
 	t *testing.T,
 ) {
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
-	messages := []Message{
-		userMsg("s1", 3, "The original evidence begins."),
-		asstMsg("s1", 4, "The original evidence ends."),
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
+	messages := []db.Message{
+		coretest.UserMsg("s1", 3, "The original evidence begins."),
+		coretest.AsstMsg("s1", 4, "The original evidence ends."),
 	}
 	messages[0].SourceUUID = "source-3"
 	messages[1].SourceUUID = "source-4"
-	insertMessages(t, d, messages...)
+	coretest.InsertMessages(t, d.DB, messages...)
 
-	external, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(d.Path(), false))
+	external, err := sql.Open(db.SQLiteArchiveDriverName, db.MakeDSN(d.Path(), false))
 	require.NoError(t, err)
 	defer external.Close()
 	_, err = external.ExecContext(t.Context(), `PRAGMA busy_timeout = 5000`)
@@ -563,7 +565,7 @@ func TestImportAcceptedRecallEntriesJSONLNeverCommitsStaleEvidenceSnapshot(
 		t.Context(), "s1", 3, 4,
 	)
 	require.NoError(t, err)
-	metadata, err := window.BindSelection(RecallEvidenceSelection{
+	metadata, err := window.BindSelection(db.RecallEvidenceSelection{
 		MessageStartOrdinal: 3,
 		MessageEndOrdinal:   4,
 	})
@@ -575,13 +577,13 @@ func TestImportAcceptedRecallEntriesJSONLNeverCommitsStaleEvidenceSnapshot(
 func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingToolUse(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
-	insertMessages(t, d,
-		userMsg("s1", 3, "User saw cwd failure."),
-		asstMsg("s1", 4, "I will inspect cwd."),
-		userMsg("s1", 5, "Retry failed."),
-		asstMsg("s1", 6, "[Read: main.go]"),
-		userMsg("s1", 7, "That fixed it."),
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
+	coretest.InsertMessages(t, d.DB,
+		coretest.UserMsg("s1", 3, "User saw cwd failure."),
+		coretest.AsstMsg("s1", 4, "I will inspect cwd."),
+		coretest.UserMsg("s1", 5, "Retry failed."),
+		coretest.AsstMsg("s1", 6, "[Read: main.go]"),
+		coretest.UserMsg("s1", 7, "That fixed it."),
 	)
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","cwd":"/repo/agentsview","git_branch":"main","agent":"codex","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7,"tool_use_ids":["toolu_missing"]}}
@@ -603,7 +605,7 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingTo
 func TestImportAcceptedRecallEntriesJSONLSkipsDuplicateIDs(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	line := `{"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":0}}`
 	first, err := d.ImportAcceptedRecallEntriesJSONL(
 		t.Context(), strings.NewReader(line+"\n"),
@@ -638,14 +640,14 @@ func TestImportAcceptedRecallEntriesJSONLDuplicateRemainsIdempotentAfterEvidence
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
-			insertSession(t, d, "s1", "agentsview")
-			messages := []Message{
-				userMsg("s1", 3, "The verified evidence begins."),
-				asstMsg("s1", 4, "The verified evidence ends."),
+			coretest.InsertSession(t, d.DB, "s1", "agentsview")
+			messages := []db.Message{
+				coretest.UserMsg("s1", 3, "The verified evidence begins."),
+				coretest.AsstMsg("s1", 4, "The verified evidence ends."),
 			}
 			messages[0].SourceUUID = "source-3"
 			messages[1].SourceUUID = "source-4"
-			insertMessages(t, d, messages...)
+			coretest.InsertMessages(t, d.DB, messages...)
 
 			initial, err := d.ImportAcceptedRecallEntriesJSONLWithOptions(
 				t.Context(), strings.NewReader(line+"\n"),
@@ -710,10 +712,10 @@ func TestImportAcceptedRecallEntriesJSONLDuplicateRemainsIdempotentAfterEvidence
 func TestImportAcceptedRecallEntriesJSONLSupersedesExistingRecallEntry(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "s1", "agentsview", func(s *db.Session) {
 		s.Agent = "codex"
 	})
-	insertSession(t, d, "s2", "agentsview", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "s2", "agentsview", func(s *db.Session) {
 		s.Agent = "codex"
 	})
 	_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
@@ -762,7 +764,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsPlaceholderSupersession(t *testi
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
-			insertSession(t, d, "trusted-source", "agentsview")
+			coretest.InsertSession(t, d.DB, "trusted-source", "agentsview")
 			_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 				ID:              "trusted-entry",
 				Type:            "fact",
@@ -808,7 +810,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsAlreadySupersededTarget(t *testi
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
 			for _, id := range []string{"s1", "s2", "s3"} {
-				insertSession(t, d, id, "agentsview")
+				coretest.InsertSession(t, d.DB, id, "agentsview")
 			}
 			_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 				ID:              "old",
@@ -853,7 +855,7 @@ func TestImportAcceptedRecallEntriesJSONLDryRunTracksSupersessionWithinStream(t 
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
 			for _, id := range []string{"s1", "s2", "s3"} {
-				insertSession(t, d, id, "agentsview")
+				coretest.InsertSession(t, d.DB, id, "agentsview")
 			}
 			_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 				ID:              "old",
@@ -894,7 +896,7 @@ func TestImportAcceptedRecallEntriesJSONLDryRunProjectsSupersessionChain(t *test
 	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"s1", "s2"} {
-		insertSession(t, d, id, "agentsview")
+		coretest.InsertSession(t, d.DB, id, "agentsview")
 	}
 	input := strings.NewReader(`
 {"candidate_id":"first","type":"fact","scope":"project","title":"First policy","body":"Retry flaky commands twice.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":0}}
@@ -913,20 +915,20 @@ func TestImportAcceptedRecallEntriesJSONLDryRunProjectsSupersessionChain(t *test
 func TestImportAcceptedRecallEntriesJSONLTrimsIdentityAndScopeFields(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "s1", "agentsview", func(s *db.Session) {
 		s.Agent = "codex"
 		s.Cwd = "/repo/agentsview"
 		s.GitBranch = "main"
 	})
-	messages := []Message{
-		userMsg("s1", 3, "User saw cwd failure."),
-		asstMsg("s1", 4, "I will inspect cwd."),
-		userMsg("s1", 5, "Retry failed."),
-		asstMsg("s1", 6, "[Read: main.go]"),
-		userMsg("s1", 7, "That fixed it."),
+	messages := []db.Message{
+		coretest.UserMsg("s1", 3, "User saw cwd failure."),
+		coretest.AsstMsg("s1", 4, "I will inspect cwd."),
+		coretest.UserMsg("s1", 5, "Retry failed."),
+		coretest.AsstMsg("s1", 6, "[Read: main.go]"),
+		coretest.UserMsg("s1", 7, "That fixed it."),
 	}
 	messages[3].HasToolUse = true
-	messages[3].ToolCalls = []ToolCall{
+	messages[3].ToolCalls = []db.ToolCall{
 		{
 			SessionID: "s1",
 			ToolName:  "Read",
@@ -934,7 +936,7 @@ func TestImportAcceptedRecallEntriesJSONLTrimsIdentityAndScopeFields(t *testing.
 			ToolUseID: "toolu_1",
 		},
 	}
-	insertMessages(t, d, messages...)
+	coretest.InsertMessages(t, d.DB, messages...)
 	input := strings.NewReader(`
 {"candidate_id":" m-trim ","type":" debugging_method ","scope":" repository ","title":" Check cwd before file reads ","body":" Verify cwd before retrying failed reads. ","trigger":" file read failure ","confidence":0.92,"uncertainty":" low ","project":" agentsview ","cwd":" /repo/agentsview ","git_branch":" main ","agent":" codex ","session_id":" s1 ","episode_id":" ep1 ","run_id":" run1 ","extractor_method":" single ","model":" fake-model ","label":" correct ","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7,"tool_use_ids":[" toolu_1 "],"snippets":["Verify cwd before retrying"]}}
 `)
@@ -972,7 +974,7 @@ func TestImportAcceptedRecallEntriesJSONLTrimsIdentityAndScopeFields(t *testing.
 func TestImportAcceptedRecallEntriesJSONLDryRunReportsWouldImportAndSkips(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "s1", "agentsview")
+	coretest.InsertSession(t, d.DB, "s1", "agentsview")
 	input := strings.NewReader(`
 {"candidate_id":"m-keeper","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","agent":"codex","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7}}
 {"candidate_id":"m-not-transferable","type":"fact","scope":"project","title":"Local-only detail","body":"Local detail.","project":"agentsview","agent":"codex","session_id":"s1","label":"correct","transferable":false,"provenance_ok":true,"evidence":{"ordinal_start":1,"ordinal_end":1}}
@@ -1010,7 +1012,7 @@ func TestImportAcceptedRecallEntriesJSONLDryRunDedupsCandidateIDsLikeRealImport(
 `
 
 	dryDB := testDB(t)
-	insertSession(t, dryDB, "s1", "agentsview")
+	coretest.InsertSession(t, dryDB.DB, "s1", "agentsview")
 	dry, err := dryDB.ImportAcceptedRecallEntriesJSONLWithOptions(
 		t.Context(), strings.NewReader(input),
 		RecallImportOptions{DryRun: true},
@@ -1022,7 +1024,7 @@ func TestImportAcceptedRecallEntriesJSONLDryRunDedupsCandidateIDsLikeRealImport(
 	assert.Equal(t, "duplicate", dry.SkippedEntries[0].Reason)
 
 	realDB := testDB(t)
-	insertSession(t, realDB, "s1", "agentsview")
+	coretest.InsertSession(t, realDB.DB, "s1", "agentsview")
 	imported, err := realDB.ImportAcceptedRecallEntriesJSONLWithOptions(
 		t.Context(), strings.NewReader(input),
 		RecallImportOptions{},

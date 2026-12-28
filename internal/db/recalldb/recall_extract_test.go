@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"database/sql"
@@ -10,15 +10,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func seedExtractSession(t *testing.T, d *DB, id string) {
+func seedExtractSession(t *testing.T, d *Recall, id string) {
 	t.Helper()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:      id,
 		Project: "proj",
-		Machine: defaultMachine,
-		Agent:   defaultAgent,
+		Machine: coretest.DefaultMachine,
+		Agent:   coretest.DefaultAgent,
 	}))
 }
 
@@ -313,17 +315,18 @@ func TestCopyRecallEntriesFromCarriesExtractState(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
-	src, err := Open(t.Context(), srcPath)
+	srcCore, err := db.Open(t.Context(), srcPath)
 	require.NoError(t, err)
+	src := New(srcCore)
 	ctx := t.Context()
-	seedExtractSession(t, src, "sess-gone")
+	seedExtractSession(t, New(src.DB), "sess-gone")
 	_, err = src.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 		ParamsJSON: `{"max_window_chars":50000}`,
 	})
 	require.NoError(t, err)
-	seedCoveredExtractSession(t, src, "sess-1", "fp-a")
-	seedServableExtractEntry(t, src, "fp-a", "sess-1", "e-src")
+	seedCoveredExtractSession(t, New(src.DB), "sess-1", "fp-a")
+	seedServableExtractEntry(t, New(src.DB), "fp-a", "sess-1", "e-src")
 	require.NoError(t, src.ActivateExtractGeneration(
 		ctx, "fp-a", []string{"rules-v1"}, time.Now()))
 	_, err = src.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -365,7 +368,7 @@ func TestCopyRecallEntriesFromToleratesSourceWithoutExtractTables(t *testing.T) 
 	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
-	src, err := Open(t.Context(), srcPath)
+	src, err := db.Open(t.Context(), srcPath)
 	require.NoError(t, err)
 	src.Close()
 	conn, err := sql.Open("sqlite3", srcPath)
@@ -581,7 +584,7 @@ func TestExtractCandidatesLegacyNullRowsSettleAfterStamp(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	seedExtractCandidate(t, d, "sess-legacy", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-legacy", 2*time.Hour, nil)
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
@@ -623,14 +626,14 @@ func TestExtractCandidatesLegacyNullRowsSettleAfterStamp(t *testing.T) {
 		"an unstamped legacy row must re-open for its settling revisit")
 }
 
-func seedCommitUnitSession(t *testing.T, d *DB, id string) *Session {
+func seedCommitUnitSession(t *testing.T, d *Recall, id string) *db.Session {
 	t.Helper()
 
-	seedExtractCandidate(t, d, id, 2*time.Hour, nil)
-	insertMessages(t, d,
-		recallEvidenceMessage(id, 0, "user", "ask", id+"-uuid-0"),
-		recallEvidenceMessage(id, 1, "assistant", "work", id+"-uuid-1"),
-		recallEvidenceMessage(id, 2, "assistant", "done", id+"-uuid-2"),
+	coretest.SeedExtractCandidate(t, d.DB, id, 2*time.Hour, nil)
+	coretest.InsertMessages(t, d.DB,
+		coretest.RecallEvidenceMessage(id, 0, "user", "ask", id+"-uuid-0"),
+		coretest.RecallEvidenceMessage(id, 1, "assistant", "work", id+"-uuid-1"),
+		coretest.RecallEvidenceMessage(id, 2, "assistant", "done", id+"-uuid-2"),
 	)
 	// The message writes atomically revoked the scan stamp; restore it the
 	// way a completed rescan would.
@@ -713,7 +716,7 @@ func TestSessionAnnotationsAdvanceSyncMarkerPreservingExtractedCoverage(t *testi
 	d := testDB(t)
 	ctx := t.Context()
 	seedCommitUnitSession(t, d, "sess-1")
-	insertSession(t, d, "manager", "proj")
+	coretest.InsertSession(t, d.DB, "manager", "proj")
 	_, err := d.Writer().ExecContext(ctx,
 		"UPDATE sessions SET local_modified_at = '2000-01-01T00:00:00.000Z' WHERE id = 'sess-1'")
 	require.NoError(t, err)
@@ -824,13 +827,13 @@ func TestCommitExtractedUnitRefusesDriftAndIneligibility(t *testing.T) {
 	// A candidate-confidence finding recorded between the caller's recheck
 	// and the commit makes the session ineligible without changing the
 	// leak count.
-	finding := SecretFinding{
+	finding := db.SecretFinding{
 		SessionID: "sess-1", RuleName: "jwt", Confidence: "candidate",
 		LocationKind: "message", RedactedMatch: "eyJ…",
 		RulesVersion: "rules-v1",
 	}
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx,
-		"sess-1", []SecretFinding{finding}, 0, "rules-v1"))
+		"sess-1", []db.SecretFinding{finding}, 0, "rules-v1"))
 	fresh, err := d.GetSessionFull(ctx, "sess-1")
 	require.NoError(t, err)
 	require.NotNil(t, fresh)
@@ -889,7 +892,7 @@ func TestReconcileIneligibleExtractSessions(t *testing.T) {
 	for _, id := range []string{
 		"sess-trashed", "sess-automated", "sess-finding", "sess-ok",
 	} {
-		seedExtractCandidate(t, d, id, 2*time.Hour, nil)
+		coretest.SeedExtractCandidate(t, d.DB, id, 2*time.Hour, nil)
 		_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
 			SessionID: id, Fingerprint: "fp-a",
 			ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
@@ -920,13 +923,13 @@ func TestReconcileIneligibleExtractSessions(t *testing.T) {
 	require.NoError(t, err)
 	automated.IsAutomated = true
 	require.NoError(t, d.UpsertSession(ctx, *automated))
-	finding := SecretFinding{
+	finding := db.SecretFinding{
 		SessionID: "sess-finding", RuleName: "jwt", Confidence: "candidate",
 		LocationKind: "message", RedactedMatch: "eyJ…",
 		RulesVersion: "rules-v1",
 	}
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx,
-		"sess-finding", []SecretFinding{finding}, 0, "rules-v1"))
+		"sess-finding", []db.SecretFinding{finding}, 0, "rules-v1"))
 
 	rowsRemoved, entriesDeleted, err := d.ReconcileIneligibleExtractSessions(
 		ctx, time.Time{})
@@ -965,7 +968,7 @@ func TestReconcileIneligibleExtractSessions(t *testing.T) {
 	// The bound mirrors the done-revisit watermark: every ineligibility
 	// write records a local write, so a steady-state pass only examines
 	// sessions written since the last completed full pass.
-	seedExtractCandidate(t, d, "sess-old-trash", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-old-trash", 2*time.Hour, nil)
 	_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
 		SessionID: "sess-old-trash", Fingerprint: "fp-a",
 		ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
@@ -996,8 +999,8 @@ func TestReconcileExtractProjectFilterPreservesReviewedEntries(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	seedExtractCandidate(t, d, "kept", time.Hour, func(s *Session) { s.Project = "main" })
-	seedExtractCandidate(t, d, "excluded", time.Hour, func(s *Session) { s.Project = "scratch" })
+	coretest.SeedExtractCandidate(t, d.DB, "kept", time.Hour, func(s *db.Session) { s.Project = "main" })
+	coretest.SeedExtractCandidate(t, d.DB, "excluded", time.Hour, func(s *db.Session) { s.Project = "scratch" })
 	for _, s := range []struct{ id, session, fp, review string }{
 		{"kept-auto", "kept", "fp-a", "unreviewed_auto"},
 		{"excluded-auto", "excluded", "fp-a", "unreviewed_auto"},
@@ -1071,8 +1074,8 @@ func TestActivateExtractGenerationSkipsIneligibleSessions(t *testing.T) {
 			}},
 		}
 	}
-	seedExtractCandidate(t, d, "sess-ok", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-trashed", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-ok", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-trashed", 2*time.Hour, nil)
 	_, err = d.InsertExtractedRecallEntries(ctx, []RecallEntry{
 		entry("e-ok", "sess-ok"),
 		entry("e-trashed", "sess-trashed"),
@@ -1159,28 +1162,10 @@ func TestDiscardExtractedSessionOutputIsAtomic(t *testing.T) {
 	assert.Zero(t, progress.UnitCursor)
 }
 
-func TestExtractStatsEntryCountPlanIsIndexBounded(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	rows, err := d.Reader().Query(t.Context(),
-		"EXPLAIN QUERY PLAN SELECT COUNT(*) FROM recall_entries "+
-			"WHERE source_run_id = 'fp-a'")
-	require.NoError(t, err)
-	defer rows.Close()
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
-		assert.False(t, strings.HasPrefix(detail, "SCAN recall_entries"),
-			"stats must not scan the whole corpus per pass: %s", detail)
-	}
-	require.NoError(t, rows.Err())
-}
-
 // refreshCoverageFixture seeds a committed extraction for sess-1 plus
 // scoping entries under other generations and sessions, returning the
 // current session snapshot.
-func refreshCoverageFixture(t *testing.T, d *DB) *Session {
+func refreshCoverageFixture(t *testing.T, d *Recall) *db.Session {
 	t.Helper()
 
 	ctx := t.Context()
@@ -1216,7 +1201,7 @@ func refreshCoverageFixture(t *testing.T, d *DB) *Session {
 	return session
 }
 
-func refreshRequest(session *Session) ExtractCoverageRefresh {
+func refreshRequest(session *db.Session) ExtractCoverageRefresh {
 	return ExtractCoverageRefresh{
 		Fingerprint:  "fp-a",
 		Digest:       "dg",
@@ -1534,32 +1519,6 @@ func TestAdvanceExtractCursorReplayKeepsFailureState(t *testing.T) {
 	assert.Equal(t, "boom", progress.LastError)
 }
 
-func seedExtractCandidate(
-	t *testing.T, d *DB, id string, endedAgo time.Duration, mutate func(*Session),
-) {
-	t.Helper()
-
-	ended := time.Now().Add(-endedAgo).UTC().Format("2006-01-02T15:04:05.000Z")
-	s := Session{
-		ID:           id,
-		Project:      "proj",
-		Machine:      defaultMachine,
-		Agent:        defaultAgent,
-		EndedAt:      &ended,
-		MessageCount: 3,
-	}
-	if mutate != nil {
-		mutate(&s)
-	}
-	require.NoError(t, d.UpsertSession(t.Context(), s))
-	// Mark the session cleanly scanned under the test rules version;
-	// eligibility requires a current scan, not just a zero leak count.
-	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), id, nil, 0, "rules-v1"))
-	_, err := d.Writer().ExecContext(t.Context(),
-		"UPDATE sessions SET local_modified_at = datetime('now', '-1 second') WHERE id = ?", id)
-	require.NoError(t, err)
-}
-
 // TestExtractCandidatesMixedPrecisionEndedAt pins the quiet-period
 // comparison across RFC3339Nano's variable fractional precision: ended_at
 // trims trailing zeros ("...45Z", "...45.52Z") while the cutoff is always
@@ -1590,8 +1549,8 @@ func TestExtractCandidatesMixedPrecisionEndedAt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			seedExtractCandidate(t, d, "sess-1", 2*time.Hour,
-				func(s *Session) { s.EndedAt = &tc.endedAt })
+			coretest.SeedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour,
+				func(s *db.Session) { s.EndedAt = &tc.endedAt })
 			ids, err := d.ExtractCandidates(ctx, ExtractCandidateQuery{
 				Fingerprint:  "fp-a",
 				QuietCutoff:  tc.cutoff,
@@ -1645,20 +1604,20 @@ func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-ok", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-automated", 2*time.Hour, func(s *Session) {
+	coretest.SeedExtractCandidate(t, d.DB, "sess-ok", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-automated", 2*time.Hour, func(s *db.Session) {
 		s.IsAutomated = true
 	})
-	seedExtractCandidate(t, d, "sess-empty", 2*time.Hour, func(s *Session) {
+	coretest.SeedExtractCandidate(t, d.DB, "sess-empty", 2*time.Hour, func(s *db.Session) {
 		s.MessageCount = 0
 	})
-	seedExtractCandidate(t, d, "sess-open", 2*time.Hour, func(s *Session) {
+	coretest.SeedExtractCandidate(t, d.DB, "sess-open", 2*time.Hour, func(s *db.Session) {
 		s.EndedAt = nil
 	})
-	seedExtractCandidate(t, d, "sess-recent", 5*time.Minute, nil)
-	seedExtractCandidate(t, d, "sess-secret", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-trashed", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-stale-scan", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-recent", 5*time.Minute, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-secret", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-trashed", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-stale-scan", 2*time.Hour, nil)
 	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET secret_leak_count = 2 WHERE id = 'sess-secret'")
 	require.NoError(t, err)
@@ -1673,9 +1632,9 @@ func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
 	// Never scanned: secrets_rules_version stays '' with leak count 0.
 	unscannedEnded := time.Now().Add(-2 * time.Hour).UTC().
 		Format("2006-01-02T15:04:05.000Z")
-	require.NoError(t, d.UpsertSession(ctx, Session{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID: "sess-unscanned", Project: "proj",
-		Machine: defaultMachine, Agent: defaultAgent,
+		Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent,
 		EndedAt: &unscannedEnded, MessageCount: 3,
 	}))
 
@@ -1692,16 +1651,16 @@ func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
 func TestExtractCandidatesProjectFilter(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	seedExtractCandidate(t, d, "lower", time.Hour, func(s *Session) { s.Project = "alpha" })
-	seedExtractCandidate(t, d, "upper", time.Hour, func(s *Session) { s.Project = "Alpha" })
-	seedExtractCandidate(t, d, "spaced", time.Hour, func(s *Session) { s.Project = " alpha " })
-	seedExtractCandidate(t, d, "auto", time.Hour, func(s *Session) { s.Project, s.IsAutomated = "alpha", true })
-	seedExtractCandidate(t, d, "trash", time.Hour, func(s *Session) { s.Project = "alpha" })
+	coretest.SeedExtractCandidate(t, d.DB, "lower", time.Hour, func(s *db.Session) { s.Project = "alpha" })
+	coretest.SeedExtractCandidate(t, d.DB, "upper", time.Hour, func(s *db.Session) { s.Project = "Alpha" })
+	coretest.SeedExtractCandidate(t, d.DB, "spaced", time.Hour, func(s *db.Session) { s.Project = " alpha " })
+	coretest.SeedExtractCandidate(t, d.DB, "auto", time.Hour, func(s *db.Session) { s.Project, s.IsAutomated = "alpha", true })
+	coretest.SeedExtractCandidate(t, d.DB, "trash", time.Hour, func(s *db.Session) { s.Project = "alpha" })
 	require.NoError(t, d.SoftDeleteSession(ctx, "trash"))
-	seedExtractCandidate(t, d, "unscanned", time.Hour, func(s *Session) { s.Project = "alpha" })
+	coretest.SeedExtractCandidate(t, d.DB, "unscanned", time.Hour, func(s *db.Session) { s.Project = "alpha" })
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "unscanned", nil, 0, "rules-v0"))
-	seedExtractCandidate(t, d, "finding", time.Hour, func(s *Session) { s.Project = "alpha" })
-	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "finding", []SecretFinding{{
+	coretest.SeedExtractCandidate(t, d.DB, "finding", time.Hour, func(s *db.Session) { s.Project = "alpha" })
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "finding", []db.SecretFinding{{
 		SessionID: "finding", RuleName: "jwt", Confidence: "candidate", LocationKind: "message",
 	}}, 0, "rules-v1"))
 
@@ -1744,7 +1703,7 @@ func TestExtractProjectFilterMatchesFolderSpelling(t *testing.T) {
 	for id, project := range map[string]string{
 		"imported": "private_notes", "labeled": "private-notes", "other": "alpha",
 	} {
-		seedExtractCandidate(t, d, id, time.Hour, func(s *Session) { s.Project = project })
+		coretest.SeedExtractCandidate(t, d.DB, id, time.Hour, func(s *db.Session) { s.Project = project })
 	}
 	q := ExtractCandidateQuery{
 		Fingerprint: "fp-a", QuietCutoff: time.Now(), ScanVersions: []string{"rules-v1"},
@@ -1767,15 +1726,15 @@ func TestExtractCandidatesExcludeSessionsWithAnyFinding(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-clean", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-candidate", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-clean", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-candidate", 2*time.Hour, nil)
 	// A candidate-confidence finding (e.g. a JWT or high-entropy match)
 	// is recorded but never counted in secret_leak_count. It must still
 	// disqualify the session: confidence tunes alerting, not what may be
 	// sent to a model.
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx,
 		"sess-candidate",
-		[]SecretFinding{{
+		[]db.SecretFinding{{
 			SessionID:    "sess-candidate",
 			RuleName:     "high-entropy-assignment",
 			Confidence:   "candidate",
@@ -1799,7 +1758,7 @@ func TestExtractCandidatesDoneRevisitUsesContentStamp(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-done", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-done", 2*time.Hour, nil)
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
@@ -1843,7 +1802,7 @@ func TestUpsertExtractProgressStampsCallerCutoff(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour, nil)
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
@@ -1900,7 +1859,7 @@ func TestActivateExtractGenerationSwitchesServedEntries(t *testing.T) {
 	// Staged output only exists for sessions that were eligible and
 	// covered at commit time; promotion clears output of sessions that
 	// drifted, so the seed must reflect that reality.
-	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour, nil)
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	for _, fp := range []string{"fp-old", "fp-new"} {
 		_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -2065,12 +2024,12 @@ func TestExtractCandidatesRespectsProgressState(t *testing.T) {
 
 	// Distinct ended-at offsets pin the expected order (newest first, so the
 	// smallest offset leads).
-	seedExtractCandidate(t, d, "sess-new", 6*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-pending", 5*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-partial", 4*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-done", 3*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-failed-fresh", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-failed-stale", 1*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-new", 6*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-pending", 5*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-partial", 4*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-done", 3*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-failed-fresh", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-failed-stale", 1*time.Hour, nil)
 	// Done revisits intentionally include writes at the extraction timestamp.
 	// Make this unchanged fixture strictly older with an explicit timestamp.
 	_, err := d.Writer().Exec(ctx,
@@ -2164,7 +2123,7 @@ func TestExtractCandidatesZeroFailedCutoffSkipsFailedRows(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-failed", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-failed", 2*time.Hour, nil)
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
@@ -2391,7 +2350,7 @@ func TestExtractProgressStatsAggregatesByState(t *testing.T) {
 	assert.Equal(t, 2, stats.Entries)
 }
 
-func backdateLocalModified(t *testing.T, d *DB, id string, ago time.Duration) {
+func backdateLocalModified(t *testing.T, d *Recall, id string, ago time.Duration) {
 	t.Helper()
 	_, err := d.Writer().Exec(t.Context(),
 		"UPDATE sessions SET local_modified_at = ? WHERE id = ?",
@@ -2404,8 +2363,8 @@ func TestExtractCandidatesChangedSinceLimitsDiscovery(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-old", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-fresh", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-old", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-fresh", 2*time.Hour, nil)
 	_, err := d.Writer().Exec(ctx,
 		"UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'sess-fresh'")
 	require.NoError(t, err)
@@ -2445,8 +2404,8 @@ func TestExtractCandidatesChangedSinceKeepsProgressBacklog(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-partial", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-failed", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-partial", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-failed", 2*time.Hour, nil)
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
@@ -2520,15 +2479,15 @@ func TestTranscriptMutationInvalidatesSecretScanFreshness(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
-	msgs := []Message{{SessionID: "sess-1", Ordinal: 0, Role: "user", Content: "hi"}}
+	coretest.SeedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour, nil)
+	msgs := []db.Message{{SessionID: "sess-1", Ordinal: 0, Role: "user", Content: "hi"}}
 	require.NoError(t, d.InsertMessages(ctx, msgs))
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "sess-1", nil, 0, "rules-v1"))
 
 	// Appending messages must revoke scan freshness in the same
 	// transaction: the incremental sync path re-scans in a separate later
 	// write, and until it lands the appended content is unscanned.
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "sess-1", Ordinal: 1, Role: "assistant", Content: "token"},
 	}))
 	session, err := d.GetSession(ctx, "sess-1")
@@ -2547,39 +2506,15 @@ func TestTranscriptMutationInvalidatesSecretScanFreshness(t *testing.T) {
 		"a session whose scan was invalidated must not be a candidate")
 }
 
-func TestReplaceSessionContentEndsScanStamped(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-
-	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
-	msgs := []Message{{SessionID: "sess-1", Ordinal: 0, Role: "user", Content: "hi"}}
-	require.NoError(t, d.InsertMessages(ctx, msgs))
-
-	// The full-replace path persists messages, signals, and findings in one
-	// transaction; the mid-transaction invalidation must not leak out.
-	require.NoError(t, d.ReplaceSessionContent(ctx, "sess-1",
-		[]Message{
-			{SessionID: "sess-1", Ordinal: 0, Role: "user", Content: "hello"},
-		},
-		SessionSignalUpdate{SecretsRulesVersion: "rules-v2"},
-		nil,
-	))
-	session, err := d.GetSession(ctx, "sess-1")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Equal(t, "rules-v2", session.SecretsRulesVersion,
-		"an atomic content replace carries its own scan stamp")
-}
-
 func TestCopyRecallExtractStatePreservesContentStamp(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
-	srcDB, err := Open(ctx, filepath.Join(dir, "old.db"))
+	srcDBCore, err := db.Open(ctx, filepath.Join(dir, "old.db"))
 	require.NoError(t, err, "open src")
-	seedExtractSession(t, srcDB, "s1")
+	srcDB := New(srcDBCore)
+	seedExtractSession(t, New(srcDB.DB), "s1")
 	_, err = srcDB.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
@@ -2593,10 +2528,11 @@ func TestCopyRecallExtractStatePreservesContentStamp(t *testing.T) {
 	require.NoError(t, srcDB.AdvanceExtractCursor(ctx, "s1", "fp-a", "dg", 1))
 	require.NoError(t, srcDB.Close())
 
-	destDB, err := Open(ctx, filepath.Join(dir, "new.db"))
+	destDBCore, err := db.Open(ctx, filepath.Join(dir, "new.db"))
 	require.NoError(t, err, "open dest")
+	destDB := New(destDBCore)
 	defer destDB.Close()
-	seedExtractSession(t, destDB, "s1")
+	seedExtractSession(t, New(destDB.DB), "s1")
 
 	require.NoError(t, destDB.CopyRecallEntriesFrom(t.Context(), filepath.Join(dir, "old.db")))
 
@@ -2616,9 +2552,10 @@ func TestCopyRecallExtractStateToleratesPreStampArchives(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
 
-	srcDB, err := Open(ctx, filepath.Join(dir, "old.db"))
+	srcDBCore, err := db.Open(ctx, filepath.Join(dir, "old.db"))
 	require.NoError(t, err, "open src")
-	seedExtractSession(t, srcDB, "s1")
+	srcDB := New(srcDBCore)
+	seedExtractSession(t, New(srcDB.DB), "s1")
 	_, err = srcDB.EnsureExtractGeneration(ctx, ExtractGeneration{
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
@@ -2634,10 +2571,11 @@ func TestCopyRecallExtractStateToleratesPreStampArchives(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, srcDB.Close())
 
-	destDB, err := Open(ctx, filepath.Join(dir, "new.db"))
+	destDBCore, err := db.Open(ctx, filepath.Join(dir, "new.db"))
 	require.NoError(t, err, "open dest")
+	destDB := New(destDBCore)
 	defer destDB.Close()
-	seedExtractSession(t, destDB, "s1")
+	seedExtractSession(t, New(destDB.DB), "s1")
 
 	require.NoError(t, destDB.CopyRecallEntriesFrom(t.Context(), filepath.Join(dir, "old.db")))
 	var state string
@@ -2658,7 +2596,7 @@ func TestExtractCandidatesDoneRevisitBoundedByWatermark(t *testing.T) {
 	})
 	require.NoError(t, err)
 	for _, id := range []string{"sess-old-change", "sess-new-change"} {
-		seedExtractCandidate(t, d, id, 4*time.Hour, nil)
+		coretest.SeedExtractCandidate(t, d.DB, id, 4*time.Hour, nil)
 		_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
 			SessionID: id, Fingerprint: "fp-a",
 			ContentDigest: "dg", UnitsTotal: 1,
@@ -2698,11 +2636,11 @@ func TestExtractCandidatesFullScanPlanIsIndexBounded(t *testing.T) {
 
 	for _, tc := range []struct {
 		name  string
-		scope extractProjectScope
+		scope db.ExtractProjectScope
 	}{
 		{name: "all projects"},
-		{name: "included projects", scope: extractProjectScope{include: []string{"main"}}},
-		{name: "excluded projects", scope: extractProjectScope{exclude: []string{"scratch"}}},
+		{name: "included projects", scope: db.ExtractProjectScope{Include: []string{"main"}}},
+		{name: "excluded projects", scope: db.ExtractProjectScope{Exclude: []string{"scratch"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			query, args, err := extractCandidateSQL(ExtractCandidateQuery{
@@ -2738,7 +2676,7 @@ func TestExtractCandidatesFullScanPlanIsIndexBounded(t *testing.T) {
 
 // seedServableExtractEntry stores one archived, provenance-verified machine
 // entry so activation has something to promote and serve.
-func seedServableExtractEntry(t *testing.T, d *DB, fingerprint, sessionID, entryID string) {
+func seedServableExtractEntry(t *testing.T, d *Recall, fingerprint, sessionID, entryID string) {
 	t.Helper()
 	_, err := d.InsertExtractedRecallEntries(t.Context(), []RecallEntry{{
 		ID: entryID, Type: "fact", ReviewState: "unreviewed_auto",
@@ -2755,10 +2693,10 @@ func seedServableExtractEntry(t *testing.T, d *DB, fingerprint, sessionID, entry
 // clears the staged output of sessions that drifted, so an
 // under-specified session row would misrepresent what promotion sees.
 func seedCoveredExtractSession(
-	t *testing.T, d *DB, id string, fingerprints ...string,
+	t *testing.T, d *Recall, id string, fingerprints ...string,
 ) {
 	t.Helper()
-	seedExtractCandidate(t, d, id, 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, id, 2*time.Hour, nil)
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	for _, fingerprint := range fingerprints {
 		_, err := d.UpsertExtractProgress(
@@ -2770,7 +2708,7 @@ func seedCoveredExtractSession(
 	}
 }
 
-func generationStates(t *testing.T, d *DB) map[string]string {
+func generationStates(t *testing.T, d *Recall) map[string]string {
 	t.Helper()
 	generations, err := d.ExtractGenerations(t.Context())
 	require.NoError(t, err)
@@ -2796,7 +2734,7 @@ func TestActivateExtractGenerationRefusesUnfinishedCoverage(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	seedExtractCandidate(t, d, "sess-old", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-old", 2*time.Hour, nil)
 	seedServableExtractEntry(t, d, "fp-old", "sess-old", "e-old")
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	_, err := d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -2806,7 +2744,7 @@ func TestActivateExtractGenerationRefusesUnfinishedCoverage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.ActivateExtractGeneration(
 		ctx, "fp-old", []string{"rules-v1"}, time.Now()))
-	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour, nil)
 	seedServableExtractEntry(t, d, "fp-a", "sess-1", "e-a")
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	// sess-old is covered under fp-a too, so the block below is
@@ -2852,8 +2790,8 @@ func TestActivateExtractGenerationIgnoresIneligibleUnfinishedCoverage(
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
 	require.NoError(t, err)
-	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-trashed", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-trashed", 2*time.Hour, nil)
 	seedServableExtractEntry(t, d, "fp-a", "sess-1", "e-a")
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -2906,8 +2844,8 @@ func TestActivateExtractGenerationResetsTransientlyIneligibleStagedOutput(
 				Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 			})
 			require.NoError(t, err)
-			seedExtractCandidate(t, d, "sess-ok", 2*time.Hour, nil)
-			seedExtractCandidate(t, d, "sess-flux", 2*time.Hour, nil)
+			coretest.SeedExtractCandidate(t, d.DB, "sess-ok", 2*time.Hour, nil)
+			coretest.SeedExtractCandidate(t, d.DB, "sess-flux", 2*time.Hour, nil)
 			seedServableExtractEntry(t, d, "fp-a", "sess-ok", "e-ok")
 			seedServableExtractEntry(t, d, "fp-a", "sess-flux", "e-flux")
 			// Fixture timestamps are explicitly backdated by seedExtractCandidate.
@@ -2976,7 +2914,7 @@ func TestActivateExtractGenerationResetsTransientlyIneligibleUnfinishedCoverage(
 			require.NoError(t, err)
 			seedCoveredExtractSession(t, d, "sess-ok", "fp-a")
 			seedServableExtractEntry(t, d, "fp-a", "sess-ok", "e-ok")
-			seedExtractCandidate(t, d, "sess-flux", 2*time.Hour, nil)
+			coretest.SeedExtractCandidate(t, d.DB, "sess-flux", 2*time.Hour, nil)
 			seedServableExtractEntry(t, d, "fp-a", "sess-flux", "e-flux")
 			// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 			_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -3061,7 +2999,7 @@ func TestActivateExtractGenerationRefusesDriftedDoneCoverage(t *testing.T) {
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
 	require.NoError(t, err)
-	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-1", 2*time.Hour, nil)
 	seedServableExtractEntry(t, d, "fp-a", "sess-1", "e-a")
 	_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
 		SessionID: "sess-1", Fingerprint: "fp-a",
@@ -3110,7 +3048,7 @@ func TestActivateExtractGenerationRefusesStaleStagedCoverage(t *testing.T) {
 			require.NoError(t, err)
 			seedCoveredExtractSession(t, d, "sess-ok", "fp-a")
 			seedServableExtractEntry(t, d, "fp-a", "sess-ok", "e-ok")
-			seedExtractCandidate(t, d, "sess-partial", 2*time.Hour, nil)
+			coretest.SeedExtractCandidate(t, d.DB, "sess-partial", 2*time.Hour, nil)
 			seedServableExtractEntry(t, d, "fp-a", "sess-partial", "e-partial")
 			// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 			_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -3158,7 +3096,7 @@ func TestActivateExtractGenerationAllowsFreshFailedCoverage(t *testing.T) {
 	seedCoveredExtractSession(t, d, "sess-ok", "fp-a")
 	seedServableExtractEntry(t, d, "fp-a", "sess-ok", "e-ok")
 	// A failed partial row with staged output and a current stamp.
-	seedExtractCandidate(t, d, "sess-partial", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-partial", 2*time.Hour, nil)
 	seedServableExtractEntry(t, d, "fp-a", "sess-partial", "e-partial")
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -3171,7 +3109,7 @@ func TestActivateExtractGenerationAllowsFreshFailedCoverage(t *testing.T) {
 		ExpectedDigest: "dg", ExpectedCursor: 0, LastError: "unit failed",
 	}))
 	// A failed row with no staged output, written after its stamp.
-	seedExtractCandidate(t, d, "sess-bare", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-bare", 2*time.Hour, nil)
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
 		SessionID: "sess-bare", Fingerprint: "fp-a",
@@ -3272,7 +3210,7 @@ func TestActivateExtractGenerationRefusesEmptyPromotion(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	seedExtractCandidate(t, d, "sess-old", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-old", 2*time.Hour, nil)
 	seedServableExtractEntry(t, d, "fp-old", "sess-old", "e-old")
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	_, err := d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -3282,7 +3220,7 @@ func TestActivateExtractGenerationRefusesEmptyPromotion(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.ActivateExtractGeneration(
 		ctx, "fp-old", []string{"rules-v1"}, time.Now()))
-	seedExtractCandidate(t, d, "sess-gone", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-gone", 2*time.Hour, nil)
 	seedServableExtractEntry(t, d, "fp-a", "sess-gone", "e-gone")
 	require.NoError(t, d.SoftDeleteSession(ctx, "sess-gone"))
 
@@ -3412,7 +3350,7 @@ func TestActivateExtractGenerationRefusesUncoveredEligibleSessions(t *testing.T)
 	seedServableExtractEntry(t, d, "fp-a", "sess-1", "e-a")
 	require.NoError(t, d.ActivateExtractGeneration(
 		ctx, "fp-old", []string{"rules-v1"}, time.Now()))
-	seedExtractCandidate(t, d, "sess-2", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-2", 2*time.Hour, nil)
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 
 	err := d.ActivateExtractGeneration(
@@ -3454,7 +3392,7 @@ func TestActivateExtractGenerationUsesFilteredCoverage(t *testing.T) {
 	require.NoError(t, d.ActivateExtractGeneration(ctx, "fp-old", scans, time.Now()))
 
 	for _, id := range []string{"unfinished", "uncovered"} {
-		seedExtractCandidate(t, d, id, time.Hour, func(s *Session) { s.Project = "scratch" })
+		coretest.SeedExtractCandidate(t, d.DB, id, time.Hour, func(s *db.Session) { s.Project = "scratch" })
 	}
 	seedServableExtractEntry(t, d, "fp-next", "unfinished", "e-staged")
 	_, err := d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
@@ -3625,12 +3563,12 @@ func TestExtractCandidatesAllowCandidateFindingsPolicy(t *testing.T) {
 	ctx := t.Context()
 	d.SetExtractCandidateFindingsAllowed(true)
 
-	seedExtractCandidate(t, d, "sess-clean", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-candidate", 2*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-definite", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-clean", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-candidate", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-definite", 2*time.Hour, nil)
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx,
 		"sess-candidate",
-		[]SecretFinding{{
+		[]db.SecretFinding{{
 			SessionID:    "sess-candidate",
 			RuleName:     "high-entropy-assignment",
 			Confidence:   "candidate",
@@ -3640,7 +3578,7 @@ func TestExtractCandidatesAllowCandidateFindingsPolicy(t *testing.T) {
 	))
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx,
 		"sess-definite",
-		[]SecretFinding{{
+		[]db.SecretFinding{{
 			SessionID:    "sess-definite",
 			RuleName:     "aws-access-key-id",
 			Confidence:   "definite",
@@ -3690,7 +3628,7 @@ func TestReconcileIneligibleKeepsCandidateOnlySessionsWhenAllowed(t *testing.T) 
 		}
 	}
 	for _, id := range []string{"sess-candidate", "sess-definite"} {
-		seedExtractCandidate(t, d, id, 2*time.Hour, nil)
+		coretest.SeedExtractCandidate(t, d.DB, id, 2*time.Hour, nil)
 		_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
 			SessionID: id, Fingerprint: fp,
 			ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
@@ -3702,13 +3640,13 @@ func TestReconcileIneligibleKeepsCandidateOnlySessionsWhenAllowed(t *testing.T) 
 		require.NoError(t, err)
 	}
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx,
-		"sess-candidate", []SecretFinding{{
+		"sess-candidate", []db.SecretFinding{{
 			SessionID: "sess-candidate", RuleName: "high-entropy-assignment",
 			Confidence: "candidate", LocationKind: "message",
 			RedactedMatch: "…AHm", RulesVersion: "rules-v1",
 		}}, 0, "rules-v1"))
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx,
-		"sess-definite", []SecretFinding{{
+		"sess-definite", []db.SecretFinding{{
 			SessionID: "sess-definite", RuleName: "aws-access-key-id",
 			Confidence: "definite", LocationKind: "message",
 			RedactedMatch: "AKIA…", RulesVersion: "rules-v1",
@@ -3746,7 +3684,7 @@ func TestActivateExtractGenerationServesFirstPartialCorpus(t *testing.T) {
 	seedCoveredExtractSession(t, d, "sess-done", "fp-a")
 	seedServableExtractEntry(t, d, "fp-a", "sess-done", "e-done")
 	// Still being extracted: one of two units committed.
-	seedExtractCandidate(t, d, "sess-partial", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-partial", 2*time.Hour, nil)
 	// Fixture timestamps are explicitly backdated by seedExtractCandidate.
 	_, err = d.UpsertExtractProgress(ctx, ExtractProgressUpsert{
 		SessionID: "sess-partial", Fingerprint: "fp-a",
@@ -3757,7 +3695,7 @@ func TestActivateExtractGenerationServesFirstPartialCorpus(t *testing.T) {
 		ctx, "sess-partial", "fp-a", "dg", 1))
 	seedServableExtractEntry(t, d, "fp-a", "sess-partial", "e-partial")
 	// Never started: eligible with no progress row at all.
-	seedExtractCandidate(t, d, "sess-uncovered", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-uncovered", 2*time.Hour, nil)
 
 	require.NoError(t, d.ActivateExtractGeneration(
 		ctx, "fp-a", []string{"rules-v1"}, time.Now()))
@@ -3793,14 +3731,14 @@ func TestActivateExtractGenerationServesFirstPartialCorpus(t *testing.T) {
 // generation must still cover everything eligible before it takes over, so
 // a complete corpus is never retired around a fragment.
 func TestActivateExtractGenerationRefusesPartialReplacementCorpus(t *testing.T) {
-	for name, incomplete := range map[string]func(*testing.T, *DB){
-		"a session never extracted": func(t *testing.T, d *DB) {
+	for name, incomplete := range map[string]func(*testing.T, *Recall){
+		"a session never extracted": func(t *testing.T, d *Recall) {
 			t.Helper()
-			seedExtractCandidate(t, d, "sess-new", 2*time.Hour, nil)
+			coretest.SeedExtractCandidate(t, d.DB, "sess-new", 2*time.Hour, nil)
 		},
-		"a session still being extracted": func(t *testing.T, d *DB) {
+		"a session still being extracted": func(t *testing.T, d *Recall) {
 			t.Helper()
-			seedExtractCandidate(t, d, "sess-new", 2*time.Hour, nil)
+			coretest.SeedExtractCandidate(t, d.DB, "sess-new", 2*time.Hour, nil)
 			// Fixture timestamps are backdated by seedExtractCandidate.
 			_, err := d.UpsertExtractProgress(
 				t.Context(), ExtractProgressUpsert{
@@ -3870,7 +3808,7 @@ func TestActivateExtractGenerationFirstCorpusRefusesEmptyPromotion(t *testing.T)
 	seedServableExtractEntry(t, d, "fp-a", "sess-gone", "e-gone")
 	require.NoError(t, d.SoftDeleteSession(ctx, "sess-gone"))
 	// Coverage is partial, so only the no-servable-entries guard can refuse.
-	seedExtractCandidate(t, d, "sess-uncovered", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-uncovered", 2*time.Hour, nil)
 
 	err = d.ActivateExtractGeneration(
 		ctx, "fp-a", []string{"rules-v1"}, time.Now())
@@ -3903,7 +3841,7 @@ func TestActivateExtractGenerationFirstCorpusClearsIneligibleStagedOutput(
 	seedServableExtractEntry(t, d, "fp-a", "sess-trashed", "e-trashed")
 	require.NoError(t, d.SoftDeleteSession(ctx, "sess-trashed"))
 	// Coverage stays partial: the cleanup must run on the early switch too.
-	seedExtractCandidate(t, d, "sess-uncovered", 2*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-uncovered", 2*time.Hour, nil)
 
 	require.NoError(t, d.ActivateExtractGeneration(
 		ctx, "fp-a", []string{"rules-v1"}, time.Now()))
@@ -3936,15 +3874,15 @@ func TestExtractCandidatesReturnNewestEndedFirst(t *testing.T) {
 		Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
 	})
 	require.NoError(t, err)
-	seedExtractCandidate(t, d, "sess-newest", 1*time.Hour, nil)
-	seedExtractCandidate(t, d, "sess-middle", 2*time.Hour, nil)
-	tied := time.Now().Add(-3 * time.Hour).UTC().Format(extractTimeLayout)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-newest", 1*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-middle", 2*time.Hour, nil)
+	tied := time.Now().Add(-3 * time.Hour).UTC().Format(db.ExtractTimeLayout)
 	for _, id := range []string{"sess-tie-a", "sess-tie-b"} {
-		seedExtractCandidate(t, d, id, 3*time.Hour, func(s *Session) {
+		coretest.SeedExtractCandidate(t, d.DB, id, 3*time.Hour, func(s *db.Session) {
 			s.EndedAt = &tied
 		})
 	}
-	seedExtractCandidate(t, d, "sess-oldest", 4*time.Hour, nil)
+	coretest.SeedExtractCandidate(t, d.DB, "sess-oldest", 4*time.Hour, nil)
 
 	ids, err := d.ExtractCandidates(ctx, ExtractCandidateQuery{
 		Fingerprint:  "fp-a",

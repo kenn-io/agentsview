@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -68,10 +69,10 @@ type EvalTrajectoryIngestResult struct {
 // creates a distinct eval corpus instead of silently retaining stale rows. It
 // mirrors the /import write path — a placeholder session satisfies the
 // source_session_id FK, then each chunk is inserted only if absent.
-func (db *DB) IngestEvalTrajectory(
+func (store *Recall) IngestEvalTrajectory(
 	ctx context.Context, in EvalTrajectoryIngest,
 ) (EvalTrajectoryIngestResult, error) {
-	if err := db.RequireDerivedTextStorage("eval trajectories"); err != nil {
+	if err := store.RequireDerivedTextStorage("eval trajectories"); err != nil {
 		return EvalTrajectoryIngestResult{}, err
 	}
 	in = normalizeEvalTrajectoryIngest(in)
@@ -115,7 +116,7 @@ func (db *DB) IngestEvalTrajectory(
 			id, sessionID, in, idx, len(chunks), chunk,
 		))
 	}
-	indexed, err := db.ingestEvalTrajectoryChunks(
+	indexed, err := store.ingestEvalTrajectoryChunks(
 		ctx, newEvalTrajectorySession(sessionID, in), entries,
 	)
 	if err != nil {
@@ -269,11 +270,11 @@ func evalTrajectoryChunkID(
 // chunk entries' source_session_id foreign key.
 func newEvalTrajectorySession(
 	sessionID string, in EvalTrajectoryIngest,
-) Session {
+) db.Session {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	firstMessage := "Eval trajectory " + in.TrajectoryID
 	displayName := firstMessage
-	return Session{
+	return db.Session{
 		ID:                sessionID,
 		Project:           in.Project,
 		Machine:           evalTrajectoryMachine,
@@ -292,23 +293,23 @@ func newEvalTrajectorySession(
 	}
 }
 
-func (db *DB) ingestEvalTrajectoryChunks(
-	ctx context.Context, session Session, entries []RecallEntry,
+func (store *Recall) ingestEvalTrajectoryChunks(
+	ctx context.Context, session db.Session, entries []RecallEntry,
 ) (int, error) {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin eval trajectory ingest: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := ValidateRecallImportPlaceholderSessionStateWithQueryer(
+	if err := db.ValidateRecallImportPlaceholderSessionStateWithQueryer(
 		ctx, tx, session.ID,
 	); err != nil {
 		return 0, fmt.Errorf("preparing eval session: %w", err)
 	}
 	if _, err := tx.ExecContext(
-		ctx, insertSessionIfAbsentSQL, upsertSessionArgs(session)...,
+		ctx, db.InsertSessionIfAbsentSQL, db.UpsertSessionArgs(session)...,
 	); err != nil {
 		return 0, fmt.Errorf("preparing eval session: %w", err)
 	}

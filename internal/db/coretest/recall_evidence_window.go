@@ -1,61 +1,99 @@
 package coretest
 
 import (
+	"strconv"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 )
 
-func InsertVerifiedRecallSelection(
+func OrdinalString(ordinal int) string {
+	return strconv.Itoa(ordinal)
+}
+
+func RecallEvidenceMessage(
+	sessionID string,
+	ordinal int,
+	role string,
+	content string,
+	sourceUUID string,
+) db.Message {
+	return db.Message{
+		SessionID:     sessionID,
+		Ordinal:       ordinal,
+		Role:          role,
+		Content:       content,
+		ContentLength: len(content),
+		Timestamp:     "2026-07-09T12:00:00Z",
+		SourceUUID:    sourceUUID,
+	}
+}
+
+func RecallEvidenceSourceUUID(prefix string, ordinal int) string {
+	if prefix == "" {
+		return ""
+	}
+	return prefix + "-" + OrdinalString(ordinal)
+}
+
+func SeedRecallEvidenceWindow(
 	t *testing.T,
 	d *db.DB,
-	recallID string,
 	sessionID string,
 	start int,
-	end int,
-	toolUseIDs []string,
-) db.RecallEvidenceSelectionMetadata {
+	sourcePrefix string,
+	mutation string,
+) {
 	t.Helper()
-
-	window, err := d.BuildRecallEvidenceWindow(
-		t.Context(), sessionID, start, end,
+	InsertSession(t, d, sessionID, "agentsview")
+	firstContent := "Run the formatter."
+	toolAInput := `{"path":"a.go"}`
+	if mutation == "changed" {
+		firstContent = "Run a different formatter."
+	}
+	if mutation == "tool" {
+		toolAInput = `{"path":"changed.go"}`
+	}
+	second := RecallEvidenceMessage(
+		sessionID, start+1, "assistant", "I will inspect the files.",
+		RecallEvidenceSourceUUID(sourcePrefix, start+1),
 	)
-	require.NoError(t, err)
-	metadata, err := window.BindSelection(db.RecallEvidenceSelection{
-		MessageStartOrdinal: start,
-		MessageEndOrdinal:   end,
-		ToolUseIDs:          toolUseIDs,
-	})
-	require.NoError(t, err)
-	evidence := make([]db.RecallEvidence, 0, max(1, len(metadata.ToolUseIDs)))
-	if len(metadata.ToolUseIDs) == 0 {
-		evidence = append(evidence, db.RecallEvidence{})
-	} else {
-		for _, toolUseID := range metadata.ToolUseIDs {
-			evidence = append(evidence, db.RecallEvidence{ToolUseID: toolUseID})
-		}
+	second.ToolCalls = []db.ToolCall{
+		{
+			ToolName:            "Write",
+			Category:            "Edit",
+			ToolUseID:           "tool-z",
+			InputJSON:           `{"path":"b.go"}`,
+			SkillName:           "editing",
+			ResultContentLength: len("updated b.go"),
+			ResultContent:       "updated b.go",
+			SubagentSessionID:   "subagent-1",
+		},
+		{
+			ToolName:            "Read",
+			Category:            "Read",
+			ToolUseID:           "tool-a",
+			InputJSON:           toolAInput,
+			ResultContentLength: len("package main"),
+			ResultContent:       "package main",
+		},
 	}
-	for i := range evidence {
-		evidence[i].SessionID = sessionID
-		evidence[i].MessageStartOrdinal = start
-		evidence[i].MessageEndOrdinal = end
-		evidence[i].MessageStartSourceUUID = metadata.MessageStartSourceUUID
-		evidence[i].MessageEndSourceUUID = metadata.MessageEndSourceUUID
-		evidence[i].ContentDigest = metadata.ContentDigest
-	}
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
-		ID:              recallID,
-		Type:            "fact",
-		Scope:           "project",
-		Status:          "accepted",
-		Title:           "Verified recall " + recallID,
-		Body:            "This recall is bound to host-built evidence.",
-		SourceSessionID: sessionID,
-		Transferable:    true,
-		ProvenanceOK:    true,
-		Evidence:        evidence,
-	})
-	require.NoError(t, err)
-	return metadata
+	third := RecallEvidenceMessage(
+		sessionID, start+2, "assistant", "The formatter passed.",
+		RecallEvidenceSourceUUID(sourcePrefix, start+2),
+	)
+	third.ToolCalls = []db.ToolCall{{
+		ToolName:  "Write",
+		Category:  "Edit",
+		ToolUseID: "tool-z",
+		InputJSON: `{"path":"b.go","mode":"verify"}`,
+	}}
+	InsertMessages(t, d,
+		RecallEvidenceMessage(
+			sessionID, start, "user", firstContent,
+			RecallEvidenceSourceUUID(sourcePrefix, start),
+		),
+		second,
+		third,
+	)
 }

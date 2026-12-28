@@ -609,7 +609,7 @@ func TestSessionExternalParentSkipsLinkThatClosesCycle(t *testing.T) {
 		ID: "b", Project: "proj", Machine: defaultMachine, Agent: defaultAgent,
 		MessageCount: 1, ParentSessionID: new("a"), RelationshipType: "continuation",
 	}
-	_, err = d.Writer().ExecContext(ctx, upsertSessionBaseSQL, upsertSessionArgs(b)...)
+	_, err = d.Writer().ExecContext(ctx, upsertSessionBaseSQL, UpsertSessionArgs(b)...)
 	require.NoError(t, err)
 
 	assertParents := func(t *testing.T) {

@@ -136,15 +136,15 @@ func (db *DB) StarTimesForScope(
 // which both join a curation table to sessions under the same alias
 // convention to compute a project-scoped curation fingerprint.
 func curationScopeWhere(alias string, projects, excludeProjects []string) (string, []any) {
-	clause, args := projectScopeSQL(alias+".project", projects, excludeProjects)
+	clause, args := ProjectScopeSQL(alias+".project", projects, excludeProjects)
 	if clause == "" {
 		return "", nil
 	}
 	return " WHERE " + clause, args
 }
 
-// projectScopeSQL matches exact stored project names, as in replica push.
-func projectScopeSQL(column string, projects, excludeProjects []string) (string, []any) {
+// ProjectScopeSQL matches exact stored project names, as in replica push.
+func ProjectScopeSQL(column string, projects, excludeProjects []string) (string, []any) {
 	var args []any
 	var where []string
 	if len(projects) > 0 {

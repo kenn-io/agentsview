@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 // ErrSearchUnavailable is returned by Search when the backing store has
@@ -114,11 +115,11 @@ type SessionService interface {
 	// TermTrends returns legacy term-frequency counts over time.
 	TermTrends(ctx context.Context, req TermTrendsRequest) (*analyticsdb.TrendsTermsResponse, error)
 	ListRecallEntries(ctx context.Context, f RecallFilter) (*RecallList, error)
-	GetRecallEntry(ctx context.Context, id string) (*db.RecallEntry, error)
+	GetRecallEntry(ctx context.Context, id string) (*recalldb.RecallEntry, error)
 	QueryRecallEntries(ctx context.Context, req RecallQuery) (*RecallQueryResult, error)
 	ImportRecallEntries(
-		ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-	) (*db.RecallImportResult, error)
+		ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+	) (*recalldb.RecallImportResult, error)
 	ListSecrets(ctx context.Context, f SecretListFilter) (*SecretFindingList, error)
 	ScanSecrets(ctx context.Context, in SecretScanInput,
 		progress func(SecretScanProgress)) (*SecretScanSummary, error)
@@ -272,9 +273,9 @@ type RecallFilter struct {
 
 // RecallList mirrors GET /api/v1/recall/entries.
 type RecallList struct {
-	NextCursor    string            `json:"next_cursor,omitempty"`
-	RecallEntries []db.RecallResult `json:"entries"`
-	TrustedOnly   bool              `json:"trusted_only"`
+	NextCursor    string                  `json:"next_cursor,omitempty"`
+	RecallEntries []recalldb.RecallResult `json:"entries"`
+	TrustedOnly   bool                    `json:"trusted_only"`
 }
 
 // RecallQuery mirrors POST /api/v1/recall/query.
@@ -309,16 +310,16 @@ type RecallQuery struct {
 
 // RecallQueryResult mirrors POST /api/v1/recall/query response.
 type RecallQueryResult struct {
-	Mode           string              `json:"mode"`
-	QueryID        string              `json:"query_id"`
-	MissReason     string              `json:"miss_reason"`
-	RecallEntries  []db.RecallResult   `json:"entries"`
-	TrustedOnly    bool                `json:"trusted_only"`
-	Summary        *RecallQuerySummary `json:"summary,omitempty"`
-	Context        string              `json:"context,omitempty"`
-	ContextMeta    *RecallContextMeta  `json:"context_meta,omitempty"`
-	ContextEntries []db.RecallResult   `json:"context_entries,omitempty"`
-	ContextSummary *RecallQuerySummary `json:"context_summary,omitempty"`
+	Mode           string                  `json:"mode"`
+	QueryID        string                  `json:"query_id"`
+	MissReason     string                  `json:"miss_reason"`
+	RecallEntries  []recalldb.RecallResult `json:"entries"`
+	TrustedOnly    bool                    `json:"trusted_only"`
+	Summary        *RecallQuerySummary     `json:"summary,omitempty"`
+	Context        string                  `json:"context,omitempty"`
+	ContextMeta    *RecallContextMeta      `json:"context_meta,omitempty"`
+	ContextEntries []recalldb.RecallResult `json:"context_entries,omitempty"`
+	ContextSummary *RecallQuerySummary     `json:"context_summary,omitempty"`
 }
 
 // RecallQuerySummary is aggregate metadata for auditing one recall query result.

@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	mcpserver "go.kenn.io/agentsview/internal/mcp"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -675,8 +676,8 @@ func (s *mcpDaemonService) ListRecallEntries(
 
 func (s *mcpDaemonService) GetRecallEntry(
 	ctx context.Context, id string,
-) (*db.RecallEntry, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*recalldb.RecallEntry, error) {
 		return svc.GetRecallEntry(ctx, id)
 	})
 }
@@ -690,9 +691,9 @@ func (s *mcpDaemonService) QueryRecallEntries(
 }
 
 func (s *mcpDaemonService) ImportRecallEntries(
-	ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-) (*db.RecallImportResult, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecallImportResult, error) {
+	ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+) (*recalldb.RecallImportResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*recalldb.RecallImportResult, error) {
 		return svc.ImportRecallEntries(ctx, r, opts)
 	})
 }

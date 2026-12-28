@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -151,10 +152,10 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					require.NoError(t, err)
 					selection, err := window.BindSelection(db.RecallEvidenceSelection{MessageStartOrdinal: 0, MessageEndOrdinal: 0})
 					require.NoError(t, err)
-					_, err = database.InsertRecallEntry(ctx, db.RecallEntry{
+					_, err = database.InsertRecallEntry(ctx, recalldb.RecallEntry{
 						ID: "saved-fact", Type: "fact", Scope: "project", Status: "accepted",
 						Title: "saved fact", Body: "saved evidence", SourceSessionID: a, Agent: "codex",
-						ProvenanceOK: true, Evidence: []db.RecallEvidence{{
+						ProvenanceOK: true, Evidence: []recalldb.RecallEvidence{{
 							SessionID: a, MessageStartOrdinal: 0, MessageEndOrdinal: 0, ContentDigest: selection.ContentDigest,
 						}},
 					})

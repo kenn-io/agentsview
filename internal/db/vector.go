@@ -185,7 +185,7 @@ func (db *DB) SetVectorUnavailableError(err error) {
 	db.vectorUnavailableErr = err
 }
 
-func (db *DB) vectorUnavailableError() error {
+func (db *DB) VectorUnavailableError() error {
 	db.vectorMu.RLock()
 	defer db.vectorMu.RUnlock()
 	return db.vectorUnavailableErr
@@ -224,7 +224,7 @@ func (db *DB) getVectorSearcher() VectorSearcher {
 	return db.vectorSearcher
 }
 
-func (db *DB) getRecallVectorSearcher() RecallVectorSearcher {
+func (db *DB) GetRecallVectorSearcher() RecallVectorSearcher {
 	db.vectorMu.RLock()
 	defer db.vectorMu.RUnlock()
 	return db.recallSearcher

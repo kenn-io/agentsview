@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
@@ -494,7 +495,7 @@ func TestListSessions_ReturnsRows(t *testing.T) {
 func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "s1", "agentsview")
-	_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "semantic-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Connection reuse", Body: "Keep idle resources available.",
 		Project: "agentsview", SourceSessionID: "s1",
@@ -507,13 +508,13 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	_, out, err := ts.queryRecall(
 		t.Context(), nil,
 		queryRecallIn{
-			Query: "database pool", Mode: db.RecallQueryModeVector,
+			Query: "database pool", Mode: recalldb.RecallQueryModeVector,
 			Project: "agentsview", Limit: 5,
 		},
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, db.RecallQueryModeVector, out.Mode)
+	assert.Equal(t, recalldb.RecallQueryModeVector, out.Mode)
 	assert.Empty(t, out.QueryID,
 		"a read-only MCP query must not append recall measurement rows")
 	require.Len(t, out.Entries, 1)
@@ -2967,9 +2968,9 @@ func TestListRecallPagesWithEvidenceAndSourceSessionFilter(t *testing.T) {
 	dbtest.SeedSession(t, d, "s1", "project")
 	dbtest.SeedSession(t, d, "s2", "project")
 	for _, id := range []string{"a", "b"} {
-		_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+		_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 			ID: id, Type: "fact", Scope: "project", Status: "archived", Title: id, Body: id,
-			SourceSessionID: "s1", SourceRunID: "generation", Evidence: []db.RecallEvidence{{SessionID: "s1", MessageStartOrdinal: 1, MessageEndOrdinal: 2, Snippet: "evidence"}},
+			SourceSessionID: "s1", SourceRunID: "generation", Evidence: []recalldb.RecallEvidence{{SessionID: "s1", MessageStartOrdinal: 1, MessageEndOrdinal: 2, Snippet: "evidence"}},
 		})
 		require.NoError(t, err)
 	}
@@ -2999,12 +3000,12 @@ func TestListRecallPagesWithEvidenceAndSourceSessionFilter(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &next))
 	require.Len(t, next.Entries, 1)
 	assert.NotEqual(t, out.Entries[0].ID, next.Entries[0].ID)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "c", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "c", Body: "c", SourceSessionID: "s2",
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "d", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "d", Body: "d", SourceSessionID: "s1",
 	})
@@ -3358,7 +3359,7 @@ func TestSessionToolsResolvePlainIDs(t *testing.T) {
 func TestListRecall_SourceSessionRawID(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "codex:source", "project")
-	_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "entry", Body: "entry", SourceSessionID: "codex:source",
 	})

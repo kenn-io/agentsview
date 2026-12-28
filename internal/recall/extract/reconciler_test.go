@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/archivedb"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 func seedServedGeneratedEntry(t *testing.T, d *archivedb.DB, fp, sessionID, entryID string) {
 	t.Helper()
-	_, err := d.InsertExtractedRecallEntries(t.Context(), []db.RecallEntry{{
+	_, err := d.InsertExtractedRecallEntries(t.Context(), []recalldb.RecallEntry{{
 		ID: entryID, Type: "fact", ReviewState: "unreviewed_auto",
 		Status: "accepted", Title: "t", Body: "b",
 		SourceSessionID: sessionID, SourceRunID: fp, ProvenanceOK: true,
@@ -28,7 +28,7 @@ func TestReconcilerRetractsIneligibleGeneratedEntries(t *testing.T) {
 	d := newTestArchive(t)
 	ctx := t.Context()
 	fp := "fp-a"
-	_, err := d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+	_, err := d.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 		Fingerprint: fp, Model: "m", Segmenter: "turns-v1",
 	})
 	require.NoError(t, err)

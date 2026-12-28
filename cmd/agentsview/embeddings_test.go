@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/agentsview/internal/vector"
@@ -769,7 +770,7 @@ func TestImportedOnlyRecallEmbeddingsBuildAndVectorQueryEndToEnd(t *testing.T) {
 	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "s1", "agentsview")
-	_, err = database.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "recall-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Database pool", Body: "Reuse idle connections.",
 		Project: "agentsview", SourceSessionID: "s1",
@@ -794,8 +795,8 @@ func TestImportedOnlyRecallEmbeddingsBuildAndVectorQueryEndToEnd(t *testing.T) {
 	require.NotNil(t, closeVector)
 	t.Cleanup(func() { require.NoError(t, closeVector()) })
 
-	page, err := database.QueryRecallEntries(t.Context(), db.RecallQuery{
-		Text: "connection reuse", Mode: db.RecallQueryModeVector, Limit: 5,
+	page, err := database.QueryRecallEntries(t.Context(), recalldb.RecallQuery{
+		Text: "connection reuse", Mode: recalldb.RecallQueryModeVector, Limit: 5,
 	})
 	require.NoError(t, err)
 	require.Len(t, page.RecallEntries, 1)
@@ -2645,7 +2646,7 @@ func TestCountEmbeddingStoreUnitsRoles(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO recall_extract_generations (fingerprint, state, model, segmenter, params_json) VALUES ('extract-active', 'active', 'extract-model', 'turns-v1', '{}')`)
 		return err
 	}))
-	_, err := database.InsertRecallEntry(t.Context(), db.RecallEntry{ID: "entry", Type: "fact", Scope: "project", Status: "accepted", Title: "Fact", Body: "A fact", SourceSessionID: "s", SourceRunID: "extract-active"})
+	_, err := database.InsertRecallEntry(t.Context(), recalldb.RecallEntry{ID: "entry", Type: "fact", Scope: "project", Status: "accepted", Title: "Fact", Body: "A fact", SourceSessionID: "s", SourceRunID: "extract-active"})
 	require.NoError(t, err)
 	cfg := vectorTestConfig(dataDir)
 	cfg.Vector.Roles = []string{"assistant"}

@@ -320,7 +320,7 @@ func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
 }
 
 func loadSessionExternalParent(
-	ctx context.Context, q recallQueryRower, sessionID string,
+	ctx context.Context, q RecallQueryRower, sessionID string,
 ) (SessionExternalParent, error) {
 	var (
 		link          SessionExternalParent

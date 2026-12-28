@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"encoding/json/jsontext"

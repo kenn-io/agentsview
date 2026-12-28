@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/pathutil"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/service"
@@ -229,8 +230,8 @@ func newRecallStatsCommand() *cobra.Command {
 			); err != nil {
 				return err
 			}
-			if f.Limit <= 0 || f.Limit > db.MaxRecallEntryLimit {
-				f.Limit = db.MaxRecallEntryLimit
+			if f.Limit <= 0 || f.Limit > recalldb.MaxRecallEntryLimit {
+				f.Limit = recalldb.MaxRecallEntryLimit
 			}
 			list, err := svc.ListRecallEntries(cmd.Context(), f)
 			if err != nil {
@@ -252,7 +253,7 @@ func newRecallStatsCommand() *cobra.Command {
 }
 
 func buildRecallStats(
-	entries []db.RecallResult,
+	entries []recalldb.RecallResult,
 	limit int,
 ) recallStatsResult {
 	stats := recallStatsResult{
@@ -426,7 +427,7 @@ func newRecallQueryCommand() *cobra.Command {
 			defer cleanup()
 			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Query = args[0]
-			req.Surface = db.RecallQuerySurfaceQuery
+			req.Surface = recalldb.RecallQuerySurfaceQuery
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
 				&req.CWD, &req.GitBranch, currentCWD, currentGitBranch,
 				currentWorktree,
@@ -508,7 +509,7 @@ func printRecallEntryTrustedOnlyHuman(w io.Writer, trustedOnly bool) {
 
 func printRecallQuerySummaryHuman(
 	w io.Writer,
-	entries []db.RecallResult,
+	entries []recalldb.RecallResult,
 ) {
 	summary := service.BuildRecallQuerySummary(entries)
 	printRecallQuerySummaryStructHuman(w, "Summary", summary)
@@ -565,8 +566,8 @@ type recallBriefResult struct {
 	Summary        *service.RecallQuerySummary `json:"summary,omitempty"`
 	ContextSummary *service.RecallQuerySummary `json:"context_summary,omitempty"`
 	EntryIDs       []string                    `json:"entry_ids"`
-	ContextEntries []db.RecallResult           `json:"context_entries,omitempty"`
-	RecallEntries  []db.RecallResult           `json:"entries"`
+	ContextEntries []recalldb.RecallResult     `json:"context_entries,omitempty"`
+	RecallEntries  []recalldb.RecallResult     `json:"entries"`
 }
 
 func newRecallBriefCommand() *cobra.Command {
@@ -592,7 +593,7 @@ func newRecallBriefCommand() *cobra.Command {
 			defer cleanup()
 			req.Query = args[0]
 			req.SkipRecording = savedRemoteSelected(cmd)
-			req.Surface = db.RecallQuerySurfaceBrief
+			req.Surface = recalldb.RecallQuerySurfaceBrief
 			req.IncludeContext = true
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
 				&req.CWD, &req.GitBranch, currentCWD, currentGitBranch,
@@ -791,7 +792,7 @@ func recallBriefSourceList(brief recallBriefResult) string {
 	if len(brief.ContextEntries) == 0 {
 		return strings.Join(brief.EntryIDs, ",")
 	}
-	byID := make(map[string]db.RecallResult, len(brief.ContextEntries))
+	byID := make(map[string]recalldb.RecallResult, len(brief.ContextEntries))
 	for _, recall := range brief.ContextEntries {
 		if recall.ID != "" {
 			byID[recall.ID] = recall
@@ -809,7 +810,7 @@ func recallBriefSourceList(brief recallBriefResult) string {
 	return strings.Join(parts, ",")
 }
 
-func recallBriefSourceLabel(recall db.RecallResult) string {
+func recallBriefSourceLabel(recall recalldb.RecallResult) string {
 	label := recall.ID
 	var details []string
 	if recall.Type != "" {
@@ -993,7 +994,7 @@ func newRecallImportCommand() *cobra.Command {
 			result, err := svc.ImportRecallEntries(
 				cmd.Context(),
 				f,
-				db.RecallImportOptions{
+				recalldb.RecallImportOptions{
 					DryRun:                  dryRun,
 					RequireExistingSessions: requireExistingSessions && !allowPlaceholderSessions,
 					AllowProductionImport:   allowProductionImport,
@@ -1071,7 +1072,7 @@ func requireSafeLocalRecallImportTarget() error {
 	)
 }
 
-func printRecallImportItemsHuman(w io.Writer, result db.RecallImportResult) {
+func printRecallImportItemsHuman(w io.Writer, result recalldb.RecallImportResult) {
 	for _, item := range result.ImportedEntries {
 		printRecallImportItemHuman(w, "imported", item)
 	}
@@ -1084,7 +1085,7 @@ func printRecallImportItemsHuman(w io.Writer, result db.RecallImportResult) {
 }
 
 func printRecallImportItemHuman(
-	w io.Writer, action string, item db.RecallImportItem,
+	w io.Writer, action string, item recalldb.RecallImportItem,
 ) {
 	fmt.Fprintf(
 		w,
@@ -1323,7 +1324,7 @@ func addRecallQueryFlags(cmd *cobra.Command, req *service.RecallQuery) {
 	flags.StringVar(
 		&req.Mode,
 		"mode",
-		db.RecallQueryModeLexical,
+		recalldb.RecallQueryModeLexical,
 		"Retrieval mode: lexical, vector, or hybrid",
 	)
 	flags.StringVar(&req.Project, "project", "", "Filter by project")
@@ -1386,7 +1387,7 @@ func addRecallQueryFlags(cmd *cobra.Command, req *service.RecallQuery) {
 }
 
 func printRecallResultsHuman(
-	w io.Writer, entries []db.RecallResult,
+	w io.Writer, entries []recalldb.RecallResult,
 ) error {
 	if len(entries) == 0 {
 		fmt.Fprintln(w, "(no entries)")
@@ -1410,7 +1411,7 @@ func printRecallResultsHuman(
 	return nil
 }
 
-func printRecallEntryReviewLine(w io.Writer, recall db.RecallEntry) {
+func printRecallEntryReviewLine(w io.Writer, recall recalldb.RecallEntry) {
 	reviewState := strings.TrimSpace(recall.ReviewState)
 	if reviewState == "" {
 		reviewState = corerecall.ReviewStateUnreviewedAuto
@@ -1427,7 +1428,7 @@ func printRecallEntryReviewLine(w io.Writer, recall db.RecallEntry) {
 
 func printRecallResultsDetailedHuman(
 	w io.Writer,
-	entries []db.RecallResult,
+	entries []recalldb.RecallResult,
 	showScores bool,
 	showEvidence bool,
 ) error {
@@ -1449,7 +1450,7 @@ type recallDetailedPrintOptions struct {
 
 func printRecallResultsDetailedHumanWithOptions(
 	w io.Writer,
-	entries []db.RecallResult,
+	entries []recalldb.RecallResult,
 	options recallDetailedPrintOptions,
 ) error {
 	if len(entries) == 0 {
@@ -1531,7 +1532,7 @@ func recallContextState(
 
 const recallEvidenceSnippetMaxChars = 220
 
-func printRecallEvidenceDetailsHuman(w io.Writer, evidence []db.RecallEvidence) {
+func printRecallEvidenceDetailsHuman(w io.Writer, evidence []recalldb.RecallEvidence) {
 	for _, item := range evidence {
 		fmt.Fprintf(
 			w,
@@ -1562,7 +1563,7 @@ func formatRecallEntryMatchedTerms(terms []string) string {
 	return strings.Join(terms, ",")
 }
 
-func formatRecallEntryScoreReasons(recall db.RecallResult) string {
+func formatRecallEntryScoreReasons(recall recalldb.RecallResult) string {
 	if len(recall.MatchReasons) > 0 {
 		return strings.Join(recall.MatchReasons, ",")
 	}
@@ -1595,7 +1596,7 @@ func formatRecallEntryScoreReasons(recall db.RecallResult) string {
 	return strings.Join(reasons, ",")
 }
 
-func printRecallEntryHuman(w io.Writer, recall *db.RecallEntry) error {
+func printRecallEntryHuman(w io.Writer, recall *recalldb.RecallEntry) error {
 	fmt.Fprintf(w, "ID:       %s\n", sanitizeTerminal(recall.ID))
 	fmt.Fprintf(w, "Type:     %s\n", sanitizeTerminal(recall.Type))
 	fmt.Fprintf(w, "Scope:    %s\n", sanitizeTerminal(recall.Scope))
@@ -1655,7 +1656,7 @@ func printRecallEntryHuman(w io.Writer, recall *db.RecallEntry) error {
 	return nil
 }
 
-func printRecallEntryLifecycleLine(w io.Writer, recall db.RecallEntry) {
+func printRecallEntryLifecycleLine(w io.Writer, recall recalldb.RecallEntry) {
 	if !hasRecallEntryLifecycleMetadata(recall) {
 		return
 	}
@@ -1681,7 +1682,7 @@ func printRecallEntryLifecycleLine(w io.Writer, recall db.RecallEntry) {
 	fmt.Fprintln(w)
 }
 
-func hasRecallEntryLifecycleMetadata(recall db.RecallEntry) bool {
+func hasRecallEntryLifecycleMetadata(recall recalldb.RecallEntry) bool {
 	status := strings.TrimSpace(recall.Status)
 	return status != "" && status != "accepted" ||
 		recall.SupersedesEntryID != "" ||
@@ -1717,7 +1718,7 @@ func printRecallEntrySourceLineWithContext(
 	fmt.Fprintln(w)
 }
 
-func formatRecallEvidence(evidence []db.RecallEvidence) string {
+func formatRecallEvidence(evidence []recalldb.RecallEvidence) string {
 	parts := make([]string, 0, len(evidence))
 	for _, item := range evidence {
 		part := fmt.Sprintf(

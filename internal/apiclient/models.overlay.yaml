@@ -38,16 +38,16 @@ actions:
         name: db
   - target: $.components.schemas.DbRecallEntry
     update:
-      x-go-type: db.RecallEntry
+      x-go-type: recalldb.RecallEntry
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/recalldb
+        name: recalldb
   - target: $.components.schemas.DbRecallImportResult
     update:
-      x-go-type: db.RecallImportResult
+      x-go-type: recalldb.RecallImportResult
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/recalldb
+        name: recalldb
   - target: $.components.schemas.DbRecentFileActivityResult
     update:
       x-go-type: analyticsdb.RecentFileActivityResult
@@ -242,10 +242,10 @@ actions:
         name: db
   - target: $.components.schemas.DbRecallResult
     update:
-      x-go-type: db.RecallResult
+      x-go-type: recalldb.RecallResult
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/recalldb
+        name: recalldb
   - target: $.components.schemas.DbUsageSessionCounts
     update:
       x-go-type: db.UsageSessionCounts

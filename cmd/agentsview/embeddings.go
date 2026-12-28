@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -963,7 +964,7 @@ func recallCorpusFingerprint(ctx context.Context, database *archivedb.DB) (strin
 		return "", err
 	}
 	for _, generation := range generations {
-		if generation.State == db.ExtractGenerationActive {
+		if generation.State == recalldb.ExtractGenerationActive {
 			return generation.Fingerprint, nil
 		}
 	}

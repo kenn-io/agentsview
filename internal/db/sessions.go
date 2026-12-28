@@ -496,7 +496,7 @@ type Session struct {
 	// LastWriteIncremental is SQLite-only sync bookkeeping (like
 	// NextOrdinal): true when the last write to this row went through
 	// the incremental-append path (updateSessionIncrementalTx) instead
-	// of a full re-normalization (upsertSessionArgs, which always resets
+	// of a full re-normalization (UpsertSessionArgs, which always resets
 	// it to false). It is consumed only by parse-diff to classify benign
 	// incremental-vs-full skew and is json:"-" so it never leaks through
 	// the HTTP session API. Deliberately not pushed to replicas: their
@@ -1926,9 +1926,9 @@ const insertSessionSQL = `
 			relationship_inferred
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-// insertSessionIfAbsentSQL inserts a session only when its id does not already
+// InsertSessionIfAbsentSQL inserts a session only when its id does not already
 // exist, leaving an existing row untouched.
-const insertSessionIfAbsentSQL = insertSessionSQL + `
+const InsertSessionIfAbsentSQL = insertSessionSQL + `
 		ON CONFLICT(id) DO NOTHING`
 
 const upsertSessionBaseSQL = insertSessionSQL + `
@@ -2066,7 +2066,7 @@ func (s Session) SpawnLinked() bool {
 	return s.spawnLinked
 }
 
-func upsertSessionArgs(s Session) []any {
+func UpsertSessionArgs(s Session) []any {
 	parserRel := ParserSessionRelationship(s)
 	inferred := SessionRelationshipInferred(s)
 	s.IsAutomated = sessionIsAutomated(s)
@@ -2359,13 +2359,13 @@ func upsertSessionExec(
 	}
 	_, err = tx.ExecContext(ctx,
 		query,
-		upsertSessionArgs(s)...,
+		UpsertSessionArgs(s)...,
 	)
 	if err != nil {
 		return sessionUpsertResult{},
 			fmt.Errorf("upserting session %s: %w", s.ID, err)
 	}
-	parentChanged := !nullableStringEqual(previousParent, s.ParentSessionID)
+	parentChanged := !NullableStringEqual(previousParent, s.ParentSessionID)
 	var linked int
 	if result.inserted || parentChanged || previousRelationship != s.RelationshipType {
 		if linked, err = applySessionExternalParentsFor(ctx, tx, []string{s.ID}); err != nil {
@@ -2433,7 +2433,7 @@ func (db *DB) InsertSessionIfAbsent(ctx context.Context, s Session) error {
 	}
 
 	if _, err := db.Writer().ExecContext(
-		ctx, insertSessionIfAbsentSQL, upsertSessionArgs(s)...,
+		ctx, InsertSessionIfAbsentSQL, UpsertSessionArgs(s)...,
 	); err != nil {
 		return fmt.Errorf("inserting session %s if absent: %w", s.ID, err)
 	}

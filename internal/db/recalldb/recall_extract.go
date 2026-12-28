@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -116,15 +117,15 @@ type ExtractProgressList struct {
 // and returns the stored row. An existing fingerprint wins: the caller's
 // metadata is ignored so a re-registration can never mutate a corpus's
 // recorded identity.
-func (db *DB) EnsureExtractGeneration(
+func (store *Recall) EnsureExtractGeneration(
 	ctx context.Context, gen ExtractGeneration,
 ) (ExtractGeneration, error) {
 	var zero ExtractGeneration
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return zero, err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -141,7 +142,7 @@ func (db *DB) EnsureExtractGeneration(
 	if gen.ParamsJSON == "" {
 		gen.ParamsJSON = "{}"
 	}
-	_, err := db.Writer().ExecContext(ctx, `
+	_, err := store.Writer().ExecContext(ctx, `
 		INSERT INTO recall_extract_generations
 			(fingerprint, state, model, segmenter, params_json)
 		VALUES (?, ?, ?, ?, ?)
@@ -154,17 +155,17 @@ func (db *DB) EnsureExtractGeneration(
 			"registering extract generation %s: %w", gen.Fingerprint, err,
 		)
 	}
-	return db.extractGenerationByFingerprint(ctx, gen.Fingerprint)
+	return store.extractGenerationByFingerprint(ctx, gen.Fingerprint)
 }
 
 // ExtractGenerations lists all registered generations, newest first.
-func (db *DB) ExtractGenerations(
+func (store *Recall) ExtractGenerations(
 	ctx context.Context,
 ) ([]ExtractGeneration, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT fingerprint, state, model, segmenter, params_json,
 		       created_at, updated_at
 		FROM recall_extract_generations
@@ -202,11 +203,11 @@ func (db *DB) ExtractGenerations(
 // because that is the corpus those gates protect: see
 // verifyExtractActivationCoverageTx. Whether one is active is read inside
 // this transaction, so an activation racing another cannot see a stale answer.
-func (db *DB) ActivateExtractGeneration(
+func (store *Recall) ActivateExtractGeneration(
 	ctx context.Context, fingerprint string,
 	scanVersions []string, quietCutoff time.Time,
 ) error {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
 	if len(scanVersions) == 0 {
@@ -215,12 +216,12 @@ func (db *DB) ActivateExtractGeneration(
 				"versions: without them stale coverage would count as "+
 				"current", fingerprint)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning generation activation: %w", err)
 	}
@@ -230,8 +231,8 @@ func (db *DB) ActivateExtractGeneration(
 	if err != nil {
 		return err
 	}
-	allowCandidates := db.ExtractCandidateFindingsAllowed()
-	projects := db.extractProjectScope()
+	allowCandidates := store.ExtractCandidateFindingsAllowed()
+	projects := store.ExtractProjectScope()
 	eligible, eligibleArgs := extractEligibleSessionPredicate(
 		scanVersions, quietCutoff, allowCandidates, projects, "s.project")
 	if err := verifyExtractActivationCoverageTx(
@@ -398,7 +399,7 @@ func (db *DB) ActivateExtractGeneration(
 func verifyExtractActivationCoverageTx(
 	ctx context.Context, tx *sql.Tx, fingerprint string,
 	scanVersions []string, serving bool,
-	eligible string, eligibleArgs []any, allowCandidates bool, projects extractProjectScope,
+	eligible string, eligibleArgs []any, allowCandidates bool, projects db.ExtractProjectScope,
 ) error {
 	if serving {
 		if err := refuseUnfinishedExtractCoverageTx(
@@ -569,18 +570,18 @@ func refuseUncoveredEligibleSessionsTx(
 // RetireExtractGeneration retires a generation. Retiring the active
 // generation is refused without force, because it leaves recall with no
 // machine-distilled corpus to serve.
-func (db *DB) RetireExtractGeneration(
+func (store *Recall) RetireExtractGeneration(
 	ctx context.Context, fingerprint string, force bool,
 ) error {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning generation retirement: %w", err)
 	}
@@ -601,7 +602,7 @@ func (db *DB) RetireExtractGeneration(
 		return fmt.Errorf("retiring generation %s: %w", fingerprint, err)
 	}
 	if affected == 0 {
-		if _, err := db.extractGenerationByFingerprint(ctx, fingerprint); err != nil {
+		if _, err := store.extractGenerationByFingerprint(ctx, fingerprint); err != nil {
 			return err
 		}
 		return fmt.Errorf(
@@ -625,11 +626,11 @@ func (db *DB) RetireExtractGeneration(
 	return tx.Commit()
 }
 
-func (db *DB) extractGenerationByFingerprint(
+func (store *Recall) extractGenerationByFingerprint(
 	ctx context.Context, fingerprint string,
 ) (ExtractGeneration, error) {
 	var gen ExtractGeneration
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT fingerprint, state, model, segmenter, params_json,
 		       created_at, updated_at
 		FROM recall_extract_generations
@@ -668,7 +669,7 @@ type ExtractProgressUpsert struct {
 // session is re-segmented and topped up. A session with zero units has
 // nothing to extract, so its row lands directly in done — no worker will
 // ever advance a cursor over an empty unit list.
-func (db *DB) UpsertExtractProgress(
+func (store *Recall) UpsertExtractProgress(
 	ctx context.Context, u ExtractProgressUpsert,
 ) (ExtractProgress, error) {
 	sessionID := u.SessionID
@@ -676,7 +677,7 @@ func (db *DB) UpsertExtractProgress(
 	contentDigest := u.ContentDigest
 	unitsTotal := u.UnitsTotal
 	var zero ExtractProgress
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return zero, err
 	}
 	if unitsTotal < 0 {
@@ -692,8 +693,8 @@ func (db *DB) UpsertExtractProgress(
 				"through the row's write time", sessionID,
 		)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -701,7 +702,7 @@ func (db *DB) UpsertExtractProgress(
 	if unitsTotal == 0 {
 		initialState = ExtractProgressDone
 	}
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return zero, fmt.Errorf(
 			"begin extract progress upsert for session %s: %w",
@@ -770,7 +771,7 @@ func (db *DB) UpsertExtractProgress(
 				THEN recall_extract_progress.updated_at
 				ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END`,
 		sessionID, fingerprint, unitsTotal, initialState,
-		contentDigest, u.StampedAt.UTC().Format(extractTimeLayout),
+		contentDigest, u.StampedAt.UTC().Format(db.ExtractTimeLayout),
 		initialState, ExtractProgressDone, ExtractProgressFailed,
 	)
 	if err != nil {
@@ -783,7 +784,7 @@ func (db *DB) UpsertExtractProgress(
 			"commit extract progress upsert for session %s: %w",
 			sessionID, err)
 	}
-	progress, ok, err := db.ExtractProgress(ctx, sessionID, fingerprint)
+	progress, ok, err := store.ExtractProgress(ctx, sessionID, fingerprint)
 	if err != nil {
 		return zero, err
 	}
@@ -803,20 +804,20 @@ func (db *DB) UpsertExtractProgress(
 // replay of an already-recorded cursor is an accepted no-op: it completed
 // nothing new, so it must not touch the row's state or error — in
 // particular it cannot resurrect a failed row.
-func (db *DB) AdvanceExtractCursor(
+func (store *Recall) AdvanceExtractCursor(
 	ctx context.Context,
 	sessionID, fingerprint, expectedDigest string,
 	cursor int,
 ) error {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	result, err := db.Writer().ExecContext(ctx, `
+	result, err := store.Writer().ExecContext(ctx, `
 		UPDATE recall_extract_progress
 		SET unit_cursor = ?,
 			state = CASE WHEN ? >= units_total THEN ? ELSE ? END,
@@ -843,7 +844,7 @@ func (db *DB) AdvanceExtractCursor(
 	if affected > 0 {
 		return nil
 	}
-	progress, ok, err := db.ExtractProgress(ctx, sessionID, fingerprint)
+	progress, ok, err := store.ExtractProgress(ctx, sessionID, fingerprint)
 	if err != nil {
 		return err
 	}
@@ -906,18 +907,18 @@ type ExtractFailure struct {
 // ErrStaleExtractProgress instead of demoting newer progress. Reopen waives
 // only the non-done condition — the digest and cursor guards still apply —
 // and resets the row's cursor to zero.
-func (db *DB) MarkExtractProgressFailed(
+func (store *Recall) MarkExtractProgressFailed(
 	ctx context.Context, failure ExtractFailure,
 ) error {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	result, err := db.Writer().ExecContext(ctx, `
+	result, err := store.Writer().ExecContext(ctx, `
 		UPDATE recall_extract_progress
 		SET last_error = ?,
 			unit_cursor = CASE WHEN ? THEN 0 ELSE unit_cursor END,
@@ -948,7 +949,7 @@ func (db *DB) MarkExtractProgressFailed(
 	if affected > 0 {
 		return nil
 	}
-	progress, ok, err := db.ExtractProgress(
+	progress, ok, err := store.ExtractProgress(
 		ctx, failure.SessionID, failure.Fingerprint,
 	)
 	if err != nil {
@@ -979,14 +980,14 @@ func (db *DB) MarkExtractProgressFailed(
 }
 
 // ExtractProgress reads the progress row for one session and generation.
-func (db *DB) ExtractProgress(
+func (store *Recall) ExtractProgress(
 	ctx context.Context, sessionID, fingerprint string,
 ) (ExtractProgress, bool, error) {
 	var progress ExtractProgress
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := db.Reader().QueryRowContext(ctx, `
+	err := store.Reader().QueryRowContext(ctx, `
 		SELECT session_id, generation_fingerprint, unit_cursor, units_total,
 		       state, content_digest, last_error, updated_at
 		FROM recall_extract_progress
@@ -1013,7 +1014,7 @@ func (db *DB) ExtractProgress(
 // (generation_fingerprint, state, updated_at) index bounds the scan even when
 // the caller does not have an extraction manager from which to obtain the
 // active fingerprint.
-func (db *DB) ListExtractProgress(
+func (store *Recall) ListExtractProgress(
 	ctx context.Context, q ExtractProgressListQuery,
 ) (ExtractProgressList, error) {
 	var result ExtractProgressList
@@ -1036,7 +1037,7 @@ func (db *DB) ListExtractProgress(
 
 	fingerprint := strings.TrimSpace(q.GenerationFingerprint)
 	if fingerprint == "" {
-		err := db.Reader().QueryRowContext(ctx, `
+		err := store.Reader().QueryRowContext(ctx, `
 			SELECT fingerprint
 			FROM recall_extract_generations
 			ORDER BY CASE state
@@ -1089,7 +1090,7 @@ func (db *DB) ListExtractProgress(
 		LIMIT ?`)
 	args = append(args, limit)
 
-	rows, err := db.Reader().QueryContext(ctx, query.String(), args...)
+	rows, err := store.Reader().QueryContext(ctx, query.String(), args...)
 	if err != nil {
 		return result, fmt.Errorf("listing extract progress: %w", err)
 	}
@@ -1198,11 +1199,6 @@ func copyRecallExtractStateFromAttachedTx(
 	return nil
 }
 
-// extractTimeLayout matches the strftime('%Y-%m-%dT%H:%M:%fZ') format the
-// schema stamps into session and progress timestamps, so cutoffs formatted
-// with it compare correctly as strings.
-const extractTimeLayout = "2006-01-02T15:04:05.000Z"
-
 // ExtractCandidateQuery selects sessions eligible for extraction under one
 // generation. QuietCutoff excludes sessions that ended after it, so recently
 // finished sessions settle before being read. FailedRetryCutoff gates failed
@@ -1236,32 +1232,15 @@ type ExtractCandidateQuery struct {
 	// allowCandidateFindings mirrors DB.ExtractCandidateFindingsAllowed at
 	// query time; ExtractCandidates sets it, tests may leave it zero.
 	allowCandidateFindings bool
-	projects               extractProjectScope
-}
-
-type extractProjectScope struct {
-	include, exclude []string
+	projects               db.ExtractProjectScope
 }
 
 // SetExtractProjectFilter sets the archive's extraction-only project scope.
 // Each daemon or manual command applies it before starting extraction work.
-func (db *DB) SetExtractProjectFilter(projects, excludeProjects []string) {
-	db.extractProjects.Store(&extractProjectScope{
-		include: ProjectFilterNames(projects), exclude: ProjectFilterNames(excludeProjects),
+func (store *Recall) SetExtractProjectFilter(projects, excludeProjects []string) {
+	store.ExtractProjects.Store(&db.ExtractProjectScope{
+		Include: db.ProjectFilterNames(projects), Exclude: db.ProjectFilterNames(excludeProjects),
 	})
-}
-
-func (db *DB) extractProjectScope() extractProjectScope {
-	if scope := db.extractProjects.Load(); scope != nil {
-		return *scope
-	}
-	return extractProjectScope{}
-}
-
-// ExtractProjectAllowed applies the same exact label matching as replica push.
-func (db *DB) ExtractProjectAllowed(project string) bool {
-	scope := db.extractProjectScope()
-	return ProjectMatchesPushScope(project, scope.include, scope.exclude)
 }
 
 // extractFindingsGateSQL is the secret_findings predicate shared by every
@@ -1298,16 +1277,16 @@ const extractEligibleSessionSQL = `s.deleted_at IS NULL
 
 func extractEligibleSessionPredicate(
 	scanVersions []string, quietCutoff time.Time, allowCandidates bool,
-	projects extractProjectScope, projectColumn string,
+	projects db.ExtractProjectScope, projectColumn string,
 ) (string, []any) {
 	eligible := fmt.Sprintf(extractEligibleSessionSQL, listPlaceholders(len(scanVersions)),
 		extractFindingsGateSQL(allowCandidates))
-	projectSQL, projectArgs := projectScopeSQL(projectColumn, projects.include, projects.exclude)
+	projectSQL, projectArgs := db.ProjectScopeSQL(projectColumn, projects.Include, projects.Exclude)
 	args := make([]any, 0, len(scanVersions)+1+len(projectArgs))
 	for _, version := range scanVersions {
 		args = append(args, version)
 	}
-	args = append(args, quietCutoff.UTC().Format(extractTimeLayout))
+	args = append(args, quietCutoff.UTC().Format(db.ExtractTimeLayout))
 	if projectSQL != "" {
 		eligible += " AND " + projectSQL
 		args = append(args, projectArgs...)
@@ -1366,7 +1345,7 @@ func extractCandidateSQL(q ExtractCandidateQuery) (string, []any, error) {
 		// same index.
 		sb.WriteString(`
 			AND (s.local_modified_at IS NULL OR s.local_modified_at >= ?)`)
-		args = append(args, q.ChangedSince.UTC().Format(extractTimeLayout))
+		args = append(args, q.ChangedSince.UTC().Format(db.ExtractTimeLayout))
 	}
 	// The failed-retry arm is a separate UNION member, not an OR term:
 	// inside an OR the planner falls back to the bare fingerprint prefix
@@ -1397,7 +1376,7 @@ func extractCandidateSQL(q ExtractCandidateQuery) (string, []any, error) {
 	args = append(args,
 		q.Fingerprint,
 		ExtractProgressFailed,
-		q.FailedRetryCutoff.UTC().Format(extractTimeLayout),
+		q.FailedRetryCutoff.UTC().Format(db.ExtractTimeLayout),
 	)
 	args = append(args, eligibleArgs...)
 	if q.IncludeDone {
@@ -1427,7 +1406,7 @@ func extractCandidateSQL(q ExtractCandidateQuery) (string, []any, error) {
 			sb.WriteString(`
 			AND (s.local_modified_at IS NULL OR s.local_modified_at >= ?)`)
 			args = append(args,
-				q.DoneChangedSince.UTC().Format(extractTimeLayout))
+				q.DoneChangedSince.UTC().Format(db.ExtractTimeLayout))
 		}
 	}
 	// Newest ended first: a bounded pass, and the head of a long backlog,
@@ -1447,19 +1426,19 @@ func extractCandidateSQL(q ExtractCandidateQuery) (string, []any, error) {
 
 // ExtractCandidates returns eligible session ids, newest ended first.
 // The project scope can only narrow the existing extraction gates.
-func (db *DB) ExtractCandidates(
+func (store *Recall) ExtractCandidates(
 	ctx context.Context, q ExtractCandidateQuery,
 ) ([]string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	q.allowCandidateFindings = db.ExtractCandidateFindingsAllowed()
-	q.projects = db.extractProjectScope()
+	q.allowCandidateFindings = store.ExtractCandidateFindingsAllowed()
+	q.projects = store.ExtractProjectScope()
 	query, args, err := extractCandidateSQL(q)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Reader().QueryContext(ctx, query, args...)
+	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying extract candidates: %w", err)
 	}
@@ -1480,18 +1459,18 @@ func (db *DB) ExtractCandidates(
 
 // CountExtractProjectExcludedSessions counts sessions that would be eligible
 // now if no project filter were configured, regardless of their progress.
-func (db *DB) CountExtractProjectExcludedSessions(
+func (store *Recall) CountExtractProjectExcludedSessions(
 	ctx context.Context, scanVersions []string, quietCutoff time.Time,
 ) (int, error) {
-	projects := db.extractProjectScope()
-	projectSQL, projectArgs := projectScopeSQL("s.project", projects.include, projects.exclude)
+	projects := store.ExtractProjectScope()
+	projectSQL, projectArgs := db.ProjectScopeSQL("s.project", projects.Include, projects.Exclude)
 	if projectSQL == "" {
 		return 0, nil
 	}
 	eligible, args := extractEligibleSessionPredicate(
-		scanVersions, quietCutoff, db.ExtractCandidateFindingsAllowed(), extractProjectScope{}, "s.project")
+		scanVersions, quietCutoff, store.ExtractCandidateFindingsAllowed(), db.ExtractProjectScope{}, "s.project")
 	var count int
-	err := db.Reader().QueryRowContext(ctx,
+	err := store.Reader().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM sessions s WHERE `+eligible+` AND NOT (`+projectSQL+`)`,
 		append(args, projectArgs...)...,
 	).Scan(&count)
@@ -1506,21 +1485,21 @@ func (db *DB) CountExtractProjectExcludedSessions(
 // invalid entry rolls back the whole call so a replay can start clean.
 // Already-present ids are skipped without touching their evidence, which
 // makes replaying a unit after a crash or digest reset idempotent.
-func (db *DB) InsertExtractedRecallEntries(
+func (store *Recall) InsertExtractedRecallEntries(
 	ctx context.Context, entries []RecallEntry,
 ) (int, error) {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return 0, err
 	}
-	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
+	if err := store.RequireDerivedTextStorage("recall entries"); err != nil {
 		return 0, err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin extracted entries insert: %w", err)
 	}
@@ -1589,13 +1568,13 @@ type ExtractUnitCommit struct {
 // on the first transcript write), inserts the entries, and advances the
 // progress cursor. A guard failure returns ErrExtractSessionDrifted with
 // nothing persisted; a cursor conflict returns ErrStaleExtractProgress.
-func (db *DB) CommitExtractedUnit(
+func (store *Recall) CommitExtractedUnit(
 	ctx context.Context, u ExtractUnitCommit,
 ) (int, error) {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return 0, err
 	}
-	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
+	if err := store.RequireDerivedTextStorage("recall entries"); err != nil {
 		return 0, err
 	}
 	if len(u.ScanVersions) == 0 {
@@ -1603,18 +1582,18 @@ func (db *DB) CommitExtractedUnit(
 			"committing unit for session %s requires the current "+
 				"secret-scan versions", u.SessionID)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin extracted unit commit: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
-		AllowCandidateFindings: db.ExtractCandidateFindingsAllowed(),
+	if err := store.verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
+		AllowCandidateFindings: store.ExtractCandidateFindingsAllowed(),
 		SessionID:              u.SessionID,
 		ScanVersions:           u.ScanVersions,
 		MessageCount:           u.MessageCount,
@@ -1685,7 +1664,7 @@ type ExtractSessionGuard struct {
 	EndedAt                *string
 }
 
-func (db *DB) verifyExtractSessionGuardTx(
+func (store *Recall) verifyExtractSessionGuardTx(
 	ctx context.Context, tx *sql.Tx, u ExtractSessionGuard,
 ) error {
 	var (
@@ -1721,19 +1700,19 @@ func (db *DB) verifyExtractSessionGuardTx(
 	case !versionOK:
 		return extractDriftErrorf(
 			"session %s lost its current secret scan", u.SessionID)
-	case !db.ExtractProjectAllowed(project):
+	case !store.ExtractProjectAllowed(project):
 		return extractDriftErrorf("session %s is excluded by the project filter", u.SessionID)
 	case messageCount != u.MessageCount:
 		return extractDriftErrorf(
 			"session %s message count moved from %d to %d",
 			u.SessionID, u.MessageCount, messageCount)
-	case !nullableStringEqual(revision, u.TranscriptRevision):
+	case !db.NullableStringEqual(revision, u.TranscriptRevision):
 		return extractDriftErrorf(
 			"session %s transcript revision changed", u.SessionID)
-	case !nullableStringEqual(localModified, u.LocalModifiedAt):
+	case !db.NullableStringEqual(localModified, u.LocalModifiedAt):
 		return extractDriftErrorf(
 			"session %s was written to during distillation", u.SessionID)
-	case !nullableStringEqual(endedAt, u.EndedAt):
+	case !db.NullableStringEqual(endedAt, u.EndedAt):
 		// A bare session-row update can reopen or re-date a session
 		// without moving any other guarded field; eligibility treats
 		// ended_at as state, so the commit must too.
@@ -1757,13 +1736,6 @@ func (db *DB) verifyExtractSessionGuardTx(
 	return nil
 }
 
-func nullableStringEqual(stored sql.NullString, expected *string) bool {
-	if !stored.Valid || expected == nil {
-		return !stored.Valid && expected == nil
-	}
-	return stored.String == *expected
-}
-
 // bindExtractedEvidenceTx stamps host-derived provenance onto each entry's
 // evidence rows: the content digest and stable endpoint UUIDs the evidence
 // reconciler later re-verifies. Ranges are bound once and shared, since every
@@ -1772,7 +1744,7 @@ func bindExtractedEvidenceTx(
 	ctx context.Context, tx *sql.Tx, u ExtractUnitCommit,
 ) ([]RecallEntry, error) {
 	type ordinalRange struct{ start, end int }
-	bound := make(map[ordinalRange]RecallEvidenceSelectionMetadata)
+	bound := make(map[ordinalRange]db.RecallEvidenceSelectionMetadata)
 	entries := make([]RecallEntry, len(u.Entries))
 	for i, entry := range u.Entries {
 		entry.Evidence = append([]RecallEvidence(nil), entry.Evidence...)
@@ -1782,10 +1754,10 @@ func bindExtractedEvidenceTx(
 			}
 			metadata, ok := bound[key]
 			if !ok {
-				window, err := buildRecallEvidenceWindow(
+				window, err := db.BuildRecallEvidenceWindow(
 					ctx, tx, u.SessionID, key.start, key.end)
 				if err != nil {
-					if isRecallEvidenceValidationError(err) {
+					if db.IsRecallEvidenceValidationError(err) {
 						return nil, extractDriftErrorf(
 							"evidence window %d-%d for session %s is "+
 								"invalid (%v)", key.start, key.end,
@@ -1793,12 +1765,12 @@ func bindExtractedEvidenceTx(
 					}
 					return nil, err
 				}
-				metadata, err = window.BindSelection(RecallEvidenceSelection{
+				metadata, err = window.BindSelection(db.RecallEvidenceSelection{
 					MessageStartOrdinal: key.start,
 					MessageEndOrdinal:   key.end,
 				})
 				if err != nil {
-					if isRecallEvidenceValidationError(err) {
+					if db.IsRecallEvidenceValidationError(err) {
 						return nil, extractDriftErrorf(
 							"evidence selection %d-%d for session %s is "+
 								"invalid (%v)", key.start, key.end,
@@ -1823,7 +1795,7 @@ func bindExtractedEvidenceTx(
 // versions deliberately do not qualify: every transcript write clears the
 // stamp until rescan, so retracting on them would rebuild the corpus on
 // every sync.
-func extractSessionIneligibleSQL(allowCandidates bool, projects extractProjectScope) (string, []any) {
+func extractSessionIneligibleSQL(allowCandidates bool, projects db.ExtractProjectScope) (string, []any) {
 	ineligible := `s.deleted_at IS NOT NULL
 	OR s.is_automated != 0
 	OR s.secret_leak_count > 0
@@ -1831,7 +1803,7 @@ func extractSessionIneligibleSQL(allowCandidates bool, projects extractProjectSc
 		SELECT 1 FROM secret_findings sf WHERE ` +
 		extractFindingsGateSQL(allowCandidates) + `
 	)`
-	projectSQL, args := projectScopeSQL("s.project", projects.include, projects.exclude)
+	projectSQL, args := db.ProjectScopeSQL("s.project", projects.Include, projects.Exclude)
 	if projectSQL != "" {
 		ineligible += " OR NOT (" + projectSQL + ")"
 	}
@@ -1853,30 +1825,30 @@ func extractSessionIneligibleSQL(allowCandidates bool, projects extractProjectSc
 // a local write stamp, so it retracts excluded sessions in its own transaction.
 // The zero value (fresh manager) is the only unbounded path. Returns how many
 // progress rows were removed and how many entries were deleted.
-func (db *DB) ReconcileIneligibleExtractSessions(
+func (store *Recall) ReconcileIneligibleExtractSessions(
 	ctx context.Context, changedSince time.Time,
 ) (int, int, error) {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return 0, 0, err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("begin extract reconcile: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	predicate, bound := extractSessionIneligibleSQL(
-		db.ExtractCandidateFindingsAllowed(), db.extractProjectScope())
+		store.ExtractCandidateFindingsAllowed(), store.ExtractProjectScope())
 	ineligible := `SELECT s.id FROM sessions s WHERE (` + predicate + `)`
 	if !changedSince.IsZero() {
 		ineligible += ` AND s.local_modified_at >= ?`
-		bound = append(bound, changedSince.UTC().Format(extractTimeLayout))
+		bound = append(bound, changedSince.UTC().Format(db.ExtractTimeLayout))
 	}
-	rows, entries, err := retractExtractOutputTx(ctx, tx, "recall_entries", ineligible, bound...)
+	rows, entries, err := db.RetractExtractOutputTx(ctx, tx, "recall_entries", ineligible, bound...)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -1886,64 +1858,24 @@ func (db *DB) ReconcileIneligibleExtractSessions(
 	return rows, entries, nil
 }
 
-// retractExtractSessionOutputTx is for a session the caller already knows is
-// ineligible. Seek its entries directly instead of walking all generations.
-func retractExtractSessionOutputTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
-	_, _, err := retractExtractOutputTx(ctx, tx,
-		"recall_entries INDEXED BY idx_recall_entries_source_session", "?", sessionID)
-	return err
-}
-
-func retractExtractOutputTx(
-	ctx context.Context, tx *sql.Tx, entryTable, sessionIDs string, args ...any,
-) (int, int, error) {
-	entryArgs := make([]any, 0, len(args)+1)
-	entryArgs = append(entryArgs, corerecall.ReviewStateUnreviewedAuto)
-	entryArgs = append(entryArgs, args...)
-	result, err := tx.ExecContext(ctx, `
-		DELETE FROM `+entryTable+`
-		WHERE review_state = ?
-		  AND source_run_id IN
-		      (SELECT fingerprint FROM recall_extract_generations)
-		  AND source_session_id IN (`+sessionIDs+`)`, entryArgs...)
-	if err != nil {
-		return 0, 0, fmt.Errorf("deleting ineligible entries: %w", err)
-	}
-	entriesDeleted, err := result.RowsAffected()
-	if err != nil {
-		return 0, 0, fmt.Errorf("counting reconciled entries: %w", err)
-	}
-	result, err = tx.ExecContext(ctx, `
-		DELETE FROM recall_extract_progress
-		WHERE session_id IN (`+sessionIDs+`)`, args...)
-	if err != nil {
-		return 0, 0, fmt.Errorf("removing ineligible progress rows: %w", err)
-	}
-	rowsRemoved, err := result.RowsAffected()
-	if err != nil {
-		return 0, 0, fmt.Errorf("counting reconciled progress rows: %w", err)
-	}
-	return int(rowsRemoved), int(entriesDeleted), nil
-}
-
 // DiscardExtractedSessionOutput atomically deletes one session's generated
 // entries under one generation and reopens its progress row as a retryable
 // failure. The two must move together: deleting the entries while leaving
 // the cursor past them would let a later resume skip units whose output no
 // longer exists. A stale guard (digest or cursor moved, another writer took
 // over) rolls the whole discard back and returns ErrStaleExtractProgress.
-func (db *DB) DiscardExtractedSessionOutput(
+func (store *Recall) DiscardExtractedSessionOutput(
 	ctx context.Context, failure ExtractFailure,
 ) error {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin extract discard: %w", err)
 	}
@@ -2003,7 +1935,7 @@ func (db *DB) DiscardExtractedSessionOutput(
 // Human-touched entries are left as they were, mirroring the delete path.
 // Returns how many entries changed.
 func syncExtractedEntryContextTx(
-	ctx context.Context, tx *sql.Tx, fingerprint string, session *Session,
+	ctx context.Context, tx *sql.Tx, fingerprint string, session *db.Session,
 ) (int, error) {
 	result, err := tx.ExecContext(ctx, `
 		UPDATE recall_entries
@@ -2077,20 +2009,20 @@ func rebindExtractedSessionEvidenceTx(
 			"reading evidence for session %s: %w", sessionID, err)
 	}
 	type ordinalRange struct{ start, end int }
-	bound := make(map[ordinalRange]RecallEvidenceSelectionMetadata)
+	bound := make(map[ordinalRange]db.RecallEvidenceSelectionMetadata)
 	entryIDs := make(map[string]bool)
 	for _, row := range evidence {
 		key := ordinalRange{row.start, row.end}
 		metadata, ok := bound[key]
 		if !ok {
-			window, err := buildRecallEvidenceWindow(
+			window, err := db.BuildRecallEvidenceWindow(
 				ctx, tx, sessionID, key.start, key.end)
 			if err != nil {
 				return 0, fmt.Errorf(
 					"rebinding evidence %d-%d for session %s: %w",
 					key.start, key.end, sessionID, err)
 			}
-			metadata, err = window.BindSelection(RecallEvidenceSelection{
+			metadata, err = window.BindSelection(db.RecallEvidenceSelection{
 				MessageStartOrdinal: key.start,
 				MessageEndOrdinal:   key.end,
 			})
@@ -2148,7 +2080,7 @@ type ExtractCoverageRefresh struct {
 	Digest       string
 	StampedAt    time.Time
 	ScanVersions []string
-	Session      *Session
+	Session      *db.Session
 }
 
 // RefreshExtractedSessionCoverage settles a same-digest revisit atomically:
@@ -2159,11 +2091,11 @@ type ExtractCoverageRefresh struct {
 // ErrExtractSessionDrifted and a digest mismatch ErrStaleExtractProgress,
 // with nothing persisted — a transcript write landing mid-refresh must not
 // see stale entries rebound to it, marked verified, and stamped covered.
-func (db *DB) RefreshExtractedSessionCoverage(
+func (store *Recall) RefreshExtractedSessionCoverage(
 	ctx context.Context, u ExtractCoverageRefresh,
 ) (ExtractProgress, error) {
 	var zero ExtractProgress
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return zero, err
 	}
 	if u.Session == nil {
@@ -2181,18 +2113,18 @@ func (db *DB) RefreshExtractedSessionCoverage(
 			"refreshing coverage for session %s requires the "+
 				"transcript-read cutoff", u.Session.ID)
 	}
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return zero, fmt.Errorf("begin coverage refresh: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
-		AllowCandidateFindings: db.ExtractCandidateFindingsAllowed(),
+	if err := store.verifyExtractSessionGuardTx(ctx, tx, ExtractSessionGuard{
+		AllowCandidateFindings: store.ExtractCandidateFindingsAllowed(),
 		SessionID:              u.Session.ID,
 		ScanVersions:           u.ScanVersions,
 		MessageCount:           u.Session.MessageCount,
@@ -2240,7 +2172,7 @@ func (db *DB) RefreshExtractedSessionCoverage(
 			updated_at = CASE WHEN state = ? THEN updated_at
 				ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END
 		WHERE session_id = ? AND generation_fingerprint = ?`,
-		u.StampedAt.UTC().Format(extractTimeLayout), ExtractProgressFailed,
+		u.StampedAt.UTC().Format(db.ExtractTimeLayout), ExtractProgressFailed,
 		u.Session.ID, u.Fingerprint,
 	); err != nil {
 		return zero, fmt.Errorf(
@@ -2249,7 +2181,7 @@ func (db *DB) RefreshExtractedSessionCoverage(
 	if err := tx.Commit(); err != nil {
 		return zero, fmt.Errorf("commit coverage refresh: %w", err)
 	}
-	progress, ok, err := db.ExtractProgress(ctx, u.Session.ID, u.Fingerprint)
+	progress, ok, err := store.ExtractProgress(ctx, u.Session.ID, u.Fingerprint)
 	if err != nil {
 		return zero, err
 	}
@@ -2275,14 +2207,14 @@ type ExtractProgressStats struct {
 
 // ExtractProgressStats returns per-state session counts, unit totals, and
 // the number of entries the generation has produced.
-func (db *DB) ExtractProgressStats(
+func (store *Recall) ExtractProgressStats(
 	ctx context.Context, fingerprint string,
 ) (ExtractProgressStats, error) {
 	var stats ExtractProgressStats
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rows, err := db.Reader().QueryContext(ctx, `
+	rows, err := store.Reader().QueryContext(ctx, `
 		SELECT state, COUNT(*),
 			SUM(unit_cursor), SUM(units_total)
 		FROM recall_extract_progress
@@ -2314,7 +2246,7 @@ func (db *DB) ExtractProgressStats(
 	if err := rows.Err(); err != nil {
 		return stats, fmt.Errorf("reading extract progress stats: %w", err)
 	}
-	err = db.Reader().QueryRowContext(ctx,
+	err = store.Reader().QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM recall_entries WHERE source_run_id = ?",
 		fingerprint,
 	).Scan(&stats.Entries)

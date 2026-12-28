@@ -66,7 +66,7 @@ func (db *DB) replaceSessionSecretFindings(ctx context.Context,
 		).Scan(&current); err != nil {
 			return false, fmt.Errorf("reading transcript revision for %s: %w", sessionID, err)
 		}
-		if !nullableStringEqual(current, revision) {
+		if !NullableStringEqual(current, revision) {
 			return false, nil
 		}
 	}

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/vector"
@@ -541,7 +542,7 @@ func (a recallSearcherAdapter) revisionFresh(completed, want string) bool {
 	if maxLag <= 0 {
 		return false
 	}
-	lag, ok := db.RecallCorpusRevisionLag(completed, want)
+	lag, ok := recalldb.RecallCorpusRevisionLag(completed, want)
 	return ok && lag >= 0 && lag <= int64(maxLag)
 }
 

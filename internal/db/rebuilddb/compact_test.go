@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -497,7 +498,7 @@ func TestCompactPreservesRecallFTSSearchable(t *testing.T) {
 		"alpha aardvark", "beta barnacle", "gamma heliotrope overflow",
 	}
 	for i, body := range bodies {
-		_, err := d.InsertRecallEntry(ctx, db.RecallEntry{
+		_, err := recalldb.New(d.DB).InsertRecallEntry(ctx, recalldb.RecallEntry{
 			ID: fmt.Sprintf("m%d", i+1), Type: "fact", Scope: "project",
 			Status: "accepted", Title: "t", Body: body,
 			Project: "agentsview", Agent: "codex", SourceSessionID: "s1",
@@ -509,16 +510,16 @@ func TestCompactPreservesRecallFTSSearchable(t *testing.T) {
 	)
 	require.NoError(t, err, "delete earlier entries")
 
-	q := db.RecallQuery{Text: "heliotrope"}
-	terms := db.RecallQueryTerms(q.Text)
-	pre, err := d.ListRecallFTSCandidates(ctx, q, terms)
+	q := recalldb.RecallQuery{Text: "heliotrope"}
+	terms := recalldb.RecallQueryTerms(q.Text)
+	pre, err := recalldb.New(d.DB).ListRecallFTSCandidates(ctx, q, terms)
 	require.NoError(t, err, "fts5 search before compact")
 	require.Len(t, pre, 1, "fts join finds survivor before compact")
 
 	_, err = d.Compact(ctx, CompactOptions{StagingDir: t.TempDir()})
 	require.NoError(t, err, "compact")
 
-	post, err := d.ListRecallFTSCandidates(ctx, q, terms)
+	post, err := recalldb.New(d.DB).ListRecallFTSCandidates(ctx, q, terms)
 	require.NoError(t, err, "fts5 search after compact")
 	require.Len(t, post, 1, "fts join still finds survivor after compact")
 	assert.Equal(t, "m3", post[0].ID)

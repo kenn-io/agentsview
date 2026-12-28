@@ -171,13 +171,13 @@ func dropToolSubstringSQL() []string {
 	return stmts
 }
 
-func hasToolSubstringIndex(ctx context.Context, q recallQueryRower) bool {
+func hasToolSubstringIndex(ctx context.Context, q RecallQueryRower) bool {
 	return hasBuiltIndex(ctx, q, toolSubstringStateKey, toolSubstringReady,
 		"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts")
 }
 
 // hasBuiltIndex reports whether stateKey holds ready and every table can be read.
-func hasBuiltIndex(ctx context.Context, q recallQueryRower, stateKey, ready string, tables ...string) bool {
+func hasBuiltIndex(ctx context.Context, q RecallQueryRower, stateKey, ready string, tables ...string) bool {
 	var built bool
 	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", stateKey, ready).Scan(&built); err != nil || !built {
 		return false
@@ -765,7 +765,7 @@ func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64) (int64, e
 // hasSubstringIndex reports whether both index tables exist and load on this
 // connection. Archives that a writable open has not upgraded yet, and bulk
 // imports that dropped the index, fall back to scanning bodies.
-func (db *DB) hasSubstringIndex(ctx context.Context, q recallQueryRower) bool {
+func (db *DB) hasSubstringIndex(ctx context.Context, q RecallQueryRower) bool {
 	var message, thinking sql.NullInt64
 	err := q.QueryRowContext(ctx,
 		"SELECT (SELECT 1 FROM message_trigram_fts LIMIT 1), (SELECT 1 FROM thinking_trigram_fts LIMIT 1)").Scan(&message, &thinking)
@@ -1238,7 +1238,7 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups
 // substringIndexMaxShare share of scopeRows for query. The capped count stops
 // as soon as it passes that share.
 func (db *DB) substringIndexSelective(
-	ctx context.Context, q recallQueryRower, table, query string, scopeRows int64,
+	ctx context.Context, q RecallQueryRower, table, query string, scopeRows int64,
 ) (bool, error) {
 	limit := scopeRows / substringIndexMaxShare
 	listed, err := substringIndexHits(ctx, q, table, query, int(limit)+1)
@@ -1257,7 +1257,7 @@ type termsIndexEntry struct {
 }
 
 // substringIndexHits counts index entries up to cap.
-func substringIndexHits(ctx context.Context, q recallQueryRower, table, query string, limit int) (int, error) {
+func substringIndexHits(ctx context.Context, q RecallQueryRower, table, query string, limit int) (int, error) {
 	var hits int
 	err := q.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+table+` WHERE `+table+` MATCH ? LIMIT ?)`, query, limit).Scan(&hits)
 	if err != nil {
@@ -1267,7 +1267,7 @@ func substringIndexHits(ctx context.Context, q recallQueryRower, table, query st
 }
 
 // termsIndexQueries counts each indexable term within a capped index probe.
-func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f ContentSearchFilter, terms []string) (map[string]termsIndexEntry, error) {
+func (db *DB) termsIndexQueries(ctx context.Context, q RecallQueryRower, f ContentSearchFilter, terms []string) (map[string]termsIndexEntry, error) {
 	if f.SessionID != "" || !db.hasSubstringIndex(ctx, q) {
 		return nil, nil
 	}

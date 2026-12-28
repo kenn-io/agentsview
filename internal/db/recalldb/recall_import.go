@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"bufio"
@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.kenn.io/agentsview/internal/db"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -73,19 +74,19 @@ type probeRecallEvidence struct {
 	Snippets     []string `json:"snippets"`
 }
 
-func (db *DB) ImportAcceptedRecallEntriesJSONL(
+func (store *Recall) ImportAcceptedRecallEntriesJSONL(
 	ctx context.Context, r io.Reader,
 ) (RecallImportResult, error) {
-	return db.ImportAcceptedRecallEntriesJSONLWithOptions(
+	return store.ImportAcceptedRecallEntriesJSONLWithOptions(
 		ctx, r, RecallImportOptions{},
 	)
 }
 
-func (db *DB) ImportAcceptedRecallEntriesJSONLWithOptions(
+func (store *Recall) ImportAcceptedRecallEntriesJSONLWithOptions(
 	ctx context.Context, r io.Reader, opts RecallImportOptions,
 ) (RecallImportResult, error) {
 	var result RecallImportResult
-	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
+	if err := store.RequireDerivedTextStorage("recall entries"); err != nil {
 		return result, err
 	}
 	scanner := bufio.NewScanner(r)
@@ -154,7 +155,7 @@ func (db *DB) ImportAcceptedRecallEntriesJSONLWithOptions(
 		}
 		seen[recall.ID] = struct{}{}
 		if opts.DryRun {
-			duplicate, err := db.validateRecallImportDryRun(
+			duplicate, err := store.validateRecallImportDryRun(
 				ctx, item, &recall, opts, dryRunProjection,
 			)
 			if err != nil {
@@ -178,7 +179,7 @@ func (db *DB) ImportAcceptedRecallEntriesJSONLWithOptions(
 			)
 			continue
 		}
-		inserted, err := db.importAcceptedRecallEntry(
+		inserted, err := store.importAcceptedRecallEntry(
 			ctx, item, recall, opts,
 		)
 		if err != nil {
@@ -209,14 +210,14 @@ func (db *DB) ImportAcceptedRecallEntriesJSONLWithOptions(
 	return result, nil
 }
 
-func (db *DB) validateRecallImportDryRun(
+func (store *Recall) validateRecallImportDryRun(
 	ctx context.Context,
 	item probeAcceptedRecallEntry,
 	recall *RecallEntry,
 	opts RecallImportOptions,
 	projection *recallImportDryRunProjection,
 ) (bool, error) {
-	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return false, fmt.Errorf("begin recall import dry-run: %w", err)
 	}
@@ -243,7 +244,7 @@ func (db *DB) validateRecallImportDryRun(
 			return false, err
 		}
 	} else {
-		if err := ValidateRecallImportPlaceholderSessionStateWithQueryer(
+		if err := db.ValidateRecallImportPlaceholderSessionStateWithQueryer(
 			ctx, tx, recall.SourceSessionID,
 		); err != nil {
 			return false, err
@@ -286,7 +287,7 @@ func newRecallImportDryRunProjection() *recallImportDryRunProjection {
 
 func (p *recallImportDryRunProjection) validateSupersession(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	targetID := recall.SupersedesEntryID
@@ -311,7 +312,7 @@ func (p *recallImportDryRunProjection) add(recall RecallEntry) {
 
 func recallImportEntryExistsWithQueryer(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	id string,
 ) (bool, error) {
 	var duplicate bool
@@ -325,7 +326,7 @@ func recallImportEntryExistsWithQueryer(
 
 func validateRecallImportSupersessionWithQueryer(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	if recall.SupersedesEntryID == "" {
@@ -338,7 +339,7 @@ func validateRecallImportSupersessionWithQueryer(
 
 func rejectUnverifiedRecallImportTrustedSupersession(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	if recall.SupersedesEntryID == "" {
@@ -372,7 +373,7 @@ func rejectUnverifiedRecallImportTrustedSupersession(
 // writer transaction that inserts the entry. A concurrent transcript rewrite
 // can therefore either precede validation or reconcile the committed row; it
 // cannot land in the gap between a reader snapshot and insertion.
-func (db *DB) importAcceptedRecallEntry(
+func (store *Recall) importAcceptedRecallEntry(
 	ctx context.Context,
 	item probeAcceptedRecallEntry,
 	recall RecallEntry,
@@ -385,9 +386,9 @@ func (db *DB) importAcceptedRecallEntry(
 		recall.Status = corerecall.StatusAccepted
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin recall import: %w", err)
 	}
@@ -530,7 +531,7 @@ func normalizeProbeToolUseIDs(ids []string) []string {
 
 func requireRecallImportSessionWithQueryer(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	m probeAcceptedRecallEntry,
 ) error {
 	var exists bool
@@ -550,7 +551,7 @@ func requireRecallImportSessionWithQueryer(
 
 func requireRecallImportEvidenceWithQueryer(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	if len(recall.Evidence) == 0 {
@@ -593,7 +594,7 @@ func requireRecallImportEvidenceWithQueryer(
 
 func bindVerifiedRecallImportEvidenceWithQueryer(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	recall *RecallEntry,
 ) error {
 	if len(recall.Evidence) == 0 {
@@ -611,7 +612,7 @@ func bindVerifiedRecallImportEvidenceWithQueryer(
 			toolUseIDs = append(toolUseIDs, evidence.ToolUseID)
 		}
 	}
-	window, err := buildRecallEvidenceWindow(
+	window, err := db.BuildRecallEvidenceWindow(
 		ctx,
 		queryer,
 		first.SessionID,
@@ -621,7 +622,7 @@ func bindVerifiedRecallImportEvidenceWithQueryer(
 	if err != nil {
 		return err
 	}
-	metadata, err := window.BindSelection(RecallEvidenceSelection{
+	metadata, err := window.BindSelection(db.RecallEvidenceSelection{
 		MessageStartOrdinal: first.MessageStartOrdinal,
 		MessageEndOrdinal:   first.MessageEndOrdinal,
 		ToolUseIDs:          toolUseIDs,
@@ -639,7 +640,7 @@ func bindVerifiedRecallImportEvidenceWithQueryer(
 
 func requireRecallEvidenceRangeWithQueryer(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	evidence RecallEvidence,
 ) error {
 	want := evidence.MessageEndOrdinal - evidence.MessageStartOrdinal + 1
@@ -669,7 +670,7 @@ func requireRecallEvidenceRangeWithQueryer(
 
 func requireRecallEvidenceToolUseWithQueryer(
 	ctx context.Context,
-	queryer SessionExportQuerier,
+	queryer db.SessionExportQuerier,
 	evidence RecallEvidence,
 ) error {
 	var got int
@@ -700,13 +701,13 @@ func requireRecallEvidenceToolUseWithQueryer(
 	return nil
 }
 
-func recallImportPlaceholderSession(m probeAcceptedRecallEntry) Session {
+func recallImportPlaceholderSession(m probeAcceptedRecallEntry) db.Session {
 	// Insert the placeholder only when the session is absent. A plain upsert
 	// would clobber a real session with placeholder metadata.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	firstMessage := "Recall import placeholder for " + m.SessionID
 	displayName := firstMessage
-	return Session{
+	return db.Session{
 		ID:                m.SessionID,
 		Project:           m.Project,
 		Machine:           "recall-import",
@@ -731,37 +732,15 @@ func ensureRecallImportSessionTx(
 	m probeAcceptedRecallEntry,
 ) error {
 	session := recallImportPlaceholderSession(m)
-	if err := ValidateRecallImportPlaceholderSessionStateWithQueryer(
+	if err := db.ValidateRecallImportPlaceholderSessionStateWithQueryer(
 		ctx, tx, session.ID,
 	); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(
-		ctx, insertSessionIfAbsentSQL, upsertSessionArgs(session)...,
+		ctx, db.InsertSessionIfAbsentSQL, db.UpsertSessionArgs(session)...,
 	); err != nil {
 		return fmt.Errorf("inserting session %s if absent: %w", session.ID, err)
-	}
-	return nil
-}
-
-func ValidateRecallImportPlaceholderSessionStateWithQueryer(
-	ctx context.Context,
-	queryer SessionExportQuerier,
-	sessionID string,
-) error {
-	var excluded bool
-	if err := queryer.QueryRowContext(ctx, sessionExcludedQuery, sessionID).Scan(&excluded); err != nil {
-		return fmt.Errorf("checking excluded session %s: %w", sessionID, err)
-	}
-	if excluded {
-		return ErrSessionExcluded
-	}
-	var trashed bool
-	if err := queryer.QueryRowContext(ctx, sessionTrashedQuery, sessionID).Scan(&trashed); err != nil {
-		return fmt.Errorf("checking trashed session %s: %w", sessionID, err)
-	}
-	if trashed {
-		return ErrSessionTrashed
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-package db
+package recalldb
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -22,7 +24,7 @@ func TestOpenLegacyRecallFTS4WithoutReviewConstraint(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			path := d.Path()
-			insertSession(t, d, "legacy-session", "project-a")
+			coretest.InsertSession(t, d.DB, "legacy-session", "project-a")
 			_, err := d.InsertRecallEntry(ctx, RecallEntry{
 				ID: "legacy-entry", Type: "fact", Scope: "project",
 				Title: "orchid marker", Body: "Preserved archive content.",
@@ -80,14 +82,15 @@ func TestOpenLegacyRecallFTS4WithoutReviewConstraint(t *testing.T) {
 
 			// A second open must preserve the entries and working search indexes.
 			for pass := range 2 {
-				open := Open
+				open := db.Open
 				wantModule := "using fts5"
 				if readOnly {
-					open = OpenReadOnly
+					open = db.OpenReadOnly
 					wantModule = "using fts4"
 				}
-				reopened, err := open(ctx, path)
+				reopenedCore, err := open(ctx, path)
 				require.NoError(t, err)
+				reopened := New(reopenedCore)
 				t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 				if !readOnly && pass == 0 {
 					reviewed, err := reopened.ReviewRecallEntry(ctx, "legacy-entry", RecallReviewApprove)
@@ -130,7 +133,7 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 		t.Run(tc.ftsModule+"/"+tc.cancelTable, func(t *testing.T) {
 			d := testDB(t)
 			path := d.Path()
-			insertSession(t, d, "review-migration-session", "agentsview")
+			coretest.InsertSession(t, d.DB, "review-migration-session", "agentsview")
 
 			_, err := d.InsertRecallEntry(t.Context(), RecallEntry{
 				ID: "legacy-old", Type: "fact", Scope: "project",
@@ -263,7 +266,7 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 			}))
 			require.NoError(t, conn.Close())
 			d.Mu.Lock()
-			err = migrateRecallReviewStateConstraintLocked(ctx, d.Writer())
+			err = db.MigrateRecallReviewStateConstraintLocked(ctx, d.Writer())
 			d.Mu.Unlock()
 			require.ErrorIs(t, ctx.Err(), context.Canceled)
 			require.ErrorIs(t, err, context.Canceled)
@@ -286,8 +289,9 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 			require.NoError(t, d.Close())
 
 			for pass := range 2 {
-				reopened, err := Open(t.Context(), path)
+				reopenedCore, err := db.Open(t.Context(), path)
 				require.NoError(t, err)
+				reopened := New(reopenedCore)
 
 				for id, wantRowID := range wantRowIDs {
 					var gotRowID int64
@@ -360,8 +364,9 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 				require.NoError(t, reopened.Close())
 			}
 
-			reopened, err := Open(t.Context(), path)
+			reopenedCore, err := db.Open(t.Context(), path)
 			require.NoError(t, err)
+			reopened := New(reopenedCore)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 			got, err := reopened.GetRecallEntry(t.Context(), "rejected")
 			require.NoError(t, err)
