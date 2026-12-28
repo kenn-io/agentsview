@@ -120,8 +120,8 @@ func ReconcileProviderHistory(
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
 	if IsEmptiedTranscript(candidate) {
-		// Usage-only archives can retain counts without message rows.
-		emptied := candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0
+		emptied := candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0 &&
+			agent != parser.AgentCodebuff && agent != parser.AgentFreebuff
 		var err error
 		if !emptied {
 			err = prior.loadMessages(ctx)

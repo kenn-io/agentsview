@@ -2008,7 +2008,13 @@ func TestSyncCodebuffReportedCountWithoutMessages(t *testing.T) {
 	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":2,"firstPrompt":"Changed"}`), 0o600))
 	e.SyncAll(ctx, nil)
 	check(2, "Changed")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":0,"firstPrompt":"Zero"}`), 0o600))
+	e.SyncAll(ctx, nil)
+	check(0, "Zero")
 	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":3,"firstPrompt":"Rebuilt"}`), 0o600))
 	require.False(t, e.ResyncAll(ctx, nil).Aborted)
 	check(3, "Rebuilt")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"firstPrompt":"Omitted"}`), 0o600))
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+	check(0, "Omitted")
 }
