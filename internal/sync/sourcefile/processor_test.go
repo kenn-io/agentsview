@@ -1492,6 +1492,8 @@ func TestTryProviderIncrementalAppendPassesPersistedSessionID(t *testing.T) {
 	require.NoError(t, err)
 
 	const persistedID = "remote~codex:abc"
+	_, hash, err := CodexResumeHash(path, 0, 3, nil)
+	require.NoError(t, err)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID:               persistedID,
 		Project:          "project",
@@ -1502,6 +1504,7 @@ func TestTryProviderIncrementalAppendPassesPersistedSessionID(t *testing.T) {
 		UserMessageCount: 1,
 		FilePath:         sessionwrite.StrPtr(path),
 		FileSize:         sessionwrite.Int64Ptr(3),
+		FileHash:         &hash,
 		FileMtime:        sessionwrite.Int64Ptr(info.ModTime().UnixNano()),
 		NextOrdinal:      1,
 	}))

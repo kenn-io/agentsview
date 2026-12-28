@@ -3,7 +3,6 @@ package codebuddy
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -18,6 +17,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/textcut"
 )
 
@@ -842,13 +842,12 @@ func (b *codebuddyCBCBuilder) addResult(ctx context.Context, it codebuddyCBCItem
 	if it.raw.Get("status").Str == "incomplete" || pd.Get("toolResult.error").Exists() {
 		status = "errored"
 	}
-	quoted, _ := json.Marshal(output, jsontext.AllowInvalidUTF8(true))
 	result := parser.ParsedToolResult{
 		ToolUseID:                 callID,
 		Source:                    "tool_result",
 		Status:                    status,
 		ContentLength:             len(output),
-		ContentRaw:                string(quoted),
+		ContentRaw:                stringutil.QuoteJSON(output),
 		PersistedOutputUnresolved: unresolved,
 	}
 	if it.raw.Get("name").Str == "AskUserQuestion" {

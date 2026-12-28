@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -233,7 +234,7 @@ func TestResolveMCPServiceExplicitServerUsesReportedCapabilities(
 				probeCount++
 				assert.Equal(t, "/api/v1/version", r.URL.Path)
 				assert.Equal(t, "Bearer probe-token", r.Header.Get("Authorization"))
-				_ = json.MarshalWrite(w, map[string]any{
+				testutil.RespondJSON(t, w, map[string]any{
 					"read_only":   tt.readOnly,
 					"api_version": tt.apiVersion,
 				})

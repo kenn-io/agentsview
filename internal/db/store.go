@@ -24,7 +24,7 @@ func (readOnlyError) Error() string { return "not available in remote mode" }
 type Store interface {
 	// Cursor pagination.
 	SetCursorSecret(secret []byte)
-	EncodeCursor(c SessionCursor) string
+	EncodeCursor(c SessionCursor) (string, error)
 	DecodeCursor(s string) (SessionCursor, error)
 
 	// Sessions.

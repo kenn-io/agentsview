@@ -123,28 +123,41 @@ func ListRecentRecallEntriesPage(
 		)
 	}
 	last := entries[len(entries)-1]
-	nextCursor := EncodeRecallListCursor(RecallListCursor{
+	filterHash, err := RecallListFilterHash(query)
+	if err != nil {
+		return nil, "", err
+	}
+	nextCursor, err := EncodeRecallListCursor(RecallListCursor{
 		Kind:       RecallListCursorRecency,
 		UpdatedAt:  last.UpdatedAt,
 		ID:         last.ID,
 		Revision:   revision,
-		FilterHash: RecallListFilterHash(query),
+		FilterHash: filterHash,
 	})
+	if err != nil {
+		return nil, "", err
+	}
 	return results, nextCursor, nil
 }
 
-func RecallListFilterHash(query db.RecallQuery) string {
+func RecallListFilterHash(query db.RecallQuery) (string, error) {
 	query.CursorUpdatedAt = ""
 	query.CursorID = ""
 	query.ProbeNext = false
-	data, _ := json.Marshal(query)
+	data, err := json.Marshal(query)
+	if err != nil {
+		return "", fmt.Errorf("%w: encode recall filters: %w", db.ErrInvalidRecallQuery, err)
+	}
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }
 
-func EncodeRecallListCursor(cursor RecallListCursor) string {
-	data, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(data)
+func EncodeRecallListCursor(cursor RecallListCursor) (string, error) {
+	data, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("encode recall cursor: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(data), nil
 }
 
 func DecodeRecallListCursor(raw string) (RecallListCursor, error) {
