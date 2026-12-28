@@ -23,6 +23,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -62,7 +66,7 @@ func TestServeReplacementAuth(t *testing.T) {
 		{"settings turn auth off", "true", nil, []step{{"settings", false}, {"restart", false}, {"restart", false}, {"file", true}, {"restart", true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
+			_, dataDir := runtimetest.IsolateServeTestHome(t)
 			require.NoError(t, os.MkdirAll(dataDir, 0o700))
 			if tc.env != "" {
 				t.Setenv("AGENTSVIEW_MODE", "serve")
@@ -95,27 +99,6 @@ func TestServeReplacementAuth(t *testing.T) {
 	}
 }
 
-// isolateServeTestHome points every config, data, and agent directory into a
-// fresh temp dir and returns it with the data dir inside it.
-func isolateServeTestHome(t *testing.T) (string, string) {
-	t.Helper()
-	dir := t.TempDir()
-	dataDir := filepath.Join(dir, "data")
-	isolateCLISources(t, dir)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
-	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
-	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
-	t.Setenv("AGENTSVIEW_TEST_FIXED_PRICING", "1")
-	t.Setenv(testServeDrainVar, "2s")
-	setStartProbeTickForTest(t, 20*time.Millisecond)
-	// Avoid running `gh auth token` for every settings response.
-	// It can delay requests on busy Windows runners.
-	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "test-github-token")
-	return dir, dataDir
-}
-
 // startRestartFixture starts an isolated server on an automatic loopback port
 // and stops it at cleanup. The returned channel yields the foreground
 // process's exit, then stays closed.
@@ -133,13 +116,13 @@ func startRestartFixtureAt(t *testing.T, dataDir, mode string, args ...string) (
 	t.Cleanup(cancel)
 	var done chan error
 	var process *os.Process
-	var output *syncBuffer
+	var output *clitest.SyncBuffer
 	if mode == "background" {
 		out, err := exec.CommandContext(processCtx, os.Args[0], append(args, "--background")...).CombinedOutput()
 		require.NoError(t, err, "%s", out)
 	} else {
 		cmd := exec.CommandContext(processCtx, os.Args[0], args...)
-		output = &syncBuffer{}
+		output = &clitest.SyncBuffer{}
 		cmd.Stdout = output
 		cmd.Stderr = output
 		configureRestartTestProcess(cmd)
@@ -156,7 +139,7 @@ func startRestartFixtureAt(t *testing.T, dataDir, mode string, args ...string) (
 		defer stop()
 		cfg, err := config.Load(nil)
 		assert.NoError(t, err)
-		_, err = stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir, AuthToken: cfg.AuthToken})
+		_, err = daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir, AuthToken: cfg.AuthToken})
 		assert.NoError(t, err)
 		if done != nil {
 			select {
@@ -179,7 +162,7 @@ func startRestartFixtureAt(t *testing.T, dataDir, mode string, args ...string) (
 func waitForBackgroundLaunchLock(t *testing.T, dataDir string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		lock, acquired := acquireBackgroundLaunchLock(dataDir)
+		lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 		if acquired {
 			assert.NoError(t, lock.Unlock())
 		}
@@ -187,14 +170,14 @@ func waitForBackgroundLaunchLock(t *testing.T, dataDir string) {
 	}, 30*time.Second, 20*time.Millisecond)
 }
 
-func waitForRestartRuntime(t *testing.T, dataDir string, token ...string) *DaemonRuntime {
+func waitForRestartRuntime(t *testing.T, dataDir string, token ...string) *runtimestate.DaemonRuntime {
 	t.Helper()
 	return waitForFixtureRuntime(t, dataDir, nil, token...)
 }
 
-func waitForFixtureRuntime(t *testing.T, dataDir string, done <-chan error, token ...string) *DaemonRuntime {
+func waitForFixtureRuntime(t *testing.T, dataDir string, done <-chan error, token ...string) *runtimestate.DaemonRuntime {
 	t.Helper()
-	var rt *DaemonRuntime
+	var rt *runtimestate.DaemonRuntime
 	var exitErr error
 	var exited bool
 	require.Eventually(t, func() bool {
@@ -204,7 +187,7 @@ func waitForFixtureRuntime(t *testing.T, dataDir string, done <-chan error, toke
 			return true
 		default:
 		}
-		rt = FindDaemonRuntime(t.Context(), dataDir, token...)
+		rt = runtimestate.FindDaemonRuntime(t.Context(), dataDir, token...)
 		return rt != nil
 	}, 30*time.Second, 20*time.Millisecond)
 	require.False(t, exited, "foreground server exited before publishing its runtime: %v", exitErr)
@@ -262,29 +245,29 @@ func restartTestInstance(t *testing.T, base, token string) string {
 
 // restartAndWait requests a restart and returns the replacement once it
 // answers and has published its runtime.
-func restartAndWait(t *testing.T, dataDir, base, token string) *DaemonRuntime {
+func restartAndWait(t *testing.T, dataDir, base, token string) *runtimestate.DaemonRuntime {
 	t.Helper()
 	previous := restartTestInstance(t, base, token)
 	require.NotEmpty(t, previous)
 	oldRuntime := waitForRestartRuntime(t, dataDir, token)
 	restartTestSend(t, http.MethodPost, base+"/api/v1/daemon/restart", "", token, http.StatusOK)
-	var runtime *DaemonRuntime
+	var runtime *runtimestate.DaemonRuntime
 	require.Eventually(t, func() bool {
 		replacement := restartTestInstance(t, base, token)
-		runtime = FindDaemonRuntime(t.Context(), dataDir, token)
+		runtime = runtimestate.FindDaemonRuntime(t.Context(), dataDir, token)
 		return replacement != "" && replacement != previous && runtime != nil && runtime.Record.StartedAt.After(oldRuntime.Record.StartedAt)
 	}, 30*time.Second, 20*time.Millisecond)
 	return runtime
 }
 
 func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	require.NoError(t, os.MkdirAll(dataDir, 0o755))
 	dbPath := filepath.Join(dataDir, "sessions.db")
 	database, err := db.Open(t.Context(), dbPath)
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
-	markArchiveStale(t, dbPath)
+	clitest.MarkArchiveStale(t, dbPath)
 	needsResync, _, _, err := db.ArchiveResyncState(t.Context(), dbPath)
 	require.NoError(t, err)
 	require.True(t, needsResync)
@@ -304,7 +287,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer stop()
-		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 		assert.NoError(t, err)
 		select {
 		case <-done:
@@ -357,7 +340,7 @@ func TestServeRestartHandoffAppliesImagePolicy(t *testing.T) {
 
 	for _, mode := range []string{"foreground", "background"} {
 		t.Run(mode, func(t *testing.T) {
-			dir, dataDir := isolateServeTestHome(t)
+			dir, dataDir := runtimetest.IsolateServeTestHome(t)
 			dir, err := filepath.EvalSymlinks(dir)
 			require.NoError(t, err)
 			codexDir := filepath.Join(dir, "empty", string(parser.AgentCodex))
@@ -452,7 +435,7 @@ func TestServeRestartHandoffAppliesImagePolicy(t *testing.T) {
 }
 
 func TestServeRestartRefusesInvalidConfig(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	startRestartFixture(t, dataDir, "foreground", "--no-sync")
 	rt := waitForRestartRuntime(t, dataDir)
 	path := filepath.Join(dataDir, "config.toml")
@@ -466,11 +449,11 @@ func TestServeRestartRefusesInvalidConfig(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Contains(t, string(body), "parsing config")
-	lock, acquired := acquireBackgroundLaunchLock(dataDir)
+	lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 	require.True(t, acquired, "refused restart must release launch ownership")
 	require.NoError(t, lock.Unlock())
 	require.NoError(t, os.WriteFile(path, saved, 0o600))
-	current := FindDaemonRuntime(t.Context(), dataDir)
+	current := runtimestate.FindDaemonRuntime(t.Context(), dataDir)
 	require.NotNil(t, current)
 	assert.Equal(t, rt.Record.PID, current.Record.PID)
 }
@@ -525,7 +508,7 @@ func reserveBusyIPv6LoopbackPort(t *testing.T) int {
 func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	port := reserveBusyIPv6LoopbackPort(t)
 
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	_, done := startRestartFixtureAt(t, dataDir, "foreground", "--port="+strconv.Itoa(port), "--no-sync")
 	rt := waitForFixtureRuntime(t, dataDir, done)
 	require.Equal(t, port, rt.Port)
@@ -542,10 +525,10 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Contains(t, string(body), fmt.Sprintf("port %d on ::1 is unavailable", port))
-	lock, acquired := acquireBackgroundLaunchLock(dataDir)
+	lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 	require.True(t, acquired, "refused restart must release launch ownership")
 	require.NoError(t, lock.Unlock())
-	current := FindDaemonRuntime(t.Context(), dataDir)
+	current := runtimestate.FindDaemonRuntime(t.Context(), dataDir)
 	require.NotNil(t, current)
 	assert.Equal(t, rt.Record.PID, current.Record.PID)
 
@@ -557,14 +540,14 @@ func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
 }
 
 func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
 	require.NoError(t, cfg.SaveSettings(map[string]any{"daemon_idle_timeout": "0s"}))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer cancel()
-		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 		assert.NoError(t, err)
 	})
 	output, err := exec.CommandContext(t.Context(), os.Args[0], "session", "list", "--json").CombinedOutput()
@@ -575,7 +558,7 @@ func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
 	require.Zero(t, *old.IdleTimeout)
 	waitForBackgroundLaunchLock(t, dataDir)
 	process, done := startRestartFixture(t, dataDir, "foreground")
-	var current *DaemonRuntime
+	var current *runtimestate.DaemonRuntime
 	var processErr error
 	var processExited bool
 	require.Eventually(t, func() bool {
@@ -585,7 +568,7 @@ func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
 			return true
 		default:
 		}
-		current = FindDaemonRuntime(t.Context(), dataDir)
+		current = runtimestate.FindDaemonRuntime(t.Context(), dataDir)
 		return current != nil && current.Record.PID == process.Pid
 	}, 30*time.Second, 20*time.Millisecond)
 	require.False(t, processExited, "foreground exited before publishing its runtime: %v", processErr)
@@ -594,13 +577,13 @@ func TestForegroundServeTakesOverZeroIdleTimeoutDaemon(t *testing.T) {
 }
 
 func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o755))
 	startRestartFixture(t, dataDir, "background", "--no-sync")
 	old := waitForRestartRuntime(t, dataDir)
-	require.True(t, old.temporary())
+	require.True(t, old.Temporary())
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
@@ -613,7 +596,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	t.Cleanup(func() {
 		stopCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer stop()
-		_, _ = stopWritableDaemonsForUpdate(stopCtx, config.Config{DataDir: dataDir})
+		_, _ = daemonctl.StopWritableDaemonsForUpdate(stopCtx, config.Config{DataDir: dataDir})
 		select {
 		case <-done:
 			if t.Failed() {
@@ -623,7 +606,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 			assert.Fail(t, "replacement did not exit")
 		}
 	})
-	var current *DaemonRuntime
+	var current *runtimestate.DaemonRuntime
 	var processErr error
 	var processExited bool
 	require.Eventually(t, func() bool {
@@ -633,7 +616,7 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 			return true
 		default:
 		}
-		current = FindDaemonRuntime(t.Context(), dataDir)
+		current = runtimestate.FindDaemonRuntime(t.Context(), dataDir)
 		return current != nil && current.Record.PID != old.Record.PID
 	}, 30*time.Second, 20*time.Millisecond)
 	if processExited {
@@ -677,21 +660,21 @@ func stallRestartSettingsRequest(t *testing.T, port int, basePath string) (net.C
 func TestRestartClosesStalledRequestAndRetainsLaunchLock(t *testing.T) {
 	for _, mode := range []string{"foreground", "background"} {
 		t.Run(mode, func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
+			_, dataDir := runtimetest.IsolateServeTestHome(t)
 			startRestartFixture(t, dataDir, mode, "--no-sync", "--base-path=/example")
 			rt := waitForRestartRuntime(t, dataDir)
 			base := fmt.Sprintf("http://127.0.0.1:%d/example", rt.Port)
 			conn, reader := stallRestartSettingsRequest(t, rt.Port, "/example")
 			previous := restartTestInstance(t, base, "")
 			restartTestSend(t, http.MethodPost, base+"/api/v1/daemon/restart", "", "", http.StatusOK)
-			lock, acquired := acquireBackgroundLaunchLock(dataDir)
+			lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 			if acquired {
 				require.NoError(t, lock.Unlock())
 			}
 			assert.False(t, acquired, "restart must reserve the launch lock while the old server drains")
 
 			type result struct {
-				runtime *DaemonRuntime
+				runtime *runtimestate.DaemonRuntime
 				err     error
 			}
 			resultCh := make(chan result, 1)
@@ -701,7 +684,7 @@ func TestRestartClosesStalledRequestAndRetainsLaunchLock(t *testing.T) {
 					resultCh <- result{err: err}
 					return
 				}
-				current, err := ensureBackgroundServe(t.Context(), &cfg, 30*time.Second, false)
+				current, err := daemonctl.EnsureBackgroundServe(t.Context(), &cfg, 30*time.Second, false)
 				resultCh <- result{runtime: current, err: err}
 			}()
 			require.Eventually(t, func() bool {
@@ -725,7 +708,7 @@ func TestRestartClosesStalledRequestAndRetainsLaunchLock(t *testing.T) {
 // still draining, must reach the replacement. Background work such as search
 // setup writes config.toml this way.
 func TestRestartReplacementReadsSettingsSavedDuringDrain(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	startRestartFixture(t, dataDir, "foreground", "--no-sync")
 	rt := waitForRestartRuntime(t, dataDir)
 	base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
@@ -742,7 +725,7 @@ func TestRestartReplacementReadsSettingsSavedDuringDrain(t *testing.T) {
 	// Cleanup needs that new record to find and stop the replacement.
 	require.Eventually(t, func() bool {
 		current := restartTestInstance(t, base, "")
-		replacement := FindDaemonRuntime(t.Context(), dataDir)
+		replacement := runtimestate.FindDaemonRuntime(t.Context(), dataDir)
 		return current != "" && current != previous && replacement != nil && replacement.Record.StartedAt.After(rt.Record.StartedAt)
 	}, 30*time.Second, 20*time.Millisecond)
 	resp, err := restartTestRequest(t, http.MethodGet, base+"/api/v1/settings", "", "")
@@ -756,7 +739,7 @@ func TestRestartReplacementReadsSettingsSavedDuringDrain(t *testing.T) {
 }
 
 func TestTerminationDuringRestartStopsServer(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	process, done := startRestartFixture(t, dataDir, "foreground", "--no-sync")
 	rt := waitForRestartRuntime(t, dataDir)
 	base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
@@ -778,13 +761,13 @@ func TestTerminationDuringRestartStopsServer(t *testing.T) {
 		require.FailNow(t, "server started again after termination during restart")
 	}
 	assert.Empty(t, restartTestInstance(t, base, ""))
-	lock, acquired := acquireBackgroundLaunchLock(dataDir)
+	lock, acquired := daemonctl.AcquireBackgroundLaunchLock(dataDir)
 	require.True(t, acquired, "termination must release restart ownership")
 	require.NoError(t, lock.Unlock())
 }
 
 func TestServeRestartPortChoiceWhenOccupied(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -800,7 +783,7 @@ func TestServeRestartPortChoiceWhenOccupied(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer stop()
-		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 		assert.NoError(t, err)
 		select {
 		case <-done:
@@ -827,7 +810,7 @@ func TestServeRestartPortChoiceWhenOccupied(t *testing.T) {
 func TestServeRestartPreservesAutoPortForUpdate(t *testing.T) {
 	for _, mode := range []string{"foreground", "background"} {
 		t.Run(mode, func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
+			_, dataDir := runtimetest.IsolateServeTestHome(t)
 			startRestartFixture(t, dataDir, mode, "--no-sync", "--require-auth=false")
 			rt := waitForRestartRuntime(t, dataDir)
 			require.NotNil(t, rt.ExplicitPort)
@@ -835,18 +818,18 @@ func TestServeRestartPreservesAutoPortForUpdate(t *testing.T) {
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 			replacement := restartAndWait(t, dataDir, base, "")
 			require.Equal(t, rt.Port, replacement.Port)
-			listener, occupiedPort := heldLoopbackPort(t)
+			listener, occupiedPort := clitest.HeldLoopbackPort(t)
 			t.Cleanup(func() { assert.NoError(t, listener.Close()) })
 			if mode == "background" {
 				waitForBackgroundLaunchLock(t, dataDir)
 			}
-			stopped, err := stopWritableDaemonsForUpdate(t.Context(), config.Config{DataDir: dataDir})
+			stopped, err := daemonctl.StopWritableDaemonsForUpdate(t.Context(), config.Config{DataDir: dataDir})
 			require.NoError(t, err)
 			require.True(t, stopped.Stopped)
 			require.Equal(t, rt.Port, stopped.Port)
 			// Simulate another process claiming the previous port before update.
 			stopped.Port = occupiedPort
-			args := serveBackgroundChildArgs(restartDaemonAfterUpdateArgs(config.Config{}, stopped))
+			args := daemonctl.ServeBackgroundChildArgs(daemonctl.RestartDaemonAfterUpdateArgs(config.Config{}, stopped))
 			cmd := newServeCommand()
 			require.NoError(t, cmd.Flags().Parse(args[1:]))
 			cfg, err := config.LoadPFlags(cmd.Flags())
@@ -855,7 +838,7 @@ func TestServeRestartPreservesAutoPortForUpdate(t *testing.T) {
 			require.Zero(t, cfg.Port)
 			port, err := cmd.Flags().GetInt("restart-port")
 			require.NoError(t, err)
-			next, nextOpts, err := prepareRunServeRuntimeConfig(t.Context(), cfg, port, nil)
+			next, nextOpts, err := daemonctl.PrepareRunServeRuntimeConfig(t.Context(), cfg, port, nil)
 			require.NoError(t, err)
 			require.NoError(t, nextOpts.Listener.Close())
 			assert.Positive(t, next.Port)
@@ -868,7 +851,7 @@ func TestServeRestartPreservesAutoPortForUpdate(t *testing.T) {
 
 func startRestartAuthFixture(t *testing.T, mode string, args ...string) (config.Config, string, string) {
 	t.Helper()
-	_, dataDir := isolateServeTestHome(t)
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
 	startRestartFixture(t, dataDir, mode, append([]string{"--no-sync"}, args...)...)
 	cfg, err := config.Load(nil)
 	require.NoError(t, err)
@@ -881,8 +864,8 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 	for _, mode := range []string{"foreground", "background"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg, dataDir, token := startRestartAuthFixture(t, mode, "--require-auth=true")
-			var rt *DaemonRuntime
-			require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token); return rt != nil }, 30*time.Second, 20*time.Millisecond)
+			var rt *runtimestate.DaemonRuntime
+			require.Eventually(t, func() bool { rt = runtimestate.FindDaemonRuntime(t.Context(), dataDir, token); return rt != nil }, 30*time.Second, 20*time.Millisecond)
 			base := fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
 			client := &http.Client{Timeout: 10 * time.Second}
 			save, err := http.NewRequestWithContext(t.Context(), http.MethodPut, base+"/api/v1/settings", strings.NewReader(`{"require_auth":false}`))
@@ -1002,7 +985,7 @@ func TestServeRestartUsesEditedAuthAfterSettingsSave(t *testing.T) {
 				return resp.StatusCode == http.StatusUnauthorized
 			}, 30*time.Second, 20*time.Millisecond)
 			require.Eventually(t, func() bool {
-				rt := FindDaemonRuntime(t.Context(), dataDir, token)
+				rt := runtimestate.FindDaemonRuntime(t.Context(), dataDir, token)
 				return rt != nil && rt.RequireAuth
 			}, 30*time.Second, 20*time.Millisecond)
 		})
@@ -1064,7 +1047,7 @@ func restartTestPing(t *testing.T, client *http.Client, base string) (*http.Resp
 
 func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	t.Parallel()
-	assert.Empty(t, serveHandoffPortArgs(0, nil))
+	assert.Empty(t, daemonctl.ServeHandoffPortArgs(0, nil))
 }
 
 func TestSessionExportCollectionOff(t *testing.T) {
@@ -1081,33 +1064,33 @@ func TestSessionExportCollectionOff(t *testing.T) {
 		{"fallback missing token", true, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
+			_, dataDir := runtimetest.IsolateServeTestHome(t)
 			source := filepath.Join(t.TempDir(), "session.jsonl")
 			require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-			seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
+			clitest.SeedSessionArchiveRows(t, dataDir, clitest.SessionSeed{ID: "codex:example", Project: "project", Mut: func(s *db.Session) { s.FilePath = &source }})
 			pinged := make(chan struct{}, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				pinged <- struct{}{}
 				http.Error(w, "unexpected probe", http.StatusInternalServerError)
 			}))
 			defer server.Close()
-			ep := serverEndpoint(t, server)
-			api := daemonAPIVersion
+			ep := clitest.ServerEndpoint(t, server)
+			api := runtimestate.DaemonAPIVersion
 			if tc.newer {
 				api++
 			}
 			if tc.fallback {
-				createTime, ok := processCreateTimeMillis(os.Getpid())
+				createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 				require.True(t, ok)
-				writeStartupFallbackFixture(t, dataDir, ep.Host, ep.Port, os.Getpid(), strconv.FormatInt(createTime, 10))
-				state := readStartupState(dataDir)
+				runtimetest.WriteStartupFallbackFixture(t, dataDir, ep.Host, ep.Port, os.Getpid(), strconv.FormatInt(createTime, 10))
+				state := runtimestate.ReadStartupState(dataDir)
 				require.NotNil(t, state)
 				state.NoSync, state.NoSyncKnown, state.APIVersion = tc.noSync, true, api
 				data, err := json.Marshal(state)
 				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+				require.NoError(t, os.WriteFile(runtimestate.StartupStatePath(dataDir), data, 0o600))
 			} else {
-				writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(tc.noSync), withRuntimeAPIVersion(api)))
+				runtimetest.WriteRuntimeRecordFixture(t, dataDir, runtimetest.DaemonRuntimeRecord(ep.Host, ep.Port, runtimetest.WithRuntimeNoSync(tc.noSync), runtimetest.WithRuntimeAPIVersion(api)))
 			}
 			if tc.missingToken {
 				t.Setenv("AGENTSVIEW_MODE", "serve")

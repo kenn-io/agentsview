@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -32,7 +33,7 @@ func TestArchiveExtractCaptureAfterRestore(t *testing.T) {
 		err := root.ExecuteContext(ctx)
 		return out.String(), err
 	}
-	sourceData := testDataDir(t)
+	sourceData := clitest.DataDir(t)
 	database, err := db.OpenIsolatedContext(ctx, filepath.Join(sourceData, "sessions.db"))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
@@ -139,7 +140,7 @@ func TestArchiveExtractCaptureAfterRestore(t *testing.T) {
 // source directories and the first archive are gone before restored reparsing.
 func TestArchiveMoveAndReparse(t *testing.T) {
 	ctx := t.Context()
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	capture := t.TempDir()
 	const nativeID = "019eb791-cf7d-75c1-8439-9ed74c122e02"
 	claudeRoot := filepath.Join(capture, "claude")
@@ -243,7 +244,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, report.Sources)
 	require.NoError(t, os.RemoveAll(moved))
-	sourceList, err := executeCommand(newRootCommand(), "archive", "sources")
+	sourceList, err := clitest.ExecuteCommand(newRootCommand(), "archive", "sources")
 	require.NoError(t, err)
 	assert.Contains(t, sourceList, nativeID)
 	for line := range bytes.SplitSeq(bytes.TrimSpace([]byte(sourceList)), []byte("\n")) {
@@ -268,7 +269,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 	assert.Equal(t, repository.ID(), report.RepositoryID)
 	assert.Equal(t, snapshots[0].MinReaderVersion, report.MinReaderVersion)
 	assert.NotEmpty(t, report.Excluded)
-	verified, err := executeCommand(newRootCommand(), "archive", "verify", "--repository", backup, "--snapshot", first)
+	verified, err := clitest.ExecuteCommand(newRootCommand(), "archive", "verify", "--repository", backup, "--snapshot", first)
 	require.NoError(t, err)
 	var verification struct {
 		Snapshots    []string `json:"snapshots"`
@@ -478,13 +479,13 @@ func TestArchiveRestorePreservesCodexSharedPath(t *testing.T) {
 }
 
 func TestArchiveCopyPreservesCustomPricing(t *testing.T) {
-	source := testDataDir(t)
+	source := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(source, "config.toml"), []byte("[custom_model_pricing.model]\ninput_microdollars_per_mtok = 2000000\n"), 0o600))
 	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(source, "sessions.db"))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	destination := filepath.Join(t.TempDir(), "copy")
-	output, err := executeCommand(newRootCommand(), "archive", "copy", destination)
+	output, err := clitest.ExecuteCommand(newRootCommand(), "archive", "copy", destination)
 	require.NoError(t, err)
 	assert.Equal(t, destination+"\n", output)
 	assert.FileExists(t, filepath.Join(destination, "sessions.db"))
