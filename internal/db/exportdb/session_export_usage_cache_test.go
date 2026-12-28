@@ -23,11 +23,11 @@ import (
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
-func warmSessionExportUsageCache(t *testing.T, d *db.DB) {
+func warmSessionExportUsageCache(t *testing.T, d *usagedb.Usage) {
 	t.Helper()
 	ctx := t.Context()
-	usagedb.New(d).StartUsageCacheBackfill(ctx)
-	require.NoError(t, usagedb.New(d).WaitUsageCacheBackfill(ctx))
+	d.StartUsageCacheBackfill(ctx)
+	require.NoError(t, d.WaitUsageCacheBackfill(ctx))
 }
 
 func collectPaginatedSessionExport(
@@ -47,24 +47,25 @@ func collectPaginatedSessionExport(
 	return pages
 }
 
-func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
+func seedRichUsageCacheExportArchive(t *testing.T) (*usagedb.Usage, string) {
 	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := db.Open(ctx, path)
+	core, err := db.Open(ctx, path)
 	require.NoError(t, err)
+	d := usagedb.New(core)
 	t.Cleanup(func() { _ = d.Close() })
 
-	seedSessionExportPricing(t, d)
+	seedSessionExportPricing(t, d.DB)
 
 	// 1. Standard computed Claude session with 5m + 1h cache writes, web search,
 	// reasoning tokens, and intra-session Claude snapshot dedup.
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-claude-std", Project: "proj-a", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T10:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T10:10:00Z"),
 		MessageCount: 4, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-claude-std", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T10:00:05Z"},
 		db.Message{
 			SessionID: "s-claude-std", Ordinal: 1, Role: "assistant",
@@ -86,18 +87,18 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
 	)
 
 	// 2 & 3. Cross-session Claude snapshot peers (exercises rollup exceptions -> Tier 2).
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-peer-owner", Project: "proj-a", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T11:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T11:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-peer-child", Project: "proj-a", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T11:01:00Z"), EndedAt: coretest.Ptr("2026-05-01T11:06:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 		ParentSessionID: coretest.Ptr("s-peer-owner"), RelationshipType: "subagent",
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-peer-owner", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T11:00:05Z"},
 		db.Message{
 			SessionID: "s-peer-owner", Ordinal: 1, Role: "assistant",
@@ -116,12 +117,12 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
 
 	// 4. Zero-token non-contributing message mixed with a contributing message
 	// (verifies request_count parity when zero-token rows are present).
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-zero-token", Project: "proj-b", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T12:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T12:05:00Z"),
 		MessageCount: 3, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-zero-token", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T12:00:05Z"},
 		db.Message{
 			SessionID: "s-zero-token", Ordinal: 1, Role: "assistant",
@@ -137,12 +138,12 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
 
 	// 5. Unpriced model with web searches (unpriced web search fee must not be
 	// added to session cost and HasCost must stay false).
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-unpriced", Project: "proj-b", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T13:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T13:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-unpriced", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T13:00:05Z"},
 		db.Message{
 			SessionID: "s-unpriced", Ordinal: 1, Role: "assistant",
@@ -153,16 +154,16 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
 
 	// 6. Usage events: reported cost, recorded cost beaten by catalog, and
 	// recorded cost on an unpriced model.
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-events", Project: "proj-c", Machine: "local", Agent: "opencode",
 		StartedAt: coretest.Ptr("2026-05-01T14:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T14:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-events", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T14:00:05Z"},
 		db.Message{SessionID: "s-events", Ordinal: 1, Role: "assistant", Timestamp: "2026-05-01T14:01:00Z"},
 	)
-	require.NoError(t, usagedb.New(d).ReplaceSessionUsageEvents(ctx, "s-events", []db.UsageEvent{
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "s-events", []db.UsageEvent{
 		{
 			SessionID: "s-events", Source: "provider_event", DedupKey: "ev-reported",
 			OccurredAt: "2026-05-01T14:01:00Z", Model: "model-reported",
@@ -184,12 +185,12 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
 	}))
 
 	// 7. Copilot authoritative reported total replacing per-row computed estimates.
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-copilot", Project: "proj-c", Machine: "local", Agent: "copilot",
 		StartedAt: coretest.Ptr("2026-05-01T15:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T15:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-copilot", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T15:00:05Z"},
 		db.Message{
 			SessionID: "s-copilot", Ordinal: 1, Role: "assistant",
@@ -197,7 +198,7 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
 			TokenUsage: jsontext.Value(`{"input_tokens":500,"output_tokens":200}`),
 		},
 	)
-	require.NoError(t, usagedb.New(d).ReplaceSessionUsageEvents(ctx, "s-copilot", []db.UsageEvent{
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "s-copilot", []db.UsageEvent{
 		{
 			SessionID: "s-copilot", Source: "copilot_usage", DedupKey: "cop-total",
 			OccurredAt: "2026-05-01T15:02:00Z", Model: "model-computed",
@@ -207,12 +208,12 @@ func seedRichUsageCacheExportArchive(t *testing.T) (*db.DB, string) {
 	}))
 
 	// 8. Session with zero usage messages.
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-no-usage", Project: "proj-c", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T16:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T16:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-no-usage", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T16:00:05Z"},
 		db.Message{SessionID: "s-no-usage", Ordinal: 1, Role: "assistant", Timestamp: "2026-05-01T16:01:00Z"},
 	)
@@ -301,7 +302,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		warmSessionExportUsageCache(t, d)
 
 		// Override pricing for model-computed without rebuilding the cache.
-		require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{{
+		require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 			ModelPattern:         "model-computed",
 			InputPerMTok:         money.Money{Microdollars: 9_000_000},
 			OutputPerMTok:        money.Money{Microdollars: 27_000_000},
@@ -345,12 +346,12 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 
 		// Add a solo Claude session with NO cross-session peer before warming so
 		// it is installed cleanly in Tier 1 (not excluded by usage_rollup_exceptions).
-		coretest.InsertExportSession(t, d, db.Session{
+		coretest.InsertExportSession(t, d.DB, db.Session{
 			ID: "s-peer-clean", Project: "proj-peer", Machine: "local", Agent: "claude",
 			StartedAt: coretest.Ptr("2026-05-01T17:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T17:05:00Z"),
 			MessageCount: 2, UserMessageCount: 1,
 		})
-		coretest.InsertMessages(t, d,
+		coretest.InsertMessages(t, d.DB,
 			db.Message{SessionID: "s-peer-clean", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T17:00:05Z"},
 			db.Message{
 				SessionID: "s-peer-clean", Ordinal: 1, Role: "assistant",
@@ -503,7 +504,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		require.NoError(t, tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&pin))
 
 		require.NoError(t, d.SoftDeleteSession(ctx, "s-peer-child"))
-		_, err = usagedb.New(d).GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-01"})
+		_, err = d.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-01"})
 		require.NoError(t, err)
 
 		dbID, err := ro.GetDatabaseID(ctx)
@@ -564,7 +565,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 				TokenUsage: jsontext.Value(`{"input_tokens":600,"output_tokens":140,"server_tool_use":{"web_search_requests":1}}`),
 			},
 		}))
-		_, err = usagedb.New(d).GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-01"})
+		_, err = d.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-01"})
 		require.NoError(t, err)
 
 		dbID, err := ro.GetDatabaseID(ctx)
@@ -608,12 +609,12 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 		ctx := t.Context()
 		d, path := seedRichUsageCacheExportArchive(t)
 
-		coretest.InsertExportSession(t, d, db.Session{
+		coretest.InsertExportSession(t, d.DB, db.Session{
 			ID: "s-zero-only-stale", Project: "proj-stale", Machine: "local", Agent: "codex",
 			StartedAt: coretest.Ptr("2026-05-01T18:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T18:05:00Z"),
 			MessageCount: 2, UserMessageCount: 1,
 		})
-		coretest.InsertMessages(t, d,
+		coretest.InsertMessages(t, d.DB,
 			db.Message{SessionID: "s-zero-only-stale", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T18:00:05Z"},
 			db.Message{
 				SessionID: "s-zero-only-stale", Ordinal: 1, Role: "assistant",
@@ -810,11 +811,12 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
-	d, err := db.Open(ctx, path)
+	core, err := db.Open(ctx, path)
 	require.NoError(t, err)
+	d := usagedb.New(core)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "zero-token-export-db"))
-	require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern:         "model-multi",
 			InputPerMTok:         money.Money{Microdollars: 1_000_000},
@@ -838,12 +840,12 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 		},
 	}))
 
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-multiday-zero", Project: "proj", Machine: "local", Agent: "codex",
 		StartedAt: coretest.Ptr("2026-08-14T10:00:00Z"), EndedAt: coretest.Ptr("2026-08-17T12:00:00Z"),
 		MessageCount: 7, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-multiday-zero", Ordinal: 0, Role: "user", Timestamp: "2026-08-14T10:00:00Z"},
 		// Day 1 has 1 real request; subtracting zero-token counts from Day 2 must never drop Day 1's tokens.
 		db.Message{
@@ -878,12 +880,12 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 		},
 	)
 
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-zero-only", Project: "proj", Machine: "local", Agent: "codex",
 		StartedAt: coretest.Ptr("2026-08-16T10:00:00Z"), EndedAt: coretest.Ptr("2026-08-16T10:05:00Z"),
 		MessageCount: 3, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-zero-only", Ordinal: 0, Role: "user", Timestamp: "2026-08-16T10:00:00Z"},
 		db.Message{
 			SessionID: "s-zero-only", Ordinal: 1, Role: "assistant",
@@ -897,12 +899,12 @@ func TestSessionExportZeroTokenRollupAdjustment(t *testing.T) {
 		},
 	)
 
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-zero-dedup", Project: "proj", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-08-15T10:00:00Z"), EndedAt: coretest.Ptr("2026-08-15T10:05:00Z"),
 		MessageCount: 3, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-zero-dedup", Ordinal: 0, Role: "user", Timestamp: "2026-08-15T10:00:00Z"},
 		db.Message{
 			SessionID: "s-zero-dedup", Ordinal: 1, Role: "assistant",
@@ -972,8 +974,9 @@ func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
-	d, err := db.Open(ctx, path)
+	core, err := db.Open(ctx, path)
 	require.NoError(t, err)
+	d := usagedb.New(core)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "recorded-cost-export-db"))
 
@@ -985,12 +988,12 @@ func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
 	}
 
 	// Solo session with recorded cost on an unpriced model.
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-rec-solo", Project: "proj", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T10:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T10:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-rec-solo", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T10:00:05Z"},
 		db.Message{
 			SessionID: "s-rec-solo", Ordinal: 1, Role: "assistant",
@@ -1001,18 +1004,18 @@ func TestSessionExportRecordedCostOnUnpricedModel(t *testing.T) {
 
 	// Cross-session Claude snapshot pair where the peer carries the higher-output
 	// surviving snapshot and its harness-recorded cost.
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-rec-owner", Project: "proj", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T11:00:00Z"), EndedAt: coretest.Ptr("2026-05-01T11:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-rec-peer", Project: "proj", Machine: "local", Agent: "claude",
 		StartedAt: coretest.Ptr("2026-05-01T11:01:00Z"), EndedAt: coretest.Ptr("2026-05-01T11:06:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 		ParentSessionID: coretest.Ptr("s-rec-owner"), RelationshipType: "subagent",
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-rec-owner", Ordinal: 0, Role: "user", Timestamp: "2026-05-01T11:00:05Z"},
 		db.Message{
 			SessionID: "s-rec-owner", Ordinal: 1, Role: "assistant",
@@ -1077,11 +1080,12 @@ func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
-	d, err := db.Open(ctx, path)
+	core, err := db.Open(ctx, path)
 	require.NoError(t, err)
+	d := usagedb.New(core)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.SetDatabaseIDForTest(ctx, "rate-window-export-db"))
-	require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern:         "kimi-k2.6",
 			InputPerMTok:         money.Money{Microdollars: 1_000_000},
@@ -1098,12 +1102,12 @@ func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 		},
 	}))
 
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-old-era", Project: "proj", Machine: "local", Agent: "kimi",
 		StartedAt: coretest.Ptr("2025-01-10T10:00:00Z"), EndedAt: coretest.Ptr("2025-01-10T10:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-old-era", Ordinal: 0, Role: "user", Timestamp: "2025-01-10T10:00:00Z"},
 		db.Message{
 			SessionID: "s-old-era", Ordinal: 1, Role: "assistant",
@@ -1112,12 +1116,12 @@ func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 		},
 	)
 
-	coretest.InsertExportSession(t, d, db.Session{
+	coretest.InsertExportSession(t, d.DB, db.Session{
 		ID: "s-new-era", Project: "proj", Machine: "local", Agent: "kimi",
 		StartedAt: coretest.Ptr("2026-09-10T10:00:00Z"), EndedAt: coretest.Ptr("2026-09-10T10:05:00Z"),
 		MessageCount: 2, UserMessageCount: 1,
 	})
-	coretest.InsertMessages(t, d,
+	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "s-new-era", Ordinal: 0, Role: "user", Timestamp: "2026-09-10T10:00:00Z"},
 		db.Message{
 			SessionID: "s-new-era", Ordinal: 1, Role: "assistant",
@@ -1279,7 +1283,7 @@ func TestSessionExportUsageCacheSurvivesWritesDuringOpen(t *testing.T) {
 			}
 
 			require.NoError(t, d.SoftDeleteSession(ctx, "s-peer-child"))
-			_, err = usagedb.New(d).GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-01"})
+			_, err = d.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-05-01", To: "2026-05-01"})
 			require.NoError(t, err)
 			rawCache, err := sql.Open("sqlite3", usagedb.UsageCacheGenerationPath(path, usagedb.UsageCacheFormatVersion, dbID))
 			require.NoError(t, err)

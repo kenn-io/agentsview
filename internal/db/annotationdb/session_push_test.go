@@ -25,13 +25,14 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 	write.Messages[0].Timestamp = started
 	write.Messages[0].Model = "model"
 	filter := usagedb.UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
-	usage, err := usagedb.New(d.DB).GetDailyUsage(ctx, filter)
+	dUsage := usagedb.New(d.DB)
+	usage, err := dUsage.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Zero(t, usage.Totals.InputTokens)
 	created, err := d.ApplySessionPush(ctx, receipt, write)
 	require.NoError(t, err)
 	require.True(t, created)
-	usage, err = usagedb.New(d.DB).GetDailyUsage(ctx, filter)
+	usage, err = dUsage.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 10, usage.Totals.InputTokens)
 	coretest.RequireSessionPushReceipt(t, d.DB, "snapshot")

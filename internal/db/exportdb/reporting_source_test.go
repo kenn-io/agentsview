@@ -289,7 +289,8 @@ func seedReportingSourceFixture(t *testing.T, d *db.DB) {
 		t.Context(), "reporting-source-archive",
 		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	))
-	require.NoError(t, usagedb.New(d).UpsertModelPricing([]db.ModelPricing{{
+	dUsage := usagedb.New(d)
+	require.NoError(t, dUsage.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "range-model",
 		InputPerMTok:  money.MustParseDollars("2"),
 		OutputPerMTok: money.MustParseDollars("4"),
@@ -310,13 +311,13 @@ func seedReportingSourceFixture(t *testing.T, d *db.DB) {
 		Agent: "agent-usage", StartedAt: coretest.Ptr("2026-07-27T08:00:00Z"),
 		EndedAt: coretest.Ptr("2026-07-27T08:01:00Z"),
 	}))
-	require.NoError(t, usagedb.New(d).ReplaceSessionUsageEvents(t.Context(), "range-usage-only", []db.UsageEvent{{
+	require.NoError(t, dUsage.ReplaceSessionUsageEvents(t.Context(), "range-usage-only", []db.UsageEvent{{
 		Source: "usage-source", Model: "usage-model", InputTokens: 7,
 		OutputTokens: 3, Cost: &reportedCost, CostStatus: "exact",
 		CostSource: "reported", OccurredAt: "2026-07-28T09:05:00Z",
 		DedupKey: "usage-only-row",
 	}}))
-	require.NoError(t, usagedb.New(d).InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{
+	require.NoError(t, dUsage.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{
 		OccurredAt: "2026-07-28T09:06:00Z", Model: "cursor-model", Kind: "usage",
 		InputTokens: 5, OutputTokens: 2, Charged: money.MustParseDollars("0.001"),
 		DedupKey: "cursor-row",

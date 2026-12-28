@@ -1408,10 +1408,11 @@ func TestArtifactPublicationQueueTracksMessagesUsageAndCascadeDeletion(t *testin
 		"InsertMessages enqueues once for the owning session")
 	coretest.ClearArtifactExportQueue(t, database.DB)
 
-	require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "local-session", []db.UsageEvent{{
+	databaseUsage := usagedb.New(database.DB)
+	require.NoError(t, databaseUsage.ReplaceSessionUsageEvents(t.Context(), "local-session", []db.UsageEvent{{
 		SessionID: "local-session", Source: "event", Model: "model", DedupKey: "local",
 	}}))
-	require.NoError(t, usagedb.New(database.DB).ReplaceSessionUsageEvents(t.Context(), "peer-session", []db.UsageEvent{{
+	require.NoError(t, databaseUsage.ReplaceSessionUsageEvents(t.Context(), "peer-session", []db.UsageEvent{{
 		SessionID: "peer-session", Source: "event", Model: "model", DedupKey: "peer",
 	}}))
 	require.Equal(t, []string{"local-session"}, coretest.ArtifactExportQueueIDs(t, database.DB))
