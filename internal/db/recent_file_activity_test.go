@@ -378,18 +378,30 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	require.NoError(t, err)
 	dialect := SQLiteQueryDialect()
 	dialect.fileActivityCopy = true
-	var got [][2]string
-	var paths [][5]string
 	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1})
-	offset, hasMore, err := ResolveActivityPaths(ctx, p, dialect, d.getReader().QueryContext, func(project, cwd, recorded, resolved, display string) error {
-		paths = append(paths, [5]string{project, cwd, recorded, resolved, display})
-		got = append(got, [2]string{recorded, resolved})
-		return nil
-	})
-	require.NoError(t, err)
-	assert.True(t, hasMore)
-	p.Offset = offset
-	assert.ElementsMatch(t, [][2]string{{"pkg/a.go", "/repo/pkg/a.go"}, {"/repo/pkg/a.go", "/repo/pkg/a.go"}, {"/repo/pkg/b.go", "/repo/pkg/b.go"}}, got)
+	resolve := func(params RecentFileActivityParams) ([][5]string, bool) {
+		t.Helper()
+		var paths [][5]string
+		offset, hasMore, err := ResolveActivityPaths(ctx, params, dialect, d.getReader().QueryContext, func(project, cwd, recorded, resolved, display string) error {
+			paths = append(paths, [5]string{project, cwd, recorded, resolved, display})
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Zero(t, offset)
+		assert.True(t, hasMore)
+		return paths, hasMore
+	}
+	second, _ := resolve(RecentFileActivityParams{Limit: 1, Offset: 1})
+	assert.ElementsMatch(t, [][5]string{
+		{"proj", "", "/repo/pkg/b.go", "/repo/pkg/b.go", "/repo/pkg/b.go"},
+		{"proj", "", "/repo/pkg/c.go", "/repo/pkg/c.go", "/repo/pkg/c.go"},
+	}, second)
+	paths, hasMore := resolve(p)
+	assert.ElementsMatch(t, [][5]string{
+		{"proj", "/repo", "pkg/a.go", "/repo/pkg/a.go", "/repo/pkg/a.go"},
+		{"proj", "", "/repo/pkg/a.go", "/repo/pkg/a.go", "/repo/pkg/a.go"},
+		{"proj", "", "/repo/pkg/b.go", "/repo/pkg/b.go", "/repo/pkg/b.go"},
+	}, paths)
 
 	// Mirrors can lose the extra file between discovery and ranking.
 	_, err = d.getWriter().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 'second'")

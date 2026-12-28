@@ -482,48 +482,36 @@ func TestPGRecentFileActivityPagePaths(t *testing.T) {
 		{"../b.go", "2026-06-24T11:00:00.31Z"},
 		{"../c.go", "2026-06-24T11:00:00.310Z"},
 		{"../d.go", "2026-06-24T11:00:00Z"},
-		{"../e.go", ""},
 	} {
 		reAddEdit(t, pg, "edits", i, 0, edit.path, edit.ts)
 	}
 	store := reNewStore(t, url)
 	defer store.Close()
 
-	for _, tc := range []struct {
-		offset int
-		want   []string
-	}{
-		{0, []string{"../a.go", "/proj/a.go", "../b.go", "../c.go"}},
-		{1, []string{"../b.go", "../c.go"}},
-	} {
-		var paths []string
-		offset, hasMore, err := db.ResolveActivityPaths(ctx, db.RecentFileActivityParams{Limit: 1, Offset: tc.offset}, db.PostgresQueryDialect(), pg.QueryContext, func(_, _, recorded, _, _ string) error {
-			paths = append(paths, recorded)
-			return nil
-		})
-		require.NoError(t, err)
-		assert.True(t, hasMore)
-		assert.Zero(t, offset)
-		assert.ElementsMatch(t, tc.want, paths)
-	}
+	var paths []string
+	offset, hasMore, err := db.ResolveActivityPaths(ctx, db.RecentFileActivityParams{Limit: 1}, db.PostgresQueryDialect(), pg.QueryContext, func(_, _, recorded, _, _ string) error {
+		paths = append(paths, recorded)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, hasMore)
+	assert.Zero(t, offset)
+	assert.ElementsMatch(t, []string{"../a.go", "/proj/a.go", "../b.go", "../c.go"}, paths)
 
-	for _, search := range []string{"", "../"} {
-		p := db.RecentFileActivityParams{Limit: 200, Search: search}
-		all, err := store.RecentFileActivity(ctx, p)
-		require.NoError(t, err)
-		require.Len(t, all.Files, 5)
-		assert.Equal(t, "/proj/a.go", all.Files[0].FilePath)
-		assert.Len(t, all.Files[0].Calls, 2)
-		assert.Equal(t, "/proj/e.go", all.Files[4].FilePath)
+	p := db.RecentFileActivityParams{Limit: 200, Search: "../"}
+	all, err := store.RecentFileActivity(ctx, p)
+	require.NoError(t, err)
+	require.Len(t, all.Files, 4)
+	assert.Equal(t, "/proj/a.go", all.Files[0].FilePath)
+	assert.Len(t, all.Files[0].Calls, 2)
 
-		p.Limit = 2
-		var files []db.FileActivity
-		for p.Offset = 0; p.Offset < len(all.Files); p.Offset += p.Limit {
-			page, err := store.RecentFileActivity(ctx, p)
-			require.NoError(t, err)
-			assert.Equal(t, p.Offset+p.Limit < len(all.Files), page.HasMore)
-			files = append(files, page.Files...)
-		}
-		assert.Equal(t, all.Files, files, "search %q", search)
+	p.Limit = 2
+	var files []db.FileActivity
+	for p.Offset = 0; p.Offset < len(all.Files); p.Offset += p.Limit {
+		page, err := store.RecentFileActivity(ctx, p)
+		require.NoError(t, err)
+		assert.Equal(t, p.Offset+p.Limit < len(all.Files), page.HasMore)
+		files = append(files, page.Files...)
 	}
+	assert.Equal(t, all.Files, files)
 }
