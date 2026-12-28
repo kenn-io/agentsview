@@ -375,21 +375,19 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 
 func TestSSHSourceRebuildUsesCurrentRunLabel(t *testing.T) {
 	for name, recorded := range map[string]string{"recorded remote": widgetsRemote, "no recorded remote": ""} {
-		t.Run(name, func(t *testing.T) { testRebuildUsesCurrentRunLabel(t, recorded) })
-	}
-}
-
-func testRebuildUsesCurrentRunLabel(t *testing.T, recorded string) {
-	testutil.IsolateGit(t)
-	env := newSourceEnv(t)
-	worktree := t3Worktree(t, env.ssh.Home, widgetsRepo(t, env.ssh.Home), "t3-label")
-	runHome := filepath.Join(env.ssh.Home, ".codex", "sessions", "runs", "case", ".codex-run-v1-test")
-	path := writeCodexSessionIn(t, runHome, worktree, recorded)
-	label := filepath.Join(runHome, parser.CodexRunMetadataFilename)
-	for _, name := range []string{"old-label", "new-label"} {
-		writeRemoteFile(t, label, `{"label":"`+name+`"}`)
-		env.rebuild(t)
-		assert.Equal(t, name, env.sessionAt(t, path).Project)
+		t.Run(name, func(t *testing.T) {
+			testutil.IsolateGit(t)
+			env := newSourceEnv(t)
+			worktree := t3Worktree(t, env.ssh.Home, widgetsRepo(t, env.ssh.Home), "t3-label")
+			runHome := filepath.Join(env.ssh.Home, ".codex", "sessions", "runs", "case", ".codex-run-v1-test")
+			path := writeCodexSessionIn(t, runHome, worktree, recorded)
+			label := filepath.Join(runHome, parser.CodexRunMetadataFilename)
+			for _, name := range []string{"old-label", "new-label"} {
+				writeRemoteFile(t, label, `{"label":"`+name+`"}`)
+				env.rebuild(t)
+				assert.Equal(t, name, env.sessionAt(t, path).Project)
+			}
+		})
 	}
 }
 
