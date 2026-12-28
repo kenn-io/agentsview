@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"slices"
 	gosync "sync"
 	"sync/atomic"
 	"time"
@@ -136,8 +135,9 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 	ctx context.Context, batch []PendingWrite, forceReplace bool,
 ) BatchOutcome {
 	outcome := BatchOutcome{
-		Written:  make([]bool, len(batch)),
-		Resolved: make([]bool, len(batch)),
+		Written:   make([]bool, len(batch)),
+		Resolved:  make([]bool, len(batch)),
+		Preserved: make([]bool, len(batch)),
 	}
 	writes := make([]db.SessionBatchWrite, 0, len(batch))
 	pendingIndexes := make([]int, 0, len(batch))
@@ -363,10 +363,12 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 		if len(pw.Msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
+		if agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
+			return hasCompactBoundary(pw.Msgs)
+		}
 		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.Sess.File.Path) &&
-			(pw.Sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.Msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary }))
+			(pw.Sess.TranscriptFidelity == parser.TranscriptFidelitySummary || hasCompactBoundary(pw.Msgs))
 	}
 
 	prepWorkers := 1
@@ -483,6 +485,8 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 			}
 			if item.verdict != OK {
 				switch item.verdict {
+				case sessionWritePreservedFromArchive:
+					outcome.Preserved[pendingIndex] = true
 				case OK, sessionWritePreserved:
 				case SessionWriteCwdFiltered:
 					outcome.CwdFiltered++
@@ -490,7 +494,7 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 					outcome.Resolved[pendingIndex] = true
 					w.CacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
-					if err := w.markPreservedTruncatedClaudeForFullReparse(
+					if err := w.markPreservedForFullReparse(
 						ctx, ApplyIDPrefixToID(w.IDPrefix, pw.Sess.ID),
 					); err != nil {
 						outcome.Err = errors.Join(outcome.Err, err)

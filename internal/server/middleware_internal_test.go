@@ -29,3 +29,10 @@ func TestWithTimeout_DisabledTimeout(t *testing.T) {
 	require.True(t, called, "handler should run when the write timeout is disabled")
 	assert.Equal(t, http.StatusOK, w.Code)
 }
+
+func TestJSONStreamResponseReportsEncodeError(t *testing.T) {
+	t.Parallel()
+	response, err := jsonStreamResponse(map[string]string{"path": "\xff"})
+	require.Error(t, err)
+	assert.Nil(t, response)
+}

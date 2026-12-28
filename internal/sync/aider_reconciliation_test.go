@@ -17,6 +17,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAiderEmptiedTranscript(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := writeAiderHistory(t)
+	d := dbtest.OpenTestDB(t)
+	e := NewEngine(ctx, d, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {filepath.Dir(filepath.Dir(path))}},
+		Machine:   "local",
+	})
+	t.Cleanup(e.Close)
+	require.Equal(t, 2, e.SyncAll(ctx, nil).Synced)
+	var ids []string
+	for i := range 2 {
+		raw, ok := aider.AiderRawIDAt(path, i)
+		require.True(t, ok)
+		ids = append(ids, "aider:"+raw)
+	}
+	require.NoError(t, d.BulkStarSessions(ctx, ids))
+	require.NoError(t, os.Truncate(path, 0))
+	e.SyncPaths([]string{path})
+	check := func() {
+		t.Helper()
+		stars, err := d.ListStarredSessionIDs(ctx)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, ids, stars)
+		for _, id := range ids {
+			session, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			assertSourceMissingState(t, session)
+			assert.Equal(t, 2, session.MessageCount)
+		}
+	}
+	check()
+	stats := e.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+	check()
+}
+
 func TestReconcileWatchRootsAiderOverlappingRootsReuseStableRunIdentity(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
