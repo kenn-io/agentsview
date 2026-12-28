@@ -29,7 +29,6 @@ type columnMigration struct {
 	table  string
 	column string
 	def    string
-	desc   string
 }
 
 // sessionPlanUsageDDL mirrors SQLite's session_plan_usage. Times stay
@@ -185,8 +184,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     received_by_push   BOOLEAN NOT NULL DEFAULT FALSE,
     offered_curation   TEXT[] NOT NULL DEFAULT '{}',
     relationship_type  TEXT NOT NULL DEFAULT '',
-    total_output_tokens INT NOT NULL DEFAULT 0,
-    peak_context_tokens INT NOT NULL DEFAULT 0,
+    total_output_tokens BIGINT NOT NULL DEFAULT 0,
+    peak_context_tokens BIGINT NOT NULL DEFAULT 0,
     has_total_output_tokens BOOLEAN NOT NULL DEFAULT FALSE,
     has_peak_context_tokens BOOLEAN NOT NULL DEFAULT FALSE,
     is_automated       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -280,11 +279,11 @@ CREATE TABLE IF NOT EXISTS usage_events (
     source TEXT NOT NULL,
     model TEXT NOT NULL,
     provider_id TEXT NOT NULL DEFAULT '',
-    input_tokens INT NOT NULL DEFAULT 0,
-    output_tokens INT NOT NULL DEFAULT 0,
-    cache_creation_input_tokens INT NOT NULL DEFAULT 0,
-    cache_read_input_tokens INT NOT NULL DEFAULT 0,
-    reasoning_tokens INT NOT NULL DEFAULT 0,
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_creation_input_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_read_input_tokens BIGINT NOT NULL DEFAULT 0,
+    reasoning_tokens BIGINT NOT NULL DEFAULT 0,
     cost_microdollars BIGINT,
     cost_status TEXT NOT NULL DEFAULT '',
     cost_source TEXT NOT NULL DEFAULT '',
@@ -1134,28 +1133,53 @@ func lockSyncMetadataRow(ctx context.Context, tx *sql.Tx, key string) error {
 	return nil
 }
 
-func accountUsageTokensWidePG(ctx context.Context, db pgProjectIdentityExecer) bool {
+type wideTokenTablePG struct {
+	table   string
+	columns []string
+}
+
+// wideTokenTablesPG lists counters that add up many requests and can pass the 2.1
+// billion that INT holds. Counters of one message are limited far below that.
+var wideTokenTablesPG = []wideTokenTablePG{
+	// A push needs this first one; the others wait for the schema owner.
+	{"cursor_usage_events", []string{"input_tokens", "output_tokens", "cache_write_tokens", "cache_read_tokens"}},
+	{"usage_events", []string{
+		"input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "reasoning_tokens",
+	}},
+	{"sessions", []string{"total_output_tokens", "peak_context_tokens"}},
+}
+
+// tokenColumnsWidePG reports whether these counters are all BIGINT, in one query
+// for all tables.
+func tokenColumnsWidePG(ctx context.Context, db pgProjectIdentityExecer, tables ...wideTokenTablePG) bool {
+	count := 0
+	var match []string
+	for _, t := range tables {
+		count += len(t.columns)
+		match = append(match, "(table_name = '"+t.table+"' AND column_name IN ('"+strings.Join(t.columns, "', '")+"'))")
+	}
 	var wide bool
 	err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*) = 4 FROM information_schema.columns
+		SELECT COUNT(*) = $1 FROM information_schema.columns
 		WHERE table_schema = current_schema()
-		  AND table_name = 'cursor_usage_events'
-		  AND column_name IN ('input_tokens', 'output_tokens',
-		                      'cache_write_tokens', 'cache_read_tokens')
-		  AND data_type = 'bigint'`).Scan(&wide)
+		  AND data_type = 'bigint'
+		  AND (`+strings.Join(match, " OR ")+`)`, count).Scan(&wide)
 	return err == nil && wide
 }
 
-func migrateAccountUsageCountersPG(ctx context.Context, db pgProjectIdentityExecer) error {
-	if accountUsageTokensWidePG(ctx, db) {
+// widenTokenColumnsPG rewrites a table once when its counters are still INT.
+func widenTokenColumnsPG(ctx context.Context, db pgProjectIdentityExecer) error {
+	if tokenColumnsWidePG(ctx, db, wideTokenTablesPG...) {
 		return nil
 	}
-	if _, err := db.ExecContext(ctx, `ALTER TABLE cursor_usage_events
-		ALTER COLUMN input_tokens TYPE BIGINT,
-		ALTER COLUMN output_tokens TYPE BIGINT,
-		ALTER COLUMN cache_write_tokens TYPE BIGINT,
-		ALTER COLUMN cache_read_tokens TYPE BIGINT`); err != nil {
-		return fmt.Errorf("widening PG account usage counters: %w", err)
+	for _, t := range wideTokenTablesPG {
+		if tokenColumnsWidePG(ctx, db, t) {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, "ALTER TABLE "+t.table+
+			" ALTER COLUMN "+strings.Join(t.columns, " TYPE BIGINT, ALTER COLUMN ")+" TYPE BIGINT"); err != nil {
+			return fmt.Errorf("widening PG %s token counters: %w", t.table, err)
+		}
 	}
 	return nil
 }
@@ -1244,9 +1268,6 @@ func ensureSchemaPG(
 	if err := migrateMoneyColumnsPG(ctx, db, existingColumns); err != nil {
 		return false, err
 	}
-	if err := migrateAccountUsageCountersPG(ctx, db); err != nil {
-		return false, err
-	}
 	if err := migratePricingLayoutPG(ctx, db); err != nil {
 		return false, err
 	}
@@ -1254,6 +1275,10 @@ func ensureSchemaPG(
 	tokenCoverageColumnsAdded := false
 	addedColumns, err := ensureColumns(ctx, db, existingColumns, alters)
 	if err != nil {
+		return false, err
+	}
+	// An old schema gets some of these columns only just above.
+	if err := widenTokenColumnsPG(ctx, db); err != nil {
 		return false, err
 	}
 	for _, column := range addedColumns {
@@ -1707,6 +1732,9 @@ func dedupeStoredDialoguePG(ctx context.Context, pg pgSessionExecer) error {
 	return nil
 }
 
+// codexThreadIDPattern matches the ID of a Codex thread, but not of its pages.
+const codexThreadIDPattern = `(^|~)(codex|traex|augure-code):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
+
 // Backfill only thread deletion decisions present before per-file identities.
 // The marker and updates share one statement so retries cannot widen subsequent
 // per-file actions. Hosted raw curation uses separate tables and identities.
@@ -1725,8 +1753,7 @@ func backfillCodexThreadScopePG(ctx context.Context, pg pgSessionExecer) error {
 		WHERE id ~ $2 AND agent IN ('codex', 'traex', 'augure-code')
 		  AND provenance_kind = 'legacy' AND deleted_at IS NOT NULL
 		  AND deletion_cause IS DISTINCT FROM 'source_missing'
-		  AND EXISTS (SELECT 1 FROM migration)`, codexThreadScopeMetadataKey,
-		`(^|~)(codex|traex|augure-code):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+		  AND EXISTS (SELECT 1 FROM migration)`, codexThreadScopeMetadataKey, codexThreadIDPattern)
 	if err != nil {
 		return fmt.Errorf("preserving legacy Codex deletion scope: %w", err)
 	}
@@ -2875,7 +2902,7 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 	// so repeated pushes cannot duplicate cursor usage rows.
 	// A push may provision the schema for a read-only serve role. Include
 	// the Activity index so that upgrading through push installs it too.
-	return accountUsageTokensWidePG(ctx, db) &&
+	return tokenColumnsWidePG(ctx, db, wideTokenTablesPG[0]) &&
 		pgHasIndex(ctx, db, "idx_cursor_usage_events_dedup") &&
 		pgHasIndex(ctx, db, "idx_cursor_usage_conversations_dedup") &&
 		pgHasIndex(ctx, db, "idx_tool_result_events_terminal")

@@ -134,7 +134,8 @@ func (s daemonRuntimeStore) List() ([]daemon.RuntimeRecord, error) {
 	if err != nil || s.Dir == s.legacyDir {
 		return records, err
 	}
-	legacy, err := s.legacyRecords()
+	// Remove this bridge once upgrades from 0.45.x and earlier are unsupported.
+	legacy, err := scanDaemonRecords(s.legacyDir, s.Read)
 	if err != nil {
 		return nil, err
 	}
@@ -148,11 +149,10 @@ func (s daemonRuntimeStore) List() ([]daemon.RuntimeRecord, error) {
 	return records, nil
 }
 
-func (s daemonRuntimeStore) legacyRecords() ([]daemon.RuntimeRecord, error) {
-	// Remove this bridge once upgrades from 0.45.x and earlier are unsupported.
-	entries, err := os.ReadDir(s.legacyDir)
+func scanDaemonRecords(dir string, read func(string) (daemon.RuntimeRecord, error)) ([]daemon.RuntimeRecord, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("read legacy runtime dir: %w", err)
+		return nil, fmt.Errorf("read runtime dir: %w", err)
 	}
 	var records []daemon.RuntimeRecord
 	for _, entry := range entries {
@@ -164,14 +164,44 @@ func (s daemonRuntimeStore) legacyRecords() ([]daemon.RuntimeRecord, error) {
 		if err != nil || pid <= 0 {
 			continue
 		}
-		path := filepath.Join(s.legacyDir, name)
-		rec, err := s.Read(path)
+		path := filepath.Join(dir, name)
+		rec, err := read(path)
 		if err != nil || rec.PID != pid || rec.Address == "" {
 			continue
 		}
 		records = append(records, rec)
 	}
 	return records, nil
+}
+
+// RuntimeStore.List and Read can repair directory permissions during an export.
+func readDaemonRecordOnly(path string) (daemon.RuntimeRecord, error) {
+	var rec daemon.RuntimeRecord
+	file, err := safefileio.OpenCurrentUserFile(path)
+	if err != nil {
+		return rec, err
+	}
+	defer func() { _ = file.Close() }()
+	err = json.UnmarshalRead(file, &rec)
+	return rec, err
+}
+
+// A rebuild can keep the daemon too busy to answer a ping.
+func hasCompatibleWritableDaemon(dataDir string) bool {
+	records, _ := scanDaemonRecords(config.RuntimeDir(dataDir), readDaemonRecordOnly)
+	for _, rec := range records {
+		if rec.Service != "" && rec.Service != daemonService {
+			continue
+		}
+		if !daemon.RuntimeProcessAlive(rec) || runtimeRecordIdentityState(rec) == processCreateTimeMismatch {
+			continue
+		}
+		rt := daemonRuntimeFromRecord(rec)
+		if !rt.ReadOnly && daemonRuntimeCompatibilityError(rt) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // WriteDaemonRuntime writes a shared kit daemon runtime record for the running

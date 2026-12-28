@@ -617,6 +617,9 @@ func (e *Engine) processProviderFile(
 	if file.ProviderSource != nil && !file.ProviderProcess && !usesProvider {
 		return processResult{}, false
 	}
+	if e.longerCopyKept(file) {
+		return processResult{skip: true, noCacheSkip: true}, true
+	}
 	e.discardStaleSQLiteProviderSource(&file)
 	if file.ProviderSource != nil {
 		sqliteContainerResultPath = providerDiscoveredPath(*file.ProviderSource)
@@ -1279,7 +1282,10 @@ func (e *Engine) processProviderFile(
 	// every routine sync.
 	memberForceParseRequested := e.forceParse || e.forceFullParse || file.ForceParse ||
 		fileForceFullParse
+	// Codex-format sources were decided above: a size and mtime match must
+	// not override a title change found there.
 	if !forceSourceCwdParse && !incForceReplace && !memberForceParseRequested &&
+		!isCodexFormatAgent(file.Agent) &&
 		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {

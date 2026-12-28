@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -74,10 +75,11 @@ func TestFmtCost(t *testing.T) {
 
 func TestPrintUsageStatuslineJSON(t *testing.T) {
 	tests := []struct {
-		name  string
-		agent string
-		cost  string
-		want  usageStatuslineReport
+		name     string
+		unpriced []string
+		agent    string
+		cost     string
+		want     usageStatuslineReport
 	}{
 		{
 			name: "no agent filter omits the agent field",
@@ -98,6 +100,12 @@ func TestPrintUsageStatuslineJSON(t *testing.T) {
 			},
 		},
 		{
+			name:     "unpriced models are reported",
+			cost:     "0",
+			unpriced: []string{"custom"},
+			want:     usageStatuslineReport{Date: "2026-08-04", UnpricedModels: []string{"custom"}},
+		},
+		{
 			name: "an empty day still reports a zero cost",
 			cost: "0",
 			want: usageStatuslineReport{
@@ -109,6 +117,7 @@ func TestPrintUsageStatuslineJSON(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			result := db.DailyUsageResult{
+				UnpricedModels: tc.unpriced,
 				Totals: db.UsageTotals{
 					TotalCost: money.MustParseDollars(tc.cost),
 				},
@@ -613,6 +622,7 @@ func TestFetchHTTPDailyUsage(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, got.Daily, 1)
+	assert.Equal(t, []string{"gpt-5.1"}, got.UnpricedModels)
 	assert.Equal(t, "Bearer secret-token", gotAuth)
 	assert.Equal(t, export.UsageDailySchemaVersion, got.SchemaVersion)
 	require.NotNil(t, got.Pricing)
@@ -893,6 +903,58 @@ func TestRunUsageDailyResolvesDurationSince(t *testing.T) {
 	assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, gotFrom,
 		"duration --since should resolve to a concrete YYYY-MM-DD date")
 	assertNoLocalSessionsDB(t, dataDir)
+}
+
+// Without a daemon, a usage query syncs sessions itself. Tool output that
+// result_content_blocked_categories keeps out of the archive must stay out.
+func TestEnsureFreshDataLeavesOutBlockedToolOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rebuild bool
+	}{
+		{name: "incremental sync"},
+		{name: "full rebuild after an upgrade", rebuild: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dbtest.WriteTestFile(t, filepath.Join(root, "demo", "read-session.jsonl"), []byte(strings.Join([]string{
+				testjsonl.ClaudeUserJSON("read the file", "2026-05-20T10:00:00Z"),
+				testjsonl.ClaudeAssistantJSON([]map[string]any{{
+					"type": "tool_use", "id": "toolu_1", "name": "Read",
+					"input": map[string]any{"file_path": "/workspace/demo.txt"},
+				}}, "2026-05-20T10:00:01Z"),
+				testjsonl.ClaudeToolResultUserJSON("toolu_1", "synthetic file body", "2026-05-20T10:00:02Z"),
+			}, "\n")+"\n"))
+
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			database := dbtest.OpenTestDBAt(t, path)
+			if tc.rebuild {
+				require.NoError(t, database.Close())
+				raw, err := sql.Open("sqlite3", path)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version=%d", dbtest.FullRebuildVersion()))
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+				database = dbtest.OpenTestDBAt(t, path)
+			}
+			require.Equal(t, tc.rebuild, database.NeedsResync())
+
+			ensureFreshData(t.Context(), config.Config{
+				DataDir:                        runtimeTestDir(t),
+				AgentDirs:                      map[parser.AgentType][]string{parser.AgentClaude: {root}},
+				ResultContentBlockedCategories: []string{"Read"},
+			}, database, false)
+
+			messages, err := database.GetAllMessages(t.Context(), "read-session")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			require.Len(t, messages[1].ToolCalls, 1)
+			call := messages[1].ToolCalls[0]
+			assert.Equal(t, "Read", call.Category)
+			assert.Empty(t, call.ResultContent)
+			assert.Equal(t, len("synthetic file body"), call.ResultContentLength)
+		})
+	}
 }
 
 func TestResolveUsageWindow(t *testing.T) {
@@ -2080,6 +2142,7 @@ func TestNewUsageCursorCommandExplicitMemberFilterDoesNotReuseConfigSibling(t *t
 // sampleDailyUsageJSON is a full usage summary body with a single day and
 // non-zero totals, shared by the HTTP and daemon usage tests.
 const sampleDailyUsageJSON = `{
+	"unpricedModels": ["gpt-5.1"],
 	"schema_version": 6,
 	"from": "2026-06-01",
 	"to": "2026-06-02",
@@ -2473,4 +2536,29 @@ func TestCursorSyncUnresolvedMemberPreservesExport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUnpricedUsageOutput(t *testing.T) {
+	result := db.DailyUsageResult{UnpricedModels: []string{"custom"}, Daily: []db.DailyUsageEntry{{Date: "2026-05-20", ModelBreakdowns: []db.ModelBreakdown{{ModelName: "custom", Unpriced: true}, {ModelName: "free"}}}}}
+	var out bytes.Buffer
+	require.NoError(t, printDailyTable(&out, result, true))
+	assert.Regexp(t, `TOTAL.*unpriced: custom`, out.String())
+	assert.Regexp(t, `custom.*n/a`, out.String())
+	assert.Regexp(t, `free.*\$0.00`, out.String())
+	raw, err := json.Marshal(usageDailyDocument{DailyUsageResult: result})
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(raw), `"unpriced":true`))
+	assert.NotContains(t, string(raw), `"unpriced":false`)
+	result.Daily[0].ModelBreakdowns = result.Daily[0].ModelBreakdowns[:1]
+	out.Reset()
+	require.NoError(t, printDailyTable(&out, result, false))
+	assert.Regexp(t, `2026-05-20.*n/a`, out.String())
+	for agent, want := range map[string]string{"": "$0.00 today (unpriced: custom)", "claude": "$0.00 today (claude; unpriced: custom)"} {
+		out.Reset()
+		require.NoError(t, printUsageStatusline(&out, result, agent))
+		assert.Equal(t, want+"\n", out.String())
+	}
+	out.Reset()
+	require.NoError(t, printUsageStatusline(&out, db.DailyUsageResult{}, ""))
+	assert.Equal(t, "$0.00 today\n", out.String())
 }

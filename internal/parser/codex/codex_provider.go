@@ -182,7 +182,7 @@ func (p *codexProvider) SourceForReconciliation(
 	if err := ctx.Err(); err != nil {
 		return parser.SourceRef{}, false, err
 	}
-	path = codexCurrentRolloutPath(path)
+	path = CodexCurrentRolloutPath(path)
 	for _, root := range p.sources.roots {
 		source, ok := p.sources.sourceRef(root, path, true)
 		if !ok {
@@ -252,7 +252,7 @@ func (p *codexProvider) RawCaptureSourcesForChangedPath(
 		filepath.Base(req.Path) == parser.CodexSessionIndexFilename {
 		return nil, nil
 	}
-	req.Path = codexCurrentRolloutPath(req.Path)
+	req.Path = CodexCurrentRolloutPath(req.Path)
 	roots := p.sources.roots
 	if req.WatchRoot != "" {
 		roots = nil
@@ -500,7 +500,7 @@ func (p *codexProvider) PlanRawCapture(
 		}
 		entries = append(entries, parser.RawCaptureEntry{Path: filepath.ToSlash(metadataRel), LocalPath: metadataPath})
 	}
-	if parentID, needed := codexReplayParentIDContext(ctx, src.Path); needed {
+	if parentID, usageBase := CodexForkReplay(ctx, src.Path); parentID != "" {
 		resolvedSource, err := filepath.EvalSymlinks(src.Path)
 		if err != nil {
 			return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan(
@@ -508,48 +508,57 @@ func (p *codexProvider) PlanRawCapture(
 			)
 		}
 		seen := map[string]bool{resolvedSource: true}
-		for _, root := range p.parentRoots(src.Path) {
-			if err := ctx.Err(); err != nil {
-				return parser.RawCapturePlan{}, err
-			}
-			// Match parentTurnResolver: a fork can replay turns from the
-			// original rollout and any page in any configured root.
-			parentPaths, err := p.sources.findThreadSourceFiles(ctx, root, parentID)
-			if err != nil {
-				return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan(
-					"find Codex replay parent: %s", parser.RawCaptureFilesystemError(err),
-				)
-			}
-			for _, parentPath := range parentPaths {
-				parentPath = filepath.Clean(parentPath)
-				// Match the file identity used by raw-capture validation.
-				resolvedParent, err := filepath.EvalSymlinks(parentPath)
+		// Ancestors above the parent are captured only until one holds the
+		// fork's usage base, matching the parser's walk.
+		threads := map[string]bool{}
+		for thread := parentID; thread != "" && !threads[thread]; {
+			threads[thread] = true
+			var threadPaths []string
+			for _, root := range p.parentRoots(src.Path) {
+				if err := ctx.Err(); err != nil {
+					return parser.RawCapturePlan{}, err
+				}
+				// Match parentTurnResolver: a fork can replay turns from the
+				// original rollout and any page in any configured root.
+				parentPaths, err := p.sources.findThreadSourceFiles(ctx, root, thread)
 				if err != nil {
 					return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan(
-						"resolve Codex replay parent: %s", parser.RawCaptureFilesystemError(err),
+						"find Codex replay parent: %s", parser.RawCaptureFilesystemError(err),
 					)
 				}
-				if seen[resolvedParent] {
-					continue
-				}
-				seen[resolvedParent] = true
-				// Separate flat roots preserve even same-named external
-				// rollouts and let hosted discovery find every captured file.
-				parentRel := filepath.Join(fmt.Sprintf("replay-parent-%d", len(entries)), filepath.Base(parentPath))
-				if parser.RawCapturePathWithin(captureRoot, parentPath) {
-					parentRel, err = filepath.Rel(pathRoot, parentPath)
+				threadPaths = append(threadPaths, parentPaths...)
+				for _, parentPath := range parentPaths {
+					parentPath = filepath.Clean(parentPath)
+					// Match the file identity used by raw-capture validation.
+					resolvedParent, err := filepath.EvalSymlinks(parentPath)
 					if err != nil {
 						return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan(
 							"resolve Codex replay parent: %s", parser.RawCaptureFilesystemError(err),
 						)
 					}
-				} else {
-					sidecarRoots = append(sidecarRoots, filepath.Dir(parentPath))
+					if seen[resolvedParent] {
+						continue
+					}
+					seen[resolvedParent] = true
+					// Separate flat roots preserve even same-named external
+					// rollouts and let hosted discovery find every captured file.
+					parentRel := filepath.Join(fmt.Sprintf("replay-parent-%d", len(entries)), filepath.Base(parentPath))
+					if parser.RawCapturePathWithin(captureRoot, parentPath) {
+						parentRel, err = filepath.Rel(pathRoot, parentPath)
+						if err != nil {
+							return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan(
+								"resolve Codex replay parent: %s", parser.RawCaptureFilesystemError(err),
+							)
+						}
+					} else {
+						sidecarRoots = append(sidecarRoots, filepath.Dir(parentPath))
+					}
+					entries = append(entries, parser.RawCaptureEntry{
+						Path: filepath.ToSlash(parentRel), LocalPath: parentPath,
+					})
 				}
-				entries = append(entries, parser.RawCaptureEntry{
-					Path: filepath.ToSlash(parentRel), LocalPath: parentPath,
-				})
 			}
+			thread = CodexForkUsageNextAncestor(ctx, usageBase, thread, threadPaths)
 		}
 	}
 	for i, candidate := range p.sources.metadata.IndexPaths(src.Path) {
@@ -997,7 +1006,12 @@ func (s codexSourceSet) discoverEachRoot(
 		if !s.ownsCodexSidecars() {
 			return nil
 		}
-		for _, file := range codexS3PreferredFiles(parser.S3PrefixScan(root, codexS3Scanner())) {
+		files, err := parser.S3PrefixScan(root, codexS3Scanner())
+		if err != nil {
+			parser.RecordS3ListingErrors(ctx, err.Error())
+			return nil
+		}
+		for _, file := range codexS3PreferredFiles(files) {
 			if err := yield(parser.S3SourceRefFromDiscoveredFile(root, file)); err != nil {
 				return err
 			}
@@ -1050,7 +1064,12 @@ func (s codexSourceSet) discover(
 			if !s.ownsCodexSidecars() {
 				continue
 			}
-			for _, file := range codexS3PreferredFiles(parser.S3PrefixScan(root, codexS3Scanner())) {
+			files, err := parser.S3PrefixScan(root, codexS3Scanner())
+			if err != nil {
+				parser.RecordS3ListingErrors(ctx, err.Error())
+				continue
+			}
+			for _, file := range codexS3PreferredFiles(files) {
 				source := parser.S3SourceRefFromDiscoveredFile(root, file)
 				if _, ok := byKey[source.Key]; ok {
 					continue
@@ -1361,7 +1380,7 @@ func (s codexSourceSet) SourcesForChangedPath(
 		return s.sourcesForIndexPath(ctx, req.Path)
 	}
 	compressed := isCompressedCodexRolloutPath(req.Path)
-	req.Path = codexCurrentRolloutPath(req.Path)
+	req.Path = CodexCurrentRolloutPath(req.Path)
 	for _, root := range s.roots {
 		source, ok := s.sourceRef(root, req.Path, true)
 		if !ok {
@@ -1398,7 +1417,7 @@ func (s codexSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		path = codexCurrentRolloutPath(path)
+		path = CodexCurrentRolloutPath(path)
 		for _, root := range s.roots {
 			if source, ok := s.sourceRef(root, path, true); ok {
 				if !req.RequireFreshSource || req.PreferStoredSource {
@@ -1462,10 +1481,10 @@ func (s codexSourceSet) Fingerprint(
 func (s codexSourceSet) pathFromSource(source parser.SourceRef) (string, bool) {
 	switch src := source.Opaque.(type) {
 	case codexSource:
-		return codexCurrentRolloutPath(src.Path), src.Path != ""
+		return CodexCurrentRolloutPath(src.Path), src.Path != ""
 	case *codexSource:
 		if src != nil && src.Path != "" {
-			return codexCurrentRolloutPath(src.Path), true
+			return CodexCurrentRolloutPath(src.Path), true
 		}
 	case parser.MaterializedFileSource:
 		return src.Path, src.Path != ""
@@ -1475,7 +1494,7 @@ func (s codexSourceSet) pathFromSource(source parser.SourceRef) (string, bool) {
 		source.FingerprintKey,
 		source.Key,
 	} {
-		candidate = codexCurrentRolloutPath(candidate)
+		candidate = CodexCurrentRolloutPath(candidate)
 		for _, root := range s.roots {
 			if ref, ok := s.sourceRef(root, candidate, true); ok {
 				src := ref.Opaque.(codexSource)

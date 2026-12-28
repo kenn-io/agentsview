@@ -889,9 +889,11 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	assert.LessOrEqual(t, len(commits), 3)
 }
 
-const toolIndexObjects = `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name GLOB 'tool_*_trigram_fts') OR (type='trigger' AND name GLOB 'tool_*_trigram_fts_a?')`
+const textIndexObjects = `SELECT count(*) FROM sqlite_master WHERE
+	(type='table' AND (name GLOB 'tool_*_trigram_fts' OR name IN ('message_trigram_fts', 'thinking_trigram_fts'))) OR
+	(type='trigger' AND (name GLOB 'tool_*_trigram_fts_a?' OR name GLOB 'messages_trigram_a?'))`
 
-func TestFirstImportToolIndex(t *testing.T) {
+func TestFirstImportTextIndexes(t *testing.T) {
 	useSmallImportWave(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
@@ -947,11 +949,13 @@ func TestFirstImportToolIndex(t *testing.T) {
 				}
 				paused = true
 				var tables int
-				require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+				require.NoError(t, raw.QueryRowContext(ctx, textIndexObjects).Scan(&tables))
 				assert.Zero(t, tables)
-				page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{"tool_result"}, Pattern: "findoutput", Limit: count, IncludeOneShot: true})
-				require.NoError(t, err)
-				assert.Len(t, page.Matches, firstImportWaveSize)
+				for source, pattern := range map[string]string{"tool_result": "findoutput", "messages": "un pw"} {
+					page, err := archive.SearchContent(ctx, db.ContentSearchFilter{Sources: []string{source}, Pattern: pattern, Limit: count, IncludeOneShot: true})
+					require.NoError(t, err)
+					assert.Len(t, page.Matches, firstImportWaveSize, source)
+				}
 				if tc.interrupt {
 					cancel()
 				}
@@ -979,7 +983,7 @@ func TestFirstImportToolIndex(t *testing.T) {
 						return
 					}
 					var tables int
-					require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&tables))
+					require.NoError(t, raw.QueryRowContext(ctx, textIndexObjects).Scan(&tables))
 					deferred = deferred || tables == 0
 				}))
 				assert.Equal(t, !tc.built, deferred)
@@ -990,8 +994,8 @@ func TestFirstImportToolIndex(t *testing.T) {
 			}
 			require.NoError(t, archive.RepairMessageFTS(ctx))
 			var objects int
-			require.NoError(t, raw.QueryRowContext(ctx, toolIndexObjects).Scan(&objects))
-			assert.Equal(t, 12, objects)
+			require.NoError(t, raw.QueryRowContext(ctx, textIndexObjects).Scan(&objects))
+			assert.Equal(t, 17, objects)
 		})
 	}
 }

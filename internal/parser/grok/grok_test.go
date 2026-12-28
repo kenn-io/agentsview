@@ -1429,3 +1429,10 @@ func TestGrokSourceRepository(t *testing.T) {
 	base.GitRootDir, base.ProducerSessionKind = "", "main"
 	assert.Empty(t, grokSourceRoot(base))
 }
+
+func TestGrokDeepSubagentResult(t *testing.T) {
+	t.Parallel()
+	n := parser.NestingCheckBytes/2 + 1
+	deep := strings.Repeat("[", n) + strings.Repeat("]", n)
+	assert.Empty(t, grokSubagentIDFromResult(deep))
+}

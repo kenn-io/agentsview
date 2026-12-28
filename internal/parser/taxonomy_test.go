@@ -1,9 +1,10 @@
-package parser
+package parser_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestNormalizeToolCategory(t *testing.T) {
@@ -19,6 +20,9 @@ func TestNormalizeToolCategory(t *testing.T) {
 		{"MultiEdit", "Edit"},
 		{"developer__text_editor", "Edit"},
 		{"Bash", "Bash"},
+		{"PowerShell", "Bash"},
+		{"sys_os_shell", "Bash"},
+		{"invoke_agent", "Task"},
 		{"Grep", "Grep"},
 		{"Glob", "Glob"},
 		{"Task", "Task"},
@@ -181,7 +185,7 @@ func TestNormalizeToolCategory(t *testing.T) {
 			testName = "empty_string"
 		}
 		t.Run(testName, func(t *testing.T) {
-			got := NormalizeToolCategory(tt.toolName)
+			got := parser.NormalizeToolCategory(tt.toolName)
 			assert.Equal(t, tt.want, got,
 				"NormalizeToolCategory(%q)", tt.toolName)
 		})

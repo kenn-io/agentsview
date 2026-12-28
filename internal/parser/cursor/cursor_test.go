@@ -9,7 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func cursorTestTime(t *testing.T, value string) time.Time {
@@ -55,7 +58,7 @@ func TestCursorJSONLTimestampFromTextBlock(t *testing.T) {
 		`{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Tuesday, Jun 16, 2026, 8:41 PM (UTC-4)</timestamp>\n<user_query>Inspect the logs.</user_query>"}]}}`,
 		`{"role":"assistant","message":{"content":[{"type":"text","text":"The logs are clean."}]}}`,
 	}, "\n")
-	messages := parseCursorJSONL(t.Context(), data)
+	messages, _ := parseCursorJSONL(t.Context(), data)
 	require.Len(t, messages, 2)
 	assert.Equal(t, cursorTestTime(t, "2026-06-17T00:41:00Z"), messages[0].Timestamp)
 	assert.Equal(t, "Inspect the logs.", messages[0].Content)
@@ -769,7 +772,7 @@ func TestParseCursorJSONL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data := strings.Join(tt.lines, "\n")
-			msgs := parseCursorJSONL(t.Context(), data)
+			msgs, _ := parseCursorJSONL(t.Context(), data)
 
 			require.Len(t, msgs, tt.wantCount, "message count")
 			if tt.wantCount == 0 {
@@ -980,4 +983,15 @@ func TestCursorTranscriptLocationFromPath(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestCursorDeepTranscriptLines(t *testing.T) {
+	t.Parallel()
+	deep := strings.Repeat("[", parser.NestingCheckBytes+1)
+	content := testjsonl.JoinJSONL(deep, `{"role":"user","message":{"content":"before"}}`, deep, `{"role":"user","message":{"content":"after"}}`)
+	session, msgs := parseCursorTestFile(t, testkit.CreateFile(t, "test.jsonl", content))
+	require.NotNil(t, session)
+	assert.Equal(t, 2, session.MalformedLines)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "after", msgs[1].Content)
 }

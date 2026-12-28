@@ -520,6 +520,7 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []parser.
 	}
 	input := newPiUserMessage(line, ordinal, piFencedBlock("shell", command), commandID, parent)
 	result := newPiUserMessage(line, ordinal+1, text, id, commandID)
+	input.Role = parser.RoleTool
 	input.SourceSubtype = parser.SourceSubtypeToolResult
 	result.SourceSubtype = parser.SourceSubtypeToolResult
 	return []parser.ParsedMessage{input, result}
@@ -1098,7 +1099,7 @@ func scanPiSessionHeaderStrict(reader io.Reader) (string, bool, error) {
 	s := bufio.NewScanner(reader)
 	s.Buffer(make([]byte, 0, parser.InitialScanBufSize), parser.MaxLineSize)
 	header, ok := selectPiSessionHeader(func() (string, bool) {
-		if !s.Scan() {
+		if !s.Scan() || parser.NestsTooDeep(s.Bytes()) {
 			return "", false
 		}
 		return s.Text(), true

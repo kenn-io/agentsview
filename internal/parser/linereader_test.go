@@ -205,3 +205,31 @@ func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
 	assert.Zero(t, consumed)
 	assert.Empty(t, lines)
 }
+
+func TestValidJSONTextRefusesExcessiveNesting(t *testing.T) {
+	t.Parallel()
+	assert.True(t, ValidJSONText(`{"a":[1,"["]}`))
+	assert.False(t, ValidJSONText(`{"a":`))
+	n := NestingCheckBytes
+	assert.False(t, ValidJSONText(strings.Repeat("[", n)+strings.Repeat("]", n)))
+}
+
+func TestLineReaderSkipsExcessiveNesting(t *testing.T) {
+	t.Parallel()
+	pad := strings.Repeat(" ", NestingCheckBytes)
+	nested := func(n int) string { return pad + strings.Repeat("[", n) + strings.Repeat("]", n) }
+	text := pad + `"` + strings.Repeat(`[{\"`, MaxJSONNesting) + `"`
+	lr := NewLineReader(strings.NewReader(strings.Join([]string{nested(MaxJSONNesting + 1), nested(MaxJSONNesting), text, "{}"}, "\n")), MaxLineSize)
+	defer ReleaseLineReader(lr)
+	var got []int
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		got = append(got, len(line))
+	}
+	require.NoError(t, lr.Err())
+	assert.Equal(t, []int{len(nested(MaxJSONNesting)), len(text), 2}, got)
+	assert.Equal(t, 1, lr.SkippedLines())
+}

@@ -3,12 +3,15 @@ package muse
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const (
@@ -188,4 +191,17 @@ func TestMuseToolCall(t *testing.T) {
 			assert.NotEmpty(t, rendered)
 		})
 	}
+}
+
+func TestMuseDeepJSONInsideStrings(t *testing.T) {
+	t.Parallel()
+	n := parser.NestingCheckBytes/2 + 1
+	deep := strings.Repeat("[", n) + strings.Repeat("]", n)
+	quoted := `"` + deep + `"`
+	path := testkit.CreateFile(t, "session.jsonl", `{"retained_frame":{},"children":[{"record_json":`+quoted+`}]}`)
+	log, err := readMuseLog(t.Context(), path, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, log.malformedLines)
+	call, _ := museToolCall(gjson.Parse(`{"name":"search","args":` + quoted + `}`))
+	assert.Equal(t, quoted, call.InputJSON)
 }

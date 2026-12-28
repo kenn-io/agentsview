@@ -1099,3 +1099,19 @@ func TestDiscoverKimiSessions_NewLayout_RejectsInvalidComponent(t *testing.T) {
 	require.Len(t, sources, 1)
 	assert.Equal(t, goodPath, sources[0].DisplayPath)
 }
+
+func TestKimiDeepJSONInsideStrings(t *testing.T) {
+	t.Parallel()
+	n := parser.NestingCheckBytes/2 + 1
+	deep := strings.Repeat("[", n) + strings.Repeat("]", n)
+	quoted := `"` + deep + `"`
+	path := writeKimiWireJSONL(t, "project", "session", []string{
+		`{"type":"turn.prompt","input":[{"type":"text","text":"start"}]}`,
+		`{"type":"context.append_loop_event","event":{"type":"tool.call","name":"Glob","toolCallId":"c1","args":` + quoted + `}}`,
+	})
+	_, msgs, err := parseKimiSessionForTest(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, quoted, msgs[1].ToolCalls[0].InputJSON)
+}

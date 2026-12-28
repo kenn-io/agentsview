@@ -13,7 +13,6 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 var codebuddyUserQueryRegex = regexp.MustCompile(`(?s)<user_query>(.*?)</user_query>`)
@@ -417,11 +416,4 @@ func parseCodeBuddyTimestamp(s string) time.Time {
 		return t
 	}
 	return time.Time{}
-}
-
-// CodeBuddyCBCProjectSessionFiles enumerates a CodeBuddy CLI / IDE 5.x
-// projects root in the same Claude-layout terms as ClaudeProjectSessionFiles,
-// labeling every discovered transcript with AgentCodeBuddy.
-func CodeBuddyCBCProjectSessionFiles(projectsDir string) []parser.DiscoveredFile {
-	return claude.ProjectJSONLSessionFiles(projectsDir, parser.AgentCodeBuddy, nil, nil, nil)
 }

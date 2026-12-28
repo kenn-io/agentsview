@@ -362,3 +362,11 @@ func AssertToolCallField(t *testing.T, i int, field, got, want string) {
 	t.Helper()
 	assert.Equal(t, want, got, "tool_calls[%d].%s", i, field)
 }
+
+// MustWriteJSON marshalls v and writes it to path.
+func MustWriteJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, b, 0o644))
+}

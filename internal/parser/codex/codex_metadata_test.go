@@ -5,12 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // aliasedCodexHomes builds a primary Codex home and a second home whose
@@ -203,4 +207,18 @@ func TestCodexProvidersKeepIndependentMetadata(t *testing.T) {
 		require.Len(t, result.Results, 1)
 		assert.Equal(t, tc.title, result.Results[0].Result.Session.SessionName)
 	}
+}
+
+func TestCodexDeepMetadataLines(t *testing.T) {
+	t.Parallel()
+	deep := strings.Repeat("[", parser.NestingCheckBytes+1)
+	content := testjsonl.JoinJSONL(deep, testjsonl.CodexForkedSessionMetaJSON("child", "parent", "/tmp", "codex_exec", testkit.TimeEarly))
+	path := testkit.CreateFile(t, "child.jsonl", content)
+	parent, ok := CodexReplayParentID(path)
+	require.True(t, ok)
+	assert.Equal(t, "parent", parent)
+	assert.True(t, IsCodexExecSessionFile(path))
+	titles, err := ParseCodexSessionIndexTitles(strings.NewReader(deep + "\n" + `{"id":"child","thread_name":"title"}`))
+	require.NoError(t, err)
+	assert.Equal(t, "title", titles["child"])
 }

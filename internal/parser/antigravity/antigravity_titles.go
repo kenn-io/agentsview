@@ -118,7 +118,7 @@ func AntigravityResolvedTitlesFor(
 			return nil, nil, err
 		}
 		summaryTitle, hasSummary := storeTitles[id]
-		title, present, readErr := resolveAntigravityTitle(root, id, summaryTitle, hasSummary)
+		title, present, readErr := resolveAntigravityTitle(root, id, summaryTitle, hasSummary, false)
 		if readErr != nil {
 			fallbackErr = errors.Join(fallbackErr, readErr)
 			continue
@@ -217,13 +217,20 @@ func AntigravityAnnotationIsTitleOnly(agent parser.AgentType, store, id string) 
 // falling back to annotations/<uuid>.pbtxt. An unreadable store, an unreadable
 // annotation, or a missing entry leaves no title signal, so the stored name
 // survives the write.
-func applyAntigravityTitle(ctx context.Context, sess *parser.ParsedSession, root, id string) {
+func applyAntigravityTitle(ctx context.Context, sess *parser.ParsedSession, msgs []parser.ParsedMessage, root, id string) {
 	titles, _, err := AntigravityStoreTitles(ctx, filepath.Join(root, parser.AntigravitySummariesDBName))
 	if err != nil {
 		return
 	}
 	summaryTitle, hasSummary := titles[id]
-	title, present, err := resolveAntigravityTitle(root, id, summaryTitle, hasSummary)
+	t3 := false
+	for _, m := range msgs {
+		if isAntigravityUserTurn(m) && m.Content != "" {
+			t3 = m.SourceSubtype == parser.SourceSubtypeAcceptedPlan
+			break
+		}
+	}
+	title, present, err := resolveAntigravityTitle(root, id, summaryTitle, hasSummary, t3)
 	if err != nil || !present {
 		return
 	}
@@ -231,12 +238,29 @@ func applyAntigravityTitle(ctx context.Context, sess *parser.ParsedSession, root
 	sess.SessionNamePresent = true
 }
 
+// AntigravityT3Title applies the same fallback during title-only syncs, when
+// only the archive knows whether the opening request came through T3 Code.
+func AntigravityT3Title(root, id, title string) (string, error) {
+	if title == "" {
+		return "", nil
+	}
+	resolved, _, err := resolveAntigravityTitle(root, id, title, true, true)
+	return resolved, err
+}
+
+func antigravityTitle(title string, t3 bool) string {
+	if t3 && strings.Contains(title, "T3 Code") {
+		return ""
+	}
+	return title
+}
+
 // resolveAntigravityTitle applies the title precedence for one conversation.
 // present is false when nothing says what the title is. A blank result clears
-// the stored name, so it is returned only when the summary row exists and the
-// annotations directory provably holds no title for the conversation.
-func resolveAntigravityTitle(root, id, summaryTitle string, hasSummary bool) (title string, present bool, err error) {
-	if summaryTitle != "" {
+// the stored name, so it is returned for a rejected title or a summary row
+// with no usable annotation.
+func resolveAntigravityTitle(root, id, summaryTitle string, hasSummary, t3 bool) (title string, present bool, err error) {
+	if summaryTitle = antigravityTitle(summaryTitle, t3); summaryTitle != "" {
 		return summaryTitle, true, nil
 	}
 	annTitle, annOK, err := readAntigravityAnnotationTitle(
@@ -246,7 +270,7 @@ func resolveAntigravityTitle(root, id, summaryTitle string, hasSummary bool) (ti
 		return "", false, err
 	}
 	if annOK {
-		return annTitle, true, nil
+		return antigravityTitle(annTitle, t3), true, nil
 	}
 	if !hasSummary {
 		return "", false, nil

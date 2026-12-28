@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -23,6 +25,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 )
+
+// s3ReadTimeout bounds how long a connection may deliver nothing. It does not
+// limit a transfer that keeps making progress. A sync pass holds the sync lock
+// while it reads objects, and the SDK sets no such limit by default.
+const s3ReadTimeout = time.Minute
 
 // S3Object carries the durable source metadata needed for sync skip checks.
 type S3Object struct {
@@ -39,6 +46,19 @@ var (
 	s3EndpointRegion = regexp.MustCompile(`^s3(?:-fips)?(?:\.dualstack)?[.-]([a-z]+(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com(?:\.cn)?$`)
 )
 
+// s3HTTPClient ends a request that receives nothing for s3ReadTimeout. It stays
+// on HTTP/1.1, because the timeout counts any bytes on the connection and an
+// HTTP/2 server can keep a stalled download alive with pings.
+func s3HTTPClient() *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithReadTimeout(s3ReadTimeout).
+		WithTransportOptions(func(tr *http.Transport) {
+			tr.Protocols = new(http.Protocols)
+			tr.Protocols.SetHTTP1(true)
+			// Cloning the SDK transport has already added h2 to this list.
+			tr.TLSClientConfig.NextProtos = nil
+		})
+}
+
 // s3Client builds an S3-compatible client from standard env vars:
 //
 //	AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION
@@ -47,8 +67,7 @@ var (
 //	                   An "http://" prefix selects insecure transport for
 //	                   loopback endpoints, or with explicit unsafe opt-in.
 //
-// Returning an error here means an s3:// source simply yields nothing,
-// so a misconfigured store never aborts the local sync.
+// A misconfigured store produces a warning while other roots still sync.
 func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	endpoint, secure, err := s3EndpointConfig(os.Getenv("AWS_S3_ENDPOINT"))
 	if err != nil {
@@ -61,7 +80,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	u, err := url.Parse(scheme + endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("invalid S3 endpoint: %q", endpoint)
+		return nil, errors.New("invalid S3 endpoint")
 	}
 	region := os.Getenv("AWS_REGION")
 	if region == "" {
@@ -76,6 +95,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	// Keep credentials explicit and leave checksum-mode defaults unset.
 	cl := s3.NewFromConfig(aws.Config{
 		Region: region, Credentials: s3Credentials(),
+		HTTPClient: s3HTTPClient(),
 	}, func(opts *s3.Options) {
 		// AWS, Google, and Aliyun use virtual-hosted buckets. Other custom
 		// stores keep path-style addressing.
@@ -138,15 +158,14 @@ func s3EndpointConfig(raw string) (endpoint string, secure bool, err error) {
 	case strings.HasPrefix(endpoint, "https://"):
 		endpoint = strings.TrimPrefix(endpoint, "https://")
 	case strings.Contains(endpoint, "://"):
-		return "", false, fmt.Errorf("unsupported S3 endpoint scheme: %q", raw)
+		return "", false, errors.New("unsupported S3 endpoint scheme")
 	}
 
 	if !secure && !isLoopbackS3Endpoint(endpoint) &&
 		!allowUnsafeS3Endpoint() {
-		return "", false, fmt.Errorf(
-			"insecure S3 endpoint %q is only allowed for loopback hosts; "+
+		return "", false, errors.New(
+			"insecure S3 endpoint is only allowed for loopback hosts; " +
 				"set AGENTSVIEW_ALLOW_INSECURE_S3_ENDPOINT=true to override",
-			raw,
 		)
 	}
 	return endpoint, secure, nil
@@ -463,13 +482,39 @@ type S3SessionScanner struct {
 	Sidecars func(all []S3Object) func(uri string) []S3Object
 }
 
+type s3ListingErrorsKey struct{}
+
+type s3ListingErrors struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+// WithS3ListingErrors collects listing warnings across concurrent providers.
+func WithS3ListingErrors(ctx context.Context) (context.Context, func() []string) {
+	c := &s3ListingErrors{}
+	return context.WithValue(ctx, s3ListingErrorsKey{}, c), func() []string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return slices.Clone(c.messages)
+	}
+}
+
+// RecordS3ListingErrors carries warnings with discovery results that outlive a pass.
+func RecordS3ListingErrors(ctx context.Context, messages ...string) {
+	if c, ok := ctx.Value(s3ListingErrorsKey{}).(*s3ListingErrors); ok {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.messages = append(c.messages, messages...)
+	}
+}
+
 // S3PrefixScan is the shared S3 discovery body for the
 // .../<machine>/raw/<provider> layout. Providers reuse it by supplying an
 // S3SessionScanner with their own Keep/Project predicates.
-func S3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
+func S3PrefixScan(root string, scan S3SessionScanner) ([]DiscoveredFile, error) {
 	objects, err := ListS3Objects(root)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("list %s: %w", root, err)
 	}
 	machine := S3MachineForProvider(root, string(scan.Agent))
 	var sidecars func(string) []S3Object
@@ -508,7 +553,7 @@ func S3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 			TranscriptMtime:   obj.LastModified.UnixNano(),
 		})
 	}
-	return out
+	return out, nil
 }
 
 func S3URIWithLast(parts []string, last string) string {

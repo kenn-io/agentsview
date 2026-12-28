@@ -456,15 +456,12 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 
 	var roots []piebaldMessageRow
 	for _, row := range rows {
-		if !row.parentMessageID.Valid {
-			roots = append(roots, row)
-			continue
-		}
-		if _, ok := rowByID[row.parentMessageID.Int64]; !ok {
+		if _, ok := rowByID[row.parentMessageID.Int64]; !row.parentMessageID.Valid || !ok {
 			roots = append(roots, row)
 		}
 	}
-	if len(roots) != 1 {
+	// With one root, only a repeated ID can lead the walk back to itself.
+	if len(roots) != 1 || len(rowByID) != len(rows) {
 		return []piebaldBranch{{rows: rows}}
 	}
 
@@ -474,6 +471,7 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 		path := []piebaldMessageRow{row}
 		current := row
 		for {
+			delete(rowByID, current.id)
 			kids := children[current.id]
 			if len(kids) == 0 {
 				break
@@ -514,6 +512,9 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 
 	mainParent := ""
 	mainRows := walk(roots[0], mainParent)
+	if len(rowByID) != 0 { // The walk never reached these rows.
+		return []piebaldBranch{{rows: rows}}
+	}
 	branches := []piebaldBranch{{rows: mainRows}}
 	branches = append(branches, forkBranches...)
 	return branches

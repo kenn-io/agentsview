@@ -17,7 +17,9 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest"
 )
 
 func writeTraeDB(t *testing.T, path, value string, extraKey string) {
@@ -1003,4 +1005,17 @@ func TestTraeTimeUnmarshalVariants(t *testing.T) {
 	var rfc3339 traeTime
 	require.NoError(t, json.Unmarshal([]byte(`"2024-05-10T08:10:00Z"`), &rfc3339))
 	assert.Equal(t, "2024-05-10T08:10:00Z", rfc3339.UTC().Format(time.RFC3339))
+}
+
+func TestTraeReadsHalfASurrogatePair(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	value := traeStoreValue(t, []any{map[string]any{
+		"sessionId": "s1", "createdAt": 1715340600000, "updatedAt": 1715340900000,
+		"messages": []any{map[string]any{"role": "user", "content": "cut HALF", "turnIndex": 0}},
+	}})
+	writeTraeDB(t, filepath.Join(root, "globalStorage", traeStateDBName), strings.Replace(value, "HALF", `\ud83d`, 1), "unrelated")
+	provider, ok := newTestProvider(parser.AgentTrae, parser.ProviderConfig{Roots: []string{root}, Machine: "m"})
+	require.True(t, ok)
+	parsertest.CheckReadsHalfSurrogatePair(t, provider)
 }

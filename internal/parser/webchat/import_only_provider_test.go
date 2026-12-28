@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,10 +81,10 @@ func TestImportOnlyProviderContentCapabilitiesMatchParsedExports(t *testing.T) {
 		},
 		parser.AgentClaudeAI: func(p parser.Provider, fn func(parser.ParseResult) error) error {
 			return p.(ClaudeAIExportParser).ParseClaudeAIExport(
-				strings.NewReader(claudeAIExport), fn)
+				strings.NewReader(claudeAIExport), failOnClaudeAIError(fn))
 		},
 		parser.AgentGeminiApps: func(p parser.Provider, fn func(parser.ParseResult) error) error {
-			_, err := p.(GeminiAppsExportParser).ParseGeminiAppsExport(geminiPath, fn)
+			_, err := p.(GeminiAppsExportParser).ParseGeminiAppsExport(geminiPath, time.UTC, fn)
 			return err
 		},
 		// AgentsView reads no Grok web export; only Chrome Sync's parser fills

@@ -1,13 +1,17 @@
 package parser
 
 import (
+	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/tidwall/gjson"
+
+	"go.kenn.io/agentsview/internal/pricing"
 )
 
 // PreservesStoredSessionName reports whether a parse carries no title signal
@@ -188,3 +192,35 @@ func IsPiRawCaptureAgent(agent AgentType) bool {
 }
 
 var VibeUnifiedSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Roo Code and legacy Kilo stored Anthropic input without cache before
+// 416fa5727e. Later requests can still come from older installations.
+func RooLegacyInput(ts int64, protocol string, total, cache int) bool {
+	change := time.Date(2025, time.October, 31, 19, 14, 29, 0, time.UTC).UnixMilli()
+	return total < cache || (protocol == "anthropic" && ts > 0 && ts < change)
+}
+
+func ExtractClaudeUsage(msg *ParsedMessage, usageResult gjson.Result) {
+	if usageResult.Exists() {
+		if usageResult.Get("speed").String() == "fast" {
+			msg.ProviderID = pricing.AnthropicFastProviderID
+		}
+		msg.TokenUsage = jsontext.Value(usageResult.Raw)
+		msg.HasOutputTokens = usageResult.Get("output_tokens").Exists()
+		msg.HasContextTokens = usageResult.Get("input_tokens").Exists() ||
+			usageResult.Get("cache_creation_input_tokens").Exists() ||
+			usageResult.Get("cache_read_input_tokens").Exists()
+
+		input := int(usageResult.Get("input_tokens").Int())
+		cacheCreation := int(usageResult.Get(
+			"cache_creation_input_tokens",
+		).Int())
+		cacheRead := int(usageResult.Get(
+			"cache_read_input_tokens",
+		).Int())
+		msg.OutputTokens = int(usageResult.Get(
+			"output_tokens",
+		).Int())
+		msg.ContextTokens = input + cacheCreation + cacheRead
+	}
+}

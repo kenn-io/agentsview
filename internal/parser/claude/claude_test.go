@@ -711,7 +711,7 @@ func TestClaudeIncrementalStoredIdentityAppendStaysIncremental(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	msgs, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
+	msgs, _, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
 		path, info.Size(), claudeIncrementalScan{
 			startOrdinal:  1,
 			lastEntryUUID: "u1",
@@ -761,7 +761,7 @@ func TestClaudeIncrementalNewIdentityFieldStillEscalates(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
+	_, _, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
 		path, info.Size(), claudeIncrementalScan{
 			startOrdinal:  1,
 			lastEntryUUID: "u1",
@@ -859,6 +859,14 @@ func TestClaudeRenameSetsDisplayName(t *testing.T) {
 			require.Len(t, results, 1)
 			assert.Equal(t, tc.wantDisplay, results[0].Session.SessionName)
 		})
+	}
+}
+
+func TestClaudeFastProvider(t *testing.T) {
+	for usage, want := range map[string]string{`{"speed":"fast"}`: "anthropic-fast", `{"speed":"standard"}`: "", `{}`: ""} {
+		var msg parser.ParsedMessage
+		extractClaudeTokenFields(&msg, `{"message":{"usage":`+usage+`}}`)
+		assert.Equal(t, want, msg.ProviderID, usage)
 	}
 }
 

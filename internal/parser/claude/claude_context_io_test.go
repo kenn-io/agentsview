@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -45,10 +45,7 @@ func TestClaudeDAGPostProcessingStopsAfterContextCancellation(t *testing.T) {
 			entryType: "user", line: `{"type":"user","message":{"content":"x"}}`,
 		}
 	}
-	_, _, err := parseDAG(
-		testkit.NewCancelOnErrCheckContext(t, 2), entries, "session", "project", "machine", "",
-		parser.FileInfo{}, nil, time.Time{}, time.Time{}, claudeSessionMeta{}, false,
-	)
+	_, _, err := buildClaudeDAG(testkit.NewCancelOnErrCheckContext(t, 2), entries)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

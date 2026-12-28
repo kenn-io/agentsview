@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -138,7 +139,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// The brain transcript fills steps the database left empty, and stands
 	// in for a database that yields nothing. A read error matters only in
 	// the second case, so it is held until a fallback needs the transcript.
-	brainTranscriptEntries, brainTranscriptErr := readAntigravityBrainTranscript(
+	brainTranscriptEntries, skipped, brainTranscriptErr := readAntigravityBrainTranscript(
 		antigravityBrainTranscriptPath(root, id),
 	)
 	if os.IsNotExist(brainTranscriptErr) {
@@ -348,6 +349,12 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 
 	for i := range messages {
 		messages[i].Ordinal = i
+		for j := range messages[i].ToolCalls {
+			call := &messages[i].ToolCalls[j]
+			if call.FilePath == "" && (call.Category == "Edit" || call.Category == "Write") && parser.ValidJSONText(call.InputJSON) {
+				call.FilePath = parser.AgyUnquotePath(gjson.Get(call.InputJSON, "TargetFile").Str)
+			}
+		}
 	}
 	sort.SliceStable(messages, func(i, j int) bool {
 		return messages[i].Timestamp.Before(messages[j].Timestamp)
@@ -407,14 +414,11 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	var firstMessage string
 	var userCount int
 	var startedAt, endedAt time.Time
-	for _, m := range messages {
+	for i, m := range messages {
 		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
-				firstMessage = parser.Truncate(
-					strings.ReplaceAll(m.Content, "\n", " "),
-					300,
-				)
+				firstMessage = antigravityNameFromMessage(&messages[i])
 			}
 		}
 		if !m.Timestamp.IsZero() {
@@ -445,6 +449,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	}
 
 	sess := &parser.ParsedSession{
+		MalformedLines:     skipped,
 		ID:                 antigravityCLIIDPrefix + storageID,
 		Project:            project,
 		Cwd:                cwd,
@@ -1001,6 +1006,38 @@ func canonicalAntigravityWorkspace(workspace string) string {
 		cleaned = strings.ToLower(cleaned[:1]) + cleaned[1:]
 	}
 	return cleaned
+}
+
+// T3 Code can put its instructions on either side of the request.
+// Match greedily so a request can quote </user_request>.
+const (
+	antigravityT3Instructions = `<t3_code_instructions>.*?</t3_code_instructions>`
+	antigravityT3Request      = `<user_request>\s*(\S.*)</user_request>`
+)
+
+var antigravityT3RequestRegex = regexp.MustCompile(
+	`(?s)^\s*(?:<USER_REQUEST>\s*)?(?:` +
+		antigravityT3Instructions + `\s*` + antigravityT3Request + `|` +
+		antigravityT3Request + `\s*` + antigravityT3Instructions + `)\s*(?:<|$)`,
+)
+
+func antigravityFirstMessage(content string) string {
+	if match := antigravityT3RequestRegex.FindStringSubmatch(content); match != nil {
+		content = strings.ReplaceAll(cmp.Or(match[1], match[2]), "\r\n", "\n")
+		if line, rest, _ := strings.Cut(content, "\n"); strings.HasPrefix(line, "[T3 Code: ") && parser.IsHarnessMessage(line) {
+			content = cmp.Or(strings.TrimSpace(rest), content)
+		}
+	}
+	return parser.Truncate(strings.ReplaceAll(content, "\n", " "), 300)
+}
+
+// antigravityNameFromMessage names a session from m, and keeps a request a
+// person sent through T3 Code out of built-in automation patterns.
+func antigravityNameFromMessage(m *parser.ParsedMessage) string {
+	if antigravityT3RequestRegex.MatchString(m.Content) {
+		m.SourceSubtype = parser.SourceSubtypeAcceptedPlan
+	}
+	return antigravityFirstMessage(m.Content)
 }
 
 var antigravityCLIUserRequestRegex = regexp.MustCompile(
@@ -2031,17 +2068,9 @@ func parseAntigravityCLITrajectory(
 			var toolHeaders []string
 
 			for _, tc := range pr.ToolCalls {
-				cat := parser.NormalizeToolCategory(tc.Name)
-				detail := parser.AgyToolDetail(tc.Name, tc.ArgumentsJSON)
-				header := parser.FormatToolHeader(cat, detail)
-				toolHeaders = append(toolHeaders, header)
-
-				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: tc.ID,
-					ToolName:  tc.Name,
-					Category:  cat,
-					InputJSON: tc.ArgumentsJSON,
-				})
+				call := parser.AntigravityToolCall(tc.ID, tc.Name, tc.ArgumentsJSON)
+				toolCalls = append(toolCalls, call)
+				toolHeaders = append(toolHeaders, parser.FormatToolHeader(call.Category, parser.AgyToolDetail(call)))
 			}
 
 			content := pr.Response

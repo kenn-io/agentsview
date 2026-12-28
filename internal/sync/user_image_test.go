@@ -235,3 +235,32 @@ func TestDropPromptImageSyncAndParseDiff(t *testing.T) {
 	assert.Equal(t, 1, report.Totals.Identical, "%+v", report.Sessions)
 	assert.Zero(t, report.Totals.Changed)
 }
+
+func TestClaudeTruncatedRewriteUnderKeepTakesChangedPromptImage(t *testing.T) {
+	t.Parallel()
+	const ts = "2026-09-01T10:00:00Z"
+	const id = "changed-image-session"
+	prompt := func(shade uint8) string {
+		png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: shade, A: 255})
+		return `{"type":"user","uuid":"u1","timestamp":"` + ts + `","message":{"content":[{"type":"text","text":"look at this"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}]}}` + "\n"
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "test-proj", id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	original := prompt(100) + testjsonl.NewSessionBuilder().AddClaudeAssistant(ts, "answer").String()
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	database := openTestDB(t)
+	database.SetAssetsDir(t.TempDir())
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	before := messageContents(t, database, id)
+	require.Len(t, before, 2)
+	require.NoError(t, os.WriteFile(path, []byte(prompt(200)+`{"type":"assistant","timest`), 0o600))
+
+	require.NoError(t, engine.SyncSingleSession(id))
+
+	after := messageContents(t, database, id)
+	require.Len(t, after, 1)
+	assert.NotEqual(t, before[0], after[0])
+}

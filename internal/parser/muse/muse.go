@@ -89,7 +89,7 @@ func readMuseLog(ctx context.Context, path string, limit int) (museLog, error) {
 		case value.Get("retained_frame").Exists():
 			value.Get("children").ForEach(func(_, child gjson.Result) bool {
 				raw := child.Get("record_json").Str
-				if !gjson.Valid(raw) {
+				if !parser.ValidJSONText(raw) {
 					log.malformedLines++
 					return true
 				}
@@ -522,7 +522,7 @@ func museToolCall(call gjson.Result) (parser.ParsedToolCall, string) {
 	args := call.Get("args")
 	input := args.Raw
 	if args.Type == gjson.String {
-		if gjson.Valid(args.Str) {
+		if parser.ValidJSONText(args.Str) {
 			input = args.Str
 		}
 	}

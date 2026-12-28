@@ -5,7 +5,6 @@
 package kilolegacy
 
 import (
-	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func kiloLegacyDiscoverMatchesForTest(t *testing.T, root string) []parser.SingleFileMatch {
@@ -128,7 +128,7 @@ func TestParseKiloLegacySessionBasic(t *testing.T) {
 			"text": `{"tool":"readFile","path":"src/foo.ts"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, parsedMsgs, err := parseKiloLegacySession(t.Context(),
 		taskDir, "myproject", "testmachine",
@@ -189,7 +189,7 @@ func TestParseKiloLegacySessionProjectFromWorkspaceDir(t *testing.T) {
 			"text": `Current Workspace Directory (/Users/dev/code/widgets) Files\nsrc/main.go`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "hintproject", "h")
 	require.NoError(t, err)
@@ -222,7 +222,7 @@ func TestParseKiloLegacySessionProjectFromAPIHistoryFallback(t *testing.T) {
 			"text": "Do the thing",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	api := `[
 		{"role":"user","content":[{"type":"text","text":"<environment_details>\n# Current Workspace Directory (/Users/dev/code/gadget) Files\nsrc/main.go\n</environment_details>"}]},
 		{"role":"assistant","content":[{"type":"text","text":"ok"}]}
@@ -321,7 +321,7 @@ func TestParseKiloLegacySessionReadFileExtractsEmbeddedResult(t *testing.T) {
 			"text": `{"tool":"readFile","path":"src/foo.ts","content":"hi"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -351,7 +351,7 @@ func TestParseKiloLegacySessionAppliedDiffKeepsDiff(t *testing.T) {
 			"text": `{"tool":"appliedDiff","path":"src/foo.ts","diff":"@@ -1 +1 @@\\n-old\\n+new","content":"dummy"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -397,7 +397,7 @@ func TestParseKiloLegacySessionCommandOutputPairsAndFlagsError(t *testing.T) {
 			"text": "exit status: 1\nexit code 1",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -454,7 +454,7 @@ func TestParseKiloLegacySessionEmptyCommandOutputStillCompletes(t *testing.T) {
 			"text": "",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -485,7 +485,7 @@ func TestParseKiloLegacySessionMCPResponsePairs(t *testing.T) {
 			"text": "search results",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -530,7 +530,7 @@ func TestParseKiloLegacySessionMCPUseMcpToolShape(t *testing.T) {
 			"text": "<snapshot result>",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -618,7 +618,7 @@ func TestParseKiloLegacySessionCompactBoundaryEmitted(t *testing.T) {
 			"text": "Continuing",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -646,7 +646,7 @@ func TestParseKiloLegacySessionDiffErrorPairsPendingToolCall(t *testing.T) {
 			"say": "diff_error", "text": "search text not found",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -677,7 +677,7 @@ func TestParseKiloLegacySessionReasoningEmittedAsThinking(t *testing.T) {
 			"text": "answer",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -704,7 +704,7 @@ func TestParseKiloLegacySessionSkipsPartialMessages(t *testing.T) {
 			"text": "second",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	_, parsedMsgs, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -724,6 +724,13 @@ func TestParseKiloLegacySessionMissingMessagesFileIsEmptySession(t *testing.T) {
 	require.NotNil(t, sess, "session should still be returned")
 	assert.Empty(t, msgs, "no ui_messages means no parsed messages")
 	assert.Equal(t, 0, sess.MessageCount)
+}
+
+func TestKiloLegacyAnthropicInput(t *testing.T) {
+	const request = `{"apiProtocol":"anthropic","tokensIn":15000,"cacheWrites":10000}`
+	peak, input, _, _, _, _, _, _, _ := kiloExtractAPIRequestStats(request, 1759276801000)
+	assert.Equal(t, 15000, input)
+	assert.Equal(t, 25000, peak)
 }
 
 func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
@@ -756,21 +763,20 @@ func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 			"text": `{"tokensIn":2500,"tokensOut":120,"cacheReads":400,"cost":0.034,"inferenceProvider":"Z.AI","usageMissing":false}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
 	assert.Equal(t, 170, sess.TotalOutputTokens,
 		"output tokens are summed across api_req_started events")
-	assert.Equal(t, 2500+400, sess.PeakContextTokens,
-		"peak = max(tokensIn + cacheReads across events)")
+	assert.Equal(t, 2500, sess.PeakContextTokens)
 	assert.True(t, sess.HasPeakContextTokens)
 	assert.True(t, sess.HasTotalOutputTokens)
 	assert.True(t, sess.AggregateTokenPresenceKnown)
 	require.Len(t, sess.UsageEvents, 1)
 	ev := sess.UsageEvents[0]
 	assert.Equal(t, 170, ev.OutputTokens)
-	assert.Equal(t, 1000+2500, ev.InputTokens,
+	assert.Equal(t, 800+2100, ev.InputTokens,
 		"input tokens are summed across api_req_started events")
 	require.NotNil(t, ev.Cost,
 		"present-positive cost should populate Cost")
@@ -795,7 +801,7 @@ func TestParseKiloLegacySessionQuantizesEachRequestCostBeforeSumming(
 			"text": `{"tokensIn":1,"cost":0.0000004,"inferenceProvider":"Z.AI"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 
@@ -815,7 +821,7 @@ func TestParseKiloLegacySessionInvalidCostPreservesTokenUsage(t *testing.T) {
 			"text": `{"tokensIn":1,"cost":-0.01,"inferenceProvider":"Z.AI"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 
@@ -867,7 +873,7 @@ func TestParseKiloLegacySessionModelFromAPIHistory(t *testing.T) {
 			"text": "third",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -877,8 +883,6 @@ func TestParseKiloLegacySessionModelFromAPIHistory(t *testing.T) {
 	require.Len(t, sess.UsageEvents, 1)
 	assert.Empty(t, sess.UsageEvents[0].Model,
 		"usage event omits model when multiple distinct models observed")
-	assert.Equal(t, 1000+2500, sess.UsageEvents[0].InputTokens,
-		"input tokens are summed across api_req_started events")
 
 	// Every assistant turn carries the session's effective model.
 	var asstModels []string
@@ -925,7 +929,7 @@ func TestParseKiloLegacySessionOrphanToolCallTermination(t *testing.T) {
 			"text": `{"tool":"readFile","path":"src/foo.ts"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -951,7 +955,7 @@ func TestParseKiloLegacySessionFinishTaskIsClean(t *testing.T) {
 			"text": `{"tool":"finishTask"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -973,7 +977,7 @@ func TestParseKiloLegacySessionFinishTaskOnlyIsClean(t *testing.T) {
 			"text": `{"tool":"finishTask"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -1086,7 +1090,7 @@ func TestKiloLegacyParseFileReturnsUsageFromUI(t *testing.T) {
 			"text": `{"tokensIn":500,"tokensOut":10,"cacheReads":0,"cost":0.0015,"usageMissing":false}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	matches := kiloLegacyDiscoverMatchesForTest(t, root)
 	require.Len(t, matches, 1)
@@ -1104,14 +1108,6 @@ func TestKiloLegacyParseFileReturnsUsageFromUI(t *testing.T) {
 	require.Len(t, results[0].Session.UsageEvents, 1)
 }
 
-// mustWriteJSON marshalls v and writes it to path.
-func mustWriteJSON(t *testing.T, path string, v any) {
-	t.Helper()
-	b, err := json.Marshal(v)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, b, 0o644))
-}
-
 // mustWriteRaw writes raw bytes to path.
 func mustWriteRaw(t *testing.T, path, raw string) {
 	t.Helper()
@@ -1121,7 +1117,7 @@ func mustWriteRaw(t *testing.T, path, raw string) {
 func TestParseKiloLegacySessionCostAbsentNoUsageEvents(t *testing.T) {
 	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []kiloLegacyMessage{
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "hello"},
 	})
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
@@ -1146,7 +1142,7 @@ func TestParseKiloLegacySessionToolUseIDsUnique(t *testing.T) {
 		},
 		{Timestamp: 1688836855000, Type: "say", Say: "command_output", Text: "ok"},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1173,7 +1169,7 @@ func TestParseKiloLegacySessionResultEventTimestamp(t *testing.T) {
 			Text: "file1\nfile2",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1211,7 +1207,7 @@ func TestParseKiloLegacySessionImageOnlyMessages(t *testing.T) {
 			},
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	sess, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
@@ -1237,7 +1233,7 @@ func TestParseKiloLegacySessionSkillDetection(t *testing.T) {
 			Text: `{"tool":"skill","skillName":"my-skill","path":".codex/skills/my-skill/SKILL.md"}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1271,7 +1267,7 @@ func TestParseKiloLegacySessionMetadataMessageSkipped(t *testing.T) {
 			Text: "response",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1287,7 +1283,7 @@ func TestParseKiloLegacySessionMetadataMessageSkipped(t *testing.T) {
 func TestKiloLegacyFingerprintChangesOnAPIHistoryMutation(t *testing.T) {
 	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []kiloLegacyMessage{
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []kiloLegacyMessage{
 		{Timestamp: 1688836851000, Type: "say", Say: "text", Text: "hello"},
 	})
 
@@ -1296,7 +1292,7 @@ func TestKiloLegacyFingerprintChangesOnAPIHistoryMutation(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mutate api_conversation_history.json and verify fingerprint changes.
-	mustWriteJSON(t, filepath.Join(taskDir, "api_conversation_history.json"),
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "api_conversation_history.json"),
 		[]kiloLegacyAPIHistoryMessage{
 			{Role: "user", Content: []struct {
 				Text string `json:"text"`
@@ -1325,7 +1321,7 @@ func TestParseKiloLegacySessionCodebaseSearchResultPairs(t *testing.T) {
 			Text: `{"tool":"codebaseSearch","content":{"query":"find foo","results":[{"filePath":"src/foo.ts","score":0.9}]}}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1370,7 +1366,7 @@ func TestParseKiloLegacySessionCodebaseSearchResultStandalone(t *testing.T) {
 			Text: `{"tool":"codebaseSearch","content":{"query":"orphan","results":[]}}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1419,7 +1415,7 @@ func TestParseKiloLegacySessionFollowupUnwrapsJSON(t *testing.T) {
 			Text: `{"question":"Should I proceed with the refactor?","suggest":["Yes","No"]}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1448,7 +1444,7 @@ func TestParseKiloLegacySessionCompletionResultUnwrapsJSON(t *testing.T) {
 			Text: `{"suggest":"The refactor is complete. All tests pass."}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
@@ -1494,7 +1490,7 @@ func TestParseKiloLegacySessionPartialCostExcluded(t *testing.T) {
 			"text": `{"tokensIn":2500,"tokensOut":120,"cacheReads":400,"cost":0.034,"inferenceProvider":"Z.AI","usageMissing":false}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -1529,7 +1525,7 @@ func TestParseKiloLegacySessionWorkspaceDirExcluded(t *testing.T) {
 			"text": `{"tokensIn":2500,"tokensOut":120,"cacheReads":400,"cost":0.034,"inferenceProvider":"Z.AI","usageMissing":false}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err)
@@ -1595,7 +1591,7 @@ func TestParseKiloLegacySessionMalformedAPIHistoryContinues(t *testing.T) {
 			"text": `{"tokensIn":500,"tokensOut":10,"cost":0.001,"usageMissing":false}`,
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "", "h")
 	require.NoError(t, err,
@@ -1617,7 +1613,7 @@ func TestParseKiloLegacySessionUnpairedCommandOutputIsMarkedToolOutput(
 			Text: "secret=abc123",
 		},
 	}
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), msgs)
 	_, parsed, err := parseKiloLegacySession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 

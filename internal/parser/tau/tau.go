@@ -74,6 +74,9 @@ func readTauEntries(ctx context.Context, path string) ([]tauEntry, error) {
 }
 
 func appendTauEntry(entries *[]tauEntry, line []byte) error {
+	if parser.NestsTooDeep(line) {
+		return errors.New("tau record is nested too deeply")
+	}
 	if !utf8.Valid(line) {
 		return errors.New("tau record is not valid UTF-8")
 	}

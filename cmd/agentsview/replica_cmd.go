@@ -42,6 +42,9 @@ func newReplicaPushCommand(backend storage.Replica) *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankLists(cmd, "projects", "exclude-projects"); err != nil {
+				return err
+			}
 			targetName := ""
 			if len(args) == 1 {
 				targetName = args[0]

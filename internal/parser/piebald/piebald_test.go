@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -394,6 +395,32 @@ func TestParsePiebaldSessionSubagentToolCall(t *testing.T) {
 	assert.Equal(t, "piebald:99", call.SubagentSessionID)
 }
 
+func TestParsePiebaldSessionResultsKeepsDisconnectedCycle(t *testing.T) {
+	t.Parallel()
+	dbPath := newPiebaldTestDB(t)
+	execPiebaldTestSQL(t, dbPath,
+		`INSERT INTO chats (id, title, created_at, updated_at, is_deleted, message_count)
+		 VALUES (42, 'Cycle', '2026-05-01T10:00:00Z', '2026-05-01T10:05:00Z', 0, 3)`)
+	execPiebaldTestSQL(t, dbPath,
+		`INSERT INTO messages (id, parent_chat_id, parent_message_id, role, created_at, updated_at, status, enabled)
+		 VALUES (100, 42, NULL, 'user', '2026-05-01T10:00:01Z', '2026-05-01T10:00:01Z', 'completed', 1),
+		        (101, 42, 102, 'assistant', '2026-05-01T10:00:02Z', '2026-05-01T10:00:02Z', 'completed', 1),
+		        (102, 42, 101, 'user', '2026-05-01T10:00:03Z', '2026-05-01T10:00:03Z', 'completed', 1)`)
+	seedPiebaldTextParts(t, dbPath,
+		piebaldTextPartSeed{1000, 100, 0, "first", false},
+		piebaldTextPartSeed{1001, 101, 0, "second", false},
+		piebaldTextPartSeed{1002, 102, 0, "third", false},
+	)
+	results, err := parsePiebaldSessionResults(t.Context(), dbPath, "42", "machine", false)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	var got []string
+	for _, m := range results[0].Messages {
+		got = append(got, m.Content)
+	}
+	assert.Equal(t, []string{"first", "second", "third"}, got)
+}
+
 func TestParsePiebaldSessionResultsSplitsForks(t *testing.T) {
 	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
@@ -518,4 +545,13 @@ func TestListPiebaldSessionMetaSkipsDeletedAndEmpty(t *testing.T) {
 	require.Len(t, metas, 1)
 	assert.Equal(t, "1", metas[0].SessionID)
 	assert.Equal(t, dbPath+"#1", metas[0].VirtualPath)
+}
+
+func TestPiebaldRepeatedIDKeepsRowOrder(t *testing.T) {
+	t.Parallel()
+	parent := func(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: true} }
+	rows := []piebaldMessageRow{{id: 1}, {id: 2, parentMessageID: parent(1)}, {id: 1, parentMessageID: parent(2)}}
+	branches := splitPiebaldBranches(rows)
+	require.Len(t, branches, 1)
+	assert.Equal(t, rows, branches[0].rows)
 }

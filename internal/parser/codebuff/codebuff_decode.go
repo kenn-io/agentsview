@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // Wire structs for chat-messages.json. Only fields the parser consumes are
@@ -425,7 +425,7 @@ func codebuffEnvelopeAttachmentLines(m *codebuffWireMessage) []string {
 		if a.Preview != "" {
 			preview := a.Preview
 			if len(preview) > codebuffTextPreviewMaxBytes {
-				preview = stringutil.SafeTruncate(
+				preview = textcut.PrefixBytes(
 					preview, codebuffTextPreviewMaxBytes-3) + "…"
 			}
 			lines = append(lines, preview)
@@ -611,7 +611,7 @@ func codebuffAskUserAnswerLines(b *codebuffWireBlock) []string {
 			if q.Header != "" {
 				label = q.Header
 			} else {
-				label = stringutil.SafeTruncate(
+				label = textcut.PrefixBytes(
 					q.Question, codebuffAskUserLabelMaxBytes)
 			}
 		}

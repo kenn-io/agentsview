@@ -169,7 +169,7 @@ func (p *antigravityProvider) Parse(
 		sess.ParentSessionID = antigravityIDPrefix + parent
 		sess.RelationshipType = parser.RelSubagent
 	}
-	applyAntigravityTitle(ctx, sess, src.Root, src.ID)
+	applyAntigravityTitle(ctx, sess, msgs, src.Root, src.ID)
 	if antigravityHashCoversSummary(req.Fingerprint.Hash, summaries.fingerprintDigest(src.ID)) {
 		sess.File.Hash = req.Fingerprint.Hash
 	}

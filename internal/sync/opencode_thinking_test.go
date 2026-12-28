@@ -160,7 +160,7 @@ func TestOpenCodeThinkingUpgradeReparsesUnchangedSources(t *testing.T) {
 	// thinking_text was empty, inline [Thinking] markers and has_thinking were
 	// already stored, and one session's source has since disappeared.
 	require.NoError(t, os.Remove(missingDBPath))
-	conn, err := sql.Open("sqlite3", archivePath)
+	conn, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `UPDATE messages SET thinking_text = ''`)
 	require.NoError(t, err)

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -64,11 +64,11 @@ func printProjectResolution(w io.Writer, resolution service.ProjectResolution) e
 	if resolution.HasSessions {
 		sessions = "recorded"
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Project:\t%s\n", sanitizeTerminal(resolution.Project))
-	fmt.Fprintf(tw, "Project key:\t%s\n", resolution.ProjectKey)
-	fmt.Fprintf(tw, "Source:\t%s\n", resolution.Source)
-	fmt.Fprintf(tw, "Sessions:\t%s\n", sessions)
-	fmt.Fprintf(tw, "Directory:\t%s\n", sanitizeTerminal(resolution.Cwd))
-	return tw.Flush()
+	return termtext.WriteTable(w, [][]string{
+		{"Project:", resolution.Project},
+		{"Project key:", resolution.ProjectKey},
+		{"Source:", resolution.Source},
+		{"Sessions:", sessions},
+		{"Directory:", resolution.Cwd},
+	})
 }

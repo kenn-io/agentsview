@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 // validVectorConfig returns a VectorConfig with every field enabled
@@ -770,7 +772,7 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 			"vector": map[string]any{
 				"enabled": true,
 				"embeddings": map[string]any{
-					"model":                "nomic-embed-text",
+					"model":                "embeddinggemma",
 					"dimension":            768,
 					"model_context_tokens": 32000,
 					"servers": map[string]any{
@@ -979,7 +981,7 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 			{
 				name: "endpoint server",
 				embeddings: map[string]any{
-					"model": "nomic-embed-text", "dimension": 768,
+					"model": "embeddinggemma", "dimension": 768,
 					"servers": map[string]any{"remote": map[string]any{"endpoint": "http://localhost:11434/v1"}},
 				},
 				server: "remote", wantBatchSize: 32, wantConcurrency: 4, wantTimeout: "30s",
@@ -1024,7 +1026,7 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 				cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 					"enabled": true,
 					"embeddings": map[string]any{
-						"model": "nomic-embed-text", "dimension": 768,
+						"model": "embeddinggemma", "dimension": 768,
 						"servers": map[string]any{"s": tt.server},
 					},
 				}})
@@ -1298,7 +1300,7 @@ func TestVectorConfigTOMLLoadUnknownKeys(t *testing.T) {
 			"vector": map[string]any{
 				"enabled": true,
 				"embeddings": map[string]any{
-					"model":                "nomic-embed-text",
+					"model":                "embeddinggemma",
 					"dimension":            768,
 					"model_context_tokens": 32000,
 					"servers": map[string]any{
@@ -1488,4 +1490,75 @@ func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
 			assert.True(t, got.Vector.Embeddings.RequestDimensions)
 		})
 	}
+}
+
+func TestStockOllamaMigration(t *testing.T) {
+	_, bundleErr := embedassets.CurrentBundle()
+	for _, tc := range []struct {
+		name, model, recipe, server, extra string
+		move                               bool
+	}{
+		{"tuned", "nomic-embed-text", "dimension=768", "local", "timeout='17m'\nconcurrency=2", true},
+		{"current", "nomic-embed-text:latest", "dimension=768\nmax_input_chars=4000\nmodel_context_tokens=2048\nquery_prefix='search_query: '\ndocument_prefix='search_document: '", "local", "", true},
+		{"older", "nomic-embed-text:v1.5", "dimension=768\nmax_input_chars=8192\nmodel_context_tokens=32000", "local", "", true},
+		{"switch", "nomic-embed-text", "dimension=768", "default", "", false},
+		{"custom", "nomic-embed-text", "dimension=768\nquery_prefix='find: '", "local", "", false},
+		{"custom dimension", "nomic-embed-text", "dimension=1024", "local", "", false},
+		{"custom limit", "nomic-embed-text", "dimension=768\nmax_input_chars=3000", "local", "", false},
+		{"automatic recall only", "nomic-embed-text", "dimension=768", "local", "[vector.embed]\nrun_after_sync=false\nbackstop_interval='off'\nrecall=true", false},
+		{"postgres reader", "nomic-embed-text", "dimension=768", "local", "[pg]\nurl='postgres://example/db'\npush_vectors=false", false},
+		{"clickhouse reader", "nomic-embed-text", "dimension=768", "local", "[clickhouse.archive]\nurl='clickhouse://example/db'\npush_vectors=false", false},
+		{"second", "nomic-embed-text", "dimension=768\ndefault_server='local'", "local", "[vector.embeddings.servers.second]\nendpoint='http://other:11434/v1'", false},
+		{"remote", "nomic-embed-text", "dimension=768", "local", "", false},
+		{"disabled", "nomic-embed-text", "dimension=768", "local", "", false},
+		{"cpu fallback", "nomic-embed-text", "dimension=768", "local", "ollama_cpu_fallback=true", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newConfigFixture(t)
+			host := "localhost"
+			if tc.name == "remote" {
+				host = "other"
+			}
+			f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled=%t\n[vector.embeddings]\nmodel='%s'\n%s\n[vector.embeddings.servers.%s]\nendpoint='http://%s:11434/v1'\n%s\n", tc.name != "disabled", tc.model, tc.recipe, tc.server, host, tc.extra))
+			cfg := f.LoadMinimal(t)
+			assert.Equal(t, tc.model, cfg.Vector.Embeddings.Model, "loading alone must not switch")
+			move := tc.move && bundleErr == nil
+			assert.Equal(t, move, cfg.CanMigrateStockOllama())
+			err := cfg.SaveInstalledGranite()
+			reloaded := f.LoadMinimal(t)
+			if !move {
+				require.Error(t, err)
+				assert.Equal(t, tc.model, reloaded.Vector.Embeddings.Model)
+				return
+			}
+			require.NoError(t, err)
+			for _, got := range []Config{cfg, reloaded} {
+				assert.Equal(t, defaultModel, got.Vector.Embeddings.Model)
+				name, server, err := got.Vector.Embeddings.Server(tc.server)
+				require.NoError(t, err)
+				assert.Equal(t, name, got.Vector.Embeddings.ResolvedDefaultServer())
+				assert.Empty(t, server.Endpoint)
+				assert.Equal(t, 384, got.Vector.Embeddings.Dimension)
+				if tc.name == "tuned" {
+					assert.Equal(t, "17m", server.Timeout)
+					assert.Equal(t, 2, server.Concurrency)
+				}
+			}
+		})
+	}
+}
+
+func TestSaveInstalledGraniteKeepsNewerSetup(t *testing.T) {
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		t.Skip(err)
+	}
+	const stock = "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n"
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, stock)
+	cfg := f.LoadMinimal(t)
+	f.WriteConfigText(t, strings.Replace(stock, "localhost", "other", 1))
+	require.Error(t, cfg.SaveInstalledGranite())
+	_, server, err := f.LoadMinimal(t).Vector.Embeddings.Server("")
+	require.NoError(t, err)
+	assert.Equal(t, "http://other:11434/v1", server.Endpoint)
 }

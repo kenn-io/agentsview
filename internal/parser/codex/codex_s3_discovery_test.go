@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest"
 )
 
 // TestCodexSourceSetDiscoversS3Sessions verifies the Codex source set enumerates
@@ -46,4 +48,8 @@ func TestCodexSourceSetDiscoversS3Sessions(t *testing.T) {
 	assert.Equal(t, int64(11), s3.Size)
 	assert.Equal(t, mtime.UnixNano(), s3.MtimeNS)
 	assert.Contains(t, s3.Fingerprint, "rollout")
+}
+
+func TestCodexS3ListingFailure(t *testing.T) {
+	parsertest.CheckS3ListingFailure(t, parser.AgentCodex, "/2026/06/24/rollout-2026-06-24T00-00-00-11111111-1111-4111-8111-111111111111.jsonl", newTestProvider)
 }

@@ -1235,9 +1235,11 @@ type IncrementalOutcome struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
-	TerminationStatus    *TerminationStatus
-	ForceReplace         bool
-	FullParseReason      string
+	// SessionTotal replaces the session's recorded total; nil keeps it.
+	SessionTotal      *ParsedSessionTotal
+	TerminationStatus *TerminationStatus
+	ForceReplace      bool
+	FullParseReason   string
 }
 
 // IncrementalStatus describes how an incremental parse attempt should proceed.

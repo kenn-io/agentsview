@@ -51,7 +51,12 @@ func discoverCursorS3ByRoot(
 		if !parser.IsS3URI(root) {
 			continue
 		}
-		for _, file := range parser.S3PrefixScan(root, cursorS3Scanner()) {
+		files, err := parser.S3PrefixScan(root, cursorS3Scanner())
+		if err != nil {
+			parser.RecordS3ListingErrors(ctx, err.Error())
+			continue
+		}
+		for _, file := range files {
 			candidates = append(candidates, cursorS3Transcript{
 				root: root,
 				file: file,

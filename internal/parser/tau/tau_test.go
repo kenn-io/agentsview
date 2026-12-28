@@ -375,3 +375,14 @@ func TestTauUsageJSONIsStable(t *testing.T) {
 	require.Len(t, result.Messages, 1)
 	assert.Equal(t, `{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":0,"output_tokens":0}`, string(result.Messages[0].TokenUsage))
 }
+
+func TestTauRejectsDeepAncestor(t *testing.T) {
+	t.Parallel()
+	lines := tauBaseEntries()
+	deep := strings.Repeat("[", parser.MaxJSONNesting) + strings.Repeat(" ", parser.NestingCheckBytes) + strings.Repeat("]", parser.MaxJSONNesting)
+	lines[3] = strings.Replace(lines[3], `"a.txt"`, deep, 1)
+	lines = append(lines, `{"type":"leaf","entry_id":"tr1"}`)
+	_, path := writeTauTestSource(t, "test.jsonl", tauLines(lines...))
+	_, _, err := parseTauSession(t.Context(), path, "local", nil)
+	require.Error(t, err)
+}

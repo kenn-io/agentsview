@@ -12,6 +12,7 @@ afterEach(() => {
   sessions.filters.project = "";
   sessions.filters.labels = [];
   sessions.filters.pr = "";
+  sessions.filters.termination = "";
   vi.restoreAllMocks();
 });
 
@@ -38,5 +39,42 @@ describe("SessionActiveFilters clear all", () => {
     expect(sessions.filters.project).toBe("");
     expect(sessions.filters.labels).toEqual(["ticket=example"]);
     expect(sessions.filters.pr).toBe("acme/widgets#42");
+  });
+});
+
+describe("SessionActiveFilters status chips", () => {
+  it("shows a chip per selected status and removes only the clicked one", () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    sessions.filters.termination = "stale,unclean";
+
+    component = mount(SessionActiveFilters, { target: document.body });
+    flushSync();
+
+    const chip = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".active-filters button")].find(
+        (button) => button.textContent?.trim() === label,
+      );
+    expect(chip("Status: Stale")).toBeDefined();
+    chip("Status: Unclean")?.click();
+    flushSync();
+
+    expect(sessions.filters.termination).toBe("stale");
+    expect(chip("Status: Unclean")).toBeUndefined();
+    expect(chip("Status: Stale")).toBeDefined();
+  });
+
+  it("shows one chip for a status repeated in the link", () => {
+    sessions.filters.termination = "unclean,unclean,stale";
+
+    component = mount(SessionActiveFilters, { target: document.body });
+    flushSync();
+
+    const labels = [...document.querySelectorAll(".active-filters button")].map((button) =>
+      button.textContent?.trim(),
+    );
+    expect(labels.filter((label) => label?.startsWith("Status:"))).toEqual([
+      "Status: Unclean",
+      "Status: Stale",
+    ]);
   });
 });

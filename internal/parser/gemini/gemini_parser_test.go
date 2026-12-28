@@ -816,3 +816,16 @@ func TestGeminiSkillName(t *testing.T) {
 	require.Len(t, calls, 1)
 	assert.Equal(t, "review", calls[0].SkillName)
 }
+
+func TestGeminiDeepTranscriptLines(t *testing.T) {
+	t.Parallel()
+	deep := strings.Repeat("[", parser.NestingCheckBytes+1)
+	content := testjsonl.JoinJSONL(deep, `{"sessionId":"test"}`, `{"type":"user","content":"before"}`, deep, `{"type":"user","content":"after"}`)
+	assert.Equal(t, "test", GeminiSessionID([]byte(content)))
+	path := testkit.CreateFile(t, "test.jsonl", content)
+	session, msgs, err := (&geminiProvider{}).parseSession(path, "proj", "local")
+	require.NoError(t, err)
+	assert.Equal(t, 2, session.MalformedLines)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "after", msgs[1].Content)
+}

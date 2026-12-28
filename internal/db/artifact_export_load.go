@@ -34,8 +34,7 @@ type ArtifactExportData struct {
 	UsageEvents             []UsageEvent
 	PlanUsage               *SessionPlanUsage // nil when the session has none
 	ExternalParentSessionID *string
-	// SessionTotal is loaded only for a push; artifact exchange omits it.
-	SessionTotal *SessionUsageTotal
+	SessionTotal            *SessionUsageTotal
 	// CodexCloudAccount is the stored account of a Codex cloud chat, loaded
 	// only for a push. Received and imported chats keep no source path to
 	// derive it from.
@@ -153,10 +152,6 @@ func (db *DB) loadArtifactExportData(
 			return nil, ArtifactExportData{}, err
 		}
 		session.PRLinks = DecodePRLinks(structured)
-		err = tx.QueryRowContext(ctx, `SELECT parent_session_id FROM session_external_parents WHERE session_id = ?`, sessionID).Scan(&externalParent)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, ArtifactExportData{}, err
-		}
 		err = tx.QueryRowContext(ctx, `SELECT account_key FROM codex_cloud_accounts WHERE session_id = ?`, sessionID).Scan(&codexCloudAccount)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, ArtifactExportData{}, err
@@ -213,11 +208,13 @@ func (db *DB) loadArtifactExportData(
 	if err != nil {
 		return nil, ArtifactExportData{}, err
 	}
-	var sessionTotal *SessionUsageTotal
-	if includeSession {
-		if sessionTotal, err = sessionUsageTotalWithQuerier(ctx, tx, sessionID); err != nil {
-			return nil, ArtifactExportData{}, err
-		}
+	err = tx.QueryRowContext(ctx, `SELECT parent_session_id FROM session_external_parents WHERE session_id = ?`, sessionID).Scan(&externalParent)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, ArtifactExportData{}, err
+	}
+	sessionTotal, err := sessionUsageTotalWithQuerier(ctx, tx, sessionID)
+	if err != nil {
+		return nil, ArtifactExportData{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, ArtifactExportData{}, fmt.Errorf("committing artifact export snapshot: %w", err)

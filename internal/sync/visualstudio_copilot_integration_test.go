@@ -957,6 +957,54 @@ func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *test
 	assert.Equal(t, db.CurrentDataVersion(), sess.DataVersion)
 }
 
+// TestResyncAllVisualStudioCopilotPreservesMessagesWhenSiblingDeleted covers the
+// same loss for a full rebuild, which writes into an empty replacement database
+// and must read the earlier messages from the archive it replaces.
+func TestResyncAllVisualStudioCopilotPreservesMessagesWhenSiblingDeleted(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+	tracesDir := t.TempDir()
+	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
+	sessionID := "visualstudio-copilot:" + conversationID
+	writeTrace := func(name, spanID, start, end, prompt string) string {
+		path := filepath.Join(tracesDir, name)
+		require.NoError(t, os.WriteFile(path, []byte(
+			vsCopilotTraceLine(conversationID, spanID, "chat gpt-5.5", start, end,
+				map[string]string{
+					"gen_ai.operation.name": "chat",
+					"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"` + prompt + `"}]}]`,
+				})+"\n"), 0o644))
+		return path
+	}
+	writeTrace("20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl", "a1",
+		"1781293600000000000", "1781293610000000000", "First task.")
+	sibling := writeTrace("20260612T145205_bbbb2222_VSGitHubCopilot_traces.jsonl", "b1",
+		"1781293620000000000", "1781293630000000000", "Second task.")
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentVSCopilot: {tracesDir},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.NotZero(t, engine.SyncAll(t.Context(), nil).Synced)
+	assertSessionMessageCount(t, database, sessionID, 2)
+
+	require.NoError(t, os.Remove(sibling))
+	stats := engine.ResyncAll(t.Context(), nil)
+	require.True(t, stats.ArchiveRebuilt, "warnings: %v", stats.Warnings)
+
+	assertSessionMessageCount(t, database, sessionID, 2)
+	messages := fetchMessages(t, database, sessionID)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "First task.", messages[0].Content)
+	assert.Equal(t, "Second task.", messages[1].Content)
+}
+
 // TestSyncEngineVisualStudioCopilotPreservesToolResultsWhenTraceShrinks verifies
 // that a same-message-count reparse which loses tool result events does not
 // overwrite the richer archived transcript.

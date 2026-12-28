@@ -58,7 +58,8 @@ type dagEntry struct {
 	outputs *claudeSavedOutputs
 	// hidden marks copied ancestry a marked fork keeps only as branch
 	// history, whatever the row's own type or origin.
-	hidden bool
+	hidden  bool
+	rewound bool
 }
 
 // firstOwnCwd returns the working directory of the first row that is not
@@ -84,6 +85,7 @@ func firstOwnCwd(entries []dagEntry) string {
 // collect them out of band and splice them into the message stream by
 // timestamp after DAG processing completes.
 type ClaudeAttachment struct {
+	rewound      bool
 	images       parser.PromptImages
 	Prompt       string
 	promptSource string
@@ -154,6 +156,7 @@ func ClaudeParseFile(
 	defer f.Close()
 
 	// First pass: collect all valid lines with metadata.
+	var rewinds claudeRewinds
 	attachmentParents := make(map[string]string)
 	var launcherSessionID string
 	var lineageRecords [][]byte
@@ -264,6 +267,7 @@ func ClaudeParseFile(
 			}
 		}
 
+		rewinds.observe(lineBytes, entryType)
 		if recordedLineage && entryType == "derived-from" {
 			lineageRecords = append(lineageRecords, bytes.Clone(lineBytes))
 		}
@@ -574,16 +578,25 @@ func ClaudeParseFile(
 		owners   map[string]int
 		parseErr error
 	)
-	// If all user/assistant entries have uuids, use DAG-aware processing.
+	var children map[string][]int
+	var root int
 	if hasAnyUUID && allHaveUUID {
+		children, root, parseErr = buildClaudeDAG(ctx, entries)
+		if parseErr != nil {
+			return nil, nil, parseErr
+		}
+	}
+	if children != nil {
 		results, owners, parseErr = parseDAG(
-			ctx, entries, sessionID, project, machine,
+			ctx, entries, children, root, sessionID, project, machine,
 			parentSessionID, fileInfo, subagentMap,
 			globalStart, globalEnd, meta,
 			slices.ContainsFunc(attachments, func(a ClaudeAttachment) bool { return a.hook != nil }),
 		)
 	} else {
-		// Fall back to linear processing.
+		if err := rewinds.apply(ctx, entries, attachments); err != nil {
+			return nil, nil, err
+		}
 		results, parseErr = parseLinear(
 			ctx, entries, sessionID, project, machine,
 			parentSessionID, fileInfo, subagentMap,
@@ -1014,8 +1027,9 @@ func claudeStopReason(messages []parser.ParsedMessage) string {
 
 // claudeParseSessionFrom parses only new lines from a Claude JSONL
 // file starting at the given byte offset. Returns only the newly
-// parsed messages (with ordinals starting at startOrdinal) and the
-// latest timestamp. Fork detection is skipped — new entries are
+// parsed messages (with ordinals starting at startOrdinal), the latest
+// timestamp, and the last session total the new lines record, nil when they
+// record none. Fork detection is skipped — new entries are
 // processed linearly. Used by the Claude provider for incremental
 // re-parsing of append-only session files. ErrDAGDetected is returned
 // when appended lines contain uuid fields that require DAG-aware fork
@@ -1081,7 +1095,7 @@ func claudeParseSessionFrom(
 	path string,
 	offset int64,
 	scan claudeIncrementalScan,
-) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, time.Time, int64, error) {
+) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, time.Time, int64, *parser.ParsedSessionTotal, error) {
 	startOrdinal := scan.startOrdinal
 	stored := scan.stored
 	var (
@@ -1095,12 +1109,13 @@ func claudeParseSessionFrom(
 		// callers can update ended_at even when no new
 		// messages are found.
 		latestTS               time.Time
+		sawRewind              bool
 		sawRename              bool
 		appendedAITitle        string
 		sawSessionIdentityEdit bool
 		appendedCustomTitle    string
 		sawNewPRLink           bool
-		sawCostState           bool
+		sessionTotal           *parser.ParsedSessionTotal
 	)
 
 	consumed, _, err := parser.ReadJSONLFromCounting(
@@ -1118,13 +1133,16 @@ func claudeParseSessionFrom(
 				}
 			}
 			entryType := gjson.Get(line, "type").Str
+			if entryType == "last-prompt" && isClaudeRewind([]byte(line)) {
+				sawRewind = true
+			}
 			if claudeSessionIdentityUpdate(line, stored) {
 				sawSessionIdentityEdit = true
 			}
 			if entryType == "cost-state" {
 				if total, ok := parseClaudeCostState([]byte(line)); ok &&
 					claudeCostStateHasUsage(total) {
-					sawCostState = true
+					sessionTotal = total
 				}
 			}
 			if entryType == "ai-title" {
@@ -1223,7 +1241,7 @@ func claudeParseSessionFrom(
 		},
 	)
 	if err != nil {
-		return nil, nil, time.Time{}, 0, fmt.Errorf(
+		return nil, nil, time.Time{}, 0, nil, fmt.Errorf(
 			"reading claude %s from offset %d: %w",
 			path, offset, err,
 		)
@@ -1241,15 +1259,18 @@ func claudeParseSessionFrom(
 	if len(entries) > 1 {
 		entries, err = mergeClaudeAssistantMessageChunksContext(ctx, entries)
 		if err != nil {
-			return nil, nil, time.Time{}, 0, err
+			return nil, nil, time.Time{}, 0, nil, err
 		}
 	}
 
+	if sawRewind {
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "rewind")
+	}
 	// A rename-only append produces no entries and no queued commands, so
 	// the empty-entries early return below would silently succeed. Check
 	// first and force a full parse so the display name is persisted.
 	if sawRename {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "renamed")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "renamed")
 	}
 	// An appended ai-title is not an entry either, so the same
 	// empty-entries early return would consume it and silently drop the
@@ -1260,29 +1281,24 @@ func claudeParseSessionFrom(
 	// full parse on every later window.
 	if appendedAITitle != "" && scan.storedSessionName != nil {
 		if *scan.storedSessionName == "" {
-			return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
+			return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
 		}
 		if *scan.storedSessionName != appendedAITitle &&
 			*scan.storedSessionName == ReadClaudeSubagentMetaDescription(path) {
-			return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
+			return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
 		}
 	}
 	// Claude Code repeats the custom-title record after later turns, so
 	// escalate only when the appended name differs from the stored one.
 	if appendedCustomTitle != "" && scan.storedSessionName != nil &&
 		*scan.storedSessionName != appendedCustomTitle {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
 	}
 	if sawSessionIdentityEdit {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "session identity changed")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "session identity changed")
 	}
 	if sawNewPRLink {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new PR link")
-	}
-	// A new cost-state total replaces the stored session total, which only
-	// the full parse writes.
-	if sawCostState {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "cost record")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new PR link")
 	}
 	// Queue/progress events can repair subagent linkage on an already-stored
 	// tool call. Carry those mappings through the existing atomic incremental
@@ -1292,14 +1308,14 @@ func claudeParseSessionFrom(
 	links := claudeSubagentMapLinks(subagentMap)
 	needsWebSearchFullParse, err := needsClaudeFullParseForWebSearchCounts(ctx, entries)
 	if err != nil {
-		return nil, nil, time.Time{}, 0, err
+		return nil, nil, time.Time{}, 0, nil, err
 	}
 	if needsWebSearchFullParse {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "web search count")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "web search count")
 	}
 
 	if len(entries) == 0 && len(attachments) == 0 {
-		return nil, links, latestTS, consumed, nil
+		return nil, links, latestTS, consumed, sessionTotal, nil
 	}
 
 	// Fork detection only matters when the full parser would actually
@@ -1325,13 +1341,13 @@ func claudeParseSessionFrom(
 	dagBound := scan.storedLinearParse != nil && !*scan.storedLinearParse
 	if linearBound {
 		if appendAddsDAGRoot(entries) {
-			return nil, nil, time.Time{}, 0, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
+			return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
 		}
 	} else if (dagBound || scan.lastEntryUUID != "") &&
 		appendMissingEntryUUID(entries) {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
 	} else if hasDAGFork(entries, scan.lastEntryUUID) {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
 	}
 
 	links = append(links, collectClaudeSubagentLinks(entries)...)
@@ -1343,21 +1359,21 @@ func claudeParseSessionFrom(
 		ctx, entries, startOrdinal,
 	)
 	if err != nil {
-		return nil, nil, time.Time{}, 0, err
+		return nil, nil, time.Time{}, 0, nil, err
 	}
 	if err := parser.AnnotateSubagentSessionsContext(
 		ctx, msgs, subagentMap,
 	); err != nil {
-		return nil, nil, time.Time{}, 0, err
+		return nil, nil, time.Time{}, 0, nil, err
 	}
 	// Only a full parse records launched runs on the session.
 	if claudeAppendShowsLaunch(msgs) {
-		return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "launched run")
+		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "launched run")
 	}
 	if len(attachments) > 0 {
 		for _, a := range attachments {
 			if !a.Timestamp.IsZero() && a.Timestamp.Before(scan.storedTailTimestamp) {
-				return nil, nil, time.Time{}, 0, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "late hook record")
+				return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "late hook record")
 			}
 		}
 		// The engine's cross-sync split detection compares only the
@@ -1370,14 +1386,14 @@ func claudeParseSessionFrom(
 		if claudeQueuedCommandMasksSplitDetection(
 			msgs, attachments, scan.storedTailClaudeMessageID,
 		) {
-			return nil, nil, time.Time{}, 0,
+			return nil, nil, time.Time{}, 0, nil,
 				parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "queued command masks split reply")
 		}
 		msgs, err = MergeQueuedCommandsContext(
 			ctx, msgs, attachments, startOrdinal, claudeAttachmentMessage,
 		)
 		if err != nil {
-			return nil, nil, time.Time{}, 0, err
+			return nil, nil, time.Time{}, 0, nil, err
 		}
 		for _, a := range attachments {
 			if a.Timestamp.After(endedAt) {
@@ -1391,7 +1407,7 @@ func claudeParseSessionFrom(
 	if latestTS.After(endedAt) {
 		endedAt = latestTS
 	}
-	return msgs, links, endedAt, consumed, nil
+	return msgs, links, endedAt, consumed, sessionTotal, nil
 }
 
 // claudeSessionIdentityUpdate reports whether an appended line carries an
@@ -1932,11 +1948,48 @@ func parseLinear(
 	return []parser.ParseResult{{Session: sess, Messages: messages}}, nil
 }
 
-// parseDAG builds a parent->children adjacency map and walks the
-// tree to detect fork points. Large-gap forks produce separate
-// ParseResults; small-gap retries follow the latest branch.
+// buildClaudeDAG returns nil children when cycles, multiple roots, or missing
+// parents require reading the transcript in file order.
+func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, int, error) {
+	// Build parent -> children ordered by line position and
+	// collect the set of all uuids for connectivity checks.
+	children := make(map[string][]int, len(entries))
+	parents := make(map[string]int, len(entries))
+	var roots []int
+	for i, e := range entries {
+		if err := parser.ContextErrEvery(ctx, i); err != nil {
+			return nil, 0, err
+		}
+		kids := children[e.parentUuid]
+		if e.parentUuid == "" {
+			roots = append(roots, i)
+		} else if last := len(kids) - 1; last >= 0 && entries[kids[last]].line == e.line {
+			kids[last] = i
+			continue
+		} else {
+			children[e.parentUuid] = append(kids, i)
+		}
+		if e.uuid != "" {
+			parents[e.uuid] += min(len(e.parentUuid), 1)
+		}
+	}
+	for i, e := range entries {
+		if err := parser.ContextErrEvery(ctx, i); err != nil {
+			return nil, 0, err
+		}
+		if _, ok := parents[e.parentUuid]; e.parentUuid != "" && !ok {
+			return nil, 0, nil
+		}
+	}
+	if len(roots) != 1 || claudeEntriesLoop(entries, children, parents) {
+		return nil, 0, nil
+	}
+	return children, roots[0], nil
+}
+
+// parseDAG splits large forks into sessions and follows the latest retry.
 func parseDAG(
-	ctx context.Context, entries []dagEntry,
+	ctx context.Context, entries []dagEntry, children map[string][]int, root int,
 	sessionID, project, machine, parentSessionID string,
 	fileInfo parser.FileInfo,
 	subagentMap map[string]string,
@@ -1944,52 +1997,6 @@ func parseDAG(
 	meta claudeSessionMeta,
 	collectHookOwners bool,
 ) ([]parser.ParseResult, map[string]int, error) {
-	// Build parent -> children ordered by line position and
-	// collect the set of all uuids for connectivity checks.
-	children := make(map[string][]int, len(entries))
-	uuidSet := make(map[string]struct{}, len(entries))
-	var roots []int
-	for i, e := range entries {
-		if err := parser.ContextErrEvery(ctx, i); err != nil {
-			return nil, nil, err
-		}
-		if e.uuid != "" {
-			uuidSet[e.uuid] = struct{}{}
-		}
-		if e.parentUuid == "" {
-			roots = append(roots, i)
-		} else {
-			children[e.parentUuid] = append(children[e.parentUuid], i)
-		}
-	}
-
-	// A well-formed DAG has exactly one root and all parentUuid
-	// references resolve to an existing entry's uuid. If not,
-	// fall back to linear parsing to avoid dropping messages.
-	if len(roots) != 1 {
-		results, err := parseLinear(
-			ctx, entries, sessionID, project, machine,
-			parentSessionID, fileInfo, subagentMap,
-			globalStart, globalEnd, meta,
-		)
-		return results, nil, err
-	}
-	for i, e := range entries {
-		if err := parser.ContextErrEvery(ctx, i); err != nil {
-			return nil, nil, err
-		}
-		if e.parentUuid != "" {
-			if _, ok := uuidSet[e.parentUuid]; !ok {
-				results, err := parseLinear(
-					ctx, entries, sessionID, project, machine,
-					parentSessionID, fileInfo, subagentMap,
-					globalStart, globalEnd, meta,
-				)
-				return results, nil, err
-			}
-		}
-	}
-
 	// Walk from the root, collecting branches.
 	// branches[0] is the main branch; subsequent entries are forks.
 	type branch struct {
@@ -2006,6 +2013,9 @@ func parseDAG(
 	var walkBranch func(startIdx int, ownerID string) ([]int, error)
 	var forkBranches []branch
 	var subtreeTurns, subtreeChannel []int
+	// Repeated lines lead to the same fork more than once. The last way to it
+	// names its parent.
+	walkedForks := make(map[int]int) // entry index -> index in forkBranches
 
 	walkBranch = func(startIdx int, ownerID string) ([]int, error) {
 		var path []int
@@ -2029,7 +2039,7 @@ func parseDAG(
 			// Build counts once, only if this transcript has a fork.
 			if subtreeTurns == nil {
 				var err error
-				subtreeTurns, subtreeChannel, err = subtreeBranchWeightsContext(ctx, entries, children, roots[0])
+				subtreeTurns, subtreeChannel, err = subtreeBranchWeightsContext(ctx, entries, children, root)
 				if err != nil {
 					return nil, err
 				}
@@ -2046,6 +2056,10 @@ func parseDAG(
 					mainKid, forkKids = kids[len(kids)-1], kids[:len(kids)-1]
 				}
 				for _, kid := range forkKids {
+					if at, walked := walkedForks[kid]; walked {
+						forkBranches[at].parentID = ownerID
+						continue
+					}
 					forkSID := sessionID + "-" +
 						entries[kid].uuid
 					forkPath, err := walkBranch(kid, forkSID)
@@ -2059,6 +2073,7 @@ func parseDAG(
 							parentID: ownerID,
 						},
 					)
+					walkedForks[kid] = len(forkBranches) - 1
 				}
 				current = mainKid
 			}
@@ -2067,7 +2082,7 @@ func parseDAG(
 		return path, ctx.Err()
 	}
 
-	mainPath, err := walkBranch(roots[0], sessionID)
+	mainPath, err := walkBranch(root, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2252,6 +2267,7 @@ func extractQueuedCommand(ctx context.Context, line string) (ClaudeAttachment, b
 		return ClaudeAttachment{}, false
 	}
 	return ClaudeAttachment{
+		sourceUUID:   strings.Clone(gjson.Get(line, "uuid").Str),
 		Prompt:       strings.Clone(prompt),
 		images:       images,
 		promptSource: strings.Clone(gjson.Get(line, "promptSource").Str),
@@ -2428,10 +2444,16 @@ func queuedBefore(
 func claudeAttachmentMessage(
 	a ClaudeAttachment,
 ) parser.ParsedMessage {
+	var msg parser.ParsedMessage
 	if a.hook != nil {
-		return claudeHookSuccessMessage(a)
+		msg = claudeHookSuccessMessage(a)
+	} else {
+		msg = queuedCommandMessage(a)
 	}
-	return queuedCommandMessage(a)
+	if a.rewound {
+		msg.Withdraw()
+	}
+	return msg
 }
 
 // queuedCommandMessage builds a ParsedMessage from a collected
@@ -3052,7 +3074,7 @@ func readClaudePersistedToolResultLimit(
 	if err != nil {
 		return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
-	text, fits, readErr := parser.ReadPersistedToolResultText(ctx, f, limit)
+	text, fits, readErr := parser.ReadPersistedToolResultText(ctx, f, limit, parser.MaxPersistedToolResultSize)
 	closeErr := f.Close()
 	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
 		return "", false, readErr
@@ -3078,6 +3100,32 @@ func claudeToolResultDirs(sessionPath string) []string {
 		dirs = append(dirs, filepath.Join(clean[:idx], "tool-results"))
 	}
 	return dirs
+}
+
+// claudeEntriesLoop reports whether an entry is its own ancestor. That takes a
+// uuid that a later line repeats, or lines that name each other as parent.
+func claudeEntriesLoop(entries []dagEntry, children map[string][]int, parents map[string]int) bool {
+	var ready []string
+	for uuid, n := range parents {
+		if n == 0 {
+			ready = append(ready, uuid)
+		}
+	}
+	reached := 0
+	for ; len(ready) > 0; reached++ {
+		uuid := ready[len(ready)-1]
+		ready = ready[:len(ready)-1]
+		for _, kid := range children[uuid] {
+			kidUUID := entries[kid].uuid
+			if kidUUID == "" {
+				continue
+			}
+			if parents[kidUUID]--; parents[kidUUID] == 0 {
+				ready = append(ready, kidUUID)
+			}
+		}
+	}
+	return reached < len(parents)
 }
 
 // subtreeBranchWeightsContext preserves historical branch selection weights.
@@ -3164,6 +3212,13 @@ func extractMessagesContext(
 		if e.hidden {
 			continue
 		}
+		emit := func(msg parser.ParsedMessage) {
+			if e.rewound {
+				msg.Withdraw()
+			}
+			messages = append(messages, msg)
+			ordinal++
+		}
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = e.timestamp
@@ -3177,7 +3232,7 @@ func extractMessagesContext(
 		// be persisted as a system boundary regardless.
 		if gjson.Get(e.line, "isCompactSummary").Bool() {
 			summary := extractCompactSummary(e.line)
-			messages = append(messages, parser.ParsedMessage{
+			emit(parser.ParsedMessage{
 				Ordinal:           ordinal,
 				Role:              parser.RoleAssistant,
 				Content:           summary,
@@ -3192,7 +3247,6 @@ func extractMessagesContext(
 				PromptSource:      strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				IsCompactBoundary: true,
 			})
-			ordinal++
 			continue
 		}
 
@@ -3226,8 +3280,7 @@ func extractMessagesContext(
 
 		if strings.TrimSpace(text) == "" && len(trs) == 0 && images.Empty() {
 			if msg, ok := claudeBlankUsageMessage(e, ordinal); ok {
-				messages = append(messages, msg)
-				ordinal++
+				emit(msg)
 			}
 			continue
 		}
@@ -3239,7 +3292,7 @@ func extractMessagesContext(
 		// these as inputs, not assistant replies.
 		if e.entryType == "user" {
 			if subtype := classifyClaudeUserMessage(e.line, text); subtype != "" {
-				messages = append(messages, parser.ParsedMessage{
+				emit(parser.ParsedMessage{
 					Ordinal:          ordinal,
 					Role:             parser.RoleUser,
 					Content:          text,
@@ -3254,7 +3307,6 @@ func extractMessagesContext(
 					IsSidechain:      gjson.Get(e.line, "isSidechain").Bool(),
 					PromptSource:     strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				})
-				ordinal++
 				continue
 			}
 			// The VS Code extension sometimes prepends an IDE-context
@@ -3271,8 +3323,7 @@ func extractMessagesContext(
 					// like the standalone classify branch does.
 					hidden.ToolResults = trs
 				}
-				messages = append(messages, hidden)
-				ordinal++
+				emit(hidden)
 				if remainder == "" && images.Empty() {
 					continue
 				}
@@ -3320,8 +3371,7 @@ func extractMessagesContext(
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
-		messages = append(messages, msg)
-		ordinal++
+		emit(msg)
 	}
 
 	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
@@ -3375,26 +3425,7 @@ func extractClaudeTokenFields(msg *parser.ParsedMessage, line string) {
 	msg.ClaudeMessageID = strings.Clone(gjson.Get(line, "message.id").String())
 	msg.ClaudeRequestID = strings.Clone(gjson.Get(line, "requestId").String())
 
-	usageResult := gjson.Get(line, "message.usage")
-	if usageResult.Exists() {
-		msg.TokenUsage = jsontext.Value(usageResult.Raw)
-		msg.HasOutputTokens = usageResult.Get("output_tokens").Exists()
-		msg.HasContextTokens = usageResult.Get("input_tokens").Exists() ||
-			usageResult.Get("cache_creation_input_tokens").Exists() ||
-			usageResult.Get("cache_read_input_tokens").Exists()
-
-		input := int(usageResult.Get("input_tokens").Int())
-		cacheCreation := int(usageResult.Get(
-			"cache_creation_input_tokens",
-		).Int())
-		cacheRead := int(usageResult.Get(
-			"cache_read_input_tokens",
-		).Int())
-		msg.OutputTokens = int(usageResult.Get(
-			"output_tokens",
-		).Int())
-		msg.ContextTokens = input + cacheCreation + cacheRead
-	}
+	parser.ExtractClaudeUsage(msg, gjson.Get(line, "message.usage"))
 }
 
 // ExtractTimestamp parses the timestamp from a JSONL line,
@@ -3550,12 +3581,12 @@ func classifyClaudeUserText(msg *parser.ParsedMessage, originalContent string) {
 // read usage stats) with no actual prompt. Such sessions carry no
 // conversational content and are skipped during parsing. The notion
 // of a real user turn mirrors FirstMessageAndUserCountContext: non-system,
-// role=user, non-empty content. Peer messages prevent exclusion without
+// role=user, non-empty content. Peer messages and withdrawn turns prevent exclusion without
 // counting as real user turns.
 func isUsageProbeSession(messages []parser.ParsedMessage) bool {
 	sawUsage := false
 	for _, m := range messages {
-		if m.SourceSubtype == "peer_message" {
+		if m.SourceSubtype == "peer_message" || m.SourceSubtype == parser.SourceSubtypeWithdrawn {
 			return false
 		}
 		if !parser.IsRealClaudeUserMessage(m) {

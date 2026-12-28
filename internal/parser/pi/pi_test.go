@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
@@ -2055,6 +2056,7 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, "```shell\n!releasecheck --target staging\n```", rows[1].Content)
 	assert.Equal(t, "```\nblockedviolet: missing approval\n```\nCommand exited with code 1", rows[2].Content)
+	assert.Equal(t, parser.RoleTool, rows[1].Role)
 	assert.Equal(t, parser.SourceSubtypeToolResult, rows[1].SourceSubtype)
 	assert.Equal(t, parser.SourceSubtypeToolResult, rows[2].SourceSubtype)
 	assert.Equal(t, "check:command@2026-12-14T10:00:02Z", rows[1].SourceUUID)

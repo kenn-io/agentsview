@@ -186,22 +186,6 @@ func AggregateCandidates(
 	return artifacts.Report, err
 }
 
-// AggregateCandidateSource builds a report without retaining the candidate
-// stream in memory.
-func AggregateCandidateSource(
-	ctx context.Context,
-	p Params,
-	sessions []SessionMeta,
-	source CandidateSource,
-	usage []UsageRow,
-) (Report, error) {
-	artifacts, err := BuildCandidateArtifactsFromSource(
-		ctx, p, sessions, source, usage,
-	)
-	artifacts.Report.BySession = artifacts.Sessions
-	return artifacts.Report, err
-}
-
 // BuildCandidateArtifacts aggregates candidates and derives compact
 // second-resolution bucket membership without serializing raw intervals.
 func BuildCandidateArtifacts(

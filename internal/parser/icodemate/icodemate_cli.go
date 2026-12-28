@@ -38,14 +38,14 @@ func newIcodemateCLISourceSet(roots []string) *icodemateCLISourceSet {
 
 // claudeLayoutSpecIcodemateCLI adapts the shared Claude projects layout to
 // the ICodeMate terminal CLI. Watch coverage carries no *.jsonl glob and
-// SidecarSources is on because persisted tool-result companions participate
+// sidecarSources is on because persisted tool-result companions participate
 // in freshness: a sidecar-only change must invalidate the owning transcript.
 func claudeLayoutSpecIcodemateCLI() claude.ClaudeLayoutSpec {
 	return claude.ClaudeLayoutSpec{
 		Agent:          parser.AgentIcodemate,
 		DirLabel:       "IcodeMate CLI project directory",
 		DebounceScope:  "cli-projects",
-		ListFiles:      IcodemateCLIProjectSessionFiles,
+		S3Scanner:      icodemateCLIS3Scanner,
 		SidecarSources: true,
 	}
 }

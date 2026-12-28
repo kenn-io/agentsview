@@ -267,7 +267,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 		}},
 		{"startup_worker", true, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
-			database, lock, err := openWorkerWriteDB(t.Context(), cfg, true, nil)
+			database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 			require.NoError(t, err)
 			closeWriteDB(database, lock)
 		}},

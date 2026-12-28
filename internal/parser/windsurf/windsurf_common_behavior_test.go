@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 )
@@ -53,4 +55,13 @@ func TestWindsurfReconciliationCacheAvoidsPerMemberRescans(t *testing.T) {
 	provider, ok := newTestProvider(parser.AgentWindsurf, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	parsertest.CheckSharedContainerScannedOnce(t, provider, sessions)
+}
+
+func TestWindsurfReadsHalfASurrogatePair(t *testing.T) {
+	t.Parallel()
+	root, _ := windsurfProviderFixture(t, strings.Replace(
+		windsurfVSCodeSessionJSON("s1", "cut HALF", "answer"), "HALF", `\ud83d`, 1))
+	provider, ok := newTestProvider(parser.AgentWindsurf, parser.ProviderConfig{Roots: []string{root}, Machine: "m"})
+	require.True(t, ok)
+	parsertest.CheckReadsHalfSurrogatePair(t, provider)
 }

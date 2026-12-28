@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"log"
 	"maps"
 	"path/filepath"
@@ -164,7 +165,9 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 				}
 				if err == nil {
 					var n int
-					n, err = e.applyNativeStoreTitles(ctx, source, root, titles)
+					var readErr error
+					n, readErr, err = e.applyNativeStoreTitles(ctx, source, root, titles)
+					fallbackErr = errors.Join(fallbackErr, readErr)
 					stats.TitlesUpdated += n
 				}
 				if err != nil {
@@ -296,9 +299,9 @@ func (e *Engine) recordNativeTitleUpdates(stats SyncStats) {
 	}
 }
 
-func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleSource, root string, titles map[string]string) (updated int, err error) {
+func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleSource, root string, titles map[string]string) (updated int, annotationErr, err error) {
 	if len(titles) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 	prefix := e.idPrefix + string(source.agent) + ":"
 	ids := make([]string, 0, len(titles))
@@ -308,13 +311,13 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 	slices.Sort(ids)
 	stored, err := e.db.ListSessionWriteIdentitiesByID(ctx, ids)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var archived map[string]db.SessionWriteIdentity
 	if reader, ok := e.archiveStore.(sessionWriteIdentityReader); ok && e.deferredNativeTitles != nil {
 		// A rebuild copies archived sessions without sources only after this pass.
 		if archived, err = reader.ListSessionWriteIdentitiesByID(ctx, ids); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
 	for _, id := range ids {
@@ -326,7 +329,16 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		if !ok && !deferred {
 			continue
 		}
-		title := titles[strings.TrimPrefix(id, prefix)]
+		conversationID := strings.TrimPrefix(id, prefix)
+		title := titles[conversationID]
+		if session.AntigravityT3 {
+			var readErr error
+			title, readErr = antigravity.AntigravityT3Title(root, conversationID, title)
+			if readErr != nil {
+				annotationErr = errors.Join(annotationErr, readErr)
+				continue
+			}
+		}
 		if title == "" && !source.blankClears {
 			continue
 		}
@@ -348,16 +360,16 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		// Trashed sessions take the title too, so restoring one needs no store change.
 		release, err := HoldWriteTurn(ctx)
 		if err != nil {
-			return updated, err
+			return updated, annotationErr, err
 		}
 		err = e.db.RefreshNativeSessionName(ctx, id, name)
 		release()
 		if err != nil {
-			return updated, err
+			return updated, annotationErr, err
 		}
 		updated++
 	}
-	return updated, nil
+	return updated, annotationErr, nil
 }
 
 // nativeRootOwns keeps a store from renaming a same-ID session that

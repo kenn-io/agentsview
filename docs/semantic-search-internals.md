@@ -706,8 +706,8 @@ covers the invariants.
 
 ## Error taxonomy
 
-CLI and MCP hybrid requests opt into one keyword-only retry after
-`ErrSemanticUnavailable`. A successful retry returns
+Hybrid requests from the palette, CLI, and MCP opt into one keyword-only retry after
+`ErrSemanticUnavailable` or `ErrSemanticTransient`. A successful retry returns
 `effective_mode: hybrid_keyword` and a reason in `note`. Semantic-only requests
 and HTTP callers that leave `allow_keyword_fallback` off still receive the
 errors below.
@@ -716,7 +716,7 @@ Two sentinel errors classify semantic/hybrid failures:
 
 | Sentinel                 | Meaning                                                                                                                                        | HTTP |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| `ErrSemanticUnavailable` | Not enabled/configured, index never finished a build, still building, stale (fingerprint mismatch), or built by an incompatible mirror version | 501  |
+| `ErrSemanticUnavailable` | Not enabled/configured, local model missing, index never finished a build, still building, stale (fingerprint mismatch), or built by an incompatible mirror version | 501  |
 | `ErrSemanticTransient`   | Embeddings endpoint unreachable or timed out at query time — retryable                                                                         | 503  |
 
 `vector.ErrMirrorVersionMismatch` is not a third sentinel at this layer: the

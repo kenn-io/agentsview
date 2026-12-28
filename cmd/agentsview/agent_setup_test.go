@@ -806,6 +806,9 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 						}
 						command += " " + strings.Join(args, " ")
 					}
+					if tc.agent == "codex" && command != "user-hook" {
+						require.Equal(t, "AgentsView memory", hook["statusMessage"])
+					}
 					commands = append(commands, command)
 				}
 			}
@@ -896,6 +899,7 @@ func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
 			}
 			legacy := sessionStartHookOptions()
 			legacy.Executable = "agentsview"
+			legacy.Hooks[0].StatusMessage = ""
 			_, err := agenthook.Install(agenthook.Agent(tc.agent), legacy)
 			require.NoError(t, err)
 			data := setup()

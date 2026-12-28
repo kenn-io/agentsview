@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -293,7 +292,7 @@ func readAntigravitySummaries(ctx context.Context, path string) antigravitySumma
 			workspaceRecorded: hasWorkspaces,
 		}
 		if first := gjson.Get(uris, "0"); first.Type == gjson.String {
-			summary.workspace = antigravityWorkspacePath(first.Str)
+			summary.workspace = parser.FileURIPath(first.Str)
 			summary.hasWorkspace = true
 		}
 		summaries.byID[id] = summary
@@ -302,39 +301,4 @@ func readAntigravitySummaries(ctx context.Context, path string) antigravitySumma
 		return antigravitySummaries{err: err}
 	}
 	return summaries
-}
-
-// FileURIPath converts a file:// URI to a local filesystem path, or returns ""
-// when uri is not a file URI naming a local path.
-func FileURIPath(uri string) string {
-	return antigravityWorkspacePath(uri)
-}
-
-// antigravityWorkspacePath converts a recorded workspace URI to a local
-// folder path, or returns "" when the URI does not name a local folder.
-// Windows drive folders come back with backslashes, as Windows tools report
-// them; a URI with a host names a UNC share.
-func antigravityWorkspacePath(uri string) string {
-	u, err := url.Parse(strings.TrimSpace(uri))
-	if err != nil || !strings.EqualFold(u.Scheme, "file") || u.Path == "" {
-		return ""
-	}
-	path := u.Path
-	if len(path) > 1 {
-		path = strings.TrimRight(path, "/")
-	}
-	if host := u.Host; host != "" && !strings.EqualFold(host, "localhost") {
-		return `\\` + host + strings.ReplaceAll(path, "/", `\`)
-	}
-	if len(path) >= 3 && path[0] == '/' && path[2] == ':' && parser.IsASCIILetter(path[1]) {
-		drive := path[1:]
-		if len(drive) == 2 {
-			drive += "/"
-		}
-		return strings.ReplaceAll(drive, "/", `\`)
-	}
-	if !strings.HasPrefix(path, "/") {
-		return ""
-	}
-	return path
 }

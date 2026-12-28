@@ -91,7 +91,7 @@ func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
 
 	path := filepath.Join("..", "testdata", "gemini-apps", "MyActivity.html")
 	var results []parser.ParseResult
-	summary, err := exporter.ParseGeminiAppsExport(path, func(result parser.ParseResult) error {
+	summary, err := exporter.ParseGeminiAppsExport(path, time.UTC, func(result parser.ParseResult) error {
 		results = append(results, result)
 		return nil
 	})
@@ -130,7 +130,7 @@ func TestParseGeminiAppsExportTakeoutFixture(t *testing.T) {
 	assert.Equal(t, 1, third.Session.MessageCount)
 
 	var repeated []string
-	_, err = exporter.ParseGeminiAppsExport(path, func(result parser.ParseResult) error {
+	_, err = exporter.ParseGeminiAppsExport(path, time.UTC, func(result parser.ParseResult) error {
 		repeated = append(repeated, result.Session.ID)
 		return nil
 	})

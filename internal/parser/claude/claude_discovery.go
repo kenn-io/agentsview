@@ -24,7 +24,8 @@ import (
 // expansion. The name carries no legacy entrypoint verb so the
 // provider can call it without shimming a Discover* free function.
 func ClaudeProjectSessionFiles(projectsDir string) []parser.DiscoveredFile {
-	return ProjectJSONLSessionFiles(projectsDir, parser.AgentClaude, ClaudeS3Scanner, nil, nil)
+	files, _ := ProjectJSONLSessionFiles(projectsDir, parser.AgentClaude, ClaudeS3Scanner, nil, nil)
+	return files
 }
 
 // ProjectJSONLSessionFiles walks one Claude-layout projects root
@@ -43,16 +44,16 @@ func ProjectJSONLSessionFiles(
 	scanner func() parser.S3SessionScanner,
 	wanted map[string]struct{},
 	subagentIdx *ClaudeSubagentIndex,
-) []parser.DiscoveredFile {
+) ([]parser.DiscoveredFile, error) {
 	if strings.HasPrefix(projectsDir, "s3://") {
 		if scanner == nil {
-			return nil
+			return nil, nil
 		}
 		return parser.S3PrefixScan(projectsDir, scanner())
 	}
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return nil
+		return nil, nil //nolint:nilerr // Local discovery skips unreadable roots; only S3 listing errors propagate.
 	}
 
 	nested := wanted == nil
@@ -174,7 +175,7 @@ func ProjectJSONLSessionFiles(
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path
 	})
-	return files
+	return files, nil
 }
 
 // ClaudeSubagentTranscriptPaths returns candidate subagent transcripts to

@@ -2462,60 +2462,8 @@ func TestHermesCompactedStateDBExcludesArchivedOrdersByDisplayOrderAndFiltersRes
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
 
-	db, err := sql.Open("sqlite3", filepath.Join(root, "state.db"))
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	_, err = db.ExecContext(t.Context(), `
-		CREATE TABLE sessions (
-			id TEXT PRIMARY KEY,
-			source TEXT NOT NULL,
-			user_id TEXT,
-			model TEXT,
-			model_config TEXT,
-			system_prompt TEXT,
-			parent_session_id TEXT,
-			started_at REAL NOT NULL,
-			ended_at REAL,
-			end_reason TEXT,
-			message_count INTEGER DEFAULT 0,
-			tool_call_count INTEGER DEFAULT 0,
-			input_tokens INTEGER DEFAULT 0,
-			output_tokens INTEGER DEFAULT 0,
-			cache_read_tokens INTEGER DEFAULT 0,
-			cache_write_tokens INTEGER DEFAULT 0,
-			reasoning_tokens INTEGER DEFAULT 0,
-			billing_provider TEXT,
-			billing_base_url TEXT,
-			billing_mode TEXT,
-			estimated_cost_usd REAL,
-			actual_cost_usd REAL,
-			cost_status TEXT,
-			cost_source TEXT,
-			pricing_version TEXT,
-			title TEXT,
-			api_call_count INTEGER DEFAULT 0
-		);
-		CREATE TABLE messages (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			session_id TEXT NOT NULL,
-			role TEXT NOT NULL,
-			content TEXT,
-			tool_call_id TEXT,
-			tool_calls TEXT,
-			tool_name TEXT,
-			timestamp REAL NOT NULL,
-			token_count INTEGER,
-			finish_reason TEXT,
-			reasoning TEXT,
-			reasoning_content TEXT,
-			reasoning_details TEXT,
-			codex_reasoning_items TEXT,
-			codex_message_items TEXT,
-			active INTEGER DEFAULT 1,
-			display_order INTEGER,
-			display_metadata TEXT
-		);
+	stateDB := filepath.Join(root, "state.db")
+	hermesfixture.CreateStateDB(t, stateDB, `active INTEGER DEFAULT 1, display_order INTEGER, display_metadata TEXT`, `
 		INSERT INTO sessions (id, source, model, started_at, ended_at)
 		VALUES ('compacted', 'cli', 'gpt-5.4', 1778767200.0, NULL);
 
@@ -2528,8 +2476,6 @@ func TestHermesCompactedStateDBExcludesArchivedOrdersByDisplayOrderAndFiltersRes
 			('compacted', 'assistant', 'final assistant reply', 1778767210.003, 1, 7, NULL),
 			('compacted', 'user', 'user steer message', 1778767210.005, 1, 6, NULL);
 	`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
 
 	verifyResult := func(t *testing.T, sess parser.ParsedSession, msgs []parser.ParsedMessage) {
 		t.Helper()
@@ -2556,7 +2502,6 @@ func TestHermesCompactedStateDBExcludesArchivedOrdersByDisplayOrderAndFiltersRes
 	verifyResult(t, results[0].Session, results[0].Messages)
 
 	provider := newHermesTestProvider(t, root)
-	stateDB := filepath.Join(root, "state.db")
 	outcome, err := provider.parseStateMember(
 		t.Context(),
 		hermesSource{
@@ -2638,52 +2583,10 @@ func TestHermesCompactedStateDBBeatsUnfilteredCompanionTranscript(t *testing.T) 
 			require.NoError(t, os.WriteFile(filepath.Join(sessionsDir, "compacted.jsonl"), []byte(companionJSONL), 0o644))
 
 			stateDB := filepath.Join(root, "state.db")
-			conn, err := sql.Open("sqlite3", stateDB)
-			require.NoError(t, err)
-			_, err = conn.ExecContext(t.Context(), `
-				CREATE TABLE sessions (
-					id TEXT PRIMARY KEY,
-					source TEXT NOT NULL,
-					model TEXT,
-					parent_session_id TEXT,
-					started_at REAL NOT NULL,
-					ended_at REAL,
-					message_count INTEGER DEFAULT 0,
-					input_tokens INTEGER DEFAULT 0,
-					output_tokens INTEGER DEFAULT 0,
-					cache_read_tokens INTEGER DEFAULT 0,
-					cache_write_tokens INTEGER DEFAULT 0,
-					reasoning_tokens INTEGER DEFAULT 0,
-					estimated_cost_usd REAL,
-					actual_cost_usd REAL,
-					cost_status TEXT,
-					cost_source TEXT,
-					title TEXT,
-					api_call_count INTEGER DEFAULT 0
-				);
-				CREATE TABLE messages (
-					id INTEGER PRIMARY KEY AUTOINCREMENT,
-					session_id TEXT NOT NULL,
-					role TEXT NOT NULL,
-					content TEXT,
-					tool_call_id TEXT,
-					tool_calls TEXT,
-					timestamp REAL NOT NULL,
-					finish_reason TEXT,
-					reasoning TEXT,
-					reasoning_content TEXT,
-					reasoning_details TEXT,
-					codex_reasoning_items TEXT,
-					codex_message_items TEXT,
-					active INTEGER DEFAULT 1,
-					display_order INTEGER,
-					display_metadata TEXT
-				);
+			hermesfixture.CreateStateDB(t, stateDB, `active INTEGER DEFAULT 1, display_order INTEGER, display_metadata TEXT`, `
 				INSERT INTO sessions (id, source, model, started_at, ended_at, message_count)
 				VALUES ('compacted', 'cli', 'gpt-4', 1778767200.0, 1778767205.0, 2);
 				INSERT INTO messages (session_id, role, content, timestamp, active, display_order, display_metadata) VALUES `+tc.insertMsgsSQL)
-			require.NoError(t, err)
-			require.NoError(t, conn.Close())
 
 			results, err := parseHermesTestArchive(t, root, "", "local")
 			require.NoError(t, err)
@@ -2768,4 +2671,73 @@ func TestHermesDisplayMetadataChangeUpdatesFingerprintAndParse(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, afterOut.Results, 1)
 	assert.Len(t, afterOut.Results[0].Result.Messages, beforeCount-1)
+}
+
+func TestHermesStateDBHasReadableSessionCompactedVisibility(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		insertSQL    string
+		wantReadable bool
+	}{
+		{
+			name: "malformed timestamp on visible compacted row makes session unreadable",
+			insertSQL: `
+				('child', 'user', 'compacted', 'not-a-timestamp', 0, 1, 1, 'uid-1', NULL),
+				('child', 'user', 'active', 1778767205.0, 1, 0, 2, 'uid-2', NULL)
+			`,
+			wantReadable: false,
+		},
+		{
+			name: "malformed display_order on visible compacted row makes session unreadable",
+			insertSQL: `
+				('child', 'user', 'compacted', 1778767201.0, 0, 1, 'bad-order', 'uid-1', NULL),
+				('child', 'user', 'active', 1778767205.0, 1, 0, 2, 'uid-2', NULL)
+			`,
+			wantReadable: false,
+		},
+		{
+			name: "malformed timestamp on hidden rolled-back row keeps session readable",
+			insertSQL: `
+				('child', 'user', 'rolled back', 'not-a-timestamp', 0, 0, 1, 'uid-1', NULL),
+				('child', 'user', 'active', 1778767205.0, 1, 0, 2, 'uid-2', NULL)
+			`,
+			wantReadable: true,
+		},
+		{
+			name: "malformed timestamp and display_order on removed merged row keeps session readable",
+			insertSQL: `
+				('child', 'user', 'part one', 1778767201.0, 0, 1, 1, 'uid-1', NULL),
+				('child', 'user', 'part two', 1778767202.0, 0, 1, 2, 'uid-2', NULL),
+				('child', 'user', 'merged removed', 'not-a-timestamp', 0, 0, 'bad-order', 'uid-1', '["uid-2"]'),
+				('child', 'user', 'active', 1778767205.0, 1, 0, 4, 'uid-3', NULL)
+			`,
+			wantReadable: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			createHermesStateDB(t, root)
+			stateDB := filepath.Join(root, "state.db")
+			conn, err := sql.Open("sqlite3", stateDB)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(t.Context(), `
+				ALTER TABLE messages ADD COLUMN active INTEGER DEFAULT 1;
+				ALTER TABLE messages ADD COLUMN compacted INTEGER DEFAULT 0;
+				ALTER TABLE messages ADD COLUMN display_order INTEGER;
+				ALTER TABLE messages ADD COLUMN message_uid TEXT;
+				ALTER TABLE messages ADD COLUMN absorbed_message_uids TEXT;
+				DELETE FROM messages WHERE session_id = 'child';
+				INSERT INTO messages (session_id, role, content, timestamp, active, compacted, display_order, message_uid, absorbed_message_uids) VALUES `+tc.insertSQL)
+			require.NoError(t, err)
+
+			readable, err := hermesStateDBHasReadableSession(t.Context(), conn, "child")
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantReadable, readable)
+		})
+	}
 }

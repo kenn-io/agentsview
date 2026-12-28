@@ -7,13 +7,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestKiloLegacySessionNameUTF8(t *testing.T) {
 	t.Parallel()
 	taskDir := writeKiloLegacyFixture(t)
 	text := strings.Repeat("a", 76) + "\u65e5\u672c"
-	mustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []map[string]any{
+	testkit.MustWriteJSON(t, filepath.Join(taskDir, "ui_messages.json"), []map[string]any{
 		{"ts": 1700000000000, "type": "say", "say": "text", "text": text},
 	})
 	sess, _, err := parseKiloLegacySession(t.Context(), taskDir, "project", "local")
