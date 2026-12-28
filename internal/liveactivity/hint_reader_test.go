@@ -1,4 +1,4 @@
-package sync
+package liveactivity
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type literalActivityHintDecoder struct{}
@@ -171,7 +172,7 @@ func TestReadActivityHintsDoesNotRetainHistoryContent(t *testing.T) {
 	assert.Equal(t, "seed", got.Hints[0].RawSessionID)
 	assert.False(t, activityHintCursorRetainsText(cursor, prompt))
 
-	appendFile(t, path, "\n"+hintRecord("later", now))
+	testutil.AppendFile(t, path, "\n"+hintRecord("later", now))
 	got, err = readActivityHints(
 		t.Context(), parser.ActivityHintSource{Path: path},
 		literalActivityHintDecoder{}, cursor, now,

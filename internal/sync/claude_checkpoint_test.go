@@ -15,13 +15,14 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func claudeCheckpointAppend(t *testing.T, fx *engineFixture, path, text, messageID string) {
 	t.Helper()
 	line := testjsonl.NewSessionBuilder().AddClaudeAssistantUsage("2024-01-01T00:00:05Z", text,
 		testjsonl.ClaudeAssistantUsage{MessageID: messageID, RequestID: messageID, Model: "claude-sonnet-4-20250514", InputTokens: 10, OutputTokens: 1}).String()
-	appendFile(t, path, line)
+	testutil.AppendFile(t, path, line)
 	fx.engine.SyncPaths([]string{path})
 }
 
@@ -91,7 +92,7 @@ func TestClaudeCheckpointFullFallbackThenSameStatRewrite(t *testing.T) {
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "OLD-MARKER")
-	appendFile(t, path, testjsonl.NewSessionBuilder().AddClaudeAssistantUsage("2024-01-01T00:00:01Z", strings.Repeat("x", 200<<10),
+	testutil.AppendFile(t, path, testjsonl.NewSessionBuilder().AddClaudeAssistantUsage("2024-01-01T00:00:01Z", strings.Repeat("x", 200<<10),
 		testjsonl.ClaudeAssistantUsage{MessageID: "padding"}).String())
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
 	claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
@@ -103,7 +104,7 @@ func TestClaudeCheckpointFullFallbackThenSameStatRewrite(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, len(raw)-strings.Index(string(raw), "OLD-MARKER"), codexCheckpointAnchorSize)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(raw), "OLD-MARKER", "NEW-MARKER", 1)), 0o600))
-	appendFile(t, path, "{\"type\":\"custom-title\",\"customTitle\":\"renamed\",\"sessionId\":\"checkpoint\"}\n")
+	testutil.AppendFile(t, path, "{\"type\":\"custom-title\",\"customTitle\":\"renamed\",\"sessionId\":\"checkpoint\"}\n")
 	fx.engine.SyncPaths([]string{path})
 	sess, err := fx.db.GetSessionFull(t.Context(), "checkpoint")
 	require.NoError(t, err)
@@ -178,7 +179,7 @@ func TestClaudeGrowingRewriteThenAppendMatchesCleanImport(t *testing.T) {
 	}
 	checkImport(4)
 
-	appendFile(t, path, testjsonl.NewSessionBuilder().
+	testutil.AppendFile(t, path, testjsonl.NewSessionBuilder().
 		AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "recheck", "u3", "a2").
 		AddClaudeAssistantWithUUID("2024-01-01T00:00:05Z", "confirmed", "a3", "u3").
 		String())
@@ -297,7 +298,7 @@ func TestClaudeCheckpointProgressAndSplitAdvance(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello world", msgs[1].Content)
-	appendFile(t, path, "{\"type\":\"progress\",\"timestamp\":\"2024-01-01T00:00:06Z\",\"data\":{}}\n")
+	testutil.AppendFile(t, path, "{\"type\":\"progress\",\"timestamp\":\"2024-01-01T00:00:06Z\",\"data\":{}}\n")
 	fx.engine.SyncPaths([]string{path})
 	requireClaudeCheckpointHash(t, fx, path)
 	claudeCheckpointAppend(t, fx, path, "next", "b")
@@ -338,7 +339,7 @@ func appendPaddedLine(t *testing.T, path, head, marker string, rem int64) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	pad := (rem - (info.Size()+int64(len(line(0))))%64 + 64) % 64
-	appendFile(t, path, line(int(pad)))
+	testutil.AppendFile(t, path, line(int(pad)))
 }
 
 const claudeNoteHead = `{"type":"progress","timestamp":"2024-01-01T00:00:06Z","data":{`

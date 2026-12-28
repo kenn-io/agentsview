@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -7817,9 +7818,9 @@ func codebuffCompositeMtime(path string) (int64, error) {
 	}
 	mtime := info.ModTime().UnixNano()
 	// Include ctime so same-size rewrites with preserved mtime are
-	// detected. On platforms without ctime (e.g. Plan 9), fileChangeTime
+	// detected. On platforms without ctime (e.g. Plan 9), ChangeTime
 	// returns (0, false), leaving the mtime-only composite as-is.
-	if ct, _ := fileChangeTime(path, info); ct > mtime {
+	if ct, _ := filestat.ChangeTime(path, info); ct > mtime {
 		mtime = ct
 	}
 	dir := filepath.Dir(path)
@@ -7827,7 +7828,7 @@ func codebuffCompositeMtime(path string) (int64, error) {
 		companion := filepath.Join(dir, name)
 		if ci, err := os.Stat(companion); err == nil {
 			ts := ci.ModTime().UnixNano()
-			if cct, _ := fileChangeTime(companion, ci); cct > ts {
+			if cct, _ := filestat.ChangeTime(companion, ci); cct > ts {
 				ts = cct
 			}
 			if ts > mtime {
@@ -7841,7 +7842,7 @@ func codebuffCompositeMtime(path string) (int64, error) {
 	// mtimes are unchanged.
 	if dirInfo, err := os.Stat(dir); err == nil {
 		ts := dirInfo.ModTime().UnixNano()
-		if dct, _ := fileChangeTime(dir, dirInfo); dct > ts {
+		if dct, _ := filestat.ChangeTime(dir, dirInfo); dct > ts {
 			ts = dct
 		}
 		if ts > mtime {
@@ -7893,7 +7894,7 @@ func musePersonalCompositeMtime(path string) (int64, error) {
 			continue
 		}
 		ts := info.ModTime().UnixNano()
-		if changeTime, ok := fileChangeTime(target.path, info); ok && changeTime > ts {
+		if changeTime, ok := filestat.ChangeTime(target.path, info); ok && changeTime > ts {
 			ts = changeTime
 		}
 		mtime = max(mtime, ts)
@@ -7954,7 +7955,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 			if err != nil {
 				return 0, err
 			}
-			changeTime, _ := fileChangeTime(path, info)
+			changeTime, _ := filestat.ChangeTime(path, info)
 			mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
 		}
 		return mtime, nil
@@ -8096,11 +8097,11 @@ func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime in
 	}
 	for _, metaPath := range metaPaths {
 		if info, err := os.Stat(metaPath); err == nil {
-			changeTime, _ := fileChangeTime(metaPath, info)
+			changeTime, _ := filestat.ChangeTime(metaPath, info)
 			mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
 		} else if errors.Is(err, os.ErrNotExist) {
 			if dirInfo, dirErr := os.Stat(filepath.Dir(metaPath)); dirErr == nil {
-				changeTime, _ := fileChangeTime(filepath.Dir(metaPath), dirInfo)
+				changeTime, _ := filestat.ChangeTime(filepath.Dir(metaPath), dirInfo)
 				mtime = max(mtime, dirInfo.ModTime().UnixNano(), changeTime)
 			}
 		}
@@ -11344,7 +11345,7 @@ func (e *Engine) providerIncrementalIdentityChanged(ctx context.Context,
 		// the temp inode is expected to change between identical downloads.
 		return false
 	}
-	curInode, curDevice := getFileIdentity(lookupPath, info)
+	curInode, curDevice := filestat.Identity(lookupPath, info)
 	return e.db.FileIdentityChanged(ctx, lookupPath, curInode, curDevice)
 }
 
@@ -11746,7 +11747,7 @@ func (e *Engine) stampProviderFileIdentity(
 	if err != nil {
 		return
 	}
-	inode, device := getFileIdentity(path, info)
+	inode, device := filestat.Identity(path, info)
 	for i := range results {
 		if results[i].Session.File.Inode != 0 ||
 			results[i].Session.File.Device != 0 {
@@ -14944,13 +14945,13 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		if err != nil {
 			return 0
 		}
-		ctime, _ := fileChangeTime(path, ci)
+		ctime, _ := filestat.ChangeTime(path, ci)
 		writeTuple(ci.Size(), ci.ModTime().UnixNano(), ctime)
 		// Companion files (run-state.json, chat-meta.json).
 		for _, name := range codebuff.CodebuffCompanionFilenames {
 			companion := filepath.Join(dir, name)
 			if ci, err := os.Stat(companion); err == nil {
-				ctime, _ := fileChangeTime(companion, ci)
+				ctime, _ := filestat.ChangeTime(companion, ci)
 				writeTuple(ci.Size(), ci.ModTime().UnixNano(), ctime)
 			} else {
 				writeTuple(0, 0, 0)
@@ -14958,7 +14959,7 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		}
 		// Directory metadata so create/rename/delete is folded in.
 		if di, err := os.Stat(dir); err == nil {
-			ctime, _ := fileChangeTime(dir, di)
+			ctime, _ := filestat.ChangeTime(dir, di)
 			writeTuple(0, di.ModTime().UnixNano(), ctime)
 		} else {
 			writeTuple(0, 0, 0)

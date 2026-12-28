@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 )
@@ -314,7 +315,7 @@ func (e *Engine) sourceOnlyTouched(
 	if !ok || storedHash != currentHash {
 		return false
 	}
-	changeTime, _ := fileChangeTime(path, info)
+	changeTime, _ := filestat.ChangeTime(path, info)
 	if err := e.db.RecordSourceTouch(
 		ctx, sessionID, info.ModTime().UnixNano(), changeTime,
 	); err != nil {
@@ -535,7 +536,7 @@ func (e *Engine) tryIncrementalJSONL(
 	// (non-zero); zeros mean the data is missing or the
 	// filesystem does not expose a stable identity.
 	if e.pathRewriter == nil && inc.FileInode != 0 && inc.FileDevice != 0 {
-		curInode, curDevice := getFileIdentity(file.Path, info)
+		curInode, curDevice := filestat.Identity(file.Path, info)
 		if curInode != 0 && curDevice != 0 &&
 			(curInode != inc.FileInode ||
 				curDevice != inc.FileDevice) {
@@ -748,8 +749,8 @@ func (e *Engine) tryIncrementalJSONL(
 				"building codex checkpoint %s: %v", file.Path, anchorErr,
 			)
 		} else {
-			inode, device := getFileIdentity(file.Path, info)
-			changeTime, _ := fileChangeTime(file.Path, info)
+			inode, device := filestat.Identity(file.Path, info)
+			changeTime, _ := filestat.ChangeTime(file.Path, info)
 			built, blobs := buildCodexCheckpoint(
 				inc.ID,
 				string(agent),

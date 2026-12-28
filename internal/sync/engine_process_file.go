@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/kiro"
@@ -979,7 +980,7 @@ func (e *Engine) processProviderFile(
 			_, hasFailure := e.failures.Lookup(failureKey)
 			if !hasHash && !hasSkipEntry && !hasFailure {
 				if info, statErr := os.Stat(file.Path); statErr == nil {
-					inode, device := getFileIdentity(file.Path, info)
+					inode, device := filestat.Identity(file.Path, info)
 					mtime := info.ModTime().UnixNano()
 					if file.Agent == parser.AgentCodex {
 						mtime = codex.CodexEffectiveMtime(

@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 const codexNoteHead = `{"timestamp":"2024-01-01T10:00:05Z","type":"event_msg","payload":{"type":"agentsview_test_note",`
@@ -70,7 +71,7 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 			for i, appendLine := range []func(){
 				func() { appendPaddedLine(t, path, codexNoteHead, marker, 63) },
 				func() {
-					appendFile(t, path, testjsonl.JoinJSONL(
+					testutil.AppendFile(t, path, testjsonl.JoinJSONL(
 						testjsonl.CodexMsgJSON("assistant", "resumed", "2024-01-01T10:00:06Z"),
 					))
 				},

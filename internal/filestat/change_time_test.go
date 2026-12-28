@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package sync
+package filestat
 
 import (
 	"os"
@@ -19,7 +19,7 @@ func TestFileChangeTimeDetectsSameStatRewrite(t *testing.T) {
 
 	beforeInfo, err := os.Stat(path)
 	require.NoError(t, err)
-	beforeChange, ok := fileChangeTime(path, beforeInfo)
+	beforeChange, ok := ChangeTime(path, beforeInfo)
 	require.True(t, ok, "native change time unavailable")
 
 	var afterInfo os.FileInfo
@@ -35,7 +35,7 @@ func TestFileChangeTimeDetectsSameStatRewrite(t *testing.T) {
 		if !assert.NoError(c, err) {
 			return
 		}
-		afterChange, ok = fileChangeTime(path, afterInfo)
+		afterChange, ok = ChangeTime(path, afterInfo)
 		assert.True(c, ok, "native change time unavailable after rewrite")
 		assert.NotEqual(c, beforeChange, afterChange)
 	}, 2*time.Second, time.Millisecond)

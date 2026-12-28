@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -166,8 +167,8 @@ func runCodexCheckpointAppendReads(
 	if err != nil {
 		return outcome, err
 	}
-	inode, device := getFileIdentity(path, info)
-	changeTime, _ := fileChangeTime(path, info)
+	inode, device := filestat.Identity(path, info)
+	changeTime, _ := filestat.ChangeTime(path, info)
 	built, _ := buildCodexCheckpoint(
 		"codex:"+codexSyncBenchmarkUUID,
 		"codex",

@@ -1,4 +1,4 @@
-package sync
+package liveactivity
 
 import (
 	"context"
@@ -15,7 +15,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type liveActivityTestProvider struct {
@@ -94,9 +96,9 @@ func TestLiveActivityColdResumeAndOngoingAppend(t *testing.T) {
 	provider := newLiveActivityTestProvider(history)
 
 	var lookupIDs []string
-	lookup := func(_ context.Context, id string) (LiveActivitySource, bool, error) {
+	lookup := func(_ context.Context, id string) (Source, bool, error) {
 		lookupIDs = append(lookupIDs, id)
-		return LiveActivitySource{
+		return Source{
 			Path:          rollout,
 			StoredSize:    0,
 			StoredMTimeNS: 0,
@@ -112,7 +114,7 @@ func TestLiveActivityColdResumeAndOngoingAppend(t *testing.T) {
 		}
 		return nil
 	}
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
@@ -130,13 +132,13 @@ func TestLiveActivityColdResumeAndOngoingAppend(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, syncCalls, 1)
 
-	appendFile(t, rollout, "still-open growth\n")
+	testutil.AppendFile(t, rollout, "still-open growth\n")
 	_, err = poller.PollOnce(t.Context(), now.Add(2*time.Second))
 	require.NoError(t, err)
 	require.Len(t, syncCalls, 2)
 	assert.Equal(t, []string{rollout}, syncCalls[1])
 
-	appendFile(t, rollout, "retry growth\n")
+	testutil.AppendFile(t, rollout, "retry growth\n")
 	failSync = true
 	_, err = poller.PollOnce(t.Context(), now.Add(3*time.Second))
 	require.Error(t, err)
@@ -155,10 +157,10 @@ func TestLiveActivityRecentSessionFollowsStoredPathMove(t *testing.T) {
 	revert := filepath.Join(dir, "rollout-revert.jsonl")
 	require.NoError(t, os.WriteFile(original, []byte("seed\n"), 0o644))
 	require.NoError(t, os.WriteFile(revert, []byte("seed\n"), 0o644))
-	stored := func(path string) LiveActivitySource {
+	stored := func(path string) Source {
 		info, err := os.Stat(path)
 		require.NoError(t, err)
-		return LiveActivitySource{
+		return Source{
 			Path:          path,
 			StoredSize:    info.Size(),
 			StoredMTimeNS: info.ModTime().UnixNano(),
@@ -170,13 +172,13 @@ func TestLiveActivityRecentSessionFollowsStoredPathMove(t *testing.T) {
 	// An unknown ended_at arrives as the zero time and must still be polled.
 	recent := func(
 		context.Context, parser.AgentType, time.Time, int,
-	) ([]LiveActivityRecentSession, error) {
-		return []LiveActivityRecentSession{{
+	) ([]RecentSession, error) {
+		return []RecentSession{{
 			FullID: "codex:moved", Source: storedSource,
 		}}, nil
 	}
 	var syncCalls [][]string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider, Hints: provider,
 	}}, nil, func(_ context.Context, paths []string) error {
 		syncCalls = append(syncCalls, append([]string(nil), paths...))
@@ -194,7 +196,7 @@ func TestLiveActivityRecentSessionFollowsStoredPathMove(t *testing.T) {
 	_, err = poller.PollOnce(t.Context(), now.Add(30*time.Second))
 	require.NoError(t, err)
 	assert.Empty(t, syncCalls)
-	appendFile(t, revert, "growth\n")
+	testutil.AppendFile(t, revert, "growth\n")
 	_, err = poller.PollOnce(t.Context(), now.Add(time.Minute))
 	require.NoError(t, err)
 	assert.Equal(t, [][]string{{revert}}, syncCalls,
@@ -215,13 +217,13 @@ func TestLiveActivityBoundsRetriesAndExpiration(t *testing.T) {
 	require.NoError(t, os.WriteFile(history, []byte(records.String()), 0o644))
 	provider := newLiveActivityTestProvider(history)
 	lookups := 0
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		lookups++
-		return LiveActivitySource{}, false, nil
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -266,16 +268,16 @@ func TestLiveActivityHintBudgetIsGlobalAcrossSources(t *testing.T) {
 	provider := newLiveActivityTestProvider(first)
 	decoder := &countingActivityHintDecoder{}
 	var lookupIDs []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    decoder,
 		Sources: []parser.ActivityHintSource{
 			{Path: first},
 			{Path: second},
 		},
-	}}, func(_ context.Context, id string) (LiveActivitySource, bool, error) {
+	}}, func(_ context.Context, id string) (Source, bool, error) {
 		lookupIDs = append(lookupIDs, id)
-		return LiveActivitySource{}, false, nil
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -316,16 +318,16 @@ func TestLiveActivityHintByteBudgetIsGlobalAcrossSources(t *testing.T) {
 	require.NoError(t, os.WriteFile(second, []byte(secondContent), 0o644))
 	provider := newLiveActivityTestProvider(first)
 	var lookupIDs []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources: []parser.ActivityHintSource{
 			{Path: first},
 			{Path: second},
 		},
-	}}, func(_ context.Context, id string) (LiveActivitySource, bool, error) {
+	}}, func(_ context.Context, id string) (Source, bool, error) {
 		lookupIDs = append(lookupIDs, id)
-		return LiveActivitySource{}, false, nil
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -355,12 +357,12 @@ func TestLiveActivityNewHintRestartsExpiredLookupWindow(t *testing.T) {
 		history, []byte(hintRecord("waiting", now)), 0o644,
 	))
 	provider := newLiveActivityTestProvider(history)
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{}, false, nil
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -370,7 +372,7 @@ func TestLiveActivityNewHintRestartsExpiredLookupWindow(t *testing.T) {
 	assert.Equal(t, now, poller.retries["codex:waiting"].firstSeen)
 
 	later := now.Add(liveActivityRetryTTL + time.Second)
-	appendFile(t, history, hintRecord("waiting", later))
+	testutil.AppendFile(t, history, hintRecord("waiting", later))
 	_, err = poller.PollOnce(t.Context(), later)
 
 	require.NoError(t, err)
@@ -387,12 +389,12 @@ func TestLiveActivityOlderHintDoesNotRegressRetryTimestamp(t *testing.T) {
 		history, []byte(hintRecord("waiting", now)), 0o644,
 	))
 	provider := newLiveActivityTestProvider(history)
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{}, false, nil
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -427,15 +429,15 @@ func TestLiveActivityRetriesHotSessionAfterLookupFailureAndMove(t *testing.T) {
 	provider := newLiveActivityTestProvider(history)
 	lookupPath := first
 	lookupErr := error(nil)
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		if lookupErr != nil {
-			return LiveActivitySource{}, false, lookupErr
+			return Source{}, false, lookupErr
 		}
-		return LiveActivitySource{Path: lookupPath}, true, nil
+		return Source{Path: lookupPath}, true, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -443,7 +445,7 @@ func TestLiveActivityRetriesHotSessionAfterLookupFailureAndMove(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, poller.hot, "codex:move")
 
-	appendFile(t, history, hintRecord("move", now.Add(time.Minute)))
+	testutil.AppendFile(t, history, hintRecord("move", now.Add(time.Minute)))
 	lookupErr = errors.New("temporary lookup failure")
 	require.NoError(t, os.Remove(first))
 	_, err = poller.PollOnce(t.Context(), now.Add(time.Minute))
@@ -474,23 +476,23 @@ func TestLiveActivityRetriesCanonicalRefreshWhileOldPathExists(t *testing.T) {
 	lookupPath := first
 	lookupErr := error(nil)
 	lookups := 0
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		lookups++
 		if lookupErr != nil {
-			return LiveActivitySource{}, false, lookupErr
+			return Source{}, false, lookupErr
 		}
-		return LiveActivitySource{Path: lookupPath}, true, nil
+		return Source{Path: lookupPath}, true, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
 	_, err := poller.PollOnce(t.Context(), now)
 	require.NoError(t, err)
 
-	appendFile(t, history, hintRecord("move", now.Add(time.Minute)))
+	testutil.AppendFile(t, history, hintRecord("move", now.Add(time.Minute)))
 	lookupErr = errors.New("temporary lookup failure")
 	_, err = poller.PollOnce(t.Context(), now.Add(time.Minute))
 	require.Error(t, err)
@@ -520,15 +522,15 @@ func TestLiveActivityOlderHintDoesNotRegressHotRefreshRetry(t *testing.T) {
 	require.NoError(t, os.WriteFile(rollout, []byte("stable\n"), 0o644))
 	provider := newLiveActivityTestProvider(history)
 	var lookupErr error
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		if lookupErr != nil {
-			return LiveActivitySource{}, false, lookupErr
+			return Source{}, false, lookupErr
 		}
-		return LiveActivitySource{Path: rollout}, true, nil
+		return Source{Path: rollout}, true, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -580,17 +582,17 @@ func TestLiveActivityRetriesHintWhoseIndexedPathIsMissing(t *testing.T) {
 	provider := newLiveActivityTestProvider(history)
 	lookups := 0
 	var synced []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(_ context.Context, id string) (LiveActivitySource, bool, error) {
+	}}, func(_ context.Context, id string) (Source, bool, error) {
 		assert.Equal(t, "codex:move", id)
 		lookups++
 		if lookups == 1 {
-			return LiveActivitySource{Path: missing}, true, nil
+			return Source{Path: missing}, true, nil
 		}
-		return LiveActivitySource{Path: canonical}, true, nil
+		return Source{Path: canonical}, true, nil
 	}, func(_ context.Context, paths []string) error {
 		synced = append(synced, paths...)
 		return nil
@@ -627,16 +629,16 @@ func TestLiveActivityRetriesRepeatedMissingIndexedPaths(t *testing.T) {
 	lookupPaths := []string{firstMissing, secondMissing, canonical}
 	lookups := 0
 	var synced []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(_ context.Context, id string) (LiveActivitySource, bool, error) {
+	}}, func(_ context.Context, id string) (Source, bool, error) {
 		assert.Equal(t, "codex:move", id)
 		require.Less(t, lookups, len(lookupPaths))
 		path := lookupPaths[lookups]
 		lookups++
-		return LiveActivitySource{Path: path}, true, nil
+		return Source{Path: path}, true, nil
 	}, func(_ context.Context, paths []string) error {
 		synced = append(synced, paths...)
 		return nil
@@ -678,16 +680,16 @@ func TestLiveActivityOlderReplayPreservesRetryAcrossRepeatedMissingPaths(
 	lookupPaths := []string{firstMissing, secondMissing, canonical}
 	lookups := 0
 	var synced []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(_ context.Context, id string) (LiveActivitySource, bool, error) {
+	}}, func(_ context.Context, id string) (Source, bool, error) {
 		assert.Equal(t, "codex:move", id)
 		require.Less(t, lookups, len(lookupPaths))
 		path := lookupPaths[lookups]
 		lookups++
-		return LiveActivitySource{Path: path}, true, nil
+		return Source{Path: path}, true, nil
 	}, func(_ context.Context, paths []string) error {
 		synced = append(synced, paths...)
 		return nil
@@ -729,20 +731,20 @@ func TestLiveActivityPreservesRefreshRetryAcrossHotExpiration(t *testing.T) {
 	require.NoError(t, os.WriteFile(rollout, []byte("stable\n"), 0o644))
 	provider := newLiveActivityTestProvider(history)
 	lookupErr := errors.New("temporary lookup failure")
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		if lookupErr != nil {
-			return LiveActivitySource{}, false, lookupErr
+			return Source{}, false, lookupErr
 		}
-		return LiveActivitySource{Path: rollout}, true, nil
+		return Source{Path: rollout}, true, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
 	poller.hot["codex:old"] = &liveActivityHotEntry{
-		source:       LiveActivitySource{Path: rollout},
+		source:       Source{Path: rollout},
 		lastActivity: now.Add(-liveActivityHotTTL),
 	}
 
@@ -772,12 +774,12 @@ func TestLiveActivityRefreshesCanonicalPathAndDropsMissing(t *testing.T) {
 	provider := newLiveActivityTestProvider(history)
 	selected := first
 	var synced []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{Path: selected}, true, nil
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{Path: selected}, true, nil
 	}, func(_ context.Context, paths []string) error {
 		synced = append(synced, paths...)
 		return nil
@@ -787,7 +789,7 @@ func TestLiveActivityRefreshesCanonicalPathAndDropsMissing(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{first}, synced)
 	selected = second
-	appendFile(t, history, hintRecord("move", now.Add(time.Minute)))
+	testutil.AppendFile(t, history, hintRecord("move", now.Add(time.Minute)))
 	_, err = poller.PollOnce(t.Context(), now.Add(time.Minute))
 	require.NoError(t, err)
 	assert.Equal(t, []string{first, second}, synced)
@@ -811,24 +813,24 @@ func TestLiveActivityDetectsEqualSizeMtimeSourceReplacement(t *testing.T) {
 	require.NoError(t, os.Chtimes(rollout, now, now))
 	oldInfo, err := os.Stat(rollout)
 	require.NoError(t, err)
-	oldInode, oldDevice := getFileIdentity(rollout, oldInfo)
+	oldInode, oldDevice := filestat.Identity(rollout, oldInfo)
 	require.NoError(t, os.WriteFile(replacement, []byte("other\n"), 0o644))
 	require.NoError(t, os.Chtimes(replacement, now, now))
 	require.NoError(t, os.Rename(replacement, rollout))
 	newInfo, err := os.Stat(rollout)
 	require.NoError(t, err)
-	newInode, newDevice := getFileIdentity(rollout, newInfo)
+	newInode, newDevice := filestat.Identity(rollout, newInfo)
 	require.NotEqual(t, [2]int64{oldInode, oldDevice}, [2]int64{newInode, newDevice})
 	require.Equal(t, oldInfo.Size(), newInfo.Size())
 	require.Equal(t, oldInfo.ModTime(), newInfo.ModTime())
 	provider := newLiveActivityTestProvider(history)
 	var synced []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{
 			Path:              rollout,
 			StoredSize:        oldInfo.Size(),
 			StoredMTimeNS:     oldInfo.ModTime().UnixNano(),
@@ -854,7 +856,7 @@ func TestLiveActivityArchiveCardinalityDoesNotChangeWork(t *testing.T) {
 	large := runLiveActivityCardinalityCase(t, 40)
 
 	assert.Equal(t, withoutHintBytes(small), withoutHintBytes(large))
-	assert.Equal(t, LiveActivityPollStats{
+	assert.Equal(t, PollStats{
 		HintFiles:      1,
 		SessionLookups: 1,
 		SourceStats:    1,
@@ -879,12 +881,12 @@ func TestLiveActivityBoundsCursorMemoryAcrossManySources(t *testing.T) {
 		sources = append(sources, parser.ActivityHintSource{Path: path})
 	}
 	provider := newLiveActivityTestProvider(sources[0].Path)
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  sources,
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{}, false, nil
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -910,10 +912,10 @@ func TestLiveActivityRunStopsOnCancellation(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	poller := NewLiveActivityPoller(nil,
-		func(context.Context, string) (LiveActivitySource, bool, error) {
+	poller := NewPoller(nil,
+		func(context.Context, string) (Source, bool, error) {
 			require.FailNow(t, "lookup after cancellation")
-			return LiveActivitySource{}, false, nil
+			return Source{}, false, nil
 		},
 		func(context.Context, []string) error {
 			require.FailNow(t, "sync after cancellation")
@@ -924,16 +926,16 @@ func TestLiveActivityRunStopsOnCancellation(t *testing.T) {
 
 func TestLiveActivityBoundsPathBytesByOldestActivity(t *testing.T) {
 	t.Parallel()
-	poller := NewLiveActivityPoller(nil, nil, nil, nil)
+	poller := NewPoller(nil, nil, nil, nil)
 	now := time.Unix(1_800_000_000, 0).UTC()
 	poller.hot["older"] = &liveActivityHotEntry{
-		source: LiveActivitySource{
+		source: Source{
 			Path: strings.Repeat("a", liveActivityMaxPathBytes/2+1),
 		},
 		lastActivity: now.Add(-time.Hour),
 	}
 	poller.hot["newer"] = &liveActivityHotEntry{
-		source: LiveActivitySource{
+		source: Source{
 			Path: strings.Repeat("b", liveActivityMaxPathBytes/2+1),
 		},
 		lastActivity: now,
@@ -948,17 +950,17 @@ func TestLiveActivityBoundsPathBytesByOldestActivity(t *testing.T) {
 
 func TestLiveActivityEvictsQuiescentBeforePending(t *testing.T) {
 	t.Parallel()
-	poller := NewLiveActivityPoller(nil, nil, nil, nil)
+	poller := NewPoller(nil, nil, nil, nil)
 	now := time.Unix(1_800_000_000, 0).UTC()
 	poller.hot["older-pending"] = &liveActivityHotEntry{
-		source: LiveActivitySource{
+		source: Source{
 			Path: strings.Repeat("a", liveActivityMaxPathBytes/2+1),
 		},
 		lastActivity: now.Add(-time.Hour),
 		pending:      true,
 	}
 	poller.hot["newer-quiescent"] = &liveActivityHotEntry{
-		source: LiveActivitySource{
+		source: Source{
 			Path: strings.Repeat("b", liveActivityMaxPathBytes/2+1),
 		},
 		lastActivity: now,
@@ -984,16 +986,16 @@ func TestLiveActivityDeduplicatesOverlappingHintSources(t *testing.T) {
 	provider := newLiveActivityTestProvider(firstHistory)
 	lookups := 0
 	syncs := 0
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources: []parser.ActivityHintSource{
 			{Path: firstHistory},
 			{Path: secondHistory},
 		},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		lookups++
-		return LiveActivitySource{Path: rollout}, true, nil
+		return Source{Path: rollout}, true, nil
 	}, func(context.Context, []string) error {
 		syncs++
 		return nil
@@ -1015,12 +1017,12 @@ func TestLiveActivityLookupErrorDoesNotDuplicateHotEntry(t *testing.T) {
 	history := filepath.Join(t.TempDir(), "history.jsonl")
 	require.NoError(t, os.WriteFile(history, []byte(hintRecord("active", now)), 0o644))
 	provider := newLiveActivityTestProvider(history)
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{}, false, errors.New("temporary lookup error")
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{}, false, errors.New("temporary lookup error")
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -1029,7 +1031,7 @@ func TestLiveActivityLookupErrorDoesNotDuplicateHotEntry(t *testing.T) {
 	info, err := os.Stat(rollout)
 	require.NoError(t, err)
 	poller.hot["codex:active"] = &liveActivityHotEntry{
-		source: LiveActivitySource{
+		source: Source{
 			Path:          rollout,
 			StoredSize:    info.Size(),
 			StoredMTimeNS: info.ModTime().UnixNano(),
@@ -1057,12 +1059,12 @@ func TestLiveActivityGrowthRefreshesHotExpiration(t *testing.T) {
 	), 0o644))
 	require.NoError(t, os.WriteFile(rollout, []byte("growth"), 0o644))
 	provider := newLiveActivityTestProvider(history)
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{Path: rollout}, true, nil
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{Path: rollout}, true, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, nil)
@@ -1093,17 +1095,17 @@ func TestLiveActivityOlderHintReplayPreservesObservedGrowth(t *testing.T) {
 	require.NoError(t, os.WriteFile(rollout, []byte("growth"), 0o644))
 	info, err := os.Stat(rollout)
 	require.NoError(t, err)
-	inode, device := getFileIdentity(rollout, info)
+	inode, device := filestat.Identity(rollout, info)
 	provider := newLiveActivityTestProvider(history)
 	lookups := 0
 	syncs := 0
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		lookups++
-		source := LiveActivitySource{Path: rollout}
+		source := Source{Path: rollout}
 		if lookups > 1 {
 			source.StoredSize = info.Size()
 			source.StoredMTimeNS = info.ModTime().UnixNano()
@@ -1149,13 +1151,13 @@ func TestLiveActivityStopsAfterHintReadCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	decoder := &cancelingActivityHintDecoder{cancel: cancel}
 	provider := newLiveActivityTestProvider(sources[0].Path)
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    decoder,
 		Sources:  sources,
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		require.FailNow(t, "lookup after hint cancellation")
-		return LiveActivitySource{}, false, nil
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		require.FailNow(t, "sync after hint cancellation")
 		return nil
@@ -1183,13 +1185,13 @@ func TestLiveActivityStopsAfterLookupCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	provider := newLiveActivityTestProvider(history)
 	syncs := 0
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
+	}}, func(context.Context, string) (Source, bool, error) {
 		cancel()
-		return LiveActivitySource{Path: rollout}, true, nil
+		return Source{Path: rollout}, true, nil
 	}, func(context.Context, []string) error {
 		syncs++
 		return nil
@@ -1211,12 +1213,12 @@ func TestLiveActivityThrottlesErrorsWithoutRecordContent(t *testing.T) {
 	require.NoError(t, os.Mkdir(history, 0o755))
 	provider := newLiveActivityTestProvider(history)
 	var logs []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(context.Context, string) (LiveActivitySource, bool, error) {
-		return LiveActivitySource{}, false, nil
+	}}, func(context.Context, string) (Source, bool, error) {
+		return Source{}, false, nil
 	}, func(context.Context, []string) error {
 		return nil
 	}, func(format string, args ...any) {
@@ -1243,7 +1245,7 @@ func TestLiveActivityThrottlesErrorsWithoutRecordContent(t *testing.T) {
 func runLiveActivityCardinalityCase(
 	t *testing.T,
 	unrelated int,
-) LiveActivityPollStats {
+) PollStats {
 	t.Helper()
 
 	now := time.Unix(1_800_000_000, 0).UTC()
@@ -1258,13 +1260,13 @@ func runLiveActivityCardinalityCase(
 	require.NoError(t, os.WriteFile(rollout, []byte("changed"), 0o644))
 	provider := newLiveActivityTestProvider(history)
 	var synced []string
-	poller := NewLiveActivityPoller([]LiveActivityTarget{{
+	poller := NewPoller([]Target{{
 		Provider: provider,
 		Hints:    provider,
 		Sources:  []parser.ActivityHintSource{{Path: history}},
-	}}, func(_ context.Context, id string) (LiveActivitySource, bool, error) {
+	}}, func(_ context.Context, id string) (Source, bool, error) {
 		assert.Equal(t, "codex:selected", id)
-		return LiveActivitySource{Path: rollout, HasStoredStat: true}, true, nil
+		return Source{Path: rollout, HasStoredStat: true}, true, nil
 	}, func(_ context.Context, paths []string) error {
 		synced = append(synced, paths...)
 		return nil
@@ -1276,26 +1278,16 @@ func runLiveActivityCardinalityCase(
 	return stats
 }
 
-func withoutHintBytes(stats LiveActivityPollStats) LiveActivityPollStats {
+func withoutHintBytes(stats PollStats) PollStats {
 	stats.HintBytes = 0
 	return stats
-}
-
-func appendFile(t *testing.T, path string, content string) {
-	t.Helper()
-
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = file.WriteString(content)
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
 }
 
 func TestLiveActivityRunFollowsOwnerGap(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		provider := newLiveActivityTestProvider(filepath.Join(t.TempDir(), "history.jsonl"))
-		poller := NewLiveActivityPoller([]LiveActivityTarget{{
+		poller := NewPoller([]Target{{
 			Provider: provider,
 			Hints:    provider,
 		}}, nil, nil, nil)
@@ -1303,7 +1295,7 @@ func TestLiveActivityRunFollowsOwnerGap(t *testing.T) {
 		var polls []time.Duration
 		poller.SetRecentLookup(func(
 			context.Context, parser.AgentType, time.Time, int,
-		) ([]LiveActivityRecentSession, error) {
+		) ([]RecentSession, error) {
 			polls = append(polls, time.Since(start))
 			return nil, nil
 		})

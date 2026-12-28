@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 )
@@ -154,7 +155,7 @@ func (e *Engine) codexCheckpointFingerprint(
 	if err != nil {
 		return res, nil //nolint:nilerr // Missing or invalid incremental state falls back to the full source parse.
 	}
-	inode, device := getFileIdentity(path, info)
+	inode, device := filestat.Identity(path, info)
 	if inode != int64(cp.FileInode) || device != int64(cp.FileDevice) {
 		res.decision = codexCheckpointInvalid
 		return res, nil
@@ -171,7 +172,7 @@ func (e *Engine) codexCheckpointFingerprint(
 		// here proves the bytes changed even when every other identity
 		// field matches. Rows without a stored change time (0) stay
 		// conservative and rebuild.
-		if changeTime, ok := fileChangeTime(path, info); !ok ||
+		if changeTime, ok := filestat.ChangeTime(path, info); !ok ||
 			cp.FileChangeTime == 0 || changeTime != cp.FileChangeTime {
 			return res, nil
 		}

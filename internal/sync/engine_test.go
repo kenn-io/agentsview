@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
@@ -8741,7 +8742,7 @@ func TestStampProviderFileIdentityPreservesProviderSnapshotIdentity(t *testing.T
 	require.NoError(t, os.WriteFile(path, []byte("old snapshot\n"), 0o600))
 	oldInfo, err := os.Stat(path)
 	require.NoError(t, err)
-	oldInode, oldDevice := getFileIdentity(path, oldInfo)
+	oldInode, oldDevice := filestat.Identity(path, oldInfo)
 
 	replacementPath := path + ".replacement"
 	require.NoError(t, os.WriteFile(replacementPath, []byte("new pathname\n"), 0o600))
@@ -8751,7 +8752,7 @@ func TestStampProviderFileIdentityPreservesProviderSnapshotIdentity(t *testing.T
 	require.NoError(t, os.Rename(replacementPath, path))
 	replacementInfo, err := os.Stat(path)
 	require.NoError(t, err)
-	replacementInode, replacementDevice := getFileIdentity(path, replacementInfo)
+	replacementInode, replacementDevice := filestat.Identity(path, replacementInfo)
 
 	// If the filesystem cannot provide identity, use a provider-owned token so
 	// this still proves that an authoritative nonzero result is not erased
