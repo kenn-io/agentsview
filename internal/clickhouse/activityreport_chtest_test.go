@@ -487,7 +487,7 @@ func TestRecentFileActivityPagePaths(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, hasMore)
 	assert.Zero(t, offset)
-	assert.ElementsMatch(t, []string{"../a.go", "/proj/a.go", "../b.go", "../c.go"}, paths)
+	assert.ElementsMatch(t, []string{"../a.go", "/proj/a.go"}, paths)
 
 	p := db.RecentFileActivityParams{Project: "proj", Limit: 200, Search: "../"}
 	all, err := store.RecentFileActivity(ctx, p)

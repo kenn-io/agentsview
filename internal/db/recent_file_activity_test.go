@@ -374,11 +374,12 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	seedEdit(t, d, "proj", "abs", 1, 0, "/repo/pkg/a.go", "2026-06-24T12:00:00Z")
 	seedEdit(t, d, "proj", "second", 1, 0, "/repo/pkg/b.go", "2026-06-24T11:00:00Z")
 	seedEdit(t, d, "proj", "older", 1, 0, "/repo/pkg/c.go", "2026-06-24T09:00:00Z")
+	seedEdit(t, d, "proj", "tied", 1, 0, "/repo/pkg/d.go", "2026-06-24T09:00:00Z")
 	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'rel'")
 	require.NoError(t, err)
 	dialect := SQLiteQueryDialect()
 	dialect.fileActivityCopy = true
-	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1})
+	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 2})
 	resolve := func(params RecentFileActivityParams) ([][5]string, bool) {
 		t.Helper()
 		var paths [][5]string
@@ -394,7 +395,6 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	second, _ := resolve(RecentFileActivityParams{Limit: 1, Offset: 1})
 	assert.ElementsMatch(t, [][5]string{
 		{"proj", "", "/repo/pkg/b.go", "/repo/pkg/b.go", "/repo/pkg/b.go"},
-		{"proj", "", "/repo/pkg/c.go", "/repo/pkg/c.go", "/repo/pkg/c.go"},
 	}, second)
 	paths, hasMore := resolve(p)
 	assert.ElementsMatch(t, [][5]string{
@@ -403,7 +403,7 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 		{"proj", "", "/repo/pkg/b.go", "/repo/pkg/b.go", "/repo/pkg/b.go"},
 	}, paths)
 
-	// Mirrors can lose the extra file between discovery and ranking.
+	// Mirrors can lose a file between discovery and ranking.
 	_, err = d.getWriter().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 'second'")
 	require.NoError(t, err)
 	data, err := json.Marshal(paths)

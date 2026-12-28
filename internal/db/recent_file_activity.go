@@ -154,8 +154,7 @@ func ScanRecentFileActivity(
 ) (RecentFileActivityResult, error) {
 	p = NormalizeRecentFileActivityParams(p)
 	type fileKey struct{ project, filePath string }
-	// Non-nil from the start: the empty feed serializes as [] not null, and it
-	// gives the analyzer a non-nil source for the files[i]/files[:Limit] ops.
+	// Serialize the empty feed as [] instead of null.
 	files := []FileActivity{}
 	idx := map[fileKey]int{}
 	for rows.Next() {
@@ -202,9 +201,6 @@ func ScanRecentFileActivity(
 	if err := rows.Err(); err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("iterating recent file activity: %w", err)
 	}
-	// Files are appended in page order; the has_more probe file (limit+1) is
-	// last, so truncating to Limit drops it and its inlined calls.
-	files = files[:min(len(files), p.Limit)]
 	return RecentFileActivityResult{Files: files, HasMore: hasMore}, nil
 }
 
@@ -294,8 +290,7 @@ const fileActivityServerJoins = ` tc
 
 // ResolveActivityPaths emits all spellings of each matching file that can
 // appear on the requested page. It returns the offset within those files and
-// whether more files matched, in case a concurrent trash or push removes the
-// extra file before ranking.
+// whether more files matched, even if a session disappears before ranking.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
 	query func(context.Context, string, ...any) (*sql.Rows, error),
 	add func(project, cwd, recorded, resolved, display string) error,
@@ -367,11 +362,9 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	}
 	slices.Sort(times)
 	slices.Reverse(times)
-	newest, oldest := times[p.Offset], ""
+	newest := times[p.Offset]
+	oldest := times[min(p.Offset+p.Limit, len(times))-1]
 	hasMore := p.Offset < len(matched)-p.Limit
-	if hasMore {
-		oldest = times[p.Offset+p.Limit]
-	}
 	// Leave ties at the start of the page for SQL to order.
 	offset := p.Offset - slices.Index(times, newest)
 	// Include every spelling of a matching file in counts and expanded calls.
@@ -429,7 +422,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 		callKey = "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
 	}
-	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
+	limitPH, offsetPH, capPH := b.Add(p.Limit), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	query := prefix + `activity AS (
   SELECT s.project AS project, paths.resolved AS path_key, paths.display AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,
