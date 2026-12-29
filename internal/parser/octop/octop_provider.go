@@ -46,7 +46,7 @@ func discoverContainers(root string) []string {
 	return []string{path}
 }
 
-// discoverThreads yields every thread with its fingerprint, so scheduled
+// discoverThreads yields every thread as its own source, so scheduled
 // reconciliation reads only the threads that changed.
 func discoverThreads(
 	ctx context.Context, root string, yield func(sourceset.MultiSessionMatch) error,
@@ -62,32 +62,18 @@ func discoverThreads(
 func discoverContainerThreads(
 	ctx context.Context, dbPath string, yield func(sourceset.MultiSessionMatch) error,
 ) error {
-	info, err := os.Stat(dbPath)
-	if err != nil {
-		return fmt.Errorf("stat %s: %w", dbPath, err)
-	}
 	conn, err := openDB(dbPath)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	return forEachThread(ctx, conn, "", func(t thread) error {
-		fingerprint := t.fingerprint(info)
 		return yield(sourceset.MultiSessionMatch{
-			Path:                 parser.VirtualSourcePath(dbPath, t.id),
-			Container:            dbPath,
-			MemberID:             t.id,
-			DiscoveryFingerprint: &fingerprint,
+			Path:      parser.VirtualSourcePath(dbPath, t.id),
+			Container: dbPath,
+			MemberID:  t.id,
 		})
 	})
-}
-
-func (t thread) fingerprint(dbInfo os.FileInfo) parser.SourceFingerprint {
-	return parser.SourceFingerprint{
-		Size:    dbInfo.Size(),
-		MTimeNS: t.updatedAt().UnixNano(),
-		Hash:    t.token(),
-	}
 }
 
 func watchRoots(roots []string) []parser.WatchRoot {
@@ -145,9 +131,6 @@ func findMember(
 func fingerprintSource(
 	ctx context.Context, src sourceset.MultiSessionSource,
 ) (parser.SourceFingerprint, error) {
-	if src.DiscoveryFingerprint != nil {
-		return *src.DiscoveryFingerprint, nil
-	}
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -164,7 +147,11 @@ func fingerprintSource(
 		// session's source as missing.
 		return parser.SourceFingerprint{}, err
 	}
-	return t.fingerprint(info), nil
+	return parser.SourceFingerprint{
+		Size:    info.Size(),
+		MTimeNS: t.updatedAt().UnixNano(),
+		Hash:    t.token(),
+	}, nil
 }
 
 // fingerprintContainer reads SQLite's own write markers instead of hashing a

@@ -3,6 +3,7 @@ package sync_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,6 +80,26 @@ func TestOctopReconciliationReadsOnlyReplacedRows(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "Rewritten", messages[0].Content)
+}
+
+func TestOctopReconciliationSkipsUnchangedThreadsWhenDatabaseGrows(t *testing.T) {
+	t.Parallel()
+	octopDB, engine, _ := newOctopSync(t, "thr_a", "thr_b")
+	before, err := os.Stat(octopDB.Path)
+	require.NoError(t, err)
+
+	// Parsing thr_b now fails on this row, which its change token ignores.
+	octopDB.Run(t, `INSERT INTO thread_messages(thread_id, seq, role, message_json, created_at)
+		VALUES ('thr_b', 0, 'human', '{}', 'unreadable')`)
+	octopDB.AddMessage(t, "thr_a", "m2", "ai",
+		`{"type":"ai","data":{"content":"`+strings.Repeat("Long reply. ", 5000)+`"}}`, 2)
+	after, err := os.Stat(octopDB.Path)
+	require.NoError(t, err)
+	require.Greater(t, after.Size(), before.Size())
+
+	stats := reconcileOctop(t, engine, octopDB.Path)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Zero(t, stats.Failed, "the unchanged thread is not parsed")
 }
 
 func TestOctopFullSyncPicksUpRename(t *testing.T) {
