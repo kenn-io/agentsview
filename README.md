@@ -404,6 +404,7 @@ local Amp thread JSON files.
 | Mistral Vibe          | `~/.vibe/logs/session/`                                                                                                                                                                                                                              |
 | Muse Code             | `~/.local/share/muse/sessions/` (`$XDG_DATA_HOME/muse/sessions/` when `XDG_DATA_HOME` is set)                                                                                                                                                        |
 | Muse Personal         | `~/agents/agent-<uuid>/sessions/` on your Muse's hosted machine                                                                                                                                                                                      |
+| Octop                 | `~/.octop/octop.db` (`$OCTOP_HOME/octop.db` when `OCTOP_HOME` is set)                                                                                                                                                                                |
 | OpenClaw              | `~/.openclaw/agents/`                                                                                                                                                                                                                                |
 | OpenCode              | `~/.local/share/opencode/`                                                                                                                                                                                                                           |
 | Open Code Review      | `~/.opencodereview/sessions/`                                                                                                                                                                                                                        |
@@ -809,8 +810,8 @@ make e2e            # Playwright E2E tests
 
 `make bench-backends` requires Docker. It starts a PostgreSQL container with
 testcontainers, mirrors the same SQLite fixture into PostgreSQL, and benchmarks
-the shared `archivedb.Store` read queries for relative comparison. The default fixture
-is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
+the shared `archivedb.Store` read queries for relative comparison. The default
+fixture is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
 `BENCH_BACKENDS_MESSAGES_PER_SESSION` to scale it. When the Docker CLI uses a
 non-default socket, export `DOCKER_HOST` for that socket before running the
 benchmark.

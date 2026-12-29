@@ -10160,7 +10160,8 @@ func (e *Engine) providerSessionSourceMtime(
 			return 0
 		}
 	}
-	if (def.Type == parser.AgentCursorIDE || def.Type == parser.AgentAlma) && fingerprint.Hash != "" {
+	if (def.Type == parser.AgentCursorIDE || def.Type == parser.AgentOctop ||
+		def.Type == parser.AgentAlma) && fingerprint.Hash != "" {
 		// SourceMtime is an equality-only change token (see the Codebuff
 		// branch): folding the member content digest in lets the watcher's
 		// polling fallback see an edit that leaves the update time untouched.
@@ -10193,8 +10194,8 @@ func providerSourceMtimeNeedsFingerprint(agent parser.AgentType) bool {
 		// entry makes cursor-ide's session-watcher token independent of
 		// that coincidence.
 		return true
-	case parser.AgentAlma:
-		// A "chat_threads.db#<thread>" path cannot be stat'ed either.
+	case parser.AgentOctop, parser.AgentAlma:
+		// Their "<db>#<thread>" virtual paths cannot be stat'ed either.
 		return true
 	default:
 		// RooCode is deliberately absent: its fingerprint content-hashes

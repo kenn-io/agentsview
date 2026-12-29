@@ -263,12 +263,15 @@ func (fp *Processor) providerFingerprintHashMatchesDB(ctx context.Context,
 // invalidates every member's stat identity; the per-member hash covers the
 // member's full parse input (session row, messages, selected transcript), so
 // a matching stored hash bounds re-parse and rewrite work to the changed
-// members instead of the whole archive. Providers whose fingerprint stat is
-// per-source stay stat-gated: a stat mismatch there means real change.
+// members instead of the whole archive. Octop threads inherit octop.db's size
+// the same way, and their hash is the thread's change token. Providers whose
+// fingerprint stat is per-source stay stat-gated: a stat mismatch there means
+// real change.
 func providerFingerprintHashEstablishesFreshness(agent parser.AgentType) bool {
 	return agent == parser.AgentHermes ||
 		agent == parser.AgentAugureDesktop ||
-		agent == parser.AgentFreebuffDesktop
+		agent == parser.AgentFreebuffDesktop ||
+		agent == parser.AgentOctop
 }
 
 // shouldSkipByPath checks file size and mtime against what is

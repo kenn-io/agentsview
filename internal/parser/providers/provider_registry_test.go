@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/alma"
 	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/octop"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
@@ -129,6 +130,14 @@ func TestProviderCapabilitiesStoredMemberFreshnessListingMatchConsumers(t *testi
 			if agent == parser.AgentAlma {
 				dbPath = filepath.Join(root, alma.DBName)
 			}
+			container, ok := parser.ResolveStoredMemberFreshnessContainer(provider, dbPath)
+			assert.True(t, ok)
+			assert.Equal(t, dbPath, container)
+			continue
+		}
+		if agent == parser.AgentOctop {
+			assert.Equal(t, parser.CapabilitySupported, got)
+			dbPath := filepath.Join(root, octop.DBName)
 			container, ok := parser.ResolveStoredMemberFreshnessContainer(provider, dbPath)
 			assert.True(t, ok)
 			assert.Equal(t, dbPath, container)
@@ -259,6 +268,7 @@ func TestStoredSourceHintCapabilitiesMatchConsumers(t *testing.T) {
 		parser.AgentDevin:     true,
 		parser.AgentForge:     true,
 		parser.AgentKiro:      true,
+		parser.AgentOctop:     true,
 		parser.AgentPiebald:   true,
 		parser.AgentShelley:   true,
 		parser.AgentTrae:      true,

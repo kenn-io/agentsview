@@ -104,6 +104,7 @@ const (
 	AgentCrush          AgentType = "crush"
 	AgentMuse           AgentType = "muse"
 	AgentAlma           AgentType = "alma"
+	AgentOctop          AgentType = "octop"
 )
 
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
@@ -1389,6 +1390,20 @@ var Registry = []AgentDef{
 		RemoteSyncExcluded: true,
 		// Catches the rare edit that watcher change tokens cannot see.
 		PeriodicReconcile: true,
+	},
+	{
+		// Octop stores every conversation in one shared SQLite database
+		// (octop.db) directly inside OCTOP_HOME.
+		Type:              AgentOctop,
+		DisplayName:       "Octop",
+		EnvVar:            "OCTOP_HOME",
+		DefaultDirs:       []string{".octop"},
+		IDPrefix:          "octop:",
+		FileBased:         true,
+		PeriodicReconcile: true,
+		// octop.db also holds user accounts and provider credentials, so
+		// its raw file must not be copied to another machine.
+		RemoteSyncExcluded: true,
 	},
 }
 

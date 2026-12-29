@@ -124,6 +124,11 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 			FingerprintHashRequiredForFreshness: true,
 			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 		},
+		parser.AgentOctop: {
+			FingerprintHashInCacheKey:           true,
+			FingerprintHashRequiredForFreshness: true,
+			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
+		},
 		parser.AgentKiro: {
 			UnchangedResults:                    parser.UnchangedResultMTimeAndHash,
 			FingerprintHashRequiredForFreshness: true,

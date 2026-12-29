@@ -1571,6 +1571,7 @@ func (fp *Processor) ProcessProviderFile(
 			sharedContainerExists := (sharedTranscript || file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||
 				file.Agent == parser.AgentAlma ||
+				file.Agent == parser.AgentOctop ||
 				file.Agent == parser.AgentShelley ||
 				file.Agent == parser.AgentZed) &&
 				parser.IsRegularFile(ProviderDiscoveredPath(source))
@@ -1644,6 +1645,7 @@ func (fp *Processor) ProcessProviderFile(
 		(file.Agent == parser.AgentOmnigent && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentCursorIDE && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentAlma && outcome.ForceReplace) ||
+		(file.Agent == parser.AgentOctop && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentTrae && !fp.Writer.ForceParse)) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 		missingMembers, err = fp.providerSourceMissingSessionOwnershipsForCompleteResultWithPreserved(
@@ -1751,6 +1753,7 @@ func (fp *Processor) ProcessProviderFile(
 	}
 	if (file.Agent == parser.AgentOmnigent ||
 		file.Agent == parser.AgentCursorIDE ||
+		file.Agent == parser.AgentOctop ||
 		file.Agent == parser.AgentAlma) && cacheSkip && cleanCache &&
 		!fp.ForceParseRequested(file) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 &&
