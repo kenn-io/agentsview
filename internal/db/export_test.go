@@ -68,7 +68,6 @@ var (
 	RecallEvidenceAuthorizationDigestForTest            = recallEvidenceAuthorizationDigest
 	ReconcileParentlessWorkersForTest                   = reconcileParentlessWorkers
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
-	RunDeferredWriterStepForTest                        = (*DB).runDeferredWriterStep
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
 	SetWriterStepForTest                                = (*writerMutex).setStep
