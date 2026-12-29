@@ -54,7 +54,7 @@ func TestCodexThreadCompletionPortDoesNotThrottlePollingThreads(t *testing.T) {
 		case err := <-ready:
 			require.NoError(t, err)
 		case <-time.After(15 * time.Second):
-			t.Fatal("polling thread did not become ready")
+			require.FailNow(t, "polling thread did not become ready")
 		}
 	}
 
