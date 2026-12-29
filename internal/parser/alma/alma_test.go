@@ -1,7 +1,6 @@
 package alma
 
 import (
-	"encoding/json/v2"
 	"path/filepath"
 	"testing"
 	"time"
@@ -103,16 +102,18 @@ func TestParseThreadWithSubagent(t *testing.T) {
 	assert.Equal(t, "completed", call.ResultEvents[0].Status)
 	assert.Equal(t, time.UnixMilli(1794461403500).UTC(), call.ResultEvents[0].Timestamp)
 
-	var usage map[string]int
-	require.NoError(t, json.Unmarshal(reply.TokenUsage, &usage))
-	assert.Equal(t, map[string]int{
-		"input_tokens": 600, "output_tokens": 200, "reasoning_tokens": 50,
-		"cache_read_input_tokens": 300, "cache_creation_input_tokens": 100,
-	}, usage)
 	assert.Equal(t, 700, reply.ContextTokens, "context is the last model call's input, not the turn's sum")
 
+	assert.Equal(t, 200, reply.OutputTokens)
+	assert.Empty(t, reply.TokenUsage, "the turn's sum must not be billed as one request")
+
 	assert.Equal(t, []parser.ParsedUsageEvent{{
-		SessionID: "alma:th", Source: "aux_usage", Model: "gpt-5-mini",
+		SessionID: "alma:th", Source: "session", Model: "claude-sonnet-4-5",
+		InputTokens: 600, OutputTokens: 200, ReasoningTokens: 50,
+		CacheReadInputTokens: 300, CacheCreationInputTokens: 100,
+		OccurredAt: "2026-11-12T05:30:01.000Z", DedupKey: "turn:th--reply",
+	}, {
+		SessionID: "alma:th", Source: "session", Model: "gpt-5-mini",
 		InputTokens: 400, OutputTokens: 40, CacheReadInputTokens: 100,
 		OccurredAt: "2026-11-12T05:30:04.000Z", DedupKey: "aux:aux-th",
 	}}, thread.Session.UsageEvents)
@@ -184,13 +185,7 @@ func TestActivePathSelectsBranch(t *testing.T) {
 			db.AddUsage(t, "th", "m3", almafixture.Usage{Model: "p1:m", Input: 10, Output: 7, Timestamp: almafixture.Updated})
 
 			result := parseAll(t, root)["alma:th"]
-			var visible []string
-			for _, m := range result.Messages {
-				if !m.IsSystem {
-					visible = append(visible, m.Content)
-				}
-			}
-			assert.Equal(t, tc.want, visible)
+			assert.Equal(t, tc.want, contents(result.Messages))
 			assert.Equal(t, 12, result.Session.TotalOutputTokens, "a replaced answer still cost tokens")
 		})
 	}

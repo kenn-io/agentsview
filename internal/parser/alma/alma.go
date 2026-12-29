@@ -3,6 +3,7 @@
 package alma
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -189,7 +190,7 @@ func listMembers(ctx context.Context, tx *sql.Tx, threadID string) ([]member, er
 		return nil, err
 	}
 
-	type messageGroup struct{ threadID, taskID, updated, stamp string }
+	type messageGroup struct{ threadID, taskID, updated, stamp, calls string }
 	where, args := threadFilter("thread_id", threadID)
 	// Alma does not touch the update time in every message write, so the byte
 	// sizes are part of the stamp. octet_length reads them from row headers.
@@ -197,11 +198,12 @@ func listMembers(ctx context.Context, tx *sql.Tx, threadID string) ([]member, er
 		SELECT thread_id, COALESCE(json_extract(metadata, '$.subagentTaskId'), '') AS task,
 		       MAX(updated_at),
 		       COUNT(*) || ':' || SUM(octet_length(message)) || ':' ||
-		       SUM(octet_length(metadata)) || ':' || MAX(updated_at)
+		       SUM(octet_length(metadata)) || ':' || MAX(updated_at),
+		       COALESCE(group_concat(parent_tool_call_id, ' ' ORDER BY id), '')
 		FROM chat_messages WHERE TRUE`+where+`
 		GROUP BY thread_id, task ORDER BY thread_id, task`, args,
 		func(rows *sql.Rows, g *messageGroup) error {
-			return rows.Scan(&g.threadID, &g.taskID, &g.updated, &g.stamp)
+			return rows.Scan(&g.threadID, &g.taskID, &g.updated, &g.stamp, &g.calls)
 		})
 	if err != nil {
 		return nil, fmt.Errorf("listing Alma messages: %w", err)
@@ -236,6 +238,15 @@ func listMembers(ctx context.Context, tx *sql.Tx, threadID string) ([]member, er
 		}
 		main := newDigest("thread", t.ID, t.Title, t.Model, t.Effort, t.Metadata,
 			t.CreatedRaw, t.UpdatedRaw, t.Path, t.Branch, usage[t.ID])
+		// Any member can hold the Task call that starts another one, and links to
+		// it, so the links are part of every token.
+		var links []string
+		for _, group := range byThread[t.ID] {
+			if group.taskID != "" {
+				links = append(links, group.taskID, group.calls)
+			}
+		}
+		main.add(links...)
 		var children []member
 		for _, group := range byThread[t.ID] {
 			if group.taskID == "" {
@@ -245,12 +256,12 @@ func listMembers(ctx context.Context, tx *sql.Tx, threadID string) ([]member, er
 			if !parser.IsValidSessionID(group.taskID) {
 				continue
 			}
-			// The thread links its Task calls to these sessions.
-			main.add("task", group.taskID)
+			token := newDigest("task", t.Model, t.Effort, t.Path, t.Branch, group.stamp)
+			token.add(links...)
 			children = append(children, member{
 				ThreadID: t.ID, TaskID: group.taskID,
 				Updated: parser.ParseTimestamp(group.updated),
-				Token:   newDigest("task", t.Model, t.Effort, t.Path, t.Branch, group.stamp).sum(),
+				Token:   token.sum(),
 			})
 		}
 		if len(byThread[t.ID]) == 0 && usage[t.ID] == "" {
@@ -498,7 +509,7 @@ func buildSessions(
 				Path:  parser.VirtualSourcePath(dbPath, item.id()),
 				Size:  dbInfo.Size(),
 				Mtime: item.Updated.UnixNano(),
-				Hash:  data.fingerprint(item, active, inactive, tasks, calls),
+				Hash:  data.fingerprint(item, active, inactive, tasks, calls, taskByCall),
 			},
 		}
 		var messages []parser.ParsedMessage
@@ -507,15 +518,7 @@ func buildSessions(
 			for _, m := range active {
 				messages = data.appendMessage(messages, m, taskByCall)
 			}
-			// A replaced reply is not part of the transcript, but it was paid for.
-			for _, m := range inactive {
-				hidden := parser.ParsedMessage{SourceUUID: m.ID, Timestamp: m.Timestamp}
-				data.applyUsage(&hidden, m)
-				if hidden, ok := parser.UsageOnlyMessage(hidden); ok {
-					messages = append(messages, hidden)
-				}
-			}
-			session.UsageEvents = data.auxUsageEvents(session.ID)
+			session.UsageEvents = data.usageEvents(session.ID)
 		} else {
 			session.RelationshipType = parser.RelSubagent
 			session.ParentSessionID = sessionID(item.ThreadID, "")
@@ -576,12 +579,10 @@ func summarize(session *parser.ParsedSession, messages []parser.ParsedMessage, t
 	}
 	session.MessageCount = len(messages)
 	parser.AccumulateMessageTokenUsage(session, messages)
-	// Auxiliary output counts too, so the total does not depend on whether a row
-	// is parsed or added back from the archive after Alma deletes it.
-	for _, event := range session.UsageEvents {
-		session.TotalOutputTokens += event.OutputTokens
-		session.HasTotalOutputTokens = session.HasTotalOutputTokens || event.OutputTokens > 0
-	}
+	// The events hold all of the session's usage, including the messages' own.
+	// Counting them keeps the total the same after Alma deletes a row and the
+	// archive adds it back.
+	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = parser.UsageEventTokenAggregate(session.UsageEvents)
 }
 
 func (d *threadData) appendMessage(
@@ -630,11 +631,7 @@ func (d *threadData) appendMessage(
 		d.applyUsage(&msg, m)
 	}
 	if msg.Content == "" && !msg.HasThinking && !msg.HasToolUse {
-		hidden, ok := parser.UsageOnlyMessage(msg)
-		if !ok {
-			return messages
-		}
-		msg = hidden
+		return messages
 	}
 	return append(messages, msg)
 }
@@ -689,13 +686,9 @@ func (d *threadData) applyUsage(msg *parser.ParsedMessage, m message) {
 	if !ok {
 		return
 	}
-	msg.TokenUsage = jsontext.Value(fmt.Sprintf(
-		`{"input_tokens":%d,"output_tokens":%d,"reasoning_tokens":%d,"cache_read_input_tokens":%d,"cache_creation_input_tokens":%d}`,
-		parser.UncachedInput(usage.Input, usage.CacheRead, usage.CacheWrite),
-		usage.Output, usage.Reasoning, usage.CacheRead, usage.CacheWrite,
-	))
-	// The usage row sums every model call of the turn. The message keeps the
-	// last call's input, which is the size of the context.
+	// The usage row sums every model call of the turn, so usageEvents bills it.
+	// The message keeps only the last call's input, which is the size of the
+	// context, and the turn's output.
 	msg.ContextTokens = usage.Input
 	if m.Meta.Usage.InputTokens > 0 {
 		msg.ContextTokens = m.Meta.Usage.InputTokens
@@ -715,23 +708,34 @@ func bareModel(model string) string {
 	return model
 }
 
-// auxUsageEvents returns the thread's usage that has no message of its own:
-// subagent runs, stopped turns, titles, and other helper calls.
-func (d *threadData) auxUsageEvents(session string) []parser.ParsedUsageEvent {
-	events := make([]parser.ParsedUsageEvent, 0, len(d.AuxUsage))
-	for _, row := range d.AuxUsage {
+// usageEvents returns the thread's whole usage: one event per message, whether
+// or not its branch is selected, and one per auxiliary row, such as a subagent
+// run, a stopped turn, or a title. Each row can sum many model calls, so the
+// events use the "session" source, which price tiers and limits meant for one
+// request do not apply to.
+func (d *threadData) usageEvents(session string) []parser.ParsedUsageEvent {
+	events := make([]parser.ParsedUsageEvent, 0, len(d.Usage)+len(d.AuxUsage))
+	add := func(row usageRow, key, model, occurredAt string) {
 		events = append(events, parser.ParsedUsageEvent{
 			SessionID:                session,
-			Source:                   "aux_usage",
-			Model:                    bareModel(row.Model),
+			Source:                   "session",
+			Model:                    bareModel(model),
 			InputTokens:              parser.UncachedInput(row.Input, row.CacheRead, row.CacheWrite),
 			OutputTokens:             row.Output,
 			CacheCreationInputTokens: row.CacheWrite,
 			CacheReadInputTokens:     row.CacheRead,
 			ReasoningTokens:          row.Reasoning,
-			OccurredAt:               row.TimestampRaw,
-			DedupKey:                 "aux:" + row.Key,
+			OccurredAt:               occurredAt,
+			DedupKey:                 key + row.Key,
 		})
+	}
+	for _, m := range d.Messages {
+		if row, ok := d.Usage[m.ID]; ok {
+			add(row, "turn:", cmp.Or(row.Model, d.Model), m.TimestampRaw)
+		}
+	}
+	for _, row := range d.AuxUsage {
+		add(row, "aux:", row.Model, row.TimestampRaw)
 	}
 	return events
 }
@@ -799,25 +803,22 @@ func outputText(raw jsontext.Value) string {
 // its session is built from. The digest catches the edits a token cannot see.
 func (d *threadData) fingerprint(
 	item member, active, inactive []message, tasks map[string][]message,
-	calls map[string]taskCall,
+	calls map[string]taskCall, taskByCall map[string]string,
 ) string {
-	h := newDigest(d.Title, d.Model, d.Effort, d.Metadata, d.Path, d.Branch)
-	rows := slices.Concat(active, inactive)
-	if item.TaskID != "" {
-		h = newDigest(d.Model, d.Effort, d.Path, d.Branch)
-		rows = tasks[item.TaskID]
+	h := newDigest(d.Model, d.Effort, d.Path, d.Branch)
+	rows := tasks[item.TaskID]
+	if item.TaskID == "" {
+		h.add(d.Title, d.Metadata, fmt.Sprint(d.AuxUsage))
+		rows = slices.Concat(active, inactive)
 	}
 	for _, m := range rows {
 		call := calls[m.ParentToolCallID]
 		usage := d.Usage[m.ID]
 		h.add(m.ID, m.Body, m.Metadata, m.TimestampRaw, m.ParentToolCallID,
 			call.OwnerTaskID, call.Description, call.Prompt, fmt.Sprint(usage))
-	}
-	if item.TaskID == "" {
-		h.add(fmt.Sprint(d.AuxUsage))
-		for _, m := range d.Messages {
-			if m.Meta.SubagentTaskID != "" {
-				h.add(m.Meta.SubagentTaskID, m.ParentToolCallID)
+		for _, part := range m.Parts {
+			if taskID := taskByCall[part.ToolCallID]; part.isTool() && taskID != "" {
+				h.add(part.ToolCallID, taskID)
 			}
 		}
 	}

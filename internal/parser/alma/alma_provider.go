@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -17,9 +17,9 @@ import (
 // database, so discovery yields that database and parsing fans it out into
 // "<db>#<threadID>" and "<db>#<threadID>:subagent:<taskID>" members.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return sourceset.NewSourceSetFactory(def, capabilities(),
-		func(cfg parser.ProviderConfig) sourceset.SourceSet {
-			return sourceSet{sourceset.NewMultiSessionContainerSourceSet(
+	return sourceset.NewMultiSessionProviderFactory(def, capabilities(),
+		func(cfg parser.ProviderConfig) sourceset.MultiSessionContainerSourceSet {
+			return sourceset.NewMultiSessionContainerSourceSet(
 				parser.AgentAlma,
 				cfg.Roots,
 				sourceset.WithContainerDiscovery(discoverContainers),
@@ -32,24 +32,9 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				sourceset.WithMemberPresence(memberPresent),
 				sourceset.WithBatchMemberPresence(membersPresent),
 				sourceset.WithMemberChangeTokens(memberTokens, storedToken),
-			)}
+				sourceset.WithUnsupportedError(errUnsupportedSchema),
+			)
 		})
-}
-
-type sourceSet struct {
-	sourceset.MultiSessionContainerSourceSet
-}
-
-// Parse skips a database whose schema the parser does not support instead of
-// failing on it, which keeps the sessions already archived from it.
-func (s sourceSet) Parse(
-	ctx context.Context, req parser.ParseRequest,
-) (parser.ParseOutcome, error) {
-	outcome, err := s.MultiSessionContainerSourceSet.Parse(ctx, req)
-	if errors.Is(err, errUnsupportedSchema) {
-		return sourceset.UnsupportedMultiSessionOutcome(), nil
-	}
-	return outcome, err
 }
 
 func discoverContainers(root string) []string {
@@ -264,13 +249,17 @@ func fingerprintContainer(
 	}, nil
 }
 
-// parseThreads parses one thread, or every thread when threadID is empty. Each
-// thread is read in its own snapshot, so a long import never holds back Alma's
+// parseThreads parses every thread, or only the member memberID when it is set.
+// Each thread is read in its own snapshot, so a long import never holds back Alma's
 // WAL checkpoints.
 func parseThreads(
-	ctx context.Context, dbPath, threadID, machine string,
+	ctx context.Context, dbPath, memberID, machine string,
 	yield func(parser.ParseResult) error,
 ) error {
+	threadID, _, ok := parseMemberID(memberID)
+	if memberID != "" && !ok {
+		return nil
+	}
 	info, err := os.Stat(dbPath)
 	if os.IsNotExist(err) {
 		return nil
@@ -299,6 +288,9 @@ func parseThreads(
 				return err
 			}
 			members, err := listMembers(ctx, tx, listed.ID)
+			if memberID != "" {
+				members = slices.DeleteFunc(members, func(m member) bool { return m.id() != memberID })
+			}
 			if err != nil || len(members) == 0 {
 				return err
 			}
@@ -330,16 +322,10 @@ func parseContainer(
 func parseMember(
 	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 ) (*parser.ParseResult, error) {
-	threadID, taskID, ok := parseMemberID(src.MemberID)
-	if !ok {
-		return nil, nil
-	}
 	var found *parser.ParseResult
-	err := parseThreads(ctx, src.Container, threadID, req.Machine,
+	err := parseThreads(ctx, src.Container, src.MemberID, req.Machine,
 		func(result parser.ParseResult) error {
-			if result.Session.ID == sessionID(threadID, taskID) {
-				found = &result
-			}
+			found = &result
 			return nil
 		})
 	return found, err

@@ -138,8 +138,55 @@ func TestSyncAlmaPrunedAuxiliaryUsageStaysArchived(t *testing.T) {
 	for _, event := range events {
 		keys = append(keys, event.DedupKey)
 	}
-	assert.ElementsMatch(t, []string{"aux:aux-th", "aux:aux-new"}, keys)
+	assert.ElementsMatch(t, []string{"turn:th--reply", "aux:aux-th", "aux:aux-new"}, keys)
 	after, err := database.GetSessionFull(t.Context(), "alma:th")
 	require.NoError(t, err)
 	assert.Equal(t, before.TotalOutputTokens+7, after.TotalOutputTokens)
+}
+
+// A turn's usage row sums its model calls, so it can pass the limit AgentsView
+// puts on the tokens of one request.
+func TestSyncAlmaLongTurnKeepsAllTokens(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	source := almafixture.Open(t, root)
+	source.AddTaskThread(t, "th")
+	source.Run(t, `UPDATE usage_records SET input_tokens = 3000400`)
+	engine, database := newAlmaSyncEngine(t, root)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+
+	events, err := database.GetUsageEvents(t.Context(), "alma:th")
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	assert.Equal(t, "turn:th--reply", events[0].DedupKey)
+	assert.Equal(t, 3_000_000, events[0].InputTokens)
+}
+
+func TestSyncAlmaLinksSubagentStartedAfterItsParentWasImported(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	source := almafixture.Open(t, root)
+	source.AddTaskThread(t, "th")
+	source.Run(t, `UPDATE chat_messages
+		SET message = json_insert(message, '$.parts[#]', json('{"type":"tool-Task","toolCallId":"dig","state":"input-available","input":{"description":"Dig","prompt":"dig"}}'))
+		WHERE parent_tool_call_id = 'call-th'`)
+	engine, database := newAlmaSyncEngine(t, root)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+
+	source.AddMessage(t, almafixture.Message{
+		ID: "inner", ThreadID: "th", Role: "assistant", Timestamp: "2026-11-12T05:30:03.000Z",
+		ParentToolCall: "dig", Metadata: map[string]any{"subagentTaskId": "task-dig"},
+		Parts: []map[string]any{almafixture.Text("dug")},
+	})
+	engine.SyncPaths([]string{source.Path})
+
+	messages, err := database.GetAllMessages(t.Context(), "alma:th:subagent:task-th")
+	require.NoError(t, err)
+	var linked []string
+	for _, m := range messages {
+		for _, call := range m.ToolCalls {
+			linked = append(linked, call.SubagentSessionID)
+		}
+	}
+	assert.Equal(t, []string{"alma:th:subagent:task-dig"}, linked)
 }

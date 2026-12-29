@@ -1774,11 +1774,16 @@ func (l Loader) Default() (Config, error) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
 			}
 		}
-		// Alma's Linux folder follows XDG_CONFIG_HOME, as Electron's does.
-		if def.Type == parser.AgentAlma && root == "" {
-			if configHome := l.env.Get("XDG_CONFIG_HOME"); filepath.IsAbs(configHome) {
-				if i := slices.Index(dirs, filepath.Join(home, ".config", "alma")); i >= 0 {
-					dirs[i] = filepath.Join(configHome, "alma")
+		// Alma's folder follows XDG_CONFIG_HOME on Linux and APPDATA on
+		// Windows, as Electron's does. On macOS this is already the default.
+		if def.Type == parser.AgentAlma {
+			if configDir, err := l.env.ConfigDir(); err == nil && filepath.IsAbs(configDir) {
+				standard := ".config/alma"
+				if runtime.GOOS == "windows" {
+					standard = "AppData/Roaming/alma"
+				}
+				if i := slices.Index(def.DefaultDirs, standard); i >= 0 && runtime.GOOS != "darwin" {
+					dirs[i] = filepath.Join(configDir, "alma")
 				}
 			}
 		}

@@ -188,6 +188,11 @@ type MultiSessionConfig struct {
 	// yield before reading the next; a yield error stops the parse and is
 	// returned unchanged.
 	parseContainerEach func(context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error) error
+
+	// unsupportedErr optionally names the error a parse returns, before it
+	// yields anything, for a container whose schema it does not support. Such
+	// a container is skipped, which keeps the sessions archived from it.
+	unsupportedErr error
 	// parseMember parses a single member; a nil result is a clean no-session.
 	parseMember        func(src MultiSessionSource, req parser.ParseRequest) (*parser.ParseResult, error)
 	parseMemberContext func(context.Context, MultiSessionSource, parser.ParseRequest) (*parser.ParseResult, error)
@@ -316,6 +321,10 @@ func WithContextContainerParseEach(
 	fn func(context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error) error,
 ) MultiSessionOption {
 	return func(c *MultiSessionConfig) { c.parseContainerEach = fn }
+}
+
+func WithUnsupportedError(err error) MultiSessionOption {
+	return func(c *MultiSessionConfig) { c.unsupportedErr = err }
 }
 
 func WithContainerParseOutcome(
@@ -919,7 +928,7 @@ func (s MultiSessionContainerSourceSet) parseInto(
 			result, err = s.Cfg.parseMember(src, req)
 		}
 		if err != nil {
-			return parser.ParseOutcome{}, err
+			return s.failedOutcome(err)
 		}
 		if result == nil {
 			return s.SkipOutcome(src), nil
@@ -971,7 +980,7 @@ func (s MultiSessionContainerSourceSet) parseInto(
 			})
 		})
 		if err != nil {
-			return parser.ParseOutcome{}, err
+			return s.failedOutcome(err)
 		}
 		if yielded == 0 {
 			return s.SkipOutcome(src), nil
@@ -1025,6 +1034,13 @@ func (s MultiSessionContainerSourceSet) parse(
 	}
 	outcome.Results = results
 	return outcome, nil
+}
+
+func (s MultiSessionContainerSourceSet) failedOutcome(err error) (parser.ParseOutcome, error) {
+	if s.Cfg.unsupportedErr != nil && errors.Is(err, s.Cfg.unsupportedErr) {
+		return UnsupportedMultiSessionOutcome(), nil
+	}
+	return parser.ParseOutcome{}, err
 }
 
 func UnsupportedMultiSessionOutcome() parser.ParseOutcome {

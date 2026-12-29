@@ -4253,7 +4253,9 @@ schemas keep their existing ordering behavior.
   Agentsview drops it. Auxiliary rows carry a thread ID but no task ID, so
   subagent spend counts toward the thread. Alma
   [deletes auxiliary rows after 90 days](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/services/activityRotator.ts);
-  the archive keeps rows it already imported. Agentsview computes costs.
+  the archive keeps rows it already imported. Agentsview computes costs. It
+  stores both kinds of row as session totals, so price tiers for a single
+  request do not apply to a turn's sum.
 - **Agentsview:** `internal/parser/alma/`. Subagent parts that an ACP agent
   nests inside its parent message stay in the parent's transcript.
 

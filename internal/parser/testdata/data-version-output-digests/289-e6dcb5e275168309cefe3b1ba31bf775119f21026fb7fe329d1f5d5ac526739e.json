@@ -1,9 +1,0 @@
-{
-  "version": 289,
-  "digest": "e6dcb5e275168309cefe3b1ba31bf775119f21026fb7fe329d1f5d5ac526739e",
-  "providers": {
-    "alma": {
-      "chat_threads.db": "304e1b874a8d3242813c84d9ba79d75d369f8a643caaddba7899e9e3d1c2a5ee"
-    }
-  }
-}
