@@ -281,6 +281,11 @@ func TestSearchContentCJKQuotedTerms(t *testing.T) {
 			want:     []wordHit{{"both", "message", 4}},
 		},
 		{
+			patterns: []string{`修复 «buy 6” screws»`, `修复 "buy 6” screws"`},
+			records:  [][2]string{{"phrase", "修复 buy 6” screws"}, {"split", "修复 buy 6” wood screws"}},
+			want:     []wordHit{{"phrase", "message", 4}},
+		},
+		{
 			patterns: []string{exact},
 			records:  [][2]string{{"exact", exact}, {"fallback", "login page 已修复"}},
 			want:     []wordHit{{"exact", "message", 3}, {"fallback", "message", 3}},
