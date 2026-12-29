@@ -1,7 +1,7 @@
 {
   "version": 292,
   "bump": true,
-  "digest": "aa6aae4b463c1cbd9f4ff7d138d4b03e2fab34b1f592c81609caf6f532802ea1",
+  "digest": "af1539deceb3ef1969ed4780da2f810c5f5cef4e7627f8de60a6629530e6027a",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -352,6 +352,9 @@
     },
     "roocode": {
       "tasks/test-task-tools/history_item.json": "56bfa9410d00edd007ff6b3d29a871bbbbe4d6e5cf56aece3fdbd6d635f38ff6"
+    },
+    "rovo": {
+      "3b5c2a10-6d4e-4f7a-9b1c-2d3e4f5a6b7c/session_context.json": "8bd1171ef2666c34de510a42a5abfb89ad437ad0f0564b8b9e66125a6113a903"
     },
     "shelley": {
       "shelley.db": "480f1eda54f9a9a4e24efcb08e940310f961437fe0a0003283720532b6155e69"

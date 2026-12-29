@@ -105,6 +105,7 @@ const (
 	AgentCrush          AgentType = "crush"
 	AgentMuse           AgentType = "muse"
 	AgentOctop          AgentType = "octop"
+	AgentRovo           AgentType = "rovo"
 )
 
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
@@ -1402,6 +1403,16 @@ var Registry = []AgentDef{
 		// octop.db also holds user accounts and provider credentials, so
 		// its raw file must not be copied to another machine.
 		RemoteSyncExcluded: true,
+	},
+	{
+		// The second root is the older Rovo Dev CLI's.
+		Type:        AgentRovo,
+		DisplayName: "Rovo CLI",
+		EnvVar:      "ROVO_SESSIONS_DIR",
+		ConfigKey:   "rovo_dirs",
+		DefaultDirs: []string{".rovo/sessions", ".rovodev/sessions"},
+		IDPrefix:    "rovo:",
+		FileBased:   true,
 	},
 }
 
