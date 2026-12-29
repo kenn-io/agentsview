@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -120,11 +119,6 @@ func configureHuma() {
 	})
 }
 
-type requestInfo struct {
-	RemoteAddr string
-	Forwarded  bool
-}
-
 //nolint:recvcheck // Huma discovers Schema on values and mutates parameters through pointers.
 type optionalIntParam struct {
 	Value int
@@ -179,32 +173,19 @@ func optionalBoolValue(p optionalBoolParam) *bool {
 }
 
 const (
-	ctxKeyHumaRequestInfo contextKey = 100
-	ctxKeyHumaServer      contextKey = 101
+	ctxKeyHumaLocalhost contextKey = 100
+	ctxKeyHumaServer    contextKey = 101
 )
 
 func (s *Server) humaRequestInfoMiddleware(ctx huma.Context, next func(huma.Context)) {
-	info := requestInfo{
-		RemoteAddr: ctx.RemoteAddr(),
-		Forwarded: ctx.Header("X-Forwarded-For") != "" ||
-			ctx.Header("X-Real-IP") != "" ||
-			ctx.Header("Forwarded") != "",
-	}
+	r, _ := humago.Unwrap(ctx)
 	ctx = huma.WithValue(ctx, ctxKeyHumaServer, s)
-	next(huma.WithValue(ctx, ctxKeyHumaRequestInfo, info))
+	next(huma.WithValue(ctx, ctxKeyHumaLocalhost, isLocalhostRequest(r)))
 }
 
 func isLocalhostContext(ctx context.Context) bool {
-	info, _ := ctx.Value(ctxKeyHumaRequestInfo).(requestInfo)
-	if restrictedIngress(ctx) || info.Forwarded {
-		return false
-	}
-	host, _, err := net.SplitHostPort(info.RemoteAddr)
-	if err != nil {
-		host = info.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	local, _ := ctx.Value(ctxKeyHumaLocalhost).(bool)
+	return local
 }
 
 // schemaPrefixes keeps the published schema names of types that moved out of
