@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -129,4 +130,21 @@ func TestRovoDeletedCopyKeepsNewerArchivedMessages(t *testing.T) {
 	assertRovoArchived(t, database, "reconcile", cliPath, "first", "second")
 	engine.ResyncAll(t.Context(), nil)
 	assertRovoArchived(t, database, "rebuild", cliPath, "first", "second")
+}
+
+// One unreadable session folder must not hold back the readable ones.
+func TestRovoReconcileImportsSessionsBesideUnreadableFolder(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that the test cannot read")
+	}
+	engine, database, cli, _ := newRovoRoots(t)
+	path := writeRovoSession(t, cli, "first")
+	blocked := filepath.Join(cli, "99999999-2222-4333-8444-555555555555")
+	require.NoError(t, os.Mkdir(blocked, 0o755))
+	require.NoError(t, os.Chmod(blocked, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(blocked, 0o755)) })
+
+	_ = engine.ReconcileWatchRoots(t.Context(), []string{cli}, true)
+	assertRovoArchived(t, database, "reconcile", path, "first")
 }

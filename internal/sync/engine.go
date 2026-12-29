@@ -5069,7 +5069,8 @@ func (e *Engine) streamReconciliationCandidates(
 			if arbitratesAcrossRoots(agent) {
 				// Source arbitration spans every configured root even when
 				// the proof scope is partial; only the winning candidate inside
-				// that proof is admitted to processing below.
+				// that proof is admitted to processing below. Kiro picks winners
+				// here, after listing; Rovo's provider lists only winners.
 				discoveryRoots = e.writer.Sources().AgentDirs[agent]
 			}
 			scopeProvider := factory.NewProvider(parser.ProviderConfig{
@@ -5093,9 +5094,9 @@ func (e *Engine) streamReconciliationCandidates(
 				// Precedence uses configured roots for reordered scoped requests.
 				rankingRoots = e.writer.Sources().AgentDirs[agent]
 			}
-			var rootWinners map[string]reconciliationCandidate
-			if arbitratesAcrossRoots(agent) {
-				rootWinners = make(map[string]reconciliationCandidate)
+			var kiroWinners map[string]reconciliationCandidate
+			if agent == parser.AgentKiro {
+				kiroWinners = make(map[string]reconciliationCandidate)
 			}
 			var spoolErr error
 			var emitted bool
@@ -5125,10 +5126,10 @@ func (e *Engine) streamReconciliationCandidates(
 				if !ok {
 					return nil
 				}
-				if arbitratesAcrossRoots(agent) {
-					current, exists := rootWinners[candidate.Identity]
+				if agent == parser.AgentKiro {
+					current, exists := kiroWinners[candidate.Identity]
 					if !exists || reconciliationCandidatePreferred(candidate, current) {
-						rootWinners[candidate.Identity] = candidate
+						kiroWinners[candidate.Identity] = candidate
 					}
 					return nil
 				}
@@ -5177,9 +5178,9 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 				return spoolErr
 			})
-			if err == nil && arbitratesAcrossRoots(agent) {
-				for _, identity := range slices.Sorted(maps.Keys(rootWinners)) {
-					candidate := rootWinners[identity]
+			if err == nil && agent == parser.AgentKiro {
+				for _, identity := range slices.Sorted(maps.Keys(kiroWinners)) {
+					candidate := kiroWinners[identity]
 					admitted := false
 					for _, proofScopes := range groupProofs {
 						if db.StoredSourcePathHintScopesContain(candidate.Path, proofScopes) {
