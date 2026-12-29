@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-24
+last_edited: 2026-12-29
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -145,6 +145,11 @@ The latest release is
   the first 30 results via **Show more results**, `diff` code fences highlight
   removed and added lines with inline word diffs, and Friction Log digests list
   sessions skipped by the review budget (API 70+).
+- Rovo CLI sessions now appear beside your other agents, with tool calls and
+  results, compaction summaries, and per-reply token usage. AgentsView reads
+  `~/.rovo/sessions/` and the older Rovo Dev CLI folder `~/.rovodev/sessions/`,
+  and shows a session copied into both once. See
+  [Rovo CLI](/docs/configuration/#session-discovery).
 
 **Bug fixes**
 
