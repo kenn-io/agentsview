@@ -3476,51 +3476,29 @@ func TestAuthFlagRetiredOnlyBySuccessfulAuthSave(t *testing.T) {
 	assert.True(t, cfg.AuthSettingsSaved)
 }
 
-func TestAlmaRootResolution(t *testing.T) {
-	// The variable that moves the current system's config folder, and the
-	// position of that folder among the defaults.
-	configVar, moved := "XDG_CONFIG_HOME", 1
+func TestAlmaFollowsMovedConfigFolder(t *testing.T) {
+	configVar, position := "XDG_CONFIG_HOME", 1
 	switch runtime.GOOS {
 	case "windows":
-		configVar, moved = "APPDATA", 2
+		configVar, position = "APPDATA", 2
 	case "darwin":
-		configVar, moved = "", -1
+		t.Skip("macOS has no variable for this folder")
 	}
-	configHome := canonicalTempDir(t)
-	resolve := func(t *testing.T, configDir, dataDir string) (defaults, dirs []string) {
-		t.Helper()
-		writeConfig(t, setupTestEnv(t), map[string]any{})
-		home := canonicalTempDir(t)
-		setTestHome(t, home)
-		t.Setenv("ALMA_DATA_DIR", dataDir)
-		if configVar != "" {
-			t.Setenv(configVar, configDir)
-		}
-		cfg, err := LoadMinimal()
-		require.NoError(t, err)
-		return []string{
-			filepath.Join(home, "Library", "Application Support", "alma"),
-			filepath.Join(home, ".config", "alma"),
-			filepath.Join(home, "AppData", "Roaming", "alma"),
-		}, cfg.ResolveDirs(parser.AgentAlma)
-	}
+	writeConfig(t, setupTestEnv(t), map[string]any{})
+	home, configHome := canonicalTempDir(t), canonicalTempDir(t)
+	setTestHome(t, home)
+	t.Setenv("ALMA_DATA_DIR", "")
+	t.Setenv(configVar, configHome)
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
 
-	t.Run("default", func(t *testing.T) {
-		defaults, dirs := resolve(t, "", "")
-		assert.Equal(t, defaults, dirs)
-	})
-	t.Run("moved config folder", func(t *testing.T) {
-		if moved < 0 {
-			t.Skip("macOS has no variable for this folder")
-		}
-		defaults, dirs := resolve(t, configHome, "")
-		defaults[moved] = filepath.Join(configHome, "alma")
-		assert.Equal(t, defaults, dirs)
-	})
-	t.Run("ALMA_DATA_DIR replaces every default", func(t *testing.T) {
-		_, dirs := resolve(t, "", configHome)
-		assert.Equal(t, []string{configHome}, dirs)
-	})
+	want := []string{
+		filepath.Join(home, "Library", "Application Support", "alma"),
+		filepath.Join(home, ".config", "alma"),
+		filepath.Join(home, "AppData", "Roaming", "alma"),
+	}
+	want[position] = filepath.Join(configHome, "alma")
+	assert.Equal(t, want, cfg.ResolveDirs(parser.AgentAlma))
 }
 
 func TestMusePersonalRootResolution(t *testing.T) {

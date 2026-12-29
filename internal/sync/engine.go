@@ -6742,6 +6742,15 @@ func (e *Engine) syncAllLocked(
 			return stats
 		}
 	}
+	if scope.includesAny(e.writer.Sources().AgentDirs[parser.AgentAlma]) {
+		if e.syncProviderDBBackedAgent(
+			ctx, parser.AgentAlma, "alma",
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentAlma],
+		) {
+			stats.Aborted = true
+			return stats
+		}
+	}
 	if writeTurnFrom(ctx) == nil {
 		e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
 		linked, err := e.writer.LinkSubagentSessions(ctx)
@@ -10160,11 +10169,10 @@ func (e *Engine) providerSessionSourceMtime(
 			return 0
 		}
 	}
-	if (def.Type == parser.AgentCursorIDE || def.Type == parser.AgentOctop ||
-		def.Type == parser.AgentAlma) && fingerprint.Hash != "" {
+	if (def.Type == parser.AgentCursorIDE || def.Type == parser.AgentOctop) && fingerprint.Hash != "" {
 		// SourceMtime is an equality-only change token (see the Codebuff
 		// branch): folding the member content digest in lets the watcher's
-		// polling fallback see an edit that leaves the update time untouched.
+		// polling fallback see an edit that leaves lastUpdatedAt untouched.
 		h := fnv.New64a()
 		_, _ = fmt.Fprintf(h, "%d|%s", fingerprint.MTimeNS, fingerprint.Hash)
 		return int64(h.Sum64())
@@ -10194,8 +10202,8 @@ func providerSourceMtimeNeedsFingerprint(agent parser.AgentType) bool {
 		// entry makes cursor-ide's session-watcher token independent of
 		// that coincidence.
 		return true
-	case parser.AgentOctop, parser.AgentAlma:
-		// Their "<db>#<thread>" virtual paths cannot be stat'ed either.
+	case parser.AgentOctop:
+		// An "octop.db#<thread>" virtual path cannot be stat'ed either.
 		return true
 	default:
 		// RooCode is deliberately absent: its fingerprint content-hashes

@@ -35,7 +35,7 @@ func almaContents(t *testing.T, database *archivedb.DB, id string) []string {
 	return out
 }
 
-func TestSyncAlmaDatabaseEventUpdatesChangedSession(t *testing.T) {
+func TestSyncAlmaFinishedTurnArrivesWithItsUsage(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	source := almafixture.Open(t, root)
@@ -43,38 +43,36 @@ func TestSyncAlmaDatabaseEventUpdatesChangedSession(t *testing.T) {
 	source.AddTaskThread(t, "two")
 	engine, database := newAlmaSyncEngine(t, root)
 	require.Equal(t, 4, engine.SyncAll(t.Context(), nil).Synced)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced, "nothing changed")
 
-	child, err := database.GetSessionFull(t.Context(), "alma:one:subagent:task-one")
-	require.NoError(t, err)
-	require.NotNil(t, child)
-	require.NotNil(t, child.ParentSessionID)
-	assert.Equal(t, "alma:one", *child.ParentSessionID)
-
+	// Alma writes the reply in place while it streams, then adds a usage row.
 	source.Run(t, `UPDATE chat_messages SET message = replace(message, 'is fine', 'has a bug')
 		WHERE id = 'one--reply'`)
-	engine.SyncPaths([]string{source.Path})
+	source.AddAuxUsage(t, "one", "aux-stopped", "stopped", almafixture.Usage{
+		Model: "p1:m", Input: 5, Output: 1, Timestamp: almafixture.Updated,
+	})
+	engine.SyncPaths([]string{source.Path + "-wal"})
 	assert.Equal(t, []string{"Review the parser", "The parser has a bug."},
 		almaContents(t, database, "alma:one"))
 	assert.Equal(t, []string{"Review the parser", "The parser is fine."},
 		almaContents(t, database, "alma:two"))
 }
 
-func TestSyncAlmaSameSizeEditIsCaughtByFullSync(t *testing.T) {
+func TestSyncAlmaEditIsCaughtByFullSync(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	source := almafixture.Open(t, root)
-	source.AddTaskThread(t, "th")
-	engine, database := newAlmaSyncEngine(t, root)
-	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
-	before := engine.SourceMtime(t.Context(), "alma:th")
-	require.NotZero(t, before)
-
-	source.Run(t, `UPDATE chat_messages SET message = replace(message, 'fine', 'good') WHERE id = 'th--reply'`)
-	assert.NotEqual(t, before, engine.SourceMtime(t.Context(), "alma:th"),
-		"the session watcher polls this value")
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	assert.Equal(t, []string{"Review the parser", "The parser is good."},
-		almaContents(t, database, "alma:th"))
+	for _, edit := range []string{
+		`UPDATE chat_messages SET message = replace(message, 'fine', 'fine now') WHERE id = 'th--reply'`,
+		`UPDATE chat_threads SET title = 'Renamed'`,
+		`UPDATE usage_records SET output_tokens = 201`,
+	} {
+		root := t.TempDir()
+		source := almafixture.Open(t, root)
+		source.AddTaskThread(t, "th")
+		engine, _ := newAlmaSyncEngine(t, root)
+		require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+		source.Run(t, edit)
+		assert.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced, edit)
+	}
 }
 
 func TestSyncAlmaDeletedThreadKeepsArchive(t *testing.T) {
@@ -87,7 +85,7 @@ func TestSyncAlmaDeletedThreadKeepsArchive(t *testing.T) {
 	require.Equal(t, 4, engine.SyncAll(t.Context(), nil).Synced)
 
 	source.Run(t, `DELETE FROM chat_threads WHERE id = 'gone'`)
-	engine.SyncPaths([]string{source.Path})
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 	for _, id := range []string{"alma:gone", "alma:gone:subagent:task-gone"} {
 		session, err := database.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
@@ -130,7 +128,7 @@ func TestSyncAlmaPrunedAuxiliaryUsageStaysArchived(t *testing.T) {
 	source.AddAuxUsage(t, "th", "aux-new", "tool", almafixture.Usage{
 		Model: "p2:gpt-5-mini", Input: 50, Output: 7, Timestamp: almafixture.Updated,
 	})
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
 
 	events, err := database.GetUsageEvents(t.Context(), "alma:th")
 	require.NoError(t, err)

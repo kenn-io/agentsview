@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/alma"
 	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parser/octop"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -124,12 +123,9 @@ func TestProviderCapabilitiesStoredMemberFreshnessListingMatchConsumers(t *testi
 		root := t.TempDir()
 		provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{root}})
 		// Every SourceSetProvider forwards the resolver method, so the capability is the gate.
-		if agent == parser.AgentCursorIDE || agent == parser.AgentAlma {
+		if agent == parser.AgentCursorIDE {
 			assert.Equal(t, parser.CapabilitySupported, got)
 			dbPath := filepath.Join(root, cursor.CursorIDEDBRelPath)
-			if agent == parser.AgentAlma {
-				dbPath = filepath.Join(root, alma.DBName)
-			}
 			container, ok := parser.ResolveStoredMemberFreshnessContainer(provider, dbPath)
 			assert.True(t, ok)
 			assert.Equal(t, dbPath, container)
@@ -263,7 +259,6 @@ func TestStoredSourceHintCapabilitiesMatchConsumers(t *testing.T) {
 	t.Parallel()
 	wantSupported := map[parser.AgentType]bool{
 		parser.AgentOpenClaw:  true,
-		parser.AgentAlma:      true,
 		parser.AgentCursorIDE: true,
 		parser.AgentDevin:     true,
 		parser.AgentForge:     true,

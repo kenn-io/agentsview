@@ -1570,7 +1570,6 @@ func (fp *Processor) ProcessProviderFile(
 			sharedTranscript := file.Agent == parser.AgentAider || file.Agent == parser.AgentVSCopilot
 			sharedContainerExists := (sharedTranscript || file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||
-				file.Agent == parser.AgentAlma ||
 				file.Agent == parser.AgentOctop ||
 				file.Agent == parser.AgentShelley ||
 				file.Agent == parser.AgentZed) &&
@@ -1644,7 +1643,6 @@ func (fp *Processor) ProcessProviderFile(
 		file.Agent == parser.AgentCline ||
 		(file.Agent == parser.AgentOmnigent && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentCursorIDE && outcome.ForceReplace) ||
-		(file.Agent == parser.AgentAlma && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentOctop && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentTrae && !fp.Writer.ForceParse)) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
@@ -1753,8 +1751,7 @@ func (fp *Processor) ProcessProviderFile(
 	}
 	if (file.Agent == parser.AgentOmnigent ||
 		file.Agent == parser.AgentCursorIDE ||
-		file.Agent == parser.AgentOctop ||
-		file.Agent == parser.AgentAlma) && cacheSkip && cleanCache &&
+		file.Agent == parser.AgentOctop) && cacheSkip && cleanCache &&
 		!fp.ForceParseRequested(file) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 &&
 		fingerprint.Hash != "" {
@@ -1813,7 +1810,7 @@ func (fp *Processor) ProcessProviderFile(
 func (fp *Processor) providerDBBackedWorkerSourceFresh(ctx context.Context, agent parser.AgentType, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
 	switch agent {
 	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush,
-		parser.AgentFreebuffDesktop:
+		parser.AgentFreebuffDesktop, parser.AgentAlma:
 		return fp.ProviderDBBackedSourceFresh(ctx, agent, source, fingerprint)
 	default:
 		return false

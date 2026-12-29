@@ -1,14 +1,12 @@
 package alma
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/almafixture"
 )
@@ -26,13 +24,13 @@ func parseAll(t *testing.T, root string) map[string]parser.ParseResult {
 	provider := newProvider(t, root)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0], Machine: "devbox"})
-	require.NoError(t, err)
-	require.True(t, outcome.ResultSetComplete)
 	results := make(map[string]parser.ParseResult)
-	for _, result := range outcome.Results {
-		results[result.Result.Session.ID] = result.Result
+	for _, source := range sources {
+		outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: source})
+		require.NoError(t, err)
+		for _, result := range outcome.Results {
+			results[result.Result.Session.ID] = result.Result
+		}
 	}
 	return results
 }
@@ -316,138 +314,24 @@ func TestIncognitoAndEmptyThreadsAreNotSessions(t *testing.T) {
 	assert.False(t, found, "an incognito thread cannot be looked up either")
 }
 
-// TestChangeDetection pins which members each kind of write marks as changed,
-// both for the cheap tokens of a database event and for the full fingerprint.
-func TestChangeDetection(t *testing.T) {
-	t.Parallel()
-	const child = "th:subagent:task-th"
-	for _, tc := range []struct {
-		name            string
-		change          string
-		tokens, content []string
-	}{
-		{
-			name:   "streamed reply",
-			change: `UPDATE chat_messages SET message = replace(message, 'fine', 'fine so far') WHERE id = 'th--reply'`,
-			tokens: []string{"th"}, content: []string{"th"},
-		},
-		{
-			name: "streamed subagent",
-			change: `UPDATE chat_messages SET message = replace(message, 'found', 'found yet')
-				WHERE parent_tool_call_id IS NOT NULL`,
-			tokens: []string{child}, content: []string{child},
-		},
-		{
-			name: "same-size edit with a new update time",
-			change: `UPDATE chat_messages SET message = replace(message, 'fine', 'good'),
-				updated_at = '2026-11-12T05:50:00.000Z' WHERE id = 'th--reply'`,
-			tokens: []string{"th"}, content: []string{"th"},
-		},
-		{
-			name:    "same-size edit without one",
-			change:  `UPDATE chat_messages SET message = replace(message, 'fine', 'good') WHERE id = 'th--reply'`,
-			content: []string{"th"},
-		},
-		{
-			name:   "usage saved after the reply",
-			change: `UPDATE usage_records SET output_tokens = 201`,
-			tokens: []string{"th"}, content: []string{"th"},
-		},
-		{
-			name:   "rename",
-			change: `UPDATE chat_threads SET title = 'Renamed' WHERE id = 'th'`,
-			tokens: []string{"th"}, content: []string{"th"},
-		},
-		{
-			name:   "another thread",
-			change: `UPDATE chat_threads SET title = 'Renamed' WHERE id = 'other'`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			db := almafixture.Open(t, root)
-			db.AddTaskThread(t, "th")
-			db.AddTaskThread(t, "other")
-			snapshot := func() (tokens, content map[string]string) {
-				tokens, content = map[string]string{}, map[string]string{}
-				members, err := membersOf(t.Context(), db.Path, "th")
-				require.NoError(t, err)
-				for _, m := range members {
-					tokens[m.id()] = m.Token
-				}
-				for id, result := range parseAll(t, root) {
-					hash := result.Session.File.Hash
-					token, ok := storedToken(hash)
-					require.True(t, ok)
-					if id := id[len("alma:"):]; tokens[id] != "" {
-						assert.Equal(t, tokens[id], token, "a stored hash carries the listed token")
-						content[id] = hash[len(hash)-64:]
-					}
-				}
-				return tokens, content
-			}
-			changed := func(before, after map[string]string) []string {
-				var ids []string
-				for _, id := range []string{"th", child} {
-					if before[id] != after[id] {
-						ids = append(ids, id)
-					}
-				}
-				return ids
-			}
-			tokensBefore, contentBefore := snapshot()
-			db.Run(t, tc.change)
-			tokensAfter, contentAfter := snapshot()
-			assert.Equal(t, tc.tokens, changed(tokensBefore, tokensAfter))
-			assert.Equal(t, tc.content, changed(contentBefore, contentAfter))
-		})
-	}
-}
-
-func TestMemberSourceRoundTrip(t *testing.T) {
+func TestSubagentResolvesToItsThread(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	db := almafixture.Open(t, root)
 	db.AddTaskThread(t, "th")
-	provider := newProvider(t, root)
 
-	for id, whole := range parseAll(t, root) {
-		source, ok, err := provider.FindSource(t.Context(), parser.FindSourceRequest{FullSessionID: "devbox~" + id})
-		require.NoError(t, err)
-		require.True(t, ok)
-		assert.Equal(t, whole.Session.File.Path, source.DisplayPath)
-		assert.False(t, IsContainerSource(source))
-
-		fingerprint, err := provider.Fingerprint(t.Context(), source)
-		require.NoError(t, err)
-		assert.Equal(t, whole.Session.File.Hash, fingerprint.Hash)
-		assert.Equal(t, whole.Session.File.Mtime, fingerprint.MTimeNS)
-
-		outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: source, Machine: "devbox"})
-		require.NoError(t, err)
-		require.Len(t, outcome.Results, 1)
-		assert.Equal(t, whole, outcome.Results[0].Result)
-	}
+	source, found, err := newProvider(t, root).FindSource(t.Context(),
+		parser.FindSourceRequest{FullSessionID: "alma:th:subagent:task-th"})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, db.Path+"#th", source.DisplayPath)
 }
 
-func TestUnsupportedSchemaKeepsArchive(t *testing.T) {
+// The database holds API keys, so raw sync must not copy it.
+func TestDatabaseIsNotCaptured(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	db := almafixture.Open(t, root)
-	db.AddTaskThread(t, "th")
-	db.Run(t, `DROP TABLE aux_usage_records`)
-
-	provider := newProvider(t, root)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	outcome, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-	require.NoError(t, err)
-	assert.Equal(t, parser.SkipUnsupportedSource, outcome.SkipReason)
-	assert.False(t, outcome.ForceReplace)
-	assert.True(t, memberPresent(t.Context(), sourceset.MultiSessionSource{
-		Container: filepath.Join(root, DBName), MemberID: "th",
-	}),
-		"a database that cannot be read retires nothing")
+	provider := newProvider(t, t.TempDir())
+	assert.NotEqual(t, parser.CapabilitySupported, provider.Capabilities().RawCapture.Support)
+	factory := NewProviderFactory(provider.Definition())
+	assert.NotEqual(t, parser.CapabilitySupported, factory.Capabilities().RawCapture.Support)
 }

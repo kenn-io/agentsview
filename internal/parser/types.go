@@ -1384,11 +1384,11 @@ var Registry = []AgentDef{
 			"AppData/Roaming/alma",
 		},
 		IDPrefix:  "alma:",
-		FileBased: true,
+		FileBased: false,
 		// The database also holds provider API keys, mail passwords, and other
 		// secrets, so remote sync must not copy it.
 		RemoteSyncExcluded: true,
-		// Catches the rare edit that watcher change tokens cannot see.
+		// Database events only report new rows, so edits need this pass.
 		PeriodicReconcile: true,
 	},
 	{
