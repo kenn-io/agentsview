@@ -1017,6 +1017,15 @@ fixtures retain this field; missing identities remain source-local.
   Augure Code, and Open Interpreter share the parser. Data version 249
   reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
 
+- **Command exits (checked 2026-12-29):** Local Codex rollouts record a
+  `CommandExecution` item in an `event_msg` of type `item_completed`. Its
+  `id`, `command` array and numeric `exit_code` describe one command. A
+  command inside an `exec` script has its own ID and can fail even when the
+  script succeeds. AgentsView counts each nonzero exit once per ID and
+  preserves the output of a matching direct call. The synthetic rollouts in
+  `data-version-corpus/codex/2026/12/28` cover both cases. Data version 292
+  reparses affected Codex-format sessions.
+
 - **Completed patch events (checked 2026-12-13):** Codex records completed
   `FileChange` items with an ID, status, and a path-keyed change map; legacy
   `patch_apply_end` events carry the call ID, success, and the same map. The

@@ -546,6 +546,24 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 	}
 }
 
+func TestCommandExitScope(t *testing.T) {
+	t.Parallel()
+	require.ElementsMatch(t, parser.CodexFormatAgents(), db.ScopedDataVersionProviders(291, 292))
+	d := coretest.Open(t)
+	query := "SELECT " + db.DataVersionSessionScopes[292] + " FROM (SELECT 'codex' AS agent, ? AS file_path)"
+	for input, want := range map[string]bool{
+		`{"type":"CommandExecution"}`:      true,
+		`{"type":"Command\u0045xecution"}`: true,
+		`{"type":"FileChange"}`:            false,
+	} {
+		path := filepath.Join(t.TempDir(), "session.jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
+		var matched bool
+		require.NoError(t, d.Reader().QueryRow(t.Context(), query, path).Scan(&matched))
+		assert.Equal(t, want, matched, input)
+	}
+}
+
 func TestRewindVersionScope(t *testing.T) {
 	d := coretest.Open(t)
 	for agent, marker := range map[string]string{"codex": "thread_rolled_back", "gemini": "$rewindTo", "qwen": "rewind"} {

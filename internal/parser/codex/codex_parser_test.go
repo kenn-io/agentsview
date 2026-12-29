@@ -4562,6 +4562,24 @@ func codeModeExecCall(t *testing.T, callID, script string) string {
 		callID + `","name":"exec","input":` + string(input) + `}}`
 }
 
+func TestCodexDirectCommandFailures(t *testing.T) {
+	t.Parallel()
+	const path = "../testdata/data-version-corpus/codex/2026/12/28/rollout-2026-12-28T11-00-00-11111111-2222-4333-8444-555555555502.jsonl"
+	_, msgs, err := parseCodexTestSession(t, path, "local", false)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[2].ToolCalls, 1)
+	assertToolResultEvents(t, msgs[1].ToolCalls[0].ResultEvents, []parser.ParsedToolResultEvent{
+		{ToolUseID: "build", Source: "item_completed", Status: "errored"},
+		{ToolUseID: "build", Source: "function_call_output", Status: "errored", Content: "missing target"},
+	})
+	assertToolResultEvents(t, msgs[2].ToolCalls[0].ResultEvents, []parser.ParsedToolResultEvent{
+		{ToolUseID: "check", Source: "function_call_output", Content: "Process exited with code 1"},
+		{ToolUseID: "check", Source: "item_completed", Status: "errored"},
+	})
+}
+
 func TestCodexCompletedPatchEvents(t *testing.T) {
 	const changes = `{"a.go":{"type":"update","unified_diff":"@@\n-old\n+new","move_path":"renamed.go"},"b.go":{"type":"add","content":"package b"}}`
 	item := func(id, status string) string {
