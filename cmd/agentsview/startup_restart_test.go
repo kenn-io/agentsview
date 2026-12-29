@@ -273,13 +273,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			runtimetest.LengthenRuntimeProbe(t)
 			var ingestion *daemonIngestion
 			base, exited := startRestartServeOnEvents(t, cfg, serveOptions{
-				SkipInitialSync:   tc.skip,
-				providerFactories: factories,
-				configureIngestion: func(d *daemonIngestion) {
-					// Only the startup pass should discover the batch fixtures.
-					d.SkipDeferredWatcherCatchup()
-					ingestion = d
-				},
+				SkipInitialSync:    tc.skip,
+				providerFactories:  factories,
+				configureIngestion: func(d *daemonIngestion) { ingestion = d },
 			})
 			for range workers {
 				select {

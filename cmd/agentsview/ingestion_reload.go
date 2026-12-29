@@ -206,11 +206,10 @@ func (d *daemonIngestion) StartWatchers() {
 		}
 		// Queue a catch-up full sync once watch registration finishes so files
 		// written after a directory was scanned and before its watch attached
-		// are not missed. When startup has not yet opened dispatch, defer the
-		// queue until OpenWatcherDispatch so an incomplete/aborted startup pass
-		// is not overwritten before status is observed.
+		// are not missed. Live changes can run immediately, but the full scan
+		// must not race startup to reparse the archive.
 		if !d.skipStartupCatchup {
-			if d.dispatchOpen {
+			if d.dispatchOpen && d.engine.StartupAttemptFinished() {
 				if watchers.queueRetry != nil {
 					watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
 				}
@@ -246,12 +245,13 @@ func (d *daemonIngestion) Config() config.Config {
 }
 
 // OpenWatcherDispatch lets the current watcher, and every later replacement,
-// deliver change batches. Startup calls it once the initial pass reconciles.
+// deliver change batches. Startup calls it again after the first attempt
+// to release the deferred full scan.
 func (d *daemonIngestion) OpenWatcherDispatch() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dispatchOpen = true
-	if d.catchupOnOpen && !d.skipStartupCatchup && d.watchers != nil {
+	if d.catchupOnOpen && !d.skipStartupCatchup && d.watchers != nil && d.engine.StartupAttemptFinished() {
 		d.catchupOnOpen = false
 		if d.watchers.queueRetry != nil {
 			d.watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
