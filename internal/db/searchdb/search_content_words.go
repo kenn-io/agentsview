@@ -163,29 +163,32 @@ func unquoteContentSearch(pattern string) (string, bool) {
 
 // explicitFTSExpression reports whether a leading-quote pattern uses FTS5 syntax.
 func explicitFTSExpression(pattern string) bool {
+	operators, words := ftsSyntax(pattern)
+	return operators || !words
+}
+
+// ftsSyntax reports whether pattern has FTS5 operators and whether it has unquoted words.
+func ftsSyntax(pattern string) (operators, words bool) {
 	if !strings.HasPrefix(strings.TrimSpace(pattern), `"`) {
-		return false
+		return false, true
 	}
 	tokens, err := db.FTSTokens(pattern)
 	if err != nil {
-		return true // FTS5 reports malformed expressions
+		return true, false // FTS5 reports malformed expressions
 	}
-	natural := false
 	for _, token := range tokens {
 		if token.Kind != "term" {
-			return true
+			return true, words
 		}
 		if strings.HasPrefix(token.Raw, `"`) {
-			if strings.HasSuffix(token.Raw, "*") {
-				return true
-			}
+			operators = operators || strings.HasSuffix(token.Raw, "*")
 		} else if token.Text == "NEAR" || strings.ContainsAny(token.Raw, "*+:^") {
-			return true
+			return true, words
 		} else {
-			natural = true
+			words = true
 		}
 	}
-	return !natural
+	return operators, words
 }
 
 // Package variables so serial unit tests can exercise tier and batch

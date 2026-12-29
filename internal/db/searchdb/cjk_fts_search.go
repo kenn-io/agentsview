@@ -42,11 +42,10 @@ func (store *Searcher) prepareMessageFTSQueryWithCJK(ctx context.Context, raw st
 	if !cjk && store.SearchIndexRepairPending.Load() && db.SimpleFTSRuntimeConfig.Available() && containsCJK(raw) {
 		return messageFTSQuery{}, ErrSearchRebuilding
 	}
-	quotedWord := strings.Count(trimmed, `"`) == 2 && strings.HasSuffix(trimmed, `"`) && !strings.ContainsFunc(trimmed, unicode.IsSpace)
-	if !cjk && lexical.ContainsUnspaced(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {
+	if operators, _ := ftsSyntax(trimmed); !cjk && !operators && lexical.ContainsUnspaced(trimmed) {
 		// unicode61 indexes an unspaced sentence as one token. Match each
 		// literal within the same message when the character index is absent.
-		query.literals = parseContentSearchTerms(query.plain, true)
+		query.literals = cjkContentTerms(trimmed)
 		if len(query.literals) > 0 {
 			query.snippetTerm = query.literals[0]
 		}
