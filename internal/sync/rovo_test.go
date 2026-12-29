@@ -148,3 +148,34 @@ func TestRovoReconcileImportsSessionsBesideUnreadableFolder(t *testing.T) {
 	_ = engine.ReconcileWatchRoots(t.Context(), []string{cli}, true)
 	assertRovoArchived(t, database, "reconcile", path, "first")
 }
+
+// Rovo CLI's /prune shortens a session. The Rovo CLI copy still outranks a
+// longer Rovo Dev one that the archive read first.
+func TestRovoPrunedCLICopyReplacesLongerRovoDevCopy(t *testing.T) {
+	t.Parallel()
+	engine, database, cli, legacy := newRovoRoots(t)
+	writeRovoSession(t, legacy, "first", "second", "third")
+	engine.SyncAll(t.Context(), nil)
+
+	cliPath := writeRovoSession(t, cli, "after prune")
+	engine.SyncAll(t.Context(), nil)
+	assertRovoArchived(t, database, "after the prune", cliPath, "after prune")
+}
+
+// A Rovo CLI copy that cannot be read may still exist, so the Rovo Dev copy
+// must not take its place.
+func TestRovoUnreadableCLICopyKeepsArchive(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that the test cannot read")
+	}
+	engine, database, cli, legacy := newRovoRoots(t)
+	cliPath := writeRovoSession(t, cli, "first", "second")
+	engine.SyncAll(t.Context(), nil)
+	require.NoError(t, os.Chmod(filepath.Dir(cliPath), 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(filepath.Dir(cliPath), 0o755)) })
+
+	legacyPath := writeRovoSession(t, legacy, "first", "late", "later")
+	engine.SyncPaths([]string{legacyPath})
+	assertRovoArchived(t, database, "unreadable", cliPath, "first", "second")
+}

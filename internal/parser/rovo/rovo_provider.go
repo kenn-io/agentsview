@@ -2,6 +2,9 @@ package rovo
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -43,15 +46,16 @@ func newRovoSourceSet(roots []string) sourceset.DirectoryJSONLSourceSet {
 }
 
 // rovoSessionInEarlierRoot reports whether a root configured before root
-// holds the same session id. It stats one file per earlier root, so watcher
-// events stay bounded by the changed path rather than the archive size.
+// holds the same session id. A copy that cannot be checked counts as present:
+// importing the later one could replace newer messages. It stats one file per
+// earlier root, so watcher events stay bounded by the changed path.
 func rovoSessionInEarlierRoot(roots []string, root, path string) bool {
 	id := filepath.Base(filepath.Dir(path))
 	for _, earlier := range roots {
 		if parser.SamePath(earlier, root) {
 			return false
 		}
-		if parser.IsRegularFile(filepath.Join(earlier, id, rovoSessionFile)) {
+		if _, err := os.Lstat(filepath.Join(earlier, id, rovoSessionFile)); !errors.Is(err, fs.ErrNotExist) {
 			return true
 		}
 	}

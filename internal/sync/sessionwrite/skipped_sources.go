@@ -42,7 +42,8 @@ const longerCopySkipMarker = "?longer_copy"
 // Rovo CLI is the exception: it has no public source, and its /prune command
 // can trim a file. It is listed because it copies Rovo Dev sessions, and when
 // one copy is deleted the other must not replace a longer archived history. A
-// shorter rewrite of the archived file itself still replaces the archive.
+// shorter rewrite of the archived file, or a copy from an earlier root, still
+// replaces the archive.
 func AppendOnlyTranscripts(agent parser.AgentType) bool {
 	return agent == parser.AgentPi || agent == parser.AgentQwen || agent == parser.AgentRovo
 }
@@ -51,8 +52,11 @@ func AppendOnlyTranscripts(agent parser.AgentType) bool {
 // whether the archive already holds one. A rebuild first compares the copies it
 // reads with each other, so there it only notes the session.
 func (w *Writer) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error) {
-	s.KeepLongerCopy()
 	stored, err := w.historyStore().GetSessionFull(ctx, s.ID)
+	if err == nil && stored != nil && w.fromEarlierRovoRoot(s, stored) {
+		return false, nil
+	}
+	s.KeepLongerCopy()
 	if err != nil || stored == nil || stored.FilePath == nil ||
 		!s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
 		return false, err
@@ -61,6 +65,24 @@ func (w *Writer) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error
 		w.LongerArchived.Store(s.ID, nil)
 	}
 	return w.ArchiveStore == nil, nil
+}
+
+// fromEarlierRovoRoot reports whether s comes from a Rovo root configured
+// before the root of the stored copy. Rovo's first root wins whatever its
+// length, because /prune can shorten the session there.
+func (w *Writer) fromEarlierRovoRoot(s, stored *db.Session) bool {
+	if s.Agent != string(parser.AgentRovo) || s.FilePath == nil || stored.FilePath == nil {
+		return false
+	}
+	for _, root := range w.Sources().AgentDirs[parser.AgentRovo] {
+		if parser.IsContainedIn(*stored.FilePath, root) {
+			return false
+		}
+		if parser.IsContainedIn(*s.FilePath, root) {
+			return true
+		}
+	}
+	return false
 }
 
 // LongerCopySkipKey carries the size as a source hash, so an entry for another
