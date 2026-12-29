@@ -134,10 +134,8 @@ func listThreads(
 	return metas, nil
 }
 
-// fingerprintThread hashes the thread's own row and the counts, sizes, and
-// update times of its messages and usage. Alma does not touch the update time
-// in every message write, so the sizes are needed too. octet_length reads them
-// without reading the transcript.
+// fingerprintThread hashes the rows a thread's sessions are built from. Alma does
+// not touch the update time in every message write, so the content is needed.
 func fingerprintThread(
 	ctx context.Context, dbPath, threadID string, stableSnapshot bool,
 ) (string, bool, error) {
@@ -146,27 +144,32 @@ func fingerprintThread(
 		return "", false, err
 	}
 	defer conn.Close()
-	stamps, err := queryAll(ctx, conn, `
-		SELECT json_array(t.title, t.model, t.reasoning_effort, t.metadata, t.updated_at,
-		       w.path, w.worktree_branch,
-		       (SELECT json_array(COUNT(*), SUM(octet_length(message)),
-		               SUM(octet_length(metadata)), MAX(updated_at))
-		        FROM chat_messages WHERE thread_id = t.id),
-		       (SELECT json_array(COUNT(*), SUM(input_tokens + output_tokens))
-		        FROM usage_records WHERE thread_id = t.id),
-		       (SELECT json_array(COUNT(*), SUM(input_tokens + output_tokens))
-		        FROM aux_usage_records WHERE thread_id = t.id))
-		FROM chat_threads t LEFT JOIN workspaces w ON w.id = t.workspace_id
-		WHERE t.id = ?`, []any{threadID},
-		func(rows *sql.Rows, stamp *string) error { return rows.Scan(stamp) })
-	if err != nil {
-		return "", false, fmt.Errorf("fingerprinting Alma thread %s: %w", threadID, err)
+	hash := sha256.New()
+	rows := 0
+	for _, query := range []string{
+		`SELECT json_array(t.title, t.model, t.reasoning_effort, t.metadata, t.updated_at,
+		        t.is_generating, w.path, w.worktree_branch)
+		 FROM chat_threads t LEFT JOIN workspaces w ON w.id = t.workspace_id WHERE t.id = ?`,
+		`SELECT concat_ws(char(31), id, message, metadata, timestamp, parent_tool_call_id)
+		 FROM chat_messages WHERE thread_id = ? ORDER BY rowid`,
+		`SELECT json_array(message_id, model, input_tokens, output_tokens,
+		        cached_input_tokens, cache_write_input_tokens, reasoning_tokens)
+		 FROM usage_records WHERE thread_id = ? ORDER BY rowid`,
+		`SELECT json_array(id, model, input_tokens, output_tokens,
+		        cached_input_tokens, cache_write_input_tokens, reasoning_tokens)
+		 FROM aux_usage_records WHERE thread_id = ? ORDER BY rowid`,
+	} {
+		values, err := queryAll(ctx, conn, query, []any{threadID},
+			func(rows *sql.Rows, value *string) error { return rows.Scan(value) })
+		if err != nil {
+			return "", false, fmt.Errorf("fingerprinting Alma thread %s: %w", threadID, err)
+		}
+		rows += len(values)
+		for _, value := range values {
+			_, _ = fmt.Fprintf(hash, "%d:%s", len(value), value)
+		}
 	}
-	if len(stamps) == 0 {
-		return "", false, nil
-	}
-	sum := sha256.Sum256([]byte(stamps[0]))
-	return hex.EncodeToString(sum[:]), true, nil
+	return hex.EncodeToString(hash.Sum(nil)), rows > 0, nil
 }
 
 func capabilities() parser.Capabilities {

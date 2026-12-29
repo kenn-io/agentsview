@@ -35,35 +35,47 @@ func almaContents(t *testing.T, database *archivedb.DB, id string) []string {
 	return out
 }
 
-func TestSyncAlmaFinishedTurnArrivesWithItsUsage(t *testing.T) {
+func TestSyncAlmaReplyArrivesWhenItsTurnEnds(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	source := almafixture.Open(t, root)
-	source.AddTaskThread(t, "one")
-	source.AddTaskThread(t, "two")
+	source.AddTaskThread(t, "th")
 	engine, database := newAlmaSyncEngine(t, root)
-	require.Equal(t, 4, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced, "nothing changed")
 
-	// Alma writes the reply in place while it streams, then adds a usage row.
-	source.Run(t, `UPDATE chat_messages SET message = replace(message, 'is fine', 'has a bug')
-		WHERE id = 'one--reply'`)
-	source.AddAuxUsage(t, "one", "aux-stopped", "stopped", almafixture.Usage{
+	source.Run(t, `UPDATE chat_threads SET is_generating = 1`)
+	source.AddMessage(t, almafixture.Message{
+		ID: "ask", ThreadID: "th", Role: "user", Timestamp: "2026-11-12T05:31:00.000Z",
+		Parts: []map[string]any{almafixture.Text("Thanks")},
+	})
+	source.AddMessage(t, almafixture.Message{
+		ID: "answer", ThreadID: "th", Role: "assistant", Timestamp: "2026-11-12T05:31:01.000Z",
+		Parts: []map[string]any{almafixture.Text("You are")},
+	})
+	source.Run(t, `UPDATE chat_threads SET metadata = '{}'`)
+	engine.SyncPaths([]string{source.Path + "-wal"})
+	assert.Equal(t, []string{"Review the parser", "The parser is fine.", "Thanks"},
+		almaContents(t, database, "alma:th"), "the reply is still being written")
+
+	// A usage row means the reply is complete, even if the mark is still set.
+	source.Run(t, `UPDATE chat_messages SET message = replace(message, 'You are', 'You are welcome')
+		WHERE id = 'answer'`)
+	source.AddUsage(t, "th", "answer", almafixture.Usage{
 		Model: "p1:m", Input: 5, Output: 1, Timestamp: almafixture.Updated,
 	})
 	engine.SyncPaths([]string{source.Path + "-wal"})
-	assert.Equal(t, []string{"Review the parser", "The parser has a bug."},
-		almaContents(t, database, "alma:one"))
-	assert.Equal(t, []string{"Review the parser", "The parser is fine."},
-		almaContents(t, database, "alma:two"))
+	assert.Equal(t, []string{"Review the parser", "The parser is fine.", "Thanks", "You are welcome"},
+		almaContents(t, database, "alma:th"))
 }
 
 func TestSyncAlmaEditIsCaughtByFullSync(t *testing.T) {
 	t.Parallel()
 	for _, edit := range []string{
 		`UPDATE chat_messages SET message = replace(message, 'fine', 'fine now') WHERE id = 'th--reply'`,
+		`UPDATE chat_messages SET message = replace(message, 'fine', 'good') WHERE id = 'th--reply'`,
 		`UPDATE chat_threads SET title = 'Renamed'`,
-		`UPDATE usage_records SET output_tokens = 201`,
+		`UPDATE usage_records SET reasoning_tokens = 51`,
 	} {
 		root := t.TempDir()
 		source := almafixture.Open(t, root)

@@ -55,6 +55,8 @@ type thread struct {
 	Updated  time.Time
 	Path     string
 	Branch   string
+
+	Generating bool // a turn is running
 }
 
 func sessionID(threadID, taskID string) string {
@@ -137,12 +139,14 @@ func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData
 	threads, err := queryAll(ctx, conn, `
 		SELECT t.id, t.title, COALESCE(t.model, ''), COALESCE(t.reasoning_effort, ''),
 		       COALESCE(t.metadata, ''), t.updated_at,
-		       COALESCE(w.path, ''), COALESCE(w.worktree_branch, '')
+		       COALESCE(w.path, ''), COALESCE(w.worktree_branch, ''),
+		       COALESCE(t.is_generating, 0)
 		FROM chat_threads t LEFT JOIN workspaces w ON w.id = t.workspace_id
 		WHERE t.id = ? AND COALESCE(t.is_incognito, 0) = 0`, args,
 		func(rows *sql.Rows, t *thread) error {
 			var updated string
-			err := rows.Scan(&t.ID, &t.Title, &t.Model, &t.Effort, &t.Metadata, &updated, &t.Path, &t.Branch)
+			err := rows.Scan(&t.ID, &t.Title, &t.Model, &t.Effort, &t.Metadata, &updated,
+				&t.Path, &t.Branch, &t.Generating)
 			t.Updated = parser.ParseTimestamp(updated)
 			return err
 		})
@@ -180,6 +184,7 @@ func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData
 	for _, row := range usage {
 		data.Usage[row.Key] = row
 	}
+	data.dropUnfinishedReply()
 	data.AuxUsage, err = queryAll(ctx, conn, `
 		SELECT id, COALESCE(model, ''), timestamp, input_tokens, output_tokens,
 		       cached_input_tokens, cache_write_input_tokens, reasoning_tokens
@@ -189,6 +194,23 @@ func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData
 		return nil, fmt.Errorf("loading Alma auxiliary usage: %w", err)
 	}
 	return data, nil
+}
+
+// dropUnfinishedReply removes the reply Alma is still writing, and the subagent
+// runs it started. Its usage row is added when the reply is complete.
+func (d *threadData) dropUnfinishedReply() {
+	if !d.Generating {
+		return
+	}
+	for i, m := range slices.Backward(d.Messages) {
+		if m.Meta.SubagentTaskID != "" {
+			continue
+		}
+		if _, complete := d.Usage[m.ID]; m.Role == "assistant" && !complete {
+			d.Messages = d.Messages[:i]
+		}
+		return
+	}
 }
 
 func (m *message) decode() {
