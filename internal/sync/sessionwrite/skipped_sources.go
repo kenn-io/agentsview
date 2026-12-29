@@ -3,6 +3,7 @@ package sessionwrite
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,13 +77,17 @@ func (w *Writer) fromEarlierRovoRoot(s, stored *db.Session) bool {
 	if s.Agent != string(parser.AgentRovo) || s.FilePath == nil || stored.FilePath == nil {
 		return false
 	}
-	rank := func(path string) int {
-		return slices.IndexFunc(w.Sources().AgentDirs[parser.AgentRovo], func(root string) bool {
-			return parser.IsContainedIn(path, root)
-		})
+	_, id, _ := strings.Cut(s.ID, "rovo:")
+	var copies []string
+	for _, root := range w.Sources().AgentDirs[parser.AgentRovo] {
+		path := filepath.Join(root, id, "session_context.json")
+		if w.PathRewriter != nil {
+			path = w.PathRewriter(path)
+		}
+		copies = append(copies, path)
 	}
-	incoming := rank(*s.FilePath)
-	return incoming >= 0 && incoming < rank(*stored.FilePath)
+	incoming := slices.Index(copies, *s.FilePath)
+	return incoming >= 0 && incoming < slices.Index(copies, *stored.FilePath)
 }
 
 // LongerCopySkipKey carries the size as a source hash, so an entry for another

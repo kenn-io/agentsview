@@ -150,16 +150,35 @@ func TestRovoReconcileImportsSessionsBesideUnreadableFolder(t *testing.T) {
 }
 
 // Rovo CLI's /prune shortens a session. The Rovo CLI copy still outranks a
-// longer Rovo Dev one that the archive read first.
+// longer Rovo Dev one that the archive read first, also in a remote import,
+// which stores rewritten paths.
 func TestRovoPrunedCLICopyReplacesLongerRovoDevCopy(t *testing.T) {
 	t.Parallel()
-	engine, database, cli, legacy := newRovoRoots(t)
-	writeRovoSession(t, legacy, "first", "second", "third")
-	engine.SyncAll(t.Context(), nil)
+	for _, remote := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remote=%t", remote), func(t *testing.T) {
+			t.Parallel()
+			_, database, cli, legacy := newRovoRoots(t)
+			cfg := EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentRovo: {cli, legacy}},
+				Machine:   "local", DisableSignalRecomputation: true,
+			}
+			if remote {
+				cfg.Machine, cfg.IDPrefix = "host-a", "host-a~"
+				cfg.PathRewriter = func(path string) string { return "host-a:" + path }
+			}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			writeRovoSession(t, legacy, "first", "second", "third")
+			engine.SyncAll(t.Context(), nil)
+			writeRovoSession(t, cli, "after prune")
+			engine.SyncAll(t.Context(), nil)
 
-	cliPath := writeRovoSession(t, cli, "after prune")
-	engine.SyncAll(t.Context(), nil)
-	assertRovoArchived(t, database, "after the prune", cliPath, "after prune")
+			messages, err := database.GetAllMessages(t.Context(), cfg.IDPrefix+"rovo:"+rovoSyncID)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, "after prune", messages[1].Content)
+		})
+	}
 }
 
 // A Rovo CLI copy that cannot be read may still exist, so the Rovo Dev copy
@@ -184,16 +203,25 @@ func TestRovoUnreadableCLICopyKeepsArchive(t *testing.T) {
 // about the archived copy, so a shorter Rovo Dev copy must not replace it.
 func TestRovoRemovedCLIRootKeepsLongerArchive(t *testing.T) {
 	t.Parallel()
-	engine, database, cli, legacy := newRovoRoots(t)
-	cliPath := writeRovoSession(t, cli, "first", "second")
-	engine.SyncAll(t.Context(), nil)
-	writeRovoSession(t, legacy, "first")
+	for _, parentConfigured := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parentConfigured=%t", parentConfigured), func(t *testing.T) {
+			t.Parallel()
+			engine, database, cli, legacy := newRovoRoots(t)
+			cliPath := writeRovoSession(t, cli, "first", "second")
+			engine.SyncAll(t.Context(), nil)
+			writeRovoSession(t, legacy, "first")
 
-	legacyOnly := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentRovo: {legacy}},
-		Machine:   "local", DisableSignalRecomputation: true,
-	})
-	t.Cleanup(legacyOnly.Close)
-	legacyOnly.SyncAll(t.Context(), nil)
-	assertRovoArchived(t, database, "CLI root removed", cliPath, "first", "second")
+			roots := []string{legacy}
+			if parentConfigured {
+				roots = append(roots, filepath.Dir(cli))
+			}
+			reconfigured := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentRovo: roots},
+				Machine:   "local", DisableSignalRecomputation: true,
+			})
+			t.Cleanup(reconfigured.Close)
+			reconfigured.SyncAll(t.Context(), nil)
+			assertRovoArchived(t, database, "CLI root removed", cliPath, "first", "second")
+		})
+	}
 }
