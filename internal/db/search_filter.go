@@ -352,6 +352,34 @@ func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
+// StraightSearchQuotes ignores typographic padding only inside guillemets
+// that the lexical analyzer recognized as phrase delimiters.
+func StraightSearchQuotes(raw string) string {
+	quoted := lexical.StraightQuotes(raw)
+	if !strings.Contains(raw, "«") {
+		return quoted
+	}
+	// StraightQuotes replaces one rune per delimiter, even when byte widths differ.
+	original := []rune(raw)
+	var out strings.Builder
+	start, pos := 0, 0
+	for i, r := range quoted {
+		if r == '"' {
+			switch original[pos] {
+			case '«':
+				out.WriteString(quoted[start : i+1])
+				start = i + 1
+			case '»':
+				out.WriteString(strings.TrimSpace(quoted[start:i]))
+				start = i
+			}
+		}
+		pos++
+	}
+	out.WriteString(quoted[start:])
+	return out.String()
+}
+
 // PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
 // A leading quote also allows phrases and explicit Boolean operators.
 func PrepareFTSQuery(raw string) string {
@@ -359,7 +387,7 @@ func PrepareFTSQuery(raw string) string {
 	if raw == "" {
 		return raw
 	}
-	if quoted := lexical.StraightQuotes(raw); strings.HasPrefix(quoted, `"`) {
+	if quoted := StraightSearchQuotes(raw); strings.HasPrefix(quoted, `"`) {
 		return prepareQuotedFTS(quoted)
 	}
 	prepared, err := LiteralFTSAnalyzer.PrepareLiteral(raw)
