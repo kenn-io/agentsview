@@ -107,7 +107,6 @@ type daemonIngestion struct {
 	// installation with concurrent startup or foreground syncs.
 	startWatchersFn       func(config.Config) *ingestionWatchers
 	catchupOnOpen         bool
-	skipStartupCatchup    bool
 	watcherCatchupPending bool
 }
 
@@ -181,7 +180,7 @@ func (d *daemonIngestion) StartWatchers() {
 		return
 	}
 	d.watchersStarted = true
-	d.watcherCatchupPending = !d.skipStartupCatchup
+	d.watcherCatchupPending = true
 	d.mu.Unlock()
 	d.applying.Go(func() {
 		defer finish()
@@ -208,28 +207,16 @@ func (d *daemonIngestion) StartWatchers() {
 		// written after a directory was scanned and before its watch attached
 		// are not missed. Live changes can run immediately, but the full scan
 		// must not race startup to reparse the archive.
-		if !d.skipStartupCatchup {
-			if d.dispatchOpen && d.engine.StartupAttemptFinished() {
-				if watchers.queueRetry != nil {
-					watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
-				}
-			} else {
-				d.catchupOnOpen = true
+		if d.dispatchOpen && d.engine.StartupAttemptFinished() {
+			if watchers.queueRetry != nil {
+				watchers.queueRetry(filewatch.WatchBatch{FullSync: true})
 			}
+		} else {
+			d.catchupOnOpen = true
 		}
 		d.installWatchersLocked(watchers, false)
 		d.mu.Unlock()
 	})
-}
-
-// SkipDeferredWatcherCatchup prevents the post-registration catch-up batch from
-// overwriting an incomplete or aborted startup sync's status when dispatch opens.
-func (d *daemonIngestion) SkipDeferredWatcherCatchup() {
-	d.mu.Lock()
-	d.skipStartupCatchup = true
-	d.catchupOnOpen = false
-	d.watcherCatchupPending = false
-	d.mu.Unlock()
 }
 
 // SyncIntervalOverride returns the override that can shorten the minimum
@@ -251,7 +238,7 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dispatchOpen = true
-	if d.catchupOnOpen && !d.skipStartupCatchup && d.watchers != nil && d.engine.StartupAttemptFinished() {
+	if d.catchupOnOpen && d.watchers != nil && d.engine.StartupAttemptFinished() {
 		d.catchupOnOpen = false
 		if d.watchers.queueRetry != nil {
 			d.watchers.queueRetry(filewatch.WatchBatch{FullSync: true})

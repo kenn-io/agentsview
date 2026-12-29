@@ -271,11 +271,22 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			// The report pings the daemon record; a missed ping on a slow
 			// runner would skip the live daemon.
 			runtimetest.LengthenRuntimeProbe(t)
+			register := make(chan struct{})
+			startWatchers := sync.OnceFunc(func() { close(register) })
+			defer startWatchers()
 			var ingestion *daemonIngestion
 			base, exited := startRestartServeOnEvents(t, cfg, serveOptions{
-				SkipInitialSync:    tc.skip,
-				providerFactories:  factories,
-				configureIngestion: func(d *daemonIngestion) { ingestion = d },
+				SkipInitialSync:   tc.skip,
+				providerFactories: factories,
+				configureIngestion: func(d *daemonIngestion) {
+					ingestion = d
+					if tc.fail {
+						d.startWatchersFn = func(c config.Config) *ingestionWatchers {
+							<-register
+							return d.startWatchers(c)
+						}
+					}
+				},
 			})
 			for range workers {
 				select {
@@ -345,6 +356,12 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				}
 				return false
 			}
+			if tc.fail {
+				// Startup has listed the files, but the watcher isn't attached yet.
+				writeRestartSession(t, cfg, "registration-gap")
+				startWatchers()
+				ingestion.applying.Wait()
+			}
 			releaseFirst()
 			releaseLast()
 			if tc.fail {
@@ -362,6 +379,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				assert.Equal(t, http.StatusNotFound, response.StatusCode,
 					"writes should stay available after incomplete startup")
 				require.NoError(t, response.Body.Close())
+				require.Eventually(t, func() bool {
+					return sessionImported(t, ingestion.database, "registration-gap")
+				}, 10*time.Second, 50*time.Millisecond)
 				return
 			}
 			require.True(t, readSyncEvent(), "committed sessions should emit an event: %v", scanner.Err())
@@ -412,7 +432,7 @@ func TestServeStartupWithoutChangesDoesNotEmitSessions(t *testing.T) {
 		close(started)
 		<-release
 	})}
-	base := startRestartServe(t, cfg, serveOptions{providerFactories: []parser.ProviderFactory{factory}, configureIngestion: (*daemonIngestion).SkipDeferredWatcherCatchup})
+	base := startRestartServe(t, cfg, serveOptions{providerFactories: []parser.ProviderFactory{factory}})
 	select {
 	case <-started:
 	case <-time.After(15 * time.Second):

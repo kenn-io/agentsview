@@ -472,9 +472,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			ctx, database.CheckpointWALTruncateWithRetry, ingestion.OpenWatcherDispatch,
 		)
 		onStartupReconciled = func(stats sync.SyncStats, err error) {
-			if stats.Aborted || err != nil {
-				ingestion.SkipDeferredWatcherCatchup()
-			}
 			acknowledgeStartup(stats, err)
 			if err == nil && stats.ProcessingCompleteOrRetrying() && !database.NeedsResync() {
 				go idleTracker.Do(func() {
