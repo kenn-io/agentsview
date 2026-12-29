@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -432,9 +431,14 @@ func TestFrictionRecomputeSkipsOversizedHistory(t *testing.T) {
 	fx := newFrictionFixture(t)
 	const id = "large-friction"
 	require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Project: "test", Machine: "local"}))
-	require.NoError(t, fx.db.ReplaceSessionMessages(t.Context(), id, []db.Message{{SessionID: id, Role: "assistant", Content: strings.Repeat("x", 4<<20+1)}}))
+	// One statement crosses the 100,000-row budget without writing much text.
+	_, err := fx.db.Writer().Exec(t.Context(), `
+		WITH RECURSIVE n(x) AS (SELECT 0 UNION ALL SELECT x+1 FROM n WHERE x < 100000)
+		INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, source, status, content, event_index)
+		SELECT ?, 0, 'tool', 'completed', '', x FROM n`, id)
+	require.NoError(t, err)
 	loads := fx.db.MessagesLoads.Load()
-	_, err := fx.engine.recomputeFrictionFromDatabase(t.Context(), fx.db, id)
+	_, err = fx.engine.recomputeFrictionFromDatabase(t.Context(), fx.db, id)
 	require.NoError(t, err)
 	session, err := fx.db.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
