@@ -24,6 +24,7 @@ INTENTIONALLY_UNLISTED = {
     "chatgpt": "chat export importer, not a harness",
     "gemini-apps": "chat export importer, not a harness",
     "grok-web": "chat Sync importer, not a harness",
+    "direct-api": "usage records from direct model calls, not a harness",
     "kiro-ide": "same brand as kiro",
     "antigravity-cli": "same brand as antigravity",
 }
