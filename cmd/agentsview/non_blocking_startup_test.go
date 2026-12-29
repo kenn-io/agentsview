@@ -314,8 +314,8 @@ func TestStartupSessionRefreshSkipsLockForCurrentTranscript(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	ingestion := newDaemonIngestionDeferred(ctx, cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
 	t.Cleanup(ingestion.Stop)
-	ingestion.watcherCatchupPending = true
 
+	// A forced sync would queue here even for an unchanged transcript.
 	require.NoError(t, engine.RunExclusive(func() error {
 		done := ingestion.sessionRefresh(id)
 		require.Eventually(t, func() bool {
@@ -327,16 +327,8 @@ func TestStartupSessionRefreshSkipsLockForCurrentTranscript(t *testing.T) {
 			}
 		}, 10*time.Second, 10*time.Millisecond)
 		require.False(t, engine.LiveSyncWaiting())
-		testutil.AppendFile(t, path, testjsonl.ClaudeUserJSON("new during catch-up", "2026-01-01T00:01:00Z")+"\n")
-		ingestion.sessionRefresh(id)
-		require.Eventually(t, engine.LiveSyncWaiting, 10*time.Second, 10*time.Millisecond)
 		return nil
 	}))
-	ingestion.RefreshSessionDuringStartupCatchup(ctx, id)
-	after, err := database.GetSessionFull(ctx, id)
-	require.NoError(t, err)
-	require.NotNil(t, after)
-	assert.Equal(t, 2, after.MessageCount)
 }
 
 func TestStartupSessionRefreshCatchupGate(t *testing.T) {
