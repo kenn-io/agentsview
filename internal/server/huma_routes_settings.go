@@ -25,7 +25,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
-	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/kit/fsname"
 
@@ -184,7 +183,7 @@ func (s *Server) humaGetSettings(
 		provider := &resp.SessionProviders[i]
 		provider.FoundDirs = foundScanDirs(ctx, env, provider.ID, provider.Dirs)
 	}
-	resp.GithubConfigured = publish.ResolveGitHubToken(ctx, githubToken, "github.com", isLocalhostContext(ctx)) != ""
+	resp.GithubConfigured = s.githubConfigured(ctx, githubToken)
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
 }
 
