@@ -150,10 +150,11 @@ func OpenCodeContainerPathForChangedPathEvent(
 // merge's absent-row rule.
 //
 // A project move or child edit can leave the session timestamp unchanged.
-// Both can wait until the daily audit. A restart or manual sync can reuse
-// the last complete check for five minutes, even after a project move.
-// OpenCode has no 15-minute reconciliation pass. Actively
-// watched sessions also poll the per-session composite for child edits.
+// Except for a newly finished reply, both can wait until the daily audit.
+// A restart or manual sync can reuse the last complete check for five
+// minutes, even after a project move. OpenCode has no 15-minute
+// reconciliation pass. Actively watched sessions also poll the per-session
+// composite for child edits.
 func (fp *Processor) StoredMemberFreshnessPager(
 	container, idPrefix string,
 	coverage func(sourcedb.VirtualContainerMemberFreshness) (int64, bool),

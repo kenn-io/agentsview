@@ -2183,7 +2183,7 @@ func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
 	testkit.AssertEq(t, "metas len", len(metas), 0)
 }
 
-// TestListOpenCodeSessionWatermarkMeta pins the bounded changed-path listing:
+// TestListOpenCodeSessionWatermarkMeta pins the listing without reply checks:
 // on a composite-capable container it carries only the session-row watermark
 // (session.time_updated) with no digest, so
 // listing every session touches no message or part rows.

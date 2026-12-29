@@ -3714,10 +3714,10 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   the row ID and update time can go undetected. Containers without the
   child `time_updated` columns (older OpenCode, Kilo, MiMoCode, ICodeMate)
   fall back to the session-only mtime plus the container size and emit an
-  empty digest, preserving prior behavior. Watcher events do not pay the child
-  scan at all: changed-path classification lists sessions through a bounded
-  session-row watermark (`session.time_updated`,
-  `ForEachOpenCodeSessionWatermarkMeta`, ordered by session id), compares it
+  empty digest, preserving prior behavior. Watcher events do not pay the
+  container-wide child scan: changed-path classification lists sessions through
+  a bounded session-row watermark (`session.time_updated`,
+  `forEachOpenCodeSessionWatermarkMeta`, ordered by session id), compares it
   per session and like-for-like against the stored session metadata
   watermark recovered from the persisted child digest
   (`OpenCodeChildDigestMetadataWatermarkNS`; rows without a parseable digest
@@ -3738,6 +3738,25 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   session row that advances past its own stored metadata watermark
   is always a candidate, wherever other sessions' watermarks or its own child
   timestamps sit.
+
+    When a turn fails or is interrupted, OpenCode
+    [saves the reply last](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/processor.ts#L609-L610)
+    with `time.completed` set, and can leave `session.time_updated` alone. The
+    watcher listing therefore also reads `message.time_updated` from each v1
+    session's newest message with `time.completed`, and keeps the session when
+    that time is above the stored composite. It skips unfinished messages
+    because a queued prompt can be newer than the reply. The read needs
+    composite support and a `message` index starting with
+    `(session_id, time_created)`. When the session row does not move, these
+    still wait for a complete check or a newer finished reply:
+
+    - Edits to parts alone, or to a message other than the newest finished one.
+    - Child edits in `session_v2` sessions, or in databases without that index.
+    - A reply saved in the same millisecond as the newest archived child.
+
+    Discovery passes that list only timestamps do not read replies, so a reply
+    finished while AgentsView was stopped waits for a complete check or the next
+    OpenCode write.
 
     Workers restore prior SQLite state and the original verification time from
     durable sync metadata. Native identity and counter rollback checks reject
@@ -3768,10 +3787,12 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     Platforms without stable file identity always use full verification.
     Actively watched sessions also poll the per-session composite for edits.
     Per-event work is bounded by the changed batch plus one O(session-count)
-    scan of small fixed-width rows (the session table and the paged
-    stored-member reads); that floor is irreducible without a watermark index,
-    which OpenCode's schema does not have and which is not agentsview's to add —
-    but only the changed batch and one stored page are ever held in memory.
+    scan of the session table and the paged stored-member reads, and an indexed
+    walk back to each v1 session's newest finished reply, which reads every
+    message when none has finished. The scan is irreducible without a watermark
+    index, which OpenCode's schema does not have and which is not agentsview's
+    to add — but only the changed batch and one stored page are ever held in
+    memory.
 
 - **Archive message identity:** Reverified 2026-09-05 against `message-v2.ts` at
   the pinned revision: hydrated messages expose the persisted message row ID

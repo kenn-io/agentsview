@@ -106,9 +106,9 @@ type openCodeProviderSpec struct {
 	format     parser.OpenCodeFormat
 	dbName     string
 	listSQLite func(context.Context, string) ([]OpenCodeSessionMeta, error)
-	// listSQLiteWatermark is the bounded changed-path form of listSQLite: it
-	// carries only the session-row watermark and no child digest, so a
-	// watcher event on the shared container never scans the child tables.
+	// listSQLiteWatermark is the bounded form of listSQLite for changed paths
+	// without stored freshness. It carries only the session-row watermark and
+	// no child digest, and reads no child tables.
 	listSQLiteWatermark func(context.Context, string) ([]OpenCodeSessionMeta, error)
 	streamSQLite        func(context.Context, string, func(OpenCodeSessionMeta) error) error
 	// streamSQLiteWatermark also checks finished replies when the watcher
