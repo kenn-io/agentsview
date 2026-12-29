@@ -7,8 +7,6 @@ import (
 	"strings"
 	"unicode"
 
-	"go.kenn.io/kit/search/lexical"
-
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -24,19 +22,19 @@ func parseContentSearchTerms(pattern string, preferNonASCII bool) []string {
 	return uniqueContentTerms(strings.Fields(pattern), preferNonASCII)
 }
 
-var cjkQuotedPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]`)
+var cjkQuotedPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]|«([^«»"“”„]*)»`)
 
 func cjkPhraseText(pattern string, span []int) string {
 	if span[2] >= 0 {
 		return strings.ReplaceAll(pattern[span[2]:span[3]], `""`, `"`)
 	}
-	return pattern[span[4]:span[5]]
+	if span[4] >= 0 {
+		return pattern[span[4]:span[5]]
+	}
+	return pattern[span[6]:span[7]]
 }
 
 func cjkContentTerms(pattern string) []string {
-	if strings.Contains(pattern, "«") {
-		pattern = lexical.StraightQuotes(pattern)
-	}
 	fields, start := []string{}, 0
 	for _, span := range cjkQuotedPhrase.FindAllStringSubmatchIndex(pattern, -1) {
 		fields = append(fields, strings.Fields(pattern[start:span[0]])...)

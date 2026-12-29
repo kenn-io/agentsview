@@ -19,6 +19,8 @@ import (
 	stdsync "sync"
 	"time"
 
+	"go.kenn.io/kit/search/lexical"
+
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
@@ -1543,6 +1545,9 @@ func (b *directBackend) SearchContent(
 		RevealSecrets: req.Reveal,
 		Limit:         req.Limit,
 		Cursor:        req.Cursor,
+	}
+	if req.Mode == "fts" || req.Mode == "hybrid" {
+		filter.Pattern = lexical.StraightQuotes(req.Pattern)
 	}
 	var page db.ContentSearchPage
 	candidateTruncated := false

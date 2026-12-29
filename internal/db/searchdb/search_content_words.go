@@ -68,8 +68,11 @@ func WordSnippetRange(body, pattern string, words ContentWords) (int, int) {
 // RouteContentWords applies SQLite's gates for word matching to f, a
 // substring or fts search. It returns f with a fully quoted pattern unquoted.
 func RouteContentWords(f db.ContentSearchFilter) (db.ContentSearchFilter, ContentWords, bool) {
-	if f.Mode == "fts" && (hasFTSPrefix(f.Pattern) || strings.HasPrefix(strings.TrimSpace(f.Pattern), `NOT "`)) {
-		return f, ContentWords{}, false
+	if f.Mode == "fts" {
+		f.Pattern = lexical.StraightQuotes(f.Pattern)
+		if hasFTSPrefix(f.Pattern) || strings.HasPrefix(strings.TrimSpace(f.Pattern), `NOT "`) {
+			return f, ContentWords{}, false
+		}
 	}
 	f, q, ok := routeContentWords(f, false, searchtext.FoldFTSQuery)
 	return f, ContentWords{Terms: mirrorWordForms(q.forms), Phrases: q.phrases}, ok

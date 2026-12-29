@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/kit/search/lexical"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/searchtext"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -1504,6 +1506,7 @@ func (store *Searcher) searchContentFTS(
 		}
 		defer release()
 	}
+	f.Pattern = lexical.StraightQuotes(f.Pattern)
 	if _, q, words := routeContentWords(f, false, messageFTSFold(ctx, store.Reader().QueryRowContext)); words {
 		return store.searchContentWords(ctx, f, q, false)
 	}
@@ -2133,6 +2136,7 @@ func (store *Searcher) hybridFTSLeg(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
+	f.Pattern = lexical.StraightQuotes(f.Pattern)
 	q, words := contentWordsQuery(f.Pattern, messageFTSFold(ctx, store.Reader().QueryRowContext))
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay

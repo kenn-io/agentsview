@@ -359,8 +359,8 @@ func PrepareFTSQuery(raw string) string {
 	if raw == "" {
 		return raw
 	}
-	if strings.HasPrefix(raw, `"`) {
-		return prepareQuotedFTS(raw)
+	if quoted := lexical.StraightQuotes(raw); strings.HasPrefix(quoted, `"`) {
+		return prepareQuotedFTS(quoted)
 	}
 	prepared, err := LiteralFTSAnalyzer.PrepareLiteral(raw)
 	if err != nil {
