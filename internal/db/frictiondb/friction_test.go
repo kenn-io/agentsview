@@ -373,6 +373,12 @@ func TestStaleFrictionSessions(t *testing.T) {
 		"friction-v1", db.FrictionHash(nil, "friction-v1")))
 	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "c-skipped", nil,
 		"friction-v1:skipped", db.FrictionHash(nil, "friction-v1:skipped")))
+	// Text order puts friction-v9 above friction-v10; older rules are still stale.
+	for _, older := range []string{"friction-v9", "friction-v9:skipped"} {
+		coretest.InsertSession(t, d.DB, older, "proj")
+		require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, older, nil,
+			older, db.FrictionHash(nil, older)))
+	}
 	coretest.InsertSession(t, d.DB, "skipped", "proj")
 	skipped := SkippedFriction()
 	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "skipped", nil,
@@ -381,8 +387,7 @@ func TestStaleFrictionSessions(t *testing.T) {
 	current, err := strconv.Atoi(strings.TrimPrefix(friction.RulesVersion, "friction-v"))
 	require.NoError(t, err)
 	next := "friction-v" + strconv.Itoa(current+1)
-	// Text order puts friction-v10 below friction-v7; newer rules still win.
-	for _, newer := range []string{"friction-v10", "friction-v10:skipped", next} {
+	for _, newer := range []string{next, next + ":skipped"} {
 		coretest.InsertSession(t, d.DB, newer, "proj")
 		require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, newer, nil,
 			newer, db.FrictionHash(nil, newer)))
@@ -390,11 +395,11 @@ func TestStaleFrictionSessions(t *testing.T) {
 
 	ids, err := d.StaleFrictionSessions(ctx, 10)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"a", "c", "c-skipped", "empty"}, ids,
+	assert.ElementsMatch(t, []string{"a", "c", "c-skipped", "empty", "friction-v9", "friction-v9:skipped"}, ids,
 		"stale means older rules; skipped and newer are current; empty sessions still settle once")
 	count, err := d.CountStaleFrictionSessions(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 4, count, "progress includes every stale session across all pages")
+	assert.Equal(t, 6, count, "progress includes every stale session across all pages")
 
 	ids, err = d.StaleFrictionSessions(ctx, 1)
 	require.NoError(t, err)

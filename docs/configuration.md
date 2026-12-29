@@ -633,15 +633,14 @@ url = "https://hub.example.com"
 token_file = "~/.agentsview/hub-token"
 ```
 
-The token file must meet the ownership and permissions checks used for secret
-files. A relative TOML path is relative to the configuration directory. Nonempty
-`AGENTSVIEW_REMOTE_URL` and `AGENTSVIEW_REMOTE_TOKEN_FILE` override those fields
-independently; a value of only spaces counts as unset. A relative environment
-path is relative to the working directory. If no token file is selected,
-`AGENTSVIEW_SERVER_TOKEN` supplies the token. HTTPS is required except for
-loopback or when `allow_insecure_http = true`. URLs cannot include credentials,
-a query, or a fragment. An unknown key under `[remote]`, such as a misspelled
-`token_file`, is an error rather than an unauthenticated read.
+Choose one of `token_file`, `token_env`, `token` or `credential_provider`.
+A relative token file path starts at the configuration directory.
+`AGENTSVIEW_REMOTE_URL` replaces the URL, and an empty value disables the
+saved remote. For a saved URL, `--server-token-file` takes precedence over
+`AGENTSVIEW_SERVER_TOKEN`, then `AGENTSVIEW_REMOTE_TOKEN_FILE`, then the
+configured credential. Unknown settings under `[remote]` are errors.
+See [Configure a remote client](/docs/remote-access/#configure-a-remote-client)
+for HTTPS, `certificate`, `allow_insecure` and the helper protocol.
 
 Explicit `--server` and `--pg` selections and memory target environment values
 win over the default. For `memory session-start --mode hosted-reader`, target
@@ -649,8 +648,8 @@ flags come first, then `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` with
 `AGENTSVIEW_MEMORY_TARGET`, then the default remote. Pass `--local` to session,
 recall, insight, MCP, or report commands to use the workstation archive;
 `--local` with `--server` or `--pg` is a usage error, and it opens no remote
-credential. While a default remote is configured, `--server-token-file` without
-`--server` is a usage error rather than a local read. `recall query` and
+credential. An explicit `--server` ignores the entire saved target, including
+its certificate and credentials. `recall query` and
 `recall brief` ask the default remote not to record the query.
 
 `session usage` and `session diagnose` read the default remote's recorded usage
@@ -2921,7 +2920,7 @@ build digests either way. When enabled:
   background while sync keeps running.
 - A PostgreSQL push reviews every waiting session first so the mirror receives
   current findings, holding sync until that finishes.
-- Sessions over 2,000 message, tool-call, and result-event rows or 4 MiB of
+- Sessions over 100,000 message, tool-call, and result-event rows or 128 MiB of
   stored text are marked skipped instead of reviewed. A new or rebuilt digest
   lists these sessions separately. They do not count toward sessions scanned
   or keep the date pending. Older digests have no skip list until rebuilt.

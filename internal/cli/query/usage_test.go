@@ -25,7 +25,6 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -39,6 +38,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -327,8 +327,7 @@ func TestFetchHTTPDailyUsage(t *testing.T) {
 
 	got, err := fetchHTTPDailyUsage(
 		t.Context(),
-		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
-		"secret-token",
+		servicehttp.Server{URL: ts.URL, Token: "secret-token"},
 		DailyUsageQuery{
 			Filter: usagedb.UsageFilter{
 				From:     "2026-06-01",
@@ -386,7 +385,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 	}))
 	t.Cleanup(ts.Close)
 
-	base, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: ts.URL}, "",
+	base, err := fetchHTTPDailyUsage(t.Context(), servicehttp.Server{URL: ts.URL},
 		DailyUsageQuery{Filter: usagedb.UsageFilter{
 			Timezone: time.FixedZone("Eastern Standard Time", -5*60*60).String(),
 		}, NoDefaultRange: true})
@@ -395,7 +394,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 		`usage summary: HTTP 400: {"error":"invalid timezone: Eastern Standard Time"}`)
 	t.Logf("base: timezone=%q error=%v", gotTimezones[0], err)
 
-	head, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: ts.URL}, "",
+	head, err := fetchHTTPDailyUsage(t.Context(), servicehttp.Server{URL: ts.URL},
 		DailyUsageQuery{Filter: usagedb.UsageFilter{
 			Timezone: cli.LocalTimezone(),
 		}, NoDefaultRange: true})
@@ -474,8 +473,7 @@ func TestFetchHTTPDailyUsageMissingProjectsDefaultsEmptyMap(t *testing.T) {
 
 	got, err := fetchHTTPDailyUsage(
 		t.Context(),
-		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
-		"",
+		servicehttp.Server{URL: ts.URL},
 		DailyUsageQuery{NoDefaultRange: true},
 	)
 	require.NoError(t, err)
@@ -496,8 +494,7 @@ func TestFetchHTTPDailyUsagePreservesExcludedSessionFilters(t *testing.T) {
 
 	_, err := fetchHTTPDailyUsage(
 		t.Context(),
-		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
-		"",
+		servicehttp.Server{URL: ts.URL},
 		DailyUsageQuery{
 			Filter: usagedb.UsageFilter{
 				From:             "2026-06-01",
@@ -525,8 +522,7 @@ func TestFetchHTTPDailyUsagePreservesOpenEndedRange(t *testing.T) {
 
 	_, err := fetchHTTPDailyUsage(
 		t.Context(),
-		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
-		"",
+		servicehttp.Server{URL: ts.URL},
 		DailyUsageQuery{
 			Filter:         usagedb.UsageFilter{To: "2026-06-02", Timezone: "UTC"},
 			NoDefaultRange: true,
@@ -551,8 +547,7 @@ func TestFetchHTTPDailyUsageAllowsDefaultRangeWhenRangeEmpty(t *testing.T) {
 
 	_, err := fetchHTTPDailyUsage(
 		t.Context(),
-		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
-		"",
+		servicehttp.Server{URL: ts.URL},
 		DailyUsageQuery{
 			Filter:         usagedb.UsageFilter{Timezone: "UTC"},
 			NoDefaultRange: false,

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 var projectsHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -27,12 +28,12 @@ func readProjects(cmd *cobra.Command) ([]listingdb.ProjectInfo, error) {
 		return nil, err
 	}
 	ctx := cmd.Context()
-	server, token, err := selectedServer(cmd)
+	server, err := SelectedServer(cmd)
 	if err != nil {
 		return nil, err
 	}
-	if server != "" {
-		return fetchHTTPProjects(ctx, daemonctl.Transport{URL: server}, token, false, false)
+	if server.URL != "" {
+		return fetchHTTPProjects(ctx, server, false, false)
 	}
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
@@ -45,17 +46,16 @@ func readProjects(cmd *cobra.Command) ([]listingdb.ProjectInfo, error) {
 	if tr.Mode != daemonctl.TransportHTTP {
 		return nil, errors.New("resolving transport: expected daemon transport")
 	}
-	return fetchHTTPProjects(ctx, tr, appCfg.AuthToken, false, false)
+	return fetchHTTPProjects(ctx, servicehttp.Server{URL: tr.URL, Token: appCfg.AuthToken}, false, false)
 }
 
 func fetchHTTPProjects(
 	ctx context.Context,
-	tr daemonctl.Transport,
-	authToken string,
+	server servicehttp.Server,
 	excludeOneShot bool,
 	excludeAutomated bool,
 ) ([]listingdb.ProjectInfo, error) {
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, projectsHTTPClient)
+	api, err := server.APIClient(projectsHTTPClient.Timeout)
 	if err != nil {
 		return nil, err
 	}

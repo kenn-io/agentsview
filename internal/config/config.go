@@ -3069,6 +3069,12 @@ func (c *Config) writeConfigValue(key string, value any) error {
 
 // editConfig runs under the caller's config lock.
 func (c *Config) editConfig(change func(map[string]any) error) error {
+	return c.editConfigFile(false, change)
+}
+
+// A new inline secret must be private from the moment the file is replaced,
+// even if the previous config was readable by other users.
+func (c *Config) editConfigFile(private bool, change func(map[string]any) error) error {
 	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("reading config file: %w", err)
@@ -3077,7 +3083,12 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := writeConfigFileAtomically(c.configPath(), edited); err != nil {
+	if private {
+		err = atomicfile.WriteFile(c.configPath(), edited, atomicfile.WithFollowLink(), atomicfile.WithPrivate())
+	} else if !bytes.Equal(data, edited) {
+		err = writeConfigFileAtomically(c.configPath(), edited)
+	}
+	if err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil

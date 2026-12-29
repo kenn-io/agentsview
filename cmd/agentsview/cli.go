@@ -105,6 +105,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(newVersionCommand())
 	root.AddCommand(newAgentsCommand())
 	root.AddCommand(newOpenAPICommand())
+	root.AddCommand(newRemoteCommand())
 	root.AddCommand(newRemoteSyncCommand())
 	root.AddCommand(newGitHookCommand())
 	groupCommands(root)

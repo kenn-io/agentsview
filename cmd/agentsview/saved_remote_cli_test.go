@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"encoding/pem"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,7 +21,9 @@ import (
 	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestSavedRemoteReadRouting(t *testing.T) {
@@ -187,7 +193,7 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 			_, err := clitest.ExecuteCommand(newRootCommand(), append([]string{"memory", "session-start"}, tc.args...)...)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantMode, got.Mode)
-			assert.Equal(t, tc.wantServer, got.Server)
+			assert.Equal(t, tc.wantServer, got.Server.URL)
 			assert.Equal(t, tc.wantPG, got.PG)
 			assert.Equal(t, tc.wantTarget, got.Target)
 		})
@@ -205,7 +211,7 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 				args:   []string{"memory", "session-start", "--mode", "hosted-reader"},
 			},
 			{
-				name:   "orphan server token file",
+				name:   "missing override token file",
 				config: "[remote]\nurl = 'https://hub.example'\n",
 				args:   []string{"memory", "session-start", "--mode", "hosted-reader", "--server-token-file", "missing"},
 			},
@@ -259,41 +265,23 @@ func TestSavedRemoteSelectorConflictRefusedBeforeDispatch(t *testing.T) {
 	assert.Zero(t, hits.Load())
 }
 
-func TestSavedRemoteOrphanTokenFile(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		saved     bool
-		args      []string
-		wantLocal bool
-		wantError string
-	}{
-		{name: "saved target refuses orphan", saved: true, args: []string{"session", "list", "--server-token-file", "missing", "--json"}, wantError: "--server-token-file requires --server"},
-		{name: "saved target refuses orphan on recall", saved: true, args: []string{"recall", "list", "--server-token-file", "missing", "--json"}, wantError: "--server-token-file requires --server"},
-		{name: "local ignores unused credential", saved: true, args: []string{"session", "list", "--local", "--server-token-file", "missing", "--json"}, wantLocal: true},
-		{name: "no saved target keeps local contract", args: []string{"session", "list", "--server-token-file", "missing", "--json"}, wantLocal: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+func TestLocalReadIgnoresUnusedTokenFile(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
 			clitest.IsolateDirectCLISources(t)
 			dir := clitest.NewAgentDataDir(t)
 			daemontest.SeedSession(t, dir, "local-session", "local")
 			clitest.ClearSavedRemoteEnv(t)
-			t.Setenv("AGENTSVIEW_PG_URL", "")
-			hub, hits := clitest.CountingHub(t, nil)
-			if tc.saved {
-				clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken_file = 'also-missing'\n")
+			args := []string{"session", "list", "--server-token-file", "missing", "--json"}
+			if local {
+				clitest.WriteTestConfig(t, dir, "[remote]\nurl = 'https://hub.example'\ntoken_file = 'also-missing'\n")
+				args = append(args, "--local")
 			}
-			stdout, stderr, code := runSavedRemoteCLI(t, tc.args...)
-			assert.Zero(t, hits.Load())
-			if tc.wantLocal {
-				require.Zero(t, code, stderr)
-				got := clitest.DecodeCLIJSON[clitest.CLISessionList](t, stdout)
-				require.Len(t, got.Sessions, 1)
-				assert.Equal(t, "local-session", got.Sessions[0]["id"])
-				return
-			}
-			assert.Equal(t, cli.UsageExitCode, code)
-			assert.Empty(t, stdout)
-			assert.Contains(t, stderr, tc.wantError)
+			stdout, stderr, code := runSavedRemoteCLI(t, args...)
+			require.Zero(t, code, stderr)
+			got := clitest.DecodeCLIJSON[clitest.CLISessionList](t, stdout)
+			require.Len(t, got.Sessions, 1)
+			assert.Equal(t, "local-session", got.Sessions[0]["id"])
 		})
 	}
 }
@@ -358,4 +346,116 @@ func TestSavedRemoteRecallRefusesServerThatWouldRecord(t *testing.T) {
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "does not support non-recording recall queries")
 	assert.Zero(t, queries)
+}
+
+func TestSavedRemoteTokenOverrides(t *testing.T) {
+	for _, cmd := range [][]string{{"session", "list"}, {"recall", "list"}, {"insight", "list"}, {"mcp"}} {
+		t.Run(cmd[0], func(t *testing.T) {
+			dir := clitest.NewAgentDataDir(t)
+			clitest.ClearSavedRemoteEnv(t)
+			tokenPath := filepath.Join(testutil.PrivateTempDir(t), "override")
+			testutil.WritePrivateFile(t, tokenPath, "override-value\n")
+			t.Setenv("AGENTSVIEW_SERVER_TOKEN", "lower-priority")
+			hub, hits := clitest.CountingHub(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "Bearer override-value", r.Header.Get("Authorization"))
+				switch r.URL.Path {
+				case "/api/v1/version":
+					clitest.WriteJSONResponse(w, `{"api_version":77}`)
+				case "/api/v1/sessions":
+					clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
+				case "/api/v1/insights":
+					clitest.WriteJSONResponse(w, `{"insights":[]}`)
+				case "/api/v1/recall/entries":
+					clitest.WriteJSONResponse(w, `{"entries":[],"trusted_only":false}`)
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			clitest.WriteTestConfig(t, dir, "[remote]\nurl='"+hub.URL+"'\ncredential_provider=['missing-helper']\n")
+			flags := []string{"--server-token-file", tokenPath}
+			if cmd[0] == "mcp" {
+				mcp := agenttools.NewMCPCommand()
+				mcp.SetContext(t.Context())
+				require.NoError(t, mcp.ParseFlags(flags))
+				_, cleanup, err := agenttools.ResolveMCPService(mcp)
+				require.NoError(t, err)
+				t.Cleanup(cleanup)
+			} else {
+				_, err := clitest.ExecuteCommand(newRootCommand(), append(cmd, flags...)...)
+				require.NoError(t, err)
+			}
+			assert.Positive(t, hits.Load())
+			clitest.AssertNoLocalSessionsDB(t, dir)
+		})
+	}
+}
+
+func TestSavedRemoteTLSAndExplicitIsolation(t *testing.T) {
+	dir := clitest.NewAgentDataDir(t)
+	clitest.ClearSavedRemoteEnv(t)
+	t.Setenv("HUB_TOKEN", "saved-secret")
+	var hits atomic.Int32
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		assert.Equal(t, "Bearer saved-secret", r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/archive/api/v1/version":
+			clitest.WriteJSONResponse(w, `{"api_version":77}`)
+		case "/archive/api/v1/sessions":
+			clitest.WriteJSONResponse(w, `{"sessions":[{"id":"saved","agent":"claude"}],"total":1}`)
+		case "/archive/api/v1/insights":
+			clitest.WriteJSONResponse(w, `{"insights":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hub.Certificate().Raw})
+	clitest.WriteTestConfig(t, dir, fmt.Sprintf("[remote]\nurl='%s/archive'\ntoken_env='HUB_TOKEN'\ncertificate='''\n%s'''\n", hub.URL, cert))
+	for _, args := range [][]string{{"session", "list", "--json"}, {"insight", "list", "--json"}, {"memory", "session-start", "--mode", "hosted-reader"}} {
+		_, err := clitest.ExecuteCommand(newRootCommand(), args...)
+		require.NoError(t, err, args)
+	}
+	mcp := agenttools.NewMCPCommand()
+	mcp.SetContext(t.Context())
+	svc, cleanup, err := agenttools.ResolveMCPService(mcp)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	res, err := svc.List(t.Context(), service.ListFilter{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, res.Sessions, 1)
+	assert.Equal(t, "saved", res.Sessions[0].ID)
+	assert.GreaterOrEqual(t, hits.Load(), int32(5))
+
+	// An explicit URL gets neither the saved roots nor the saved token.
+	_, err = clitest.ExecuteCommand(newRootCommand(), "session", "list", "--server", hub.URL+"/archive")
+	require.ErrorContains(t, err, "certificate")
+	explicit, explicitHits := clitest.CountingHub(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
+	})
+	_, err = clitest.ExecuteCommand(newRootCommand(), "session", "list", "--server", explicit.URL, "--json")
+	require.NoError(t, err)
+	assert.Positive(t, explicitHits.Load())
+	clitest.AssertNoLocalSessionsDB(t, dir)
+}
+
+func TestSavedRemoteExportAndEmptyURLStayLocal(t *testing.T) {
+	clitest.IsolateDirectCLISources(t)
+	dir := clitest.NewAgentDataDir(t)
+	clitest.ClearSavedRemoteEnv(t)
+	src := filepath.Join(dir, "session.jsonl")
+	const body = "{\"type\":\"user\",\"content\":\"local\"}\n"
+	require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
+	daemontest.SeedSessionWithOpts(t, dir, "local-session", "local", func(s *db.Session) { s.FilePath = &src })
+	hub, hits := clitest.CountingHub(t, nil)
+	clitest.WriteTestConfig(t, dir, "[remote]\nurl='"+hub.URL+"'\ncredential_provider=['missing-helper']\n")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "session", "export", "local-session")
+	require.NoError(t, err)
+	assert.Equal(t, body, out)
+	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
+	out, err = clitest.ExecuteCommand(newRootCommand(), "session", "list", "--json")
+	require.NoError(t, err)
+	assert.Contains(t, out, "local-session")
+	assert.Zero(t, hits.Load())
 }

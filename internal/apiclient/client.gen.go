@@ -36231,9 +36231,10 @@ func (r RemotesyncManifest) Validate() error {
 }
 
 type RemotesyncManifestEntry struct {
-	MtimeNs int64  `json:"mtime_ns"`
-	Path    string `json:"path" validate:"required"`
-	Size    int64  `json:"size"`
+	MtimeNs  int64  `json:"mtime_ns"`
+	Path     string `json:"path" validate:"required"`
+	Size     int64  `json:"size"`
+	Snapshot *bool  `json:"snapshot,omitempty"`
 }
 
 func (r RemotesyncManifestEntry) Validate() error {

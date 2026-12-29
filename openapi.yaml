@@ -7748,6 +7748,8 @@ components:
         size:
           format: int64
           type: integer
+        snapshot:
+          type: boolean
       required:
         - path
         - size
