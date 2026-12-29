@@ -155,7 +155,8 @@ func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR "
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
 	trimmed := strings.TrimSpace(pattern)
-	if strings.HasPrefix(trimmed, "«") {
+	guillemets := strings.HasPrefix(trimmed, "«")
+	if guillemets {
 		trimmed = lexical.StraightQuotes(trimmed)
 	}
 	runes := []rune(trimmed)
@@ -165,6 +166,9 @@ func unquoteContentSearch(pattern string) (string, bool) {
 	inner := string(runes[1 : len(runes)-1])
 	ascii := runes[0] == '"' && runes[len(runes)-1] == '"' && !strings.ContainsRune(inner, '"')
 	curly := (runes[0] == '“' || runes[0] == '„') && (runes[len(runes)-1] == '”' || runes[len(runes)-1] == '“') && !strings.ContainsAny(inner, `“”„`)
+	if guillemets {
+		inner = strings.TrimSpace(inner)
+	}
 	if (ascii || curly) && strings.TrimSpace(inner) != "" {
 		return inner, true
 	}

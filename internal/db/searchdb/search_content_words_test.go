@@ -82,7 +82,7 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 		},
 		{
 			"guillemets delimit a substring across sources",
-			db.ContentSearchFilter{Pattern: `«invoice rounding decision»`},
+			db.ContentSearchFilter{Pattern: "«\u00a0invoice rounding decision\u00a0»"},
 			[]wordHit{{"tool", "tool_result", 0}},
 		},
 		{

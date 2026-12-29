@@ -31,7 +31,7 @@ func cjkPhraseText(pattern string, span []int) string {
 	if span[4] >= 0 {
 		return pattern[span[4]:span[5]]
 	}
-	return pattern[span[6]:span[7]]
+	return strings.TrimSpace(pattern[span[6]:span[7]])
 }
 
 func cjkContentTerms(pattern string) []string {

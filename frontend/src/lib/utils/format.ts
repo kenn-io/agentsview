@@ -138,7 +138,7 @@ export function searchTerms(raw: string): string[] {
       part.startsWith('"') ? part : part.replace(/[“”„]/g, '"'),
     )
     .replace(/"[^"]*"?|«[^«»"]*»/g, (part) =>
-      part.startsWith('"') ? part : `"${part.slice(1, -1)}"`,
+      part.startsWith('"') ? part : `"${part.slice(1, -1).trim()}"`,
     );
   if (!query.startsWith('"')) return trimmed.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
