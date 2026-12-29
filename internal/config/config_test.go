@@ -3476,6 +3476,33 @@ func TestAuthFlagRetiredOnlyBySuccessfulAuthSave(t *testing.T) {
 	assert.True(t, cfg.AuthSettingsSaved)
 }
 
+func TestAlmaFollowsMovedFolders(t *testing.T) {
+	configVar, position := "XDG_CONFIG_HOME", 1
+	switch runtime.GOOS {
+	case "windows":
+		configVar, position = "APPDATA", 2
+	case "darwin":
+		t.Skip("macOS has no variable for this folder")
+	}
+	writeConfig(t, setupTestEnv(t), map[string]any{})
+	home, configHome, dataHome := canonicalTempDir(t), canonicalTempDir(t), canonicalTempDir(t)
+	setTestHome(t, home)
+	t.Setenv("ALMA_DATA_DIR", "")
+	t.Setenv(configVar, configHome)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+
+	want := []string{
+		filepath.Join(home, "Library", "Application Support", "alma"),
+		filepath.Join(home, ".config", "alma"),
+		filepath.Join(home, "AppData", "Roaming", "alma"),
+		filepath.Join(dataHome, "alma"),
+	}
+	want[position] = filepath.Join(configHome, "alma")
+	assert.Equal(t, want, cfg.ResolveDirs(parser.AgentAlma))
+}
+
 func TestMusePersonalRootResolution(t *testing.T) {
 	for _, mode := range []string{"default", "env", "config"} {
 		t.Run(mode, func(t *testing.T) {

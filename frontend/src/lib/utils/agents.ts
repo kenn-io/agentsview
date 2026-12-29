@@ -136,6 +136,7 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   },
   { name: "muse", color: "var(--accent-sky)", label: "Muse Code" },
   { name: "muse-personal", color: "var(--accent-teal)", label: "Muse Personal" },
+  { name: "alma", color: "var(--accent-rose)", label: "Alma" },
   { name: "octop", color: "var(--accent-blue)", label: "Octop" },
   { name: "rovo", color: "var(--accent-blue)", label: "Rovo CLI" },
 ];

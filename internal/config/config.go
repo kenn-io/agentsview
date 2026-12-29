@@ -1774,6 +1774,23 @@ func (l Loader) Default() (Config, error) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
 			}
 		}
+		// Alma's folder follows XDG_CONFIG_HOME on Linux and APPDATA on
+		// Windows, as Electron's does. On macOS this is already the default.
+		if def.Type == parser.AgentAlma {
+			if configDir, err := l.env.ConfigDir(); err == nil && filepath.IsAbs(configDir) {
+				standard := ".config/alma"
+				if runtime.GOOS == "windows" {
+					standard = "AppData/Roaming/alma"
+				}
+				if i := slices.Index(def.DefaultDirs, standard); i >= 0 && runtime.GOOS != "darwin" {
+					dirs[i] = filepath.Join(configDir, "alma")
+				}
+			}
+			// The server without a desktop app keeps its data here instead.
+			if dataHome := l.env.Get("XDG_DATA_HOME"); filepath.IsAbs(dataHome) {
+				dirs[slices.Index(def.DefaultDirs, ".local/share/alma")] = filepath.Join(dataHome, "alma")
+			}
+		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
 		// data directory following the upstream XDG conventions.
 		if def.Type == parser.AgentCrush && root == "" {

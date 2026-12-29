@@ -18,11 +18,12 @@ import (
 )
 
 // keepsArchivedUsage reports whether archived usage records survive a parse
-// that no longer contains them: Fx logs, and Qwen transcripts, which can be cut
-// short while the archive keeps their replies. Records without a key cannot be
-// matched to the parse, so the parse replaces them.
+// that no longer contains them: Fx logs, Qwen transcripts, which can be cut
+// short while the archive keeps their replies, and Alma threads, whose
+// auxiliary usage rows Alma deletes after 90 days. Records without a key cannot
+// be matched to the parse, so the parse replaces them.
 func keepsArchivedUsage(s parser.ParsedSession) bool {
-	return s.Agent == parser.AgentQwen ||
+	return s.Agent == parser.AgentQwen || s.Agent == parser.AgentAlma ||
 		(s.Agent == parser.AgentFx && filepath.Base(s.File.Path) == "log.jsonl")
 }
 

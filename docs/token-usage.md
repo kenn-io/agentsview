@@ -34,7 +34,7 @@ on AI coding yesterday?", across multiple coding agents from a single archive.
     Assistant**, **Pi**, **Prime Agent**, **Gemini**, **Qwen Code**,
     **OpenClaw**, **QClaw**, **Hermes**, **WorkBuddy**, **Forge**, **Piebald**,
     **Antigravity IDE/CLI**, **Zed**, **VS Code Copilot**, **Visual Studio
-    Copilot**, **Mistral Vibe**, **gptme**, **Amp**, **Junie CLI**, **OMO**,
+    Copilot**, **Mistral Vibe**, **gptme**, **Amp**, **Junie CLI**, **OMO**, **Alma**,
     **StepCode**, and **Direct API** usage files. Coverage also includes
     **Cline CLI**, **Tencent CodeBuddy CN**, **Augure Code**, **Open
     Interpreter**, **Augure Desktop 3 beta**, **Charm Crush**, **fx**, **Pi
