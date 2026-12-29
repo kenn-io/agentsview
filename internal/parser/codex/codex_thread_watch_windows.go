@@ -95,7 +95,7 @@ func openCodexThreadWatch(path string) (*codexThreadWatchState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.port == 0 {
-		port, err := windows.CreateIoCompletionPort(windows.InvalidHandle, 0, 0, 0)
+		port, err := createCodexThreadCompletionPort()
 		if err != nil {
 			_ = windows.CloseHandle(handle)
 			return nil, fmt.Errorf("create completion port: %w", err)
@@ -120,6 +120,13 @@ func openCodexThreadWatch(path string) (*codexThreadWatchState, error) {
 	}
 	w.states[&state.overlapped] = state
 	return state, nil
+}
+
+func createCodexThreadCompletionPort() (windows.Handle, error) {
+	// Go schedules the polling threads. The default CPU-count limit would
+	// withhold queued notifications while earlier polling threads remain
+	// runnable, making a zero-timeout poll report an unchanged directory.
+	return windows.CreateIoCompletionPort(windows.InvalidHandle, 0, 0, ^uint32(0))
 }
 
 // read starts the next directory read. Callers hold codexThreadWatches.mu.
