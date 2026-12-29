@@ -26,7 +26,7 @@ func TestAnalyticsSummaryInvalidUTF8SessionID(t *testing.T) {
 
 	summary := mustSummary(t, d, t.Context(), baseFilter())
 	assert.Equal(t, 2, summary.TotalSessions)
-	assert.Contains(t, summary.Models, "alpha")
+	assert.Equal(t, []string{"alpha", "beta"}, summary.Models)
 }
 
 func TestAnalyticsModelsForSessionIDs(t *testing.T) {

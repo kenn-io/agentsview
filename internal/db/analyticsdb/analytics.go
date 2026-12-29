@@ -191,11 +191,10 @@ func (store *Analytics) getAnalyticsModelsForSessionIDs(
 		return nil, err
 	}
 	if ready {
-		scope, args, err := db.ContentSessionScope(sessionIDs)
-		if err != nil {
-			return nil, fmt.Errorf("encoding analytics session IDs: %w", err)
+		// Bind IDs directly in batches if JSON can't represent a filename's invalid UTF-8.
+		if scope, args, err := db.ContentSessionScope(sessionIDs); err == nil {
+			return store.queryAnalyticsModels(ctx, fmt.Sprintf(analyticsModelsFromIndexSQL, scope), args)
 		}
-		return store.queryAnalyticsModels(ctx, fmt.Sprintf(analyticsModelsFromIndexSQL, scope), args)
 	}
 
 	unique := UniqueAnalyticsIDs(sessionIDs)
