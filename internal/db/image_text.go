@@ -201,7 +201,7 @@ func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, e
 	}
 	defer func() { _, _ = ExecWithoutCancel(ctx, conn, `DETACH DATABASE old_db`) }()
 	var enabled bool
-	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND value!=0)`, ImageTextBackfillKey).Scan(&enabled); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND (value>0 OR EXISTS (SELECT 1 FROM old_db.image_text_cache)))`, ImageTextBackfillKey).Scan(&enabled); err != nil {
 		return false, err
 	}
 	if _, err = conn.ExecContext(ctx, `INSERT OR IGNORE INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at) SELECT (SELECT COALESCE(MIN(id),0) FROM main.image_text_cache)-ROW_NUMBER() OVER (),image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at FROM old_db.image_text_cache c`); err != nil {

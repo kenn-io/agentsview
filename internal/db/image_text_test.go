@@ -48,6 +48,94 @@ func TestImageTextBackfillAndCopy(t *testing.T) {
 	require.Equal(t, []string{db.RetainedToolResultImages(content)[0].SHA256}, pending)
 }
 
+func TestImageTextBackfillResume(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	insertImage := func(id string, ordinal int) string {
+		t.Helper()
+		if ordinal == 0 {
+			coretest.InsertSession(t, d, id, "demo")
+		}
+		data := fmt.Appendf(nil, "\x89PNG\r\n\x1a\n%s:%d", id, ordinal)
+		content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(data))
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: id, Ordinal: ordinal, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+		return db.RetainedToolResultImages(content)[0].SHA256
+	}
+	checkImages := func(want ...string) {
+		t.Helper()
+		rows, err := d.Reader().Query(ctx, "SELECT image_hash FROM image_text_occurrences")
+		require.NoError(t, err)
+		got, err := db.ScanStrings(rows)
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, got)
+	}
+
+	first, second, third := insertImage("01", 0), insertImage("02", 0), insertImage("03", 0)
+	fourth, fifth := insertImage("04", 0), insertImage("05", 0)
+	_, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_image_backfill BEFORE INSERT ON image_text_occurrences
+		WHEN NEW.session_id='03' BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, d.BackfillImageTextOccurrences(ctx), "backfill interrupted")
+	checkImages(fourth, fifth)
+
+	newest := insertImage("06", 0)
+	extra := insertImage("04", 1)
+	checkImages(fourth, fifth, newest, extra)
+	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER fail_image_backfill;
+		CREATE TRIGGER reject_rescan BEFORE INSERT ON image_text_occurrences
+		WHEN NEW.session_id IN ('04','05') BEGIN SELECT RAISE(ABORT,'rescanned session'); END`)
+	require.NoError(t, err)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	checkImages(first, second, third, fourth, extra, fifth, newest)
+	var state int
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ImageTextBackfillKey).Scan(&state))
+	require.Equal(t, 2, state)
+}
+
+func TestCopyImageTextDuringBackfill(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		state  int
+		cached bool
+	}{
+		{"interrupted first scan", -1, false},
+		{"before prompt images", 1, true},
+		{"interrupted rescan", -1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			source, dest := coretest.Open(t), coretest.Open(t)
+			_, err := source.Writer().ExecContext(ctx, "INSERT INTO stats(key,value) VALUES (?,?)", db.ImageTextBackfillKey, tc.state)
+			require.NoError(t, err)
+			msg := coretest.TestImageMessage("image")
+			hash := db.RetainedToolResultImages(msg.ToolCalls[0].ResultContent)[0].SHA256
+			if tc.cached {
+				_, err = source.Writer().ExecContext(ctx, `INSERT INTO image_text_cache(image_hash,processor,provider,model,revision,text,succeeded) VALUES (?, 'test','test','model','revision','saved',1)`, hash)
+				require.NoError(t, err)
+			}
+			coretest.InsertSession(t, dest, "image", "demo")
+			coretest.InsertMessages(t, dest, msg)
+			require.NoError(t, dest.CopyImageTextWithOccurrencesFrom(ctx, source.Path()))
+			if tc.cached {
+				rows, err := dest.SessionImageTextRows(ctx, "image")
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, "saved", rows[0].Text)
+				return
+			}
+			var state int
+			require.ErrorIs(t, dest.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ImageTextBackfillKey).Scan(&state), sql.ErrNoRows)
+			require.NoError(t, dest.BackfillImageTextOccurrences(ctx))
+			pending, err := dest.PendingImageText(ctx, "test", time.Now(), 20)
+			require.NoError(t, err)
+			require.Equal(t, []string{hash}, pending)
+		})
+	}
+}
+
 func TestImageTextPendingPrefersUnattempted(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

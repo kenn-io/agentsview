@@ -2,53 +2,78 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"math"
 )
 
 const ImageTextBackfillKey = "image_text_occurrences_backfill_v2"
 
+// BackfillImageTextOccurrences releases the writer between sessions so sync
+// can record new images while the scan runs.
 func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var done int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value>=2`, ImageTextBackfillKey).Scan(&done); err != nil {
-		return err
-	}
-	if done != 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM image_text_cache WHERE NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash)`); err != nil {
+	for {
+		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
+			var finished bool
+			err := db.Update(ctx, func(tx *sql.Tx) error {
+				var err error
+				finished, err = backfillImageTextSession(ctx, tx)
+				return err
+			})
+			return finished, err
+		})
+		if err != nil || done {
 			return err
 		}
-		return tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,2)`, ImageTextBackfillKey); err != nil {
-		return err
+}
+
+func backfillImageTextSession(ctx context.Context, tx *sql.Tx) (bool, error) {
+	q := ContextTransaction{Ctx: ctx, Tx: tx}
+	// Lock before reading progress, including when the first scan starts.
+	if _, err := q.Exec(`UPDATE stats SET value=value WHERE key=?`, ImageTextBackfillKey); err != nil {
+		return false, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT session_id FROM tool_calls WHERE result_content LIKE '%image%' OR result_content LIKE '%data:%' UNION SELECT session_id FROM tool_result_events WHERE content LIKE '%image%' OR content LIKE '%data:%' UNION SELECT session_id FROM messages WHERE role='user' AND content LIKE '%![image](%'`)
-	if err != nil {
-		return err
+	var state int64
+	if err := q.QueryRow(`SELECT COALESCE((SELECT value FROM stats WHERE key=?),0)`, ImageTextBackfillKey).Scan(&state); err != nil {
+		return false, err
 	}
-	ids, err := ScanStrings(rows)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err := RefreshImageTextOccurrencesTx(tx, id); err != nil {
-			return fmt.Errorf("backfilling image text occurrences: %w", err)
+	if state < 2 {
+		// Older releases wrote 1 after indexing tool results but not prompts.
+		// Negative values record the last session and enable indexing during sync.
+		before := int64(math.MaxInt64)
+		if state < 0 {
+			before = -state
+		}
+		var rowID int64
+		var id string
+		err := q.QueryRow(`SELECT rowid,id FROM sessions WHERE rowid < ? ORDER BY rowid DESC LIMIT 1`, before).Scan(&rowID, &id)
+		if err == nil {
+			if _, err := q.Exec(`INSERT OR REPLACE INTO stats(key,value) VALUES (?,?)`, ImageTextBackfillKey, -rowID); err != nil {
+				return false, err
+			}
+			if err := RefreshImageTextOccurrencesTx(q, id); err != nil {
+				return false, fmt.Errorf("backfilling image text occurrences: %w", err)
+			}
+			return false, nil
+		}
+		if err != sql.ErrNoRows {
+			return false, err
+		}
+		if err := markImageTextSessionsModifiedTx(ctx, tx); err != nil {
+			return false, err
 		}
 	}
-	if err := markImageTextSessionsModifiedTx(ctx, tx); err != nil {
-		return err
+	// Copied text can look unused until its session has been scanned.
+	if _, err := q.Exec(`DELETE FROM image_text_cache WHERE NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash)`); err != nil {
+		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM image_text_cache WHERE NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash)`); err != nil {
-		return err
+	if state < 2 {
+		_, err := q.Exec(`INSERT OR REPLACE INTO stats(key,value) VALUES (?,2)`, ImageTextBackfillKey)
+		return true, err
 	}
-	return tx.Commit()
+	return true, nil
 }
 
 // RefreshImageTextOccurrencesTx records image locations after the final tool-result projection.
@@ -171,7 +196,7 @@ func imageTextOccurrencesQuery(tx transactionQueries, sessionID, callFilter, eve
 	return occurrences, rows.Err()
 }
 
-// CopyImageTextWithOccurrencesFrom carries the old image cache across a resync and enables occurrences only when the old archive had.
+// CopyImageTextWithOccurrencesFrom carries the old image cache across a resync and rebuilds occurrences for completed scans or cached text.
 func (db *DB) CopyImageTextWithOccurrencesFrom(ctx context.Context, sourcePath string) error {
 	enabled, err := db.CopyImageTextFrom(ctx, sourcePath)
 	if err != nil || !enabled {
