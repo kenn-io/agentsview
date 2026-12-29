@@ -359,8 +359,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			if tc.fail {
 				// Startup has listed the files, but the watcher isn't attached yet.
 				writeRestartSession(t, cfg, "registration-gap")
-				startWatchers()
-				ingestion.applying.Wait()
 			}
 			releaseFirst()
 			releaseLast()
@@ -379,6 +377,8 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				assert.Equal(t, http.StatusNotFound, response.StatusCode,
 					"writes should stay available after incomplete startup")
 				require.NoError(t, response.Body.Close())
+				startWatchers()
+				ingestion.applying.Wait()
 				require.Eventually(t, func() bool {
 					return sessionImported(t, ingestion.database, "registration-gap")
 				}, 10*time.Second, 50*time.Millisecond)

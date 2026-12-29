@@ -703,8 +703,8 @@ func (d *daemonIngestion) catchUp(ctx context.Context, fullPassRan, retryNow boo
 // sync now, without rediscovering it. It syncs what the watchers collected,
 // including work waiting for a retry. Attached archives are the caller's to
 // drain, as after a full pass. It reports false, having synced nothing,
-// when the watchers cannot vouch for the archive: before dispatch opens or
-// catch-up is queued, after ingestion stops, or after a settings change
+// when the watchers cannot vouch for the archive: before dispatch opens,
+// until catch-up succeeds, after ingestion stops, or after a settings change
 // that no full pass has covered yet. The caller then runs a full pass. Roots no
 // watcher covers keep their poller's schedule.
 func (d *daemonIngestion) FlushChanges(ctx context.Context) (bool, error) {
@@ -714,7 +714,7 @@ func (d *daemonIngestion) FlushChanges(ctx context.Context) (bool, error) {
 	}
 	defer finish()
 	d.mu.Lock()
-	ready, changed := !d.stopped && d.dispatchOpen && d.watchers != nil && !d.catchupOnOpen, d.sourcesChangedAt
+	ready, changed := !d.stopped && d.dispatchOpen && d.watchers != nil && !d.watcherCatchupPending, d.sourcesChangedAt
 	d.mu.Unlock()
 	if !ready || !d.fullPassCovers(ctx, changed) {
 		return false, nil
