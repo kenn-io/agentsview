@@ -755,7 +755,7 @@ test.describe("Named kit-ui themes", () => {
     expect(await kitTheme(page)).toBeNull();
     expect(await rootToken(page, "--bg-primary")).toBe("#f0f0ee");
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBeNull();
     expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
@@ -798,7 +798,7 @@ test.describe("Named kit-ui themes", () => {
     }));
     expect(ink.selection).toBe(ink.text);
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBe("quiet");
     expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
@@ -880,7 +880,7 @@ test.describe("Named kit-ui themes", () => {
     expect(await rootToken(page, "--bg-primary")).toBe("#e7dfc6");
     expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await rootToken(page, "--bg-primary")).toBe("#151c18");
     expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
@@ -930,7 +930,7 @@ test.describe("Named kit-ui themes", () => {
     expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
 
     // Dark mode: dark host tokens apply without light-mode leakage.
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await rootToken(page, "--bg-primary")).toBe("#1a2128");
     expect(await rootToken(page, "--accent-orange")).toBe("#f59e0b");
@@ -944,7 +944,7 @@ test.describe("Named kit-ui themes", () => {
     await page.addStyleTag({ content: "/* Host stylesheet loaded after appearance changes. */" });
     expect(await resolvedColor(root, "--text-primary")).toEqual([255, 255, 255]);
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(root).not.toHaveClass(/\bdark\b/);
     await expect(root).toHaveClass(/\bhigh-contrast\b/);
     expect(await resolvedColor(root, "--text-primary")).toEqual([0, 0, 0]);

@@ -32,7 +32,7 @@ The dashboard header gives you quick access to common controls:
   navigate, press Enter to select, and press Escape to close.
 - **Search bar.** Opens the command palette (`Cmd+K`).
 - **Sync button.** Runs a manual sync of your session files.
-- **Theme toggle.** Switches between light and dark mode.
+- **Theme button.** Cycles through light, dark, and matching your device.
 - **More actions → Import conversations.** Opens the
   [Chat Import](/docs/chat-import/) dialog.
 - **Shortcuts button (`?`).** Shows all keyboard shortcuts.
@@ -1681,8 +1681,9 @@ ______________________________________________________________________
 Open **Settings > Appearance > Theme** to choose **Match device**, **Light**, or
 **Dark**. **Match device** follows the light or dark setting reported by your
 browser or desktop app and switches live when that setting changes. You can also
-click the theme toggle in the header to switch directly between light and dark
-mode. Your choice persists across sessions.
+click the theme button in the header to cycle through **Light**, **Dark**, and
+**Match device**; its icon shows the current choice. Your choice persists across
+sessions.
 
 ![Light theme](/docs/assets/generated/screenshots/theme-light.png)
 
