@@ -194,6 +194,10 @@ jobs:
         if: ${{ !cancelled() && steps.lint_tools.outcome == 'success' }}
         run: make lint-huma
 
+      - name: Test the module cache trim
+        if: ${{ !cancelled() && steps.lint_tools.outcome == 'success' }}
+        run: bash scripts/trim-modules_test.sh
+
       - name: Save Go caches
         continue-on-error: true
         uses: $/.github/actions/go-cache-save
