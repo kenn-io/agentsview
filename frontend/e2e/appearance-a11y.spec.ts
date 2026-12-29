@@ -94,7 +94,9 @@ async function resolvedColor(
 }
 
 test.describe("Appearance accessibility", () => {
-  test("paints the saved dark theme before the app loads", async ({ page }) => {
+  test("paints the saved dark theme before the app loads", async ({ page, browserName }) => {
+    // WebKit's screenshot waits for fonts, which cannot settle while the entry script is held.
+    test.skip(browserName === "webkit", "WebKit cannot capture a page that is still loading");
     await page.emulateMedia({ colorScheme: "light" });
     await page.addInitScript(() => localStorage.setItem("theme", "dark"));
     const entry = Promise.withResolvers<void>();

@@ -26,6 +26,8 @@ use tauri::plugin::Builder as PluginBuilder;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::tray::TrayIconBuilder;
 use tauri::utils::config::BackgroundThrottlingPolicy;
+#[cfg(target_os = "linux")]
+use tauri::webview::PageLoadEvent;
 use tauri::{
     App, AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -438,6 +440,16 @@ pub fn run() {
                         }}
                     }} catch {{}}"#
                 ));
+            }
+            // On Linux the window's color also sits behind the menu bar and hides its
+            // dark labels, so drop it once a page has loaded. The webview keeps its own.
+            #[cfg(target_os = "linux")]
+            {
+                window = window.on_page_load(|window, payload| {
+                    if payload.event() == PageLoadEvent::Finished {
+                        let _ = window.as_ref().window().set_background_color(None);
+                    }
+                });
             }
             window.build()?;
             setup_deep_link_handling(app);
