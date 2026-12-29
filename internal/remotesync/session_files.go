@@ -158,8 +158,16 @@ func sessionEntry(agent parser.AgentType, root, rel string, dir bool) bool {
 		if parts[0] == "projects" {
 			return n == 1 && dir || n > 1 && claudeSessionEntry(parts[1:], dir)
 		}
-		return rel == "codebuddy.db" || parts[0] == "history" && (dir && n < 5 ||
-			!dir && (n == 4 && name == "index.json" || n == 5 && parts[3] == "messages" && strings.HasSuffix(name, ".json")))
+		if parts[0] != "history" {
+			return rel == "codebuddy.db"
+		}
+		if dir {
+			return n < 4 || n == 4 && name == "messages"
+		}
+		// The workspace index supplies titles, creation times and model hints
+		// for the session indexes one level below it.
+		return (n == 3 || n == 4) && name == "index.json" ||
+			n == 5 && parts[3] == "messages" && strings.HasSuffix(name, ".json")
 	case parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter:
 		return dir || parser.IsCodexSessionFilename(name)
 	case parser.AgentVSCopilot:
@@ -311,10 +319,9 @@ func antigravitySessionEntry(agent parser.AgentType, parts []string, dir bool) b
 			n == 4 && parts[2] == ".system_generated" && name == "logs")
 	}
 	switch parts[0] {
-	case "conversations":
-		return n == 2 && (strings.HasSuffix(name, ".pb") || strings.HasSuffix(name, ".trajectory.json") || strings.HasSuffix(name, ".db"))
-	case "implicit":
-		return n == 2 && strings.HasSuffix(name, ".pb")
+	case "conversations", "implicit":
+		return n == 2 && (strings.HasSuffix(name, ".pb") || strings.HasSuffix(name, ".trajectory.json") ||
+			parts[0] == "conversations" && strings.HasSuffix(name, ".db"))
 	case "annotations":
 		return n == 2 && strings.HasSuffix(name, ".pbtxt")
 	case "brain":
@@ -355,16 +362,21 @@ func openCodeSessionEntry(agent parser.AgentType, root string, parts []string, d
 func claudeSessionEntry(parts []string, dir bool) bool {
 	n := len(parts)
 	name := parts[n-1]
-	if dir {
-		return n <= 2 || parts[2] == "subagents" || n == 3 && name == "tool-results"
-	}
-	if n >= 4 && parts[n-2] == "tool-results" {
-		return strings.HasSuffix(name, ".txt") && (n == 4 || parts[2] == "subagents")
-	}
 	if n <= 2 {
-		return strings.HasSuffix(name, ".jsonl")
+		return dir || strings.HasSuffix(name, ".jsonl")
 	}
-	return n >= 4 && parts[2] == "subagents" && strings.HasPrefix(name, "agent-") &&
+	tail := parts[2:]
+	if tail[0] != "tool-results" && tail[0] != "subagents" {
+		return false
+	}
+	// A session or a nested agent can own a tree of saved tool outputs.
+	if i := slices.Index(tail, "tool-results"); i >= 0 {
+		if i > 0 && !strings.HasPrefix(tail[i-1], "agent-") {
+			return false
+		}
+		return (dir || strings.HasSuffix(name, ".txt")) && !slices.ContainsFunc(tail[i+1:], reservedLoginName)
+	}
+	return dir || strings.HasPrefix(name, "agent-") &&
 		(strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".meta.json"))
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestBuildManifestListsRegularFilesWithSizeAndMtime(t *testing.T) {
@@ -142,6 +143,59 @@ func TestHermesManifestMatchesStandaloneDatabaseSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, delta.Fetch)
 	assert.Equal(t, manifest.Files[0].MtimeNS, info.ModTime().UnixNano())
+}
+
+func TestReadOnlyWALSnapshot(t *testing.T) {
+	t.Parallel()
+	// Copy the checkpoint and, optionally, a later commit that exists only in
+	// the WAL. The reader cannot create a shared-memory index in the copy.
+	live := filepath.Join(t.TempDir(), "opencode.db")
+	writer := writeSessionStore(t, live, openCodeStore)
+	_, err := writer.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE);
+		UPDATE session SET title = 'Later commit'`)
+	require.NoError(t, err)
+	for _, tc := range []struct{ name, suffix string }{
+		{"checkpointed", ""},
+		{"pending WAL", "-wal"},
+		{"rollback journal", "-journal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := filepath.Join(root, "opencode.db")
+			data, err := os.ReadFile(live)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+			switch tc.suffix {
+			case "-wal":
+				wal, err := os.ReadFile(live + "-wal")
+				require.NoError(t, err)
+				require.Greater(t, len(wal), 32)
+				require.NoError(t, os.WriteFile(path+"-wal", wal, 0o600))
+			case "-journal":
+				testkit.WriteSourceFile(t, path+"-journal", "unfinished transaction")
+			}
+			testkit.BlockSQLiteSharedMemory(t, path)
+			targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}}
+			m, err := BuildManifest(t.Context(), targets)
+			require.NoError(t, err)
+			var archive bytes.Buffer
+			require.NoError(t, WriteArchive(t.Context(), &archive, targets))
+			if tc.suffix != "" {
+				assert.Empty(t, m.Files)
+				assert.NotContains(t, archiveEntries(t, archive.Bytes()), archiveNameForTest(t, path))
+				// A journal can appear after the identity probe. The backup
+				// must also refuse to use only the main file in that case.
+				err = writeSQLiteSnapshot(t.Context(), filepath.Join(t.TempDir(), "copy.db"), path)
+				require.Error(t, err)
+				return
+			}
+			assert.Equal(t, []string{path}, manifestPaths(m))
+			body := archiveEntries(t, archive.Bytes())[archiveNameForTest(t, path)]
+			assert.True(t, bytes.Contains(body, []byte("Read the project")))
+			assert.False(t, bytes.Contains(body, []byte(loginMarker)))
+		})
+	}
 }
 
 func TestInvalidHermesStateDBDoesNotBlockTranscriptArchive(t *testing.T) {

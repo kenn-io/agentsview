@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -42,7 +41,7 @@ func writeSQLiteSnapshot(ctx context.Context, dstPath, srcPath string) (err erro
 	if err := os.Remove(dstPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("replace sqlite snapshot: %w", err)
 	}
-	src, err := sql.Open("sqlite3", sqliteReadOnlyDSN(srcPath))
+	src, err := parser.OpenSQLiteReadOnly(srcPath, sqliteSnapshotBusyTimeoutMS)
 	if err != nil {
 		return fmt.Errorf("open sqlite snapshot source: %w", err)
 	}
@@ -169,7 +168,7 @@ func sqliteSnapshotIdentity(ctx context.Context, path string) (int64, time.Time,
 	if err != nil || !info.Mode().IsRegular() {
 		return 0, time.Time{}, false
 	}
-	conn, err := sql.Open("sqlite3", sqliteReadOnlyDSN(path))
+	conn, err := parser.OpenSQLiteReadOnly(path, sqliteSnapshotBusyTimeoutMS)
 	if err != nil {
 		return 0, time.Time{}, false
 	}
@@ -197,13 +196,10 @@ func sqliteSnapshotModTime(stateDB string, modTime time.Time) time.Time {
 	return modTime
 }
 
+// sqliteReadOnlyDSN is for ATTACH and standalone copies. Live databases
+// need the journal-aware fallback in parser.OpenSQLiteReadOnly.
 func sqliteReadOnlyDSN(path string) string {
-	escaped := strings.NewReplacer(
-		"%", "%25",
-		"?", "%3F",
-		"#", "%23",
-	).Replace(path)
 	return fmt.Sprintf(
-		"file:%s?mode=ro&_busy_timeout=%d", escaped, sqliteSnapshotBusyTimeoutMS,
+		"file:%s?mode=ro&_busy_timeout=%d", parser.SqliteURIPath(path), sqliteSnapshotBusyTimeoutMS,
 	)
 }
