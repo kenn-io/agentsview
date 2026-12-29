@@ -118,29 +118,21 @@ export interface HighlightSegment {
   match: boolean;
 }
 
+// Mirrors SearchPhrase in internal/db/search_filter.go.
+const searchPhrase = /"(?:[^"]|"")*"|[“„]\s*([^“”„]*?)\s*[”“]|«\s*([^«»]*?)\s*»/g;
+
 /**
- * Split plain snippet text into segments, flagging occurrences, ignoring case
- * and accents, of the query's words (two or more characters). Used to
- * emphasize matches when a backend returns snippets without <mark> tags.
- */
-/**
- * Split a search query into terms the way the backend does (see
- * PrepareFTSQuery and FTSTerms in internal/db/searchdb/search.go): a query that starts
- * with a double quote uses FTS syntax, where quoted runs are single terms and
- * a doubled quote inside one is a literal quote; any other query is literal
- * whitespace-separated words, quotes included.
+ * Like PrepareFTSQuery, use phrase syntax only for a leading quote.
+ * A doubled quote inside a phrase is literal.
  */
 export function searchTerms(raw: string): string[] {
-  const trimmed = raw.trim();
-  // Mirror StraightSearchQuotes: a closing ” can't start a phrase.
-  const query = trimmed
-    .replace(/"[^"]*"?|[“„](?:[^"“”„]*[“”„])?/g, (part) =>
-      part.startsWith('"') ? part : part.replace(/[“”„]/g, '"'),
-    )
-    .replace(/"[^"]*"?|«[^«»"]*»/g, (part) =>
-      part.startsWith('"') ? part : `"${part.slice(1, -1).trim()}"`,
+  let query = raw.trim();
+  if (query.search(searchPhrase) === 0) {
+    query = query.replace(searchPhrase, (phrase, curly, angled) =>
+      phrase.startsWith('"') ? phrase : `"${(curly ?? angled).replaceAll('"', '""')}"`,
     );
-  if (!query.startsWith('"')) return trimmed.split(/\s+/).filter(Boolean);
+  }
+  if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
   let current = "";
   let inQuote = false;
@@ -170,6 +162,11 @@ export function searchTerms(raw: string): string[] {
   return terms;
 }
 
+/**
+ * Split plain snippet text into segments, flagging occurrences, ignoring case
+ * and accents, of the query's words (two or more characters). Used to
+ * emphasize matches when a backend returns snippets without <mark> tags.
+ */
 export function highlightTerms(text: string, query: string): HighlightSegment[] {
   const terms = [...new Set(searchTerms(query).filter((term) => term.length >= 2))];
   if (terms.length === 0 || text === "") return [{ text, match: false }];

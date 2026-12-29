@@ -352,38 +352,43 @@ func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
-// Skip straight-quoted text, including unfinished phrases, in both passes.
-// A closing ” can end a curly phrase but can't start one.
-var curlySearchQuotes = regexp.MustCompile(`"[^"]*"?|[“„](?:[^"“”„]*[“”„])?`)
-var guillemetSearchQuotes = regexp.MustCompile(`"[^"]*"?|«[^«»"]*»`)
+// SearchPhrase matches a phrase in " ", “ ”, or « ». The first opening mark that
+// has a closer wins, so other marks inside the phrase are literal.
+var SearchPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„][\s\p{Z}]*([^“”„]*?)[\s\p{Z}]*[”“]|«[\s\p{Z}]*([^«»]*?)[\s\p{Z}]*»`)
 
-// StraightSearchQuotes normalizes leading-quote expressions only.
+// SearchPhraseText returns the text inside raw when raw is one quoted phrase.
+func SearchPhraseText(raw string) (string, bool) {
+	m := SearchPhrase.FindStringSubmatch(raw)
+	if m == nil || m[0] != raw {
+		return "", false
+	}
+	return strings.ReplaceAll(m[1], `""`, `"`) + m[2] + m[3], true
+}
+
+// StraightSearchQuotes rewrites each phrase as "…" when raw starts with one.
 func StraightSearchQuotes(raw string) string {
-	if strings.IndexAny(strings.TrimSpace(raw), `"“„«`) != 0 {
+	trimmed := strings.TrimSpace(raw)
+	if at := SearchPhrase.FindStringIndex(trimmed); at == nil || at[0] != 0 {
 		return raw
 	}
-	quoted := curlySearchQuotes.ReplaceAllStringFunc(raw, lexical.StraightQuotes)
-	quoted = guillemetSearchQuotes.ReplaceAllStringFunc(quoted, func(part string) string {
-		if strings.HasPrefix(part, `"`) {
-			return part
+	return SearchPhrase.ReplaceAllStringFunc(trimmed, func(phrase string) string {
+		if phrase[0] == '"' {
+			return phrase
 		}
-		return `"` + strings.TrimSpace(part[len("«"):len(part)-len("»")]) + `"`
+		text, _ := SearchPhraseText(phrase)
+		return `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
 	})
-	if strings.HasPrefix(strings.TrimSpace(quoted), `"`) {
-		return quoted
-	}
-	return raw
 }
 
 // PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
 // A leading quote also allows phrases and explicit Boolean operators.
 func PrepareFTSQuery(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = StraightSearchQuotes(strings.TrimSpace(raw))
 	if raw == "" {
 		return raw
 	}
-	if quoted := StraightSearchQuotes(raw); strings.HasPrefix(quoted, `"`) {
-		return prepareQuotedFTS(quoted)
+	if strings.HasPrefix(raw, `"`) {
+		return prepareQuotedFTS(raw)
 	}
 	prepared, err := LiteralFTSAnalyzer.PrepareLiteral(raw)
 	if err != nil {

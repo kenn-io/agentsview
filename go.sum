@@ -438,8 +438,8 @@ go.kenn.io/docbank v0.22.1-0.20261228100738-b40b042495da h1:vloZgMLXYtU8V+7I0dMI
 go.kenn.io/docbank v0.22.1-0.20261228100738-b40b042495da/go.mod h1:AwM9z5sLNJhQ57+aaGKQiBYwjuQ8sul1wVPxcGHwMbc=
 go.kenn.io/kata v0.28.0 h1:NlxV0zGX3XlWHrELEKelA/PLLRzPfOYVFGXnWDKbOt0=
 go.kenn.io/kata v0.28.0/go.mod h1:Ir7u2yEj3waNBu40dbbcnxHw/BsnTLWh7m6Vfp6TPZo=
-go.kenn.io/kit v0.76.1-0.20261229075955-4ab4e8712855 h1:O3WiMoakVh5TUZpkyly4if/Ivr/GrscnbO85Sm63Ek4=
-go.kenn.io/kit v0.76.1-0.20261229075955-4ab4e8712855/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
+go.kenn.io/kit v0.74.2-0.20261228204746-4fdac63d743a h1:UyfUgbqyS+hxEUV3tG1S85g+n04NlX5zyE/FyKddTkE=
+go.kenn.io/kit v0.74.2-0.20261228204746-4fdac63d743a/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
 go.mongodb.org/mongo-driver/v2 v2.10.0 h1:BYJLuVSu3/xDvToG+VQyoTPS+jxq9tuQDf+1nAlFKSE=
 go.mongodb.org/mongo-driver/v2 v2.10.0/go.mod h1:PxPyIAlsI1jkYZvUNfTr++ggyBP+RSaxHYctt6TcZc4=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=

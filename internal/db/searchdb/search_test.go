@@ -1402,6 +1402,7 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
 		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
 		{name: "literal guillemets", raw: `« fix bug » "keep « this »" « help desk »`, want: `"fix bug" "keep « this »" "help desk"`},
+		{name: "straight quotes inside guillemets", raw: `«effort = "high"»`, want: `"effort = ""high"""`},
 		{name: "curly phrase", raw: `“login page”`, want: `"login page"`},
 		{name: "literal curly quotes", raw: `"login “pages” broke"`, want: `"login “pages” broke"`},
 		{name: "phrase and port", raw: `"connection refused" localhost:5432`, want: `"connection refused" "localhost:5432"`},

@@ -63,6 +63,13 @@ func wordHits(page db.ContentSearchPage) []wordHit {
 	return out
 }
 
+func TestUnquoteContentSearchPreservesInnerQuotes(t *testing.T) {
+	t.Parallel()
+	text, ok := unquoteContentSearch(`«say “hello” again»`)
+	require.True(t, ok)
+	assert.Equal(t, `say “hello” again`, text)
+}
+
 func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)

@@ -5,6 +5,7 @@ import {
   formatRelativeTime,
   formatTimestamp,
   sanitizeSnippet,
+  searchTerms,
   highlightTerms,
   shortenLeadIn,
   _resetNonceCounter,
@@ -173,6 +174,12 @@ describe("formatTokenUsage", () => {
   it("renders an explicit placeholder for missing token metrics", () => {
     expect(formatTokenUsage(0, false, 180, true)).toBe("— ctx / 180 out");
     expect(formatTokenUsage(2400, true, 0, false)).toBe("2.4K ctx / — out");
+  });
+});
+
+describe("searchTerms", () => {
+  it("keeps curly quotes inside guillemets literal", () => {
+    expect(searchTerms("«say “hello” again»")).toEqual(["say “hello” again"]);
   });
 });
 

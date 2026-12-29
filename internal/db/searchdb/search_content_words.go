@@ -153,20 +153,12 @@ func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR "
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
 	trimmed := strings.TrimSpace(pattern)
-	if strings.HasPrefix(trimmed, "«") {
-		trimmed = db.StraightSearchQuotes(trimmed)
-	}
-	runes := []rune(trimmed)
-	if len(runes) < 2 {
+	text, ok := db.SearchPhraseText(trimmed)
+	// Straight quotes around more straight quotes, as in a docstring, are literal.
+	if !ok || strings.TrimSpace(text) == "" || trimmed[0] == '"' && strings.Contains(text, `"`) {
 		return pattern, false
 	}
-	inner := string(runes[1 : len(runes)-1])
-	ascii := runes[0] == '"' && runes[len(runes)-1] == '"' && !strings.ContainsRune(inner, '"')
-	curly := (runes[0] == '“' || runes[0] == '„') && (runes[len(runes)-1] == '”' || runes[len(runes)-1] == '“') && !strings.ContainsAny(inner, `“”„`)
-	if (ascii || curly) && strings.TrimSpace(inner) != "" {
-		return inner, true
-	}
-	return pattern, false
+	return text, true
 }
 
 // explicitFTSExpression reports whether a leading-quote pattern uses FTS5 syntax.
