@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser/omnigent"
 )
@@ -17,5 +18,6 @@ func TestMain(m *testing.M) {
 	pollScanPageSize = PageSizeForTest
 	omnigent.SetOmnigentChangePageSizeForTest(PageSizeForTest / 2)
 	sourcedb.WatchReconcileSourcePageSize = PageSizeForTest
+	frictiondb.FrictionMaxBytes = 4 << 20
 	os.Exit(m.Run())
 }

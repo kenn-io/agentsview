@@ -15,7 +15,7 @@ import (
 // Variables so tests can cross it with little data.
 var (
 	frictionMaxRows  = 100_000
-	frictionMaxBytes = 128 << 20
+	FrictionMaxBytes = 128 << 20
 )
 
 // FrictionInputFits applies the friction review budget to loaded rows:
@@ -37,7 +37,7 @@ func FrictionInputFits(msgs []db.Message) bool {
 				bytes += len(ev.Content)
 			}
 		}
-		if rows > frictionMaxRows || bytes > frictionMaxBytes {
+		if rows > frictionMaxRows || bytes > FrictionMaxBytes {
 			return false
 		}
 	}
@@ -68,7 +68,7 @@ func (store *Friction) GetFrictionMessages(ctx context.Context, sessionID string
 // frictionInputWithinBudget is FrictionInputFits measured in SQL, so an
 // oversized transcript is rejected without loading its text.
 func frictionInputWithinBudget(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
-	remainingRows, remainingBytes := frictionMaxRows, frictionMaxBytes
+	remainingRows, remainingBytes := frictionMaxRows, FrictionMaxBytes
 	// octet_length reads SQLite record metadata without loading TEXT payloads.
 	for _, table := range []struct{ name, length string }{
 		{"messages", "octet_length(content) + octet_length(thinking_text)"},

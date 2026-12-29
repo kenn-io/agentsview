@@ -24,7 +24,7 @@ func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, want, got, "within budget, all evidence is preserved")
 			assert.True(t, FrictionInputFits(want), "loaded rows pass the same budget")
-			large := strings.Repeat("x", frictionMaxBytes+1)
+			large := strings.Repeat("x", FrictionMaxBytes+1)
 			switch field {
 			case "content":
 				msgs[0].Content = large
@@ -58,7 +58,7 @@ func TestFrictionBudgetCountsDeduplicatedResultOnce(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "dedup", Agent: "codex", Project: "test", Machine: "local"}))
-	output := strings.Repeat("x", frictionMaxBytes*3/4)
+	output := strings.Repeat("x", FrictionMaxBytes*3/4)
 	msgs := []db.Message{{SessionID: "dedup", Role: "assistant", Content: "running", ToolCalls: []db.ToolCall{{ToolName: "Bash", ToolUseID: "call", InputJSON: "{}", ResultContent: output, ResultEvents: []db.ToolResultEvent{{Source: "tool", Status: "errored", Content: output}}}}}}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "dedup", msgs))
 	got, ok, err := d.GetFrictionMessages(t.Context(), "dedup")
@@ -72,7 +72,7 @@ func TestGetFrictionMessagesOmitsDialogueProjection(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.InsertSession(t, d.DB, "bounded", "test")
-	dialogue := strings.Repeat("x", frictionMaxBytes*3/4)
+	dialogue := strings.Repeat("x", FrictionMaxBytes*3/4)
 	content := dialogue + " [Thinking] ponder"
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "bounded", []db.Message{{
 		SessionID: "bounded", Role: "assistant", Content: content, DialogueText: new(dialogue),
@@ -85,7 +85,7 @@ func TestGetFrictionMessagesOmitsDialogueProjection(t *testing.T) {
 	if got[0].DialogueText != nil {
 		loadedBytes += len(*got[0].DialogueText)
 	}
-	assert.LessOrEqual(t, loadedBytes, frictionMaxBytes)
+	assert.LessOrEqual(t, loadedBytes, FrictionMaxBytes)
 	assert.Equal(t, content, got[0].Content)
 	assert.Nil(t, got[0].DialogueText)
 }
