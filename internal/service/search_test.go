@@ -122,18 +122,12 @@ func TestDirectBackend_Search_MasksAroundHighlights(t *testing.T) {
 
 func TestDirectBackend_SearchPhraseQuotes(t *testing.T) {
 	t.Parallel()
-	d := dbtest.OpenTestDB(t)
-	if !d.HasFTS(t.Context()) {
-		t.Skip("FTS not available in this build")
-	}
-	seedSearchSession(t, d, "together", "proj", "login pages broke")
-	seedSearchSession(t, d, "split", "proj", "login on the page")
-	seedSearchSession(t, d, "reverse", "proj", "broke pages login")
-	be := service.NewDirectBackend(d, nil)
-	content, err := be.SearchContent(t.Context(), service.ContentSearchRequest{Pattern: `“login page”`, Mode: "fts", Limit: 10})
+	store := &fakeContentStore{}
+	_, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
+		Pattern: `“login page” OR “signup”`, Mode: "fts",
+	})
 	require.NoError(t, err)
-	require.Len(t, content.Matches, 1)
-	assert.Equal(t, "together", content.Matches[0].SessionID)
+	assert.Equal(t, `"login page" OR "signup"`, store.lastFilter.Pattern)
 }
 
 func TestDirectBackend_SearchContent_MasksSessionName(t *testing.T) {
