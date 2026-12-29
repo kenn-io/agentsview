@@ -31,8 +31,38 @@ func (e *Engine) TrySyncSessionWithSubagentsContext(ctx context.Context, session
 }
 
 // RefreshSessionWithSubagentsContext applies source changes without forcing a reparse.
+// It returns nil when there's nothing to reread, including a Claude or Codex
+// session with no local transcript or subagents.
 func (e *Engine) RefreshSessionWithSubagentsContext(ctx context.Context, sessionID string) error {
+	if e.sessionSourcesCurrent(ctx, sessionID) {
+		return nil
+	}
 	return e.syncSessionWithSubagentsContext(ctx, sessionID, false, false)
+}
+
+// Avoid queuing behind startup sync when the archive already holds the
+// current transcripts. Unlike session metadata, the digest is recorded
+// only after the messages have been written or verified.
+func (e *Engine) sessionSourcesCurrent(ctx context.Context, sessionID string) bool {
+	def, ok := parser.AgentByPrefix(sessionID)
+	if !ok || (def.Type != parser.AgentClaude && def.Type != parser.AgentCodex) {
+		return false
+	}
+	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
+	path := e.FindSourceFile(ctx, sessionID)
+	if path != "" && !e.files.StatDigestCurrent(ctx, def.Type, path) {
+		return false
+	}
+	// A deleted parent's subagents can still be writing.
+	if stored := e.writer.DB.GetSessionFilePath(ctx, sessionID); stored != "" {
+		path = stored
+	}
+	for _, child := range subagentTranscriptPaths(path) {
+		if !e.files.StatDigestCurrent(ctx, parser.AgentClaude, child) {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) syncSessionWithSubagentsContext(ctx context.Context, sessionID string, try, force bool) error {

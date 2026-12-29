@@ -7632,6 +7632,106 @@ func TestSyncClaudeSameMessageIDAgentChunksLinkAllSubagents(t *testing.T) {
 	}
 }
 
+func checkRefreshQueues(t *testing.T, engine *sync.Engine, id string, wantQueued bool) error {
+	t.Helper()
+	done := make(chan struct{})
+	var refreshErr error
+	require.NoError(t, engine.RunExclusive(func() error {
+		go func() {
+			refreshErr = engine.RefreshSessionWithSubagentsContext(t.Context(), id)
+			close(done)
+		}()
+		require.Eventually(t, func() bool {
+			select {
+			case <-done:
+				return true
+			default:
+				return engine.LiveSyncWaiting()
+			}
+		}, 10*time.Second, 10*time.Millisecond)
+		assert.Equal(t, wantQueued, engine.LiveSyncWaiting(), "refresh of %s", id)
+		return nil
+	}))
+	<-done
+	return refreshErr
+}
+
+func TestRefreshQueuesForChangedClaudeSubagents(t *testing.T) {
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
+	parent := env.WriteClaudeSession(t, "proj", "parent.jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", syncenv.TsZero)))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	child := env.WriteSession(t, env.ClaudeDir, filepath.Join("proj", "parent", "subagents", "agent-child.jsonl"),
+		testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(syncenv.TsZero, "task", "parent").String())
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "parent", true))
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "parent", false))
+	testutil.AppendFile(t, child, testjsonl.ClaudeAssistantJSON("working", tsZeroS5)+"\n")
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "parent", true))
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "parent", false))
+	require.NoError(t, os.Remove(parent))
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "parent", false))
+	testutil.AppendFile(t, child, testjsonl.ClaudeAssistantJSON("done", syncenv.TsEarly)+"\n")
+	require.ErrorIs(t, checkRefreshQueues(t, env.Engine, "parent", true), sync.ErrSourceFileNotFound)
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "parent", false))
+}
+
+func TestRefreshQueuesForUncommittedCodexRewrite(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
+	t.Cleanup(env.Engine.Close)
+	const id = "c1d2e3f4-1234-4abc-9def-0123456789ae"
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "user", syncenv.TsEarly),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
+	)
+	path := env.WriteCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+id+".jsonl", content)
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "codex:"+id, false))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "other", 1)), 0o644))
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "codex:"+id, true))
+	require.NoError(t, env.DB.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_rewrite BEFORE INSERT ON messages
+			BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+		return err
+	}))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "replacement", 1)), 0o644))
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Failed)
+	require.NoError(t, env.DB.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DROP TRIGGER fail_rewrite")
+		return err
+	}))
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "codex:"+id, true))
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, checkRefreshQueues(t, env.Engine, "codex:"+id, false))
+}
+
+func TestRefreshQueuesForOtherAgents(t *testing.T) {
+	t.Parallel()
+	root, _ := createCodebuffSingleSession(t)
+	archive := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, checkRefreshQueues(t, engine, "codebuff:project-0:2026-07-15T10-00-00.000Z", true))
+
+	env := syncenv.SetupAgent(t, parser.AgentGemini)
+	t.Cleanup(env.Engine.Close)
+	path := env.WriteGeminiSession(t, filepath.Join("tmp", "proj", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("gone", "proj", syncenv.TsEarly, syncenv.TsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", syncenv.TsEarly, "hello"),
+		}))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, os.Remove(path))
+	require.ErrorIs(t, checkRefreshQueues(t, env.Engine, "gemini:gone", true), sync.ErrSourceFileNotFound)
+}
+
 func TestSyncPathsClaudeSubagent(t *testing.T) {
 	t.Parallel()
 	env := syncenv.Setup(t)

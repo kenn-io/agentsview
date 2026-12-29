@@ -299,6 +299,46 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 }
 
+func TestStartupSessionRefreshSkipsLockForCurrentTranscript(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "source")
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	const id = "startup-session"
+	path := filepath.Join(root, "project", id+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserJSON("first", "2026-01-01T00:00:00Z")+"\n"))
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	ingestion := newDaemonIngestionDeferred(ctx, cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	ingestion.watcherCatchupPending = true
+
+	require.NoError(t, engine.RunExclusive(func() error {
+		done := ingestion.sessionRefresh(id)
+		require.Eventually(t, func() bool {
+			select {
+			case <-done:
+				return true
+			default:
+				return engine.LiveSyncWaiting()
+			}
+		}, 10*time.Second, 10*time.Millisecond)
+		require.False(t, engine.LiveSyncWaiting())
+		testutil.AppendFile(t, path, testjsonl.ClaudeUserJSON("new during catch-up", "2026-01-01T00:01:00Z")+"\n")
+		ingestion.sessionRefresh(id)
+		require.Eventually(t, engine.LiveSyncWaiting, 10*time.Second, 10*time.Millisecond)
+		return nil
+	}))
+	ingestion.RefreshSessionDuringStartupCatchup(ctx, id)
+	after, err := database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, 2, after.MessageCount)
+}
+
 func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
