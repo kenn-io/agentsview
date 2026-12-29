@@ -84,8 +84,7 @@ func resolveArchiveQueryBackend(
 	policy ArchiveQueryPolicy,
 ) (archiveQueryBackend, func(), error) {
 	if cmd := policy.Command; cmd != nil {
-		explicit := cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file")
-		if !policy.Offline || explicit {
+		if !policy.Offline || cmd.Flags().Changed("server") {
 			if err := ApplySavedRemote(cmd); err != nil {
 				return nil, nil, err
 			}

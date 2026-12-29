@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
@@ -27,6 +28,44 @@ import (
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestOfflineReportsIgnoreUnusedServerTokenFile(t *testing.T) {
+	clitest.ClearSavedRemoteEnv(t)
+	dir := clitest.DataDir(t)
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dir))
+	clitest.SeedUsageDailyExportMetadataFixture(t, database, clitest.FallbackPricedModel(t))
+	require.NoError(t, database.Close())
+
+	hub, requests := clitest.CountingHub(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer override", r.Header.Get("Authorization"))
+		clitest.WriteJSONResponse(w, `{"totals":{"sessions":42}}`)
+	})
+	clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken = 'saved'\n")
+	token := filepath.Join(dir, "token")
+	require.NoError(t, os.WriteFile(token, []byte("override"), 0o600))
+
+	for _, path := range []string{token, filepath.Join(dir, "missing")} {
+		for _, args := range [][]string{
+			{"usage", "daily", "--all"},
+			{"activity", "report", "--date", "2026-06-01"},
+		} {
+			args = append(args, "--offline", "--server-token-file", path, "--timezone", "UTC", "--json")
+			out, err := clitest.ExecuteCommand(newRootCommand(), args...)
+			assert.Zero(t, requests.Load(), args)
+			require.NoError(t, err, args)
+			assert.Contains(t, out, "shared-project", args)
+		}
+	}
+
+	// The same override still authenticates saved and explicit remote reads.
+	for _, flags := range [][]string{nil, {"--offline", "--server", hub.URL}} {
+		args := append([]string{"activity", "report", "--server-token-file", token, "--json"}, flags...)
+		out, err := clitest.ExecuteCommand(newRootCommand(), args...)
+		require.NoError(t, err, args)
+		assert.Equal(t, 42, clitest.DecodeCLIJSON[activity.Report](t, out).Totals.Sessions, args)
+	}
+	assert.Equal(t, int64(2), requests.Load())
+}
 
 func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
