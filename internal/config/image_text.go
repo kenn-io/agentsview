@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"go.kenn.io/docbank/document"
@@ -24,7 +25,7 @@ func (c ImageTextConfig) Policy() (glmocr.Policy, error) {
 func (c ImageTextConfig) Validate() error {
 	if c.Local {
 		if c.Endpoint != "" {
-			return fmt.Errorf("image_text: local cannot be combined with endpoint")
+			return errors.New("image_text: local cannot be combined with endpoint")
 		}
 		return nil
 	}
