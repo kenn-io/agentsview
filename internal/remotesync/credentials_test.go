@@ -149,12 +149,22 @@ func TestRemoteSyncKeepsLoginsOnSource(t *testing.T) {
 	}
 	database, sync := newMirrorSync(t, remote, t.TempDir())
 	mirror := MirrorDir(sync.DataDir, sync.Host)
-	// Simulate a previous collector that cached a login and an unfiltered
-	// database with exactly the current logical size and modification time.
+	// Simulate a previous collector that cached a login and a valid unfiltered
+	// SQLite backup with the exact current logical size and modification time.
 	writeMirrorFile(t, mirror, private[0], loginMarker, time.Unix(1, 0))
 	for _, entry := range manifest.Files {
 		if entry.Path == kiroPath {
-			writeMirrorFile(t, mirror, kiroPath, loginMarker+string(make([]byte, int(entry.Size)-len(loginMarker))), time.Unix(0, entry.MtimeNS))
+			cached := remappedRemotePath(mirror, kiroPath)
+			require.NoError(t, os.MkdirAll(filepath.Dir(cached), 0o700))
+			require.NoError(t, writeSQLiteSnapshot(ctx, cached, kiroPath))
+			mtime := time.Unix(0, entry.MtimeNS)
+			require.NoError(t, os.Chtimes(cached, mtime, mtime))
+			info, err := os.Stat(cached)
+			require.NoError(t, err)
+			require.Equal(t, entry.Size, info.Size())
+			raw, err := os.ReadFile(cached)
+			require.NoError(t, err)
+			require.True(t, bytes.Contains(raw, []byte(loginMarker)))
 		}
 	}
 	stats, err := sync.Run(ctx)
