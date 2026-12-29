@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
@@ -584,50 +586,16 @@ func (s *Store) getAnalyticsModelsForSessionIDs(
 	if len(sessionIDs) == 0 {
 		return []string{}, nil
 	}
-	seen := make(map[string]struct{}, len(sessionIDs))
-	unique := make([]string, 0, len(sessionIDs))
-	for _, sessionID := range sessionIDs {
-		if _, ok := seen[sessionID]; ok {
-			continue
-		}
-		seen[sessionID] = struct{}{}
-		unique = append(unique, sessionID)
+	// Plan for the current array size instead of reusing a generic plan
+	// for both a few sessions and the whole archive.
+	models, err := queryStrings(ctx, s.pg, `
+		SELECT DISTINCT model FROM messages
+		WHERE session_id = ANY($1) AND model <> ''`, pgx.QueryExecModeDescribeExec, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("querying analytics models: %w", err)
 	}
-
-	modelSet := make(map[string]struct{})
-	models := make([]string, 0)
-	if err := pgQueryChunked(unique, func(chunk []string) error {
-		pb := &paramBuilder{}
-		placeholders := pgInPlaceholders(chunk, pb)
-		rows, err := s.pg.QueryContext(ctx, `
-			SELECT DISTINCT model
-			FROM messages
-			WHERE session_id IN `+placeholders+`
-			AND model <> ''
-			ORDER BY model`,
-			pb.args...,
-		)
-		if err != nil {
-			return fmt.Errorf("querying analytics models: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var model string
-			if err := rows.Scan(&model); err != nil {
-				return fmt.Errorf("scanning analytics model: %w", err)
-			}
-			if _, ok := modelSet[model]; ok {
-				continue
-			}
-			modelSet[model] = struct{}{}
-			models = append(models, model)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterating analytics models: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return nil, err
+	if models == nil {
+		return []string{}, nil
 	}
 	sort.Strings(models)
 	return models, nil

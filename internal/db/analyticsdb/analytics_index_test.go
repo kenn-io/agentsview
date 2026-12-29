@@ -1,7 +1,6 @@
 package analyticsdb
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -12,6 +11,61 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
+
+func TestAnalyticsSummaryInvalidUTF8SessionID(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for id, model := range map[string]string{"good": "alpha", "bad\xff-id": "beta"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
+			s.StartedAt = new("2024-06-01T09:00:00Z")
+		})
+		coretest.InsertMessages(t, d.DB, db.Message{
+			SessionID: id, Role: "assistant", Content: "answer", Model: model,
+		})
+	}
+
+	summary := mustSummary(t, d, t.Context(), baseFilter())
+	assert.Equal(t, 2, summary.TotalSessions)
+	assert.Equal(t, []string{"alpha", "beta"}, summary.Models)
+}
+
+func TestAnalyticsModelsForSessionIDs(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"indexed", "fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			for id, models := range map[string][]string{
+				"a": {"shared", "alpha"},
+				"b": {"shared", "other"},
+				"c": {""},
+			} {
+				coretest.InsertSession(t, d.DB, id, "project")
+				for ordinal, model := range models {
+					coretest.InsertMessages(t, d.DB, db.Message{
+						SessionID: id, Ordinal: ordinal, Role: "assistant", Content: "answer", Model: model,
+					})
+				}
+			}
+
+			if mode == "fallback" {
+				_, err := d.Writer().Exec(t.Context(), "DROP INDEX idx_messages_model_session")
+				require.NoError(t, err)
+			}
+			for _, tc := range []struct {
+				ids, want []string
+			}{
+				{[]string{"a"}, []string{"alpha", "shared"}},
+				{[]string{"a", "b", "a"}, []string{"alpha", "other", "shared"}},
+				{[]string{"c"}, []string{}},
+			} {
+				got, err := d.getAnalyticsModelsForSessionIDs(t.Context(), tc.ids)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got, "sessions %v", tc.ids)
+			}
+		})
+	}
+}
 
 func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 	for _, lifecycle := range []string{"reopen", "upgrade", "bulk import"} {
@@ -69,7 +123,7 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 				assert.NotEmpty(t, stat)
 			}
 
-			observedModels := observeQuery(t, "SELECT DISTINCT model")
+			observedModels := observeQuery(t, "WITH RECURSIVE used")
 
 			filter := baseFilter()
 			summary, err := d.GetAnalyticsSummary(t.Context(), filter)
@@ -84,39 +138,21 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 
 			// Protect the index-only access used for summary model discovery
 			// and the production tool-query builder's timestamp join.
-			modelsPlan := coretest.QueryPlanOf(t, d.DB, modelsQuery, make([]any, strings.Count(modelsQuery, "?"))...)
-			assert.Contains(t, modelsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
+			const modelSeek = "idx_messages_model_session (model=? AND session_id=?)"
+			assert.Contains(t, coretest.QueryPlanOf(t, d.DB, modelsQuery, `["a","b"]`), modelSeek)
 			toolsPlan := coretest.QueryPlanOf(t, d.DB, analyticsToolsQuery("(?)", "", "", true, sqliteAnalyticsMinuteKey()), "a")
 			assert.Contains(t, toolsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 			fastKey := sqliteToolsDateKey(db.AnalyticsFilter{From: "2025-03-01", To: "2025-03-31", Timezone: "America/New_York"})
 			fastPlan := coretest.QueryPlanOf(t, d.DB, analyticsToolsQuery("(?)", "", "", true, fastKey), "a", "America/New_York")
 			assert.Contains(t, fastPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 
-			// With skewed statistics (one dominant model) and a large IN-list,
-			// SQLite skip-scans idx_messages_model_session unless the unary '+'
-			// on model keeps that partial index out of the plan.
-			_, err = d.Writer().Exec(t.Context(), `
-				UPDATE sqlite_stat1 SET stat = '100000 50' WHERE tbl = 'messages' AND idx IS NOT NULL;
-				UPDATE sqlite_stat1 SET stat = '100000' WHERE tbl = 'messages' AND idx IS NULL;
-				DELETE FROM sqlite_stat1 WHERE tbl = 'messages' AND idx IN ('idx_messages_analytics_metadata', 'idx_messages_model_session');
-				INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
-					('messages', 'idx_messages_analytics_metadata', '100000 50 1 1 1 1 1'),
-					('messages', 'idx_messages_model_session', '100000 100000 50');
-				ANALYZE sqlite_schema`)
+			_, err = d.Writer().Exec(t.Context(), "DROP INDEX idx_messages_model_session")
 			require.NoError(t, err)
-			reader, err := db.OpenReadOnly(t.Context(), d.Path())
+			observedFallback := observeQuery(t, "SELECT DISTINCT model")
+			_, err = d.GetAnalyticsSummary(t.Context(), filter)
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, reader.Close()) })
-
-			chunk := make([]string, db.MaxSQLVars)
-			for i := range chunk {
-				chunk[i] = fmt.Sprintf("s-%d", i)
-			}
-			ph, chunkArgs := db.InPlaceholders(chunk)
-			largeModelsQuery := strings.Replace(modelsQuery, "(?,?)", ph, 1)
-			require.NotEqual(t, modelsQuery, largeModelsQuery)
-			largeModelsPlan := coretest.QueryPlanOf(t, reader, largeModelsQuery, chunkArgs...)
-			assert.Contains(t, largeModelsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
+			fallbackPlan := coretest.QueryPlanOf(t, d.DB, observedFallback(), "a", "b")
+			assert.Contains(t, fallbackPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 		})
 	}
 }
