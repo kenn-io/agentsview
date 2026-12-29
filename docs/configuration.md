@@ -2942,8 +2942,9 @@ service or extra configuration.
 
 When a write holds the archive lock for five seconds, `archive writer still held`
 lists the callers and, when available, the current index or statistics step.
-On release, `archive writer held for` gives the total time and the longest named
-step, even if no other write was waiting.
+The notice repeats every 30 seconds until the write releases the lock.
+On release, `archive writer held for` gives the total time and names the longest
+step if it has a label, even if no other write was waiting.
 
 Use `pid` and `operation` together to correlate records. Operation IDs are local
 to one process and restart from the beginning when that process restarts.

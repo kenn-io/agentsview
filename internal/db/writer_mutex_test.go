@@ -72,3 +72,34 @@ func TestLongestStepsThatHoldTheWriterAreNamed(t *testing.T) {
 		assert.Contains(t, output.String(), "held for 6s: step=build")
 	})
 }
+
+func TestLaterStepsThatHoldTheWriterAreLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		output := coretest.CaptureLog(t)
+		var d db.DB
+		d.Mu.Lock()
+		db.SetWriterStepForTest(&d.Mu, "build")
+		time.Sleep(6 * time.Second)
+		db.SetWriterStepForTest(&d.Mu, "optimize")
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		assert.Contains(t, output.String(), "still held after 5s: step=build")
+		assert.Contains(t, output.String(), "still held after 35s: step=optimize")
+		d.Mu.Unlock()
+	})
+}
+
+func TestUnnamedStepsThatHoldTheWriter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		output := coretest.CaptureLog(t)
+		var d db.DB
+		d.Mu.Lock()
+		time.Sleep(3 * time.Second)
+		db.SetWriterStepForTest(&d.Mu, "optimize")
+		time.Sleep(4 * time.Second)
+		db.SetWriterStepForTest(&d.Mu, "")
+		time.Sleep(3 * time.Second)
+		d.Mu.Unlock()
+		assert.Contains(t, output.String(), "held for 10s: callers=")
+	})
+}

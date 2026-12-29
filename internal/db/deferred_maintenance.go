@@ -558,6 +558,8 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 }
 
 func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *WriteHandle) error {
+	w.owner.Mu.setStep("idx_sessions_agent_file_path_active")
+	defer w.owner.Mu.setStep("")
 	var sourceIndexColumns sql.NullString
 	if err := w.QueryRow(ctx, `
 		SELECT group_concat(name, ',')
@@ -599,16 +601,19 @@ func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *Wr
 			return fmt.Errorf("committing active session source index rebuild: %w", err)
 		}
 	}
+	w.owner.Mu.setStep("drop_idx_artifact_checkpoint_stage_pending")
 	if _, err := w.Exec(ctx,
 		`DROP INDEX IF EXISTS idx_artifact_checkpoint_stage_pending`,
 	); err != nil {
 		return fmt.Errorf("dropping superseded artifact stage index: %w", err)
 	}
+	w.owner.Mu.setStep("drop_idx_recall_extract_progress_state")
 	if _, err := w.Exec(ctx,
 		`DROP INDEX IF EXISTS idx_recall_extract_progress_state`,
 	); err != nil {
 		return fmt.Errorf("dropping legacy extract progress index: %w", err)
 	}
+	w.owner.Mu.setStep("idx_insights_lookup")
 	if err := ensureIndexColumnsLocked(ctx, w,
 		"idx_insights_lookup", []string{"type", "date_from", "date_to", "project"},
 		`CREATE INDEX IF NOT EXISTS idx_insights_lookup

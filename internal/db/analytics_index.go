@@ -27,6 +27,7 @@ func (db *DB) refreshStatistics(ctx context.Context) error {
 
 func buildAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
 	w.owner.Mu.setStep("check_idx_messages_analytics_metadata")
+	defer w.owner.Mu.setStep("")
 	var exists bool
 	if err := w.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata')

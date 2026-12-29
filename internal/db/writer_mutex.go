@@ -38,7 +38,8 @@ func (m *writerMutex) Lock() {
 // LockFrom preserves the caller's stack when lockctx queues a helper goroutine.
 func (m *writerMutex) LockFrom(callers []uintptr) {
 	m.mu.Lock()
-	h := &writerHold{since: time.Now(), callers: callers}
+	now := time.Now()
+	h := &writerHold{since: now, started: now, callers: callers, totals: make(map[string]time.Duration)}
 	m.state.Lock()
 	m.hold = h
 	h.timer = time.AfterFunc(writerHoldLogAfter, func() {
@@ -46,6 +47,7 @@ func (m *writerMutex) LockFrom(callers []uintptr) {
 		defer m.state.Unlock()
 		if m.hold == h {
 			h.log("still held after", time.Since(h.since), h.step)
+			h.timer.Reset(30 * time.Second)
 		}
 	})
 	m.state.Unlock()
@@ -57,18 +59,13 @@ func (m *writerMutex) setStep(name string) {
 	defer m.state.Unlock()
 	if h := m.hold; h != nil {
 		now := time.Now()
-		if h.totals == nil {
-			h.totals = make(map[string]time.Duration)
-		}
 		h.finishStep(now)
 		h.step, h.started = name, now
 	}
 }
 
 func (h *writerHold) finishStep(now time.Time) {
-	if h.step != "" {
-		h.totals[h.step] += now.Sub(h.started)
-	}
+	h.totals[h.step] += now.Sub(h.started)
 }
 
 func (m *writerMutex) Unlock() {
