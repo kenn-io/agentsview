@@ -3608,19 +3608,30 @@ AGENTSVIEW_DATA_DIR=/tmp/av-test agentsview serve
 
 ### Search text in images
 
-AgentsView can index text inside retained tool-result images using a local
-GLM-OCR service. Enable it in [configuration](configuration.md#image-text) and
-restart the daemon.
+To search pasted screenshots and retained tool-result images, set
+`enabled = true` and `local = true` under
+[`[image_text]`](configuration.md#image-text) and restart the daemon. For
+example, to find a terminal error in a pasted screenshot, run:
 
-The endpoint must be an `http://` URL on a loopback host with an explicit port
-and the path `/glmocr/parse`. It defaults to
-`http://127.0.0.1:30004/glmocr/parse` and must serve the
+```bash
+agentsview session search 'connection refused' --in messages
+```
+
+The local reader accepts PNG and JPEG images up to 20 MiB and 8,192 pixels per
+side. The first unread image triggers a download of about 1.4 GB for GLM-OCR
+plus Kennembed if missing. Allow tens of seconds per image on a CPU. If you
+switch readers, the old text stays searchable until replaced.
+
+To use vLLM instead, omit `local` and set `endpoint` if needed. The endpoint
+must be an `http://` URL on a loopback host with an explicit port and the path
+`/glmocr/parse`. It defaults to `http://127.0.0.1:30004/glmocr/parse` and must
+serve the
 [Docbank v0.17.0 deployment](https://github.com/kenn-io/docbank/tree/v0.17.0/deploy/glmocr),
-which requires an NVIDIA GB10 host. AgentsView reads PNG, JPEG, and WebP
-images up to 64 MiB stored inline or in the asset directory. It skips and logs
-larger images, and it skips images in other formats. Indexing starts with the
-daemon and continues in the background, so searches can return partial results
-at first. AgentsView checks for new images every minute and retries missing or
+which requires an NVIDIA GB10 host. This reader accepts PNG, JPEG, and WebP
+images up to 64 MiB.
+
+The daemon indexes images in the background, so searches can return partial
+results at first. AgentsView checks for new images every minute and retries missing or
 damaged assets and failed extractions with backoff. You can search image text
 from the web palette or the CLI, for example with
 `agentsview session search 'invoice 42' --in tool_result`. Substring and regex searches include text from tool-result images (`tool_result`) and prompt screenshots (`messages`); `--fts`, `--terms`, and semantic searches don't. Substring searches match image text only as the exact query text; any-order word matching for multiword queries doesn't search image text. Other `--in` sources and

@@ -268,3 +268,31 @@ func TestPromptImagesAfterText(t *testing.T) {
 		}
 	})
 }
+
+func TestImageTextKeepsPreviousTextUntilReplaced(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	coretest.InsertSession(t, d, "image", "demo")
+	content := coretest.TestInlineImageContent()
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "image", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+	hash := db.RetainedToolResultImages(content)[0].SHA256
+	a, err := ocr.NewIdentity("first", "model", "revision")
+	require.NoError(t, err)
+	b, err := ocr.NewIdentity("second", "model", "revision")
+	require.NoError(t, err)
+	require.NoError(t, d.SaveImageText(ctx, hash, a, "original", false))
+	for _, failure := range []bool{true, false} {
+		require.NoError(t, d.SaveImageText(ctx, hash, b, "", failure))
+		rows, err := d.SessionImageTextRows(ctx, "image")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, "original", rows[0].Text)
+	}
+	require.NoError(t, d.SaveImageText(ctx, hash, b, "replacement", false))
+	rows, err := d.SessionImageTextRows(ctx, "image")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "replacement", rows[0].Text)
+}

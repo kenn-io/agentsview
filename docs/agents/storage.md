@@ -2249,16 +2249,22 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
 and offloaded tool-result images and prompt screenshots using the configured
-local GLM-OCR service. Data version 234 prevents older builds from modifying
-archives whose prompt-image text they cannot maintain. It caches normalized text
-by decoded image hash and processor identity, and tracks current occurrences in
-the same transaction as messages and tool results. The first enabled pass builds
-occurrences for existing archives. Extraction passes start requests for two
-minutes; each request stops after Docbank's timeout. Each image is read from a
-copy whose bytes match its hash, and its type is detected from those bytes.
-Failed requests and missing or corrupt copies retry with backoff; oversized
-images, verified bytes that are not PNG, JPEG, or WebP, and invalid input are
-terminal. A full archive rebuild preserves cache entries for retained images and
+GLM-OCR reader. Use Kennembed for `local = true` and vLLM otherwise. Data
+version 234 prevents older builds from modifying archives whose prompt-image
+text they cannot maintain. It caches normalized text by decoded image hash and
+processor identity, and tracks current occurrences in the same transaction as
+messages and tool results. The first enabled pass builds occurrences for
+existing archives. Extraction passes start requests for two minutes; each
+request stops after Docbank's timeout. Each image is read from a copy whose
+bytes match its hash, and its type is detected from those bytes. If Kennembed
+can't install, start, or load the model, end the pass without marking the image
+as attempted. If it disconnects during a read, delay that image before ending
+the pass. Log each cause once until a read succeeds. Retry other failed requests
+and missing or corrupt copies with backoff. Treat oversized or unsupported
+images, invalid input, and incomplete local answers as final. Keep another
+reader's text until a nonempty result replaces it.
+
+A full archive rebuild preserves cache entries for retained images and
 rebuilds their occurrences. Removing the last occurrence removes its cached text
 during the next pass. Disabling image text and restarting removes cached text
 and mirror matches; re-enabling extracts it again. Usage-only archives do not
