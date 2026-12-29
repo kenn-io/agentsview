@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/kit/safefileio"
 )
 
 func TestOfflineReportsIgnoreUnusedServerTokenFile(t *testing.T) {
@@ -41,8 +42,14 @@ func TestOfflineReportsIgnoreUnusedServerTokenFile(t *testing.T) {
 		clitest.WriteJSONResponse(w, `{"totals":{"sessions":42}}`)
 	})
 	clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken = 'saved'\n")
-	token := filepath.Join(dir, "token")
-	require.NoError(t, os.WriteFile(token, []byte("override"), 0o600))
+	secretDir := filepath.Join(dir, "secrets")
+	require.NoError(t, safefileio.EnsurePrivateDir(secretDir))
+	token := filepath.Join(secretDir, "token")
+	f, err := safefileio.CreatePrivateFile(token)
+	require.NoError(t, err)
+	_, err = f.WriteString("override")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
 
 	for _, path := range []string{token, filepath.Join(dir, "missing")} {
 		for _, args := range [][]string{
