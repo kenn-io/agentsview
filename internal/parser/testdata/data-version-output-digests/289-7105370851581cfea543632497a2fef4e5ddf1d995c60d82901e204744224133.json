@@ -1,0 +1,9 @@
+{
+  "version": 289,
+  "digest": "7105370851581cfea543632497a2fef4e5ddf1d995c60d82901e204744224133",
+  "providers": {
+    "pi-roam": {
+      "default/workers/01a2a8b5-9759-7720-8710-bd6a984e29f6/store.sqlite": "5c11349dac4b83a01f296f294492f70ae09c59ebcb6e7dd5abe03660d7d9e90a"
+    }
+  }
+}

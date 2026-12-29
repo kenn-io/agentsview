@@ -37,9 +37,9 @@ on AI coding yesterday?", across multiple coding agents from a single archive.
     Copilot**, **Mistral Vibe**, **gptme**, **Amp**, **Junie CLI**, **OMO**,
     **StepCode**, and **Direct API** usage files. Coverage also includes
     **Cline CLI**, **Tencent CodeBuddy CN**, **Augure Code**, **Open
-    Interpreter**, **Augure Desktop 3 beta**, **Charm Crush**, **fx**, **Muse
-    Code**, and **Factory Droid**, and reads **DeepSeek Harness** formats
-    through version 3.
+    Interpreter**, **Augure Desktop 3 beta**, **Charm Crush**, **fx**, **Pi
+    Roam**, **Muse Code**, and **Factory Droid**, and reads **DeepSeek
+    Harness** formats through version 3.
 
     A reply that a Command Code or Pi fork copied from its original counts
     toward the original session and its project; the fork counts only its own

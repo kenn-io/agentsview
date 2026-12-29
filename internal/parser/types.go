@@ -49,6 +49,7 @@ const (
 	AgentVSCopilot      AgentType = "visualstudio-copilot"
 	AgentPi             AgentType = "pi"
 	AgentTau            AgentType = "tau"
+	AgentPiRoam         AgentType = "pi-roam"
 	AgentFx             AgentType = "fx"
 	AgentPrimeAgent     AgentType = "prime-agent"
 	AgentOMP            AgentType = "omp"
@@ -652,6 +653,25 @@ var Registry = []AgentDef{
 		DefaultDirs: []string{".tau/sessions"},
 		IDPrefix:    "tau:",
 		FileBased:   true,
+	},
+	{
+		Type:        AgentPiRoam,
+		DisplayName: "Pi Roam",
+		EnvVar:      "PI_ROAM_DIR",
+		DefaultDirs: []string{
+			"Library/Application Support/Pi/pis",
+			".local/share/pi/pis",
+			"AppData/Local/Pi/pis",
+		},
+		IDPrefix:  "pi-roam:",
+		FileBased: true,
+		// Pi Roam keeps each store open while its session runs, and macOS reports
+		// no file events for writes to an open file.
+		PeriodicReconcile: true,
+		// Each Pi's server/store.sqlite holds credentials beside the session
+		// stores. Remote sync stays disabled until there is an allowlisted
+		// export schema, matching Omnigent's chat.db precedent.
+		RemoteSyncExcluded: true,
 	},
 	{
 		Type:        AgentPrimeAgent,
