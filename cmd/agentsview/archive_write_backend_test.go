@@ -383,7 +383,10 @@ func TestRunPGWatchStartupSyncFallsBackAfterAbortedResync(t *testing.T) {
 	assert.False(t, engine.LastSync().IsZero())
 }
 
-type startupDiscoveryFailureFactory struct{ err error }
+type startupDiscoveryFailureFactory struct {
+	err            error
+	beforeDiscover func()
+}
 
 func (f startupDiscoveryFailureFactory) Definition() parser.AgentDef {
 	return parser.AgentDef{Type: parser.AgentCowork, FileBased: true}
@@ -398,11 +401,12 @@ func (f startupDiscoveryFailureFactory) NewProvider(
 ) parser.Provider {
 	return &startupDiscoveryFailureProvider{
 		Def: f.Definition(), Config: cfg,
-		err: f.err,
+		err: f.err, beforeDiscover: f.beforeDiscover,
 	}
 }
 
 type startupDiscoveryFailureProvider struct {
+	beforeDiscover func()
 	parser.ProviderBase
 	err error
 }
@@ -410,6 +414,9 @@ type startupDiscoveryFailureProvider struct {
 func (p *startupDiscoveryFailureProvider) Discover(
 	context.Context,
 ) ([]parser.SourceRef, error) {
+	if p.beforeDiscover != nil {
+		p.beforeDiscover()
+	}
 	return nil, p.err
 }
 

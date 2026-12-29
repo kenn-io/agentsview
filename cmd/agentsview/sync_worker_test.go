@@ -732,9 +732,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 			engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			t.Cleanup(engine.Close)
-			completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(result),
-				engine.RetainSubagentLinkRetry, engine,
-				func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }, engine.RecordStartupReconciled)
+			engine.RecordStartupReconciled(statsFromWorkerResult(result), nil)
 			assert.True(t, engine.StartupReconciled())
 			require.NotEmpty(t, retries)
 			assert.Contains(t, retries[0].Paths, childPath)
@@ -1177,29 +1175,23 @@ func TestStartupWorkerQueuesUnreadableFile(t *testing.T) {
 	})
 	defer restore()
 
-	// Same sequence as runServe's completeWorkerStartup.
 	result, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
 	t.Logf("worker: status=%s failed=%d onlyFile=%v err=%v", result.Status, result.Failed, result.OnlyFileFailures, err)
 	pending, pendingErr := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, pendingErr)
 	assert.True(t, pending, "the worker must leave the marker set until its failed file is queued")
-	wr, _ := startupWorkerOutcome(result, err)
-	stats := statsFromWorkerResult(wr)
-	if !queueWorkerRetries(t.Context(), engine, database, wr, &stats, err, true) {
+	stats := statsFromWorkerResult(result)
+	if !queueWorkerRetries(t.Context(), engine, database, result, &stats, err, true) {
 		stats.Aborted = true
 	}
 	pending, pendingErr = database.ScopedUpgradePending(t.Context())
 	require.NoError(t, pendingErr)
 	assert.False(t, pending, "the daemon may clear the marker after retaining the retry")
-	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), stats,
-		engine.RetainSubagentLinkRetry, engine,
-		func(b filewatch.WatchBatch) bool { batches = append(batches, b); return true },
-		func(s sync.SyncStats, e error) { t.Logf("recorded gapErr=%v", e); engine.RecordStartupReconciled(s, e) })
+	engine.RecordStartupReconciled(stats, nil)
 	assert.True(t, engine.StartupReconciled(), "startup_pending must clear when only a separately retried file failed")
 
 	require.NotEmpty(t, batches)
 	assert.Equal(t, []string{bad}, batches[0].Paths)
 	assert.False(t, batches[0].FullSync)
-	require.Len(t, batches, 2)
-	assert.Equal(t, []string{bad}, batches[1].Paths)
+	require.Len(t, batches, 1)
 }

@@ -3335,6 +3335,17 @@ func (e *Engine) FinishStartupReconciled(stats SyncStats) {
 	e.notifyStartupReconciled()
 }
 
+// StartupAttemptFinished lets worker passes retry after a failed startup
+// without taking the writer away from a scoped upgrade still in progress.
+func (e *Engine) StartupAttemptFinished() bool {
+	select {
+	case <-e.startupAttemptReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // StartupReconciled reports whether a startup pass has already completed
 // authoritatively: the startupReconciledReady gate closes only on a successful
 // reconciliation, matching RunStartupSyncFallback's own re-run gate. The
@@ -3410,9 +3421,8 @@ func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *archive
 	})
 }
 
-// RunStartupSyncFallback performs the local sync that a daemon-launching
-// client was expected to request. The caller invokes it after a bounded grace
-// period when that request may have been abandoned.
+// RunStartupSyncFallback runs startup in the daemon unless a foreground
+// client already completed it.
 func (e *Engine) RunStartupSyncFallback(
 	ctx context.Context, onProgress ProgressFunc,
 ) (stats SyncStats, ran bool, err error) {
@@ -6491,18 +6501,15 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Promote pending scoped upgrades (CLI or startup), sole-writer
-	// passes (startup or first import), and forced
-	// full passes, such as the first import from a remote host, to batched
-	// writes. WriteSessionBatchContext isolates per-session SQL errors via
-	// savepoints, and WriteBatchBulkWithOutcomeContext isolates per-session
-	// preparation failures.
+	// Batched writes bypass the pass gate. Keep the daemon's startup pass
+	// interruptible so live watcher changes can take the lock between files.
 	fullPass := since.IsZero() && scope == nil
+	startup := ctx.Value(startupReconciliationKey{}) == true
 	if writeMode == sessionwrite.ModeDefault &&
-		(pendingUpgrade || (fullPass && (e.soleArchiveWriter.Load() || e.files.ForceFullParse))) {
+		((pendingUpgrade && (!startup || e.workerRetryHandoff)) || (fullPass && (e.soleArchiveWriter.Load() || e.files.ForceFullParse))) {
 		writeMode = sessionwrite.ModeBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
+	options := collectAndBatchOptions{skipVanishedSources: startup || pendingUpgrade}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
