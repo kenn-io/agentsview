@@ -306,6 +306,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 					defer ingestion.mu.Unlock()
 					return ingestion.watchers != nil
 				}, 10*time.Second, 10*time.Millisecond)
+				flushed, err := ingestion.FlushChanges(t.Context())
+				require.NoError(t, err)
+				require.False(t, flushed, "live changes alone cannot cover files missed during watcher registration")
 				writeRestartSession(t, cfg, "during-upgrade")
 				require.Eventually(t, engine.LiveSyncWaiting, 15*time.Second, 10*time.Millisecond)
 				// Let the admitted reads drain, but hold the final file until
