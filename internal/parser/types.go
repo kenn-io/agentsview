@@ -1690,6 +1690,11 @@ const SourceSubtypeCodexPatchEvent = "codex_patch_event"
 // SourceSubtypeCodexCommandFailure marks a failed command without a model call of its own.
 const SourceSubtypeCodexCommandFailure = "codex_command_failure"
 
+// IsCodexDerivedToolEvent reports whether a row describes work inside a model call.
+func IsCodexDerivedToolEvent(subtype string) bool {
+	return subtype == SourceSubtypeCodexPatchEvent || subtype == SourceSubtypeCodexCommandFailure
+}
+
 // SourceSubtypeInterrupted marks interrupted-request system rows.
 const SourceSubtypeInterrupted = "interrupted"
 

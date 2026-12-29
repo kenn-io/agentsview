@@ -242,7 +242,7 @@ func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 	provider := make([]ToolCallRow, 0, len(calls))
 	var previousPatch string
 	for _, call := range calls {
-		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent || call.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+		if parser.IsCodexDerivedToolEvent(call.SourceSubtype) {
 			continue
 		}
 		id := PatchID(call.ToolName, call.ToolUseID)
