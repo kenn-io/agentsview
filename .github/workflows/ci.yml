@@ -23,7 +23,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, diagnose-windows-directory-watch]
   # Run on every pull request regardless of base branch so stacked PRs that
   # target another feature branch (not just main) still get the full test,
   # lint, and e2e suite. The expensive desktop/tauri bundle builds are gated
@@ -39,7 +39,7 @@ permissions:
 # Timeout p99 measurements: https://github.com/kenn-io/agentsview/pull/2547
 jobs:
   changes:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.ref != 'refs/heads/diagnose-windows-directory-watch' && (github.event_name == 'pull_request' || github.event_name == 'push')
     runs-on: namespace-profile-linux-1cpu
     timeout-minutes: 5
     permissions:
@@ -107,7 +107,7 @@ jobs:
 
   release-commands:
     needs: changes
-    if: ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) }}
+    if: ${{ github.ref != 'refs/heads/diagnose-windows-directory-watch' && (github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'release-commands')) ) }}
     uses: ./.github/workflows/release-commands.yml
 
   lint:
@@ -116,7 +116,7 @@ jobs:
       # The Makefile's default, named here so the cache restore and save use it.
       GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
     needs: changes
-    if: &go-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    if: &go-lane ${{ github.ref != 'refs/heads/diagnose-windows-directory-watch' && (!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) ) }}
     # Merge groups use Namespace so the queue does not wait for GitHub-hosted
     # runners; see docs/agents/build.md#ci-runner-policy.
     # golangci-lint runs out of memory on the 8 GB 4-CPU profile.
@@ -186,7 +186,7 @@ jobs:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
     needs: changes
-    if: &frontend-lane ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend')) }}
+    if: &frontend-lane ${{ github.ref != 'refs/heads/diagnose-windows-directory-watch' && (!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend')) ) }}
     runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -689,7 +689,7 @@ jobs:
   # merge groups skip them.
   test-extended:
     needs: changes
-    if: &go-lane-outside-queue ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    if: &go-lane-outside-queue ${{ github.ref != 'refs/heads/diagnose-windows-directory-watch' && (github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) ) }}
     name: *go-test-name
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -716,7 +716,7 @@ jobs:
   # Pull requests skip this job; see docs/agents/build.md#checks-that-wait-for-main.
   test-startup:
     needs: changes
-    if: &go-lane-on-main ${{ github.event_name != 'merge_group' && github.event_name != 'pull_request' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    if: &go-lane-on-main ${{ github.ref != 'refs/heads/diagnose-windows-directory-watch' && (github.event_name != 'merge_group' && github.event_name != 'pull_request' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) ) }}
     name: *go-test-name
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -839,7 +839,7 @@ jobs:
   # Owns Windows Rust test coverage for PR and main-push desktop artifacts.
   desktop-windows-unit:
     needs: changes
-    if: ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'desktop')) }}
+    if: ${{ github.ref != 'refs/heads/diagnose-windows-directory-watch' && (github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'desktop')) ) }}
     name: Desktop Unit Tests (Windows)
     runs-on: windows-latest
     timeout-minutes: 10
@@ -1267,3 +1267,63 @@ jobs:
       - name: Print Playwright browser server logs on failure
         if: failure() && steps.browser_server.outcome == 'success'
         run: docker logs playwright-browser-server
+  diagnostic:
+    if: github.ref == 'refs/heads/diagnose-windows-directory-watch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        port: [default, unlimited]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/windows-go-paths
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache-restore
+        with:
+          group: test-${{ runner.os }}-${{ runner.arch }}
+      - uses: msys2/setup-msys2@v2.33.0
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+          path-type: inherit
+      - name: Restore pricing snapshot
+        run: go run ./internal/pricing/cmd/litellm-snapshot -restore
+      - name: Remove the completion port thread limit
+        if: matrix.port == 'unlimited'
+        shell: pwsh
+        run: |
+          $path = 'internal/parser/codex/codex_thread_watch_windows.go'
+          $source = Get-Content -Raw $path
+          $source.Replace('windows.InvalidHandle, 0, 0, 0)', 'windows.InvalidHandle, 0, 0, ^uint32(0))') | Set-Content $path
+      - name: Reproduce with active polling threads
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          go test -tags fts5 ./internal/parser/codex -run '^TestCodexThreadWatchWithBusyPollingThreads$' -json -count=1 -timeout=20m | Tee-Object -FilePath contention.json
+          exit $LASTEXITCODE
+        env:
+          CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+      - name: Exercise the existing directory cache tests
+        shell: pwsh
+        run: |
+          go test -tags fts5 ./internal/parser/codex -run 'TestCodex(ThreadWatch|ForkInventory)' -json -count=1 -timeout=20m | Tee-Object -FilePath inventory.json
+          exit $LASTEXITCODE
+        env:
+          CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+      - name: Save test evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-watch-${{ matrix.port }}
+          path: |
+            contention.json
+            inventory.json
