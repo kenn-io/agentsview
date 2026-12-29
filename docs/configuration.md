@@ -2907,7 +2907,7 @@ build digests either way. When enabled:
   background while sync keeps running.
 - A PostgreSQL push reviews every waiting session first so the mirror receives
   current findings, holding sync until that finishes.
-- Sessions over 2,000 message, tool-call, and result-event rows or 4 MiB of
+- Sessions over 100,000 message, tool-call, and result-event rows or 128 MiB of
   stored text are marked skipped instead of reviewed. A new or rebuilt digest
   lists these sessions separately. They do not count toward sessions scanned
   or keep the date pending. Older digests have no skip list until rebuilt.
