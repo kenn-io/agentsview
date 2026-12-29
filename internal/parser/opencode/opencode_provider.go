@@ -1355,19 +1355,13 @@ func (s OpenCodeFormatSourceSet) changedWatermarkSources(
 					return ctx.Err()
 				}
 				cursor.Failed = true
-			} else if found {
-				if row.Suppressed {
-					return nil
-				}
-				if meta.FileMtime <= row.CoveredThroughNS {
-					if meta.ReplyMtime <= row.MTimeNS {
-						return nil
-					}
-					// Carry the new reply past the per-source watermark check.
-					meta.FileMtime = meta.ReplyMtime
-				}
+			} else if found && (row.Suppressed ||
+				(meta.FileMtime <= row.CoveredThroughNS && meta.ReplyMtime <= row.MTimeNS)) {
+				return nil
 			}
 		}
+		// The per-source check also needs the reply time when paging fails.
+		meta.FileMtime = max(meta.FileMtime, meta.ReplyMtime)
 		source, ok := s.sqliteSourceRefFromMeta(root, meta)
 		if !ok {
 			return nil

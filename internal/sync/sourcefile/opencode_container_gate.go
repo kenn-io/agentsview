@@ -612,6 +612,10 @@ func (fp *Processor) sqliteContainerSourceFresh(ctx context.Context, file parser
 	// Rehydration keeps the candidate path for archive identity, so gate the
 	// source that the provider resolved for this pass.
 	if file.ProviderSource != nil {
+		// A watcher can see a reply that a trusted session listing missed.
+		if _, ok := opencode.SourceWatermarkOnlyMTimeNS(*file.ProviderSource); ok {
+			return false
+		}
 		if path := ProviderDiscoveredPath(*file.ProviderSource); path != "" {
 			file.Path = path
 		}
@@ -627,15 +631,9 @@ func (fp *Processor) sqliteContainerSourceFresh(ctx context.Context, file parser
 		return false
 	}
 	current, ok := pass.Captured[dbPath]
-	if !ok || pass.Failed[dbPath] {
-		fp.ContainerMu.Unlock()
-		return false
-	}
-	// A full digest listing is the authoritative verification for this pass.
-	// It must reach the per-session fingerprint path even when a prior
-	// watermark pass promoted the same container state to trusted; otherwise
-	// child-only edits remain hidden behind the container-level skip.
-	if pass.FullDigestListed[dbPath] {
+	// Full digests must reach the per-session check even if a prior
+	// watermark pass trusted the same container state.
+	if !ok || pass.Failed[dbPath] || pass.FullDigestListed[dbPath] {
 		fp.ContainerMu.Unlock()
 		return false
 	}

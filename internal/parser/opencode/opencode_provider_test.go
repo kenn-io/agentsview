@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1809,9 +1810,12 @@ func TestOpenCodeChangedPathWatermarkMergeFailsOpenOnPagerError(t *testing.T) {
 	t.Parallel()
 	dbPath, seeder, _ := opencodefixture.NewDB(t)
 	seeder.AddProject("proj", "/home/user/app")
-	const base = int64(1779012000000)
-	seeder.AddSession("ses-a", "proj", "", "a", base, base)
-	seeder.AddSession("ses-b", "proj", "", "b", base, base)
+	base := time.Now().UnixMilli() - 2
+	for _, id := range []string{"ses-a", "ses-b"} {
+		seeder.AddSession(id, "proj", "", id, base, base)
+		seeder.AddMessage("reply-"+id, id, base+1, base+2,
+			fmt.Sprintf(`{"role":"assistant","time":{"completed":%d}}`, base+2))
+	}
 
 	provider, ok := newTestProvider(parser.AgentOpenCode, parser.ProviderConfig{
 		Roots: []string{filepath.Dir(dbPath)}, Machine: "local",
@@ -1833,6 +1837,11 @@ func TestOpenCodeChangedPathWatermarkMergeFailsOpenOnPagerError(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, sources, 2,
 		"a pager failure must keep every source for the per-file gates")
+	for _, source := range sources {
+		watermark, ok := SourceWatermarkOnlyMTimeNS(source)
+		require.True(t, ok)
+		assert.Equal(t, (base+2)*1_000_000, watermark, source.DisplayPath)
+	}
 }
 
 // TestOpenCodeChangedPathWatermarkMergeMaterializesOnlyChangedBatch is the

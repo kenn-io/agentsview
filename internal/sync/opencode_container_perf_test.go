@@ -109,12 +109,14 @@ func TestOpenCodeLaunchSkipsUnchangedSessions(t *testing.T) {
 
 func TestOpenCodeWatcherShowsReplyFromFailedTurn(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		queued bool
-		age    time.Duration
+		name            string
+		queued          bool
+		syncBeforeEvent bool
+		age             time.Duration
 	}{
 		{name: "failed turn"},
 		{name: "queued prompt", queued: true},
+		{name: "full sync before watcher event", syncBeforeEvent: true},
 		{name: "idle session", age: 25 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,6 +142,9 @@ func TestOpenCodeWatcherShowsReplyFromFailedTurn(t *testing.T) {
 				`UPDATE message SET data = ?, time_updated = ? WHERE id = 'reply'`,
 				fmt.Sprintf(`{"role":"assistant","time":{"completed":%d},"error":{"name":"MessageAbortedError"}}`, finished), finished)
 
+			if tc.syncBeforeEvent {
+				env.Engine.SyncAll(t.Context(), nil)
+			}
 			scans := opencode.OpenCodeContainerChildScans()
 			require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
 			if tc.age > 0 {
