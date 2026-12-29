@@ -3608,17 +3608,28 @@ AGENTSVIEW_DATA_DIR=/tmp/av-test agentsview serve
 
 ### Search text in images
 
-AgentsView can index text inside retained tool-result images using a local
-GLM-OCR service. Enable it in [configuration](configuration.md#image-text) and
-restart the daemon.
+AgentsView can find text inside pasted screenshots and retained tool-result
+images. Set `enabled = true` and `local = true` under
+[`[image_text]`](configuration.md#image-text) and restart the daemon. For
+example, this finds a pasted screenshot of a terminal showing that error:
 
-The endpoint must be an `http://` URL on a loopback host with an explicit port
-and the path `/glmocr/parse`. It defaults to
-`http://127.0.0.1:30004/glmocr/parse` and must serve the
+```bash
+agentsview session search 'connection refused' --in messages
+```
+
+The local reader needs no GPU. It reads PNG and JPEG images up to 20 MiB and
+8,192 pixels per side, and skips others.
+
+If you run a GLM-OCR service with vLLM, omit `local` and set `endpoint` if yours
+isn't the default, `http://127.0.0.1:30004/glmocr/parse`. The endpoint must be
+an `http://` URL on a loopback host with an explicit port and the path
+`/glmocr/parse`. It must serve the
 [Docbank v0.17.0 deployment](https://github.com/kenn-io/docbank/tree/v0.17.0/deploy/glmocr),
-which requires an NVIDIA GB10 host. AgentsView reads PNG, JPEG, and WebP
-images up to 64 MiB stored inline or in the asset directory. It skips and logs
-larger images, and it skips images in other formats. Indexing starts with the
+which requires an NVIDIA GB10 host. This service reads PNG, JPEG, and WebP
+images up to 64 MiB stored inline or in the asset directory. AgentsView skips and logs
+larger images, and it skips images in other formats.
+
+Indexing starts with the
 daemon and continues in the background, so searches can return partial results
 at first. AgentsView checks for new images every minute and retries missing or
 damaged assets and failed extractions with backoff. You can search image text

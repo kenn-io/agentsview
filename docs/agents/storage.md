@@ -568,18 +568,18 @@ reports truncation, omitted fork branches are not tombstoned as source-missing.
 
 ### Emptied transcripts
 
-Keep archived messages when a transcript parses to no messages, even if the
-file grew. Count withdrawn messages as present. Factory and CodeBuddy allow
-empty replacements. Honor Grok summaries, Junie history edits, and Tau's
-selection of an empty branch.
-Honor explicit rollbacks in the Hermes and Augure Desktop databases.
+Keep archived messages when a transcript parses to no messages, even if the file
+grew. Count withdrawn messages as present. Factory and CodeBuddy allow empty
+replacements. Honor Grok summaries, Junie history edits, and Tau's selection of
+an empty branch. Honor explicit rollbacks in the Hermes and Augure Desktop
+databases.
 
 On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
-OMP append only messages beyond the saved message count; new messages up to
-that count aren't shown by that append. A local Codex fork
-keeps its own messages after removing parent replay. If the fork header
-survives, saved messages can remain alongside new ones. A zero-byte file
-loses that header, so a refill can replace the saved messages.
+OMP append only messages beyond the saved message count; new messages up to that
+count aren't shown by that append. A local Codex fork keeps its own messages
+after removing parent replay. If the fork header survives, saved messages can
+remain alongside new ones. A zero-byte file loses that header, so a refill can
+replace the saved messages.
 
 ### Compacted sources
 
@@ -2248,21 +2248,38 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using the configured
-local GLM-OCR service. Data version 234 prevents older builds from modifying
-archives whose prompt-image text they cannot maintain. It caches normalized text
-by decoded image hash and processor identity, and tracks current occurrences in
-the same transaction as messages and tool results. The first enabled pass builds
-occurrences for existing archives. Extraction passes start requests for two
-minutes; each request stops after Docbank's timeout. Each image is read from a
-copy whose bytes match its hash, and its type is detected from those bytes.
-Failed requests and missing or corrupt copies retry with backoff; oversized
-images, verified bytes that are not PNG, JPEG, or WebP, and invalid input are
-terminal. A full archive rebuild preserves cache entries for retained images and
-rebuilds their occurrences. Removing the last occurrence removes its cached text
-during the next pass. Disabling image text and restarting removes cached text
-and mirror matches; re-enabling extracts it again. Usage-only archives do not
-store image text.
+and offloaded tool-result images and prompt screenshots using GLM-OCR. With
+`local = true`, Kennembed runs the model on the same machine; otherwise the
+daemon calls the configured vLLM service. Data version 234 prevents older builds
+from modifying archives whose prompt-image text they cannot maintain. The daemon
+caches normalized text by decoded image hash and processor identity, and tracks
+current occurrences in the same transaction as messages and tool results. The
+first enabled pass builds occurrences for existing archives. Extraction passes
+start requests for two minutes; each request stops after Docbank's timeout. Each
+image is read from a copy whose bytes match its hash, and its type is detected
+from those bytes.
+
+Failures are handled by cause:
+
+- If Kennembed can't be installed or started, or can't load the model, the pass
+  ends without counting an attempt against the image.
+- If Kennembed disconnects during a read, that image retries with backoff and
+  the pass ends.
+- Other failed requests and missing or corrupt copies retry with backoff.
+- Oversized images, unsupported formats, invalid input, and local answers cut
+  off before the end are terminal.
+
+When the local reader is unavailable, the daemon logs once per failing step
+(install, server lookup, model load, or lost connection) and once for a server
+that needs a restart, then again only after a read succeeds. When the reader
+changes, the previous reader's text stays until the new reader returns nonempty
+text for that image.
+
+A full archive rebuild preserves cache entries for retained images and rebuilds
+their occurrences. Removing the last occurrence removes its cached text during
+the next pass. Disabling image text and restarting removes cached text and
+mirror matches; re-enabling extracts it again. Usage-only archives do not store
+image text.
 
 Successful text is published to PostgreSQL and ClickHouse as session-owned
 `image_text` rows keyed by the message, tool call, or result event, image index,
