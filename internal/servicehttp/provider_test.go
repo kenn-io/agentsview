@@ -3,6 +3,7 @@ package servicehttp
 import (
 	"context"
 	"encoding/json/v2"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -218,6 +219,60 @@ func testProviderServer(t *testing.T, endpoint string) (Server, string) {
 	server, err := NewRemoteServer(cfg, "")
 	require.NoError(t, err)
 	return server, log
+}
+
+func TestProviderPreservesRequestAuthorization(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/view/explicit", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, []string{"Bearer caller-token"}, r.Header.Values("Authorization"))
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	mux.HandleFunc("/view/api/v1/version", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer first-token", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"api_version":77}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	server, log := testProviderServer(t, srv.URL)
+	// A 401 for the caller's token must neither start the helper nor
+	// invalidate a credential already cached by a previous probe.
+	for i := range 2 {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/explicit", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer caller-token")
+		resp, err := server.Client(0).Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		if i == 0 {
+			assert.NoFileExists(t, log)
+		}
+		_, err = server.Probe(t.Context())
+		require.NoError(t, err)
+	}
+	data, err := os.ReadFile(log)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(data), "\n"))
+}
+
+func TestProviderSuppliesAuthorizationBeforeSigning(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
+	srv := signedReaderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer first-token", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"api_version":77}`)
+	})
+	server, err := NewRemoteServer(config.RemoteConfig{
+		URL:                srv.URL,
+		Certificate:        string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})),
+		CredentialProvider: providerCommand("ready", filepath.Join(t.TempDir(), "requests")),
+	}, "")
+	require.NoError(t, err)
+	caps, err := server.Probe(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 77, caps.APIVersion)
 }
 
 func TestProviderRenewsAfterUnauthorized(t *testing.T) {

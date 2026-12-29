@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/requestsign"
 )
 
 // Server keeps the target and its credentials together across probes,
@@ -68,6 +69,18 @@ type remoteTransport struct {
 	provider *credentialProvider
 }
 
+// WithRequestSigner leaves the shared transport unchanged. Only this client
+// signs the request after RoundTrip has chosen its bearer token.
+func (tr *remoteTransport) WithRequestSigner(signer *requestsign.Signer) (http.RoundTripper, error) {
+	next, err := signer.Transport(tr.next)
+	if err != nil {
+		return nil, err
+	}
+	signed := *tr
+	signed.next = next
+	return &signed, nil
+}
+
 func (tr *remoteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	lease, err := tr.authorize(req)
 	if err != nil {
@@ -95,7 +108,7 @@ func (tr *remoteTransport) authorize(req *http.Request) (*providerLease, error) 
 		!strings.HasPrefix(path.Clean(req.URL.Path), strings.TrimRight(tr.base.Path, "/")+"/") {
 		return nil, errors.New("request outside configured remote")
 	}
-	if tr.provider == nil {
+	if tr.provider == nil || req.Header.Get("Authorization") != "" {
 		return nil, nil
 	}
 	return tr.provider.credential(req.Context())
