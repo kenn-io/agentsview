@@ -311,7 +311,7 @@
     <LoadError message={loadError} onRetry={refresh} />
   {:else if loading && files.length === 0}
     <LoadingState label={m.recent_edits_loading()} />
-  {:else if files.length === 0}
+  {:else if files.length === 0 && !hasMore}
     <EmptyState align="top" title={m.recent_edits_empty()}>
       {#snippet icon()}
         <PencilIcon size="24" strokeWidth="1.75" />

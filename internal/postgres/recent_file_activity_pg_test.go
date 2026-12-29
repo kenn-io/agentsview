@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -465,4 +466,77 @@ func TestPGRecentFileActivityRecordedDirectories(t *testing.T) {
 	assert.Equal(t, 2, res.Files[0].SessionCount)
 	assert.Len(t, res.Files[0].Calls, 2)
 	assert.Equal(t, "/proj/two/a.go", res.Files[1].FilePath)
+}
+
+func TestPGRecentFileActivityPagePaths(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	url := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, url)
+	defer pg.Close()
+	reInsertSession(t, pg, "edits", "proj", "")
+	_, err := pg.ExecContext(ctx, "UPDATE sessions SET cwd = '/proj/sub'")
+	require.NoError(t, err)
+	for i, edit := range []struct{ path, ts string }{
+		{"../a.go", "2026-06-24T10:00:00Z"},
+		{"/proj/a.go", "2026-06-24T12:00:00Z"},
+		{"../b.go", "2026-06-24T11:00:00.31Z"},
+		{"../c.go", "2026-06-24T11:00:00.310Z"},
+		{"../d.go", "2026-06-24T11:00:00Z"},
+	} {
+		reAddEdit(t, pg, "edits", i, 0, edit.path, edit.ts)
+	}
+	store := reNewStore(t, url)
+	defer store.Close()
+
+	var paths []string
+	offset, hasMore, err := analyticsdb.ResolveActivityPaths(ctx, analyticsdb.RecentFileActivityParams{Limit: 1}, db.PostgresQueryDialect(), pg.QueryContext, func(_, _, recorded, _, _ string) error {
+		paths = append(paths, recorded)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, hasMore)
+	assert.Zero(t, offset)
+	assert.ElementsMatch(t, []string{"../a.go", "/proj/a.go"}, paths)
+
+	p := analyticsdb.RecentFileActivityParams{Limit: 200, Search: "../"}
+	all, err := store.RecentFileActivity(ctx, p)
+	require.NoError(t, err)
+	require.Len(t, all.Files, 4)
+	assert.Equal(t, "/proj/a.go", all.Files[0].FilePath)
+	assert.Len(t, all.Files[0].Calls, 2)
+
+	p.Limit = 2
+	var files []analyticsdb.FileActivity
+	for p.Offset = 0; p.Offset < len(all.Files); p.Offset += p.Limit {
+		page, err := store.RecentFileActivity(ctx, p)
+		require.NoError(t, err)
+		assert.Equal(t, p.Offset+p.Limit < len(all.Files), page.HasMore)
+		files = append(files, page.Files...)
+	}
+	assert.Equal(t, all.Files, files)
+}
+
+func TestPGRecentFileActivityPageWithoutTimestamps(t *testing.T) {
+	t.Parallel()
+	url := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, url)
+	defer pg.Close()
+	reSeedEdit(t, pg, "proj", "a", 5, 0, "z.go", "")
+	reSeedEdit(t, pg, "proj", "b", 1, 0, "y.go", "")
+	reAddEdit(t, pg, "b", 2, 0, "x.go", "")
+	reInsertToolCall(t, pg, "b", 2, 1, "a.go", "Edit")
+
+	for i, want := range []string{"a.go", "x.go", "y.go", "z.go"} {
+		var paths []string
+		p := analyticsdb.RecentFileActivityParams{Limit: 1, Offset: i}
+		offset, more, err := analyticsdb.ResolveActivityPaths(t.Context(), p, db.PostgresQueryDialect(), pg.QueryContext, func(_, _, recorded, _, _ string) error {
+			paths = append(paths, recorded)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{want}, paths)
+		assert.Zero(t, offset)
+		assert.Equal(t, i < 3, more)
+	}
 }
