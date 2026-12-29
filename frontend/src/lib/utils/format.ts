@@ -131,8 +131,14 @@ export interface HighlightSegment {
  * whitespace-separated words, quotes included.
  */
 export function searchTerms(raw: string): string[] {
-  const query = raw.trim();
-  if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
+  const trimmed = raw.trim();
+  // Mirror lexical.StraightQuotes: leave guillemets inside quoted text alone.
+  const query = trimmed
+    .replace(/[“”„]/g, '"')
+    .replace(/"[^"]*"?|«[^«»"]*»/g, (part) =>
+      part.startsWith('"') ? part : `"${part.slice(1, -1)}"`,
+    );
+  if (!query.startsWith('"')) return trimmed.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
   let current = "";
   let inQuote = false;
