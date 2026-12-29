@@ -30,7 +30,7 @@ func (store *Searcher) prepareMessageFTSQuery(
 }
 
 func (store *Searcher) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := db.StraightSearchQuotes(strings.TrimSpace(raw))
 	typed := db.PrepareFTSQuery(trimmed)
 	prepared := messageFTSFold(ctx, store.Reader().QueryRowContext)(typed)
 	// plain and literals are matched against stored text, so they stay as typed.

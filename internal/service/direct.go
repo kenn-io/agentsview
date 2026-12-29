@@ -1544,6 +1544,9 @@ func (b *directBackend) SearchContent(
 		Limit:         req.Limit,
 		Cursor:        req.Cursor,
 	}
+	if req.Mode == "fts" || req.Mode == "hybrid" {
+		filter.Pattern = db.StraightSearchQuotes(req.Pattern)
+	}
 	var page db.ContentSearchPage
 	candidateTruncated := false
 	if len(req.Concepts) > 0 && (req.FailedOnly || req.Tool != "" || req.Operation != "") {

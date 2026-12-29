@@ -132,6 +132,14 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 		require.Len(t, hits, 1)
 		assert.Equal(t, "match", hits[0].sessionID)
 	}
+
+	const phrase = "«登录 页面»"
+	page, err := d.Search(ctx, db.SearchFilter{Query: phrase})
+	require.NoError(t, err)
+	assert.Empty(t, page.Results)
+	content, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: phrase, Mode: "fts"})
+	require.NoError(t, err)
+	assert.Empty(t, content.Matches)
 }
 
 func TestCJKSearchImage(t *testing.T) {
