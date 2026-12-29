@@ -81,6 +81,16 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 			[]wordHit{{"tool", "tool_result", 0}},
 		},
 		{
+			"guillemets delimit a substring across sources",
+			db.ContentSearchFilter{Pattern: `«invoice rounding decision»`},
+			[]wordHit{{"tool", "tool_result", 0}},
+		},
+		{
+			"guillemets delimit tool-only substrings",
+			db.ContentSearchFilter{Pattern: `«invoices need»`, Sources: []string{"tool_result"}},
+			[]wordHit{{"curly-tool", "tool_result", 0}},
+		},
+		{
 			"curly quotes also delimit tool-only substrings",
 			db.ContentSearchFilter{Pattern: `“invoices need”`, Sources: []string{"tool_result"}},
 			[]wordHit{{"curly-tool", "tool_result", 0}},

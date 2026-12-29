@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"go.kenn.io/kit/search/lexical"
+
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -32,6 +34,9 @@ func cjkPhraseText(pattern string, span []int) string {
 }
 
 func cjkContentTerms(pattern string) []string {
+	if strings.Contains(pattern, "«") {
+		pattern = lexical.StraightQuotes(pattern)
+	}
 	fields, start := []string{}, 0
 	for _, span := range cjkQuotedPhrase.FindAllStringSubmatchIndex(pattern, -1) {
 		fields = append(fields, strings.Fields(pattern[start:span[0]])...)

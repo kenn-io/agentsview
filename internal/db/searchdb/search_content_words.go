@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/kit/search/lexical"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/searchtext"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -152,7 +154,11 @@ func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR "
 
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
-	runes := []rune(strings.TrimSpace(pattern))
+	trimmed := strings.TrimSpace(pattern)
+	if strings.HasPrefix(trimmed, "«") {
+		trimmed = lexical.StraightQuotes(trimmed)
+	}
+	runes := []rune(trimmed)
 	if len(runes) < 2 {
 		return pattern, false
 	}
