@@ -49,7 +49,7 @@ func (e *Engine) sessionSourcesCurrent(ctx context.Context, sessionID string) bo
 		return false
 	}
 	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
-	path := e.FindSourceFile(ctx, sessionID)
+	path := e.refreshSourceFile(ctx, sessionID, def, true)
 	if path != "" && !e.files.StatDigestCurrent(ctx, def.Type, path) {
 		return false
 	}
