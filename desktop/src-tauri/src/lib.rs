@@ -2157,7 +2157,7 @@ fn startup_error_script(title: &str, message: &str, detail: &str, footer: &str) 
                 status.insertAdjacentElement('afterend', detail);\
             }}\
             detail.textContent = {detail};\
-            detail.style.cssText = 'margin:14px 0 0;padding:12px;border:1px solid #f0b8b8;border-radius:8px;background:#fff7f7;color:#5f1f1f;font:12px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;max-height:280px;overflow:auto;';\
+            detail.style.cssText = 'margin:14px 0 0;padding:12px;border:1px solid var(--detail-border,#f0b8b8);border-radius:8px;background:var(--detail-bg,#fff7f7);color:var(--detail-ink,#5f1f1f);font:12px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;max-height:280px;overflow:auto;';\
             var meter = document.querySelector('.meter');\
             if (meter) meter.style.display = 'none';\
             var stages = document.querySelector('.stage-list');\
