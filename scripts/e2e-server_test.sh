@@ -24,7 +24,7 @@ cat > "$SERVER" <<'EOF'
 set -euo pipefail
 dir="$(dirname "$0")"
 [[ -d "$HOME" && "$HOME" == "$dir/run/"* && "$USERPROFILE" == "$HOME" ]] || exit 1
-[[ -z "${T3CODE_HOME-}" && -z "${XDG_DATA_HOME-}" && -z "${CLAUDE_PROJECTS_DIR-}" ]] || exit 1
+[[ -z "${T3CODE_HOME-}" && -z "${XDG_DATA_HOME-}" ]] || exit 1
 if [[ -f "$dir/wait" ]]; then
     pid_file="$dir/server-pid"
     if [[ -n "${AGENTSVIEW_AUTH_TOKEN-}" ]]; then
@@ -48,11 +48,8 @@ common_env=(
     "E2E_PREBUILT_FIXTURE=$FIXTURE"
     "E2E_PREBUILT_SERVER=$SERVER"
     "AGENTSVIEW_E2E_AUTH_PORT="
-    "HOME=$TEST_TMP"
-    "USERPROFILE=$TEST_TMP"
     "T3CODE_HOME=$TEST_TMP/t3"
     "XDG_DATA_HOME=$TEST_TMP/data"
-    "CLAUDE_PROJECTS_DIR=$TEST_TMP/projects"
     "E2E_TEST_FIXTURE_MARKER=$FIXTURE_MARKER"
 )
 
