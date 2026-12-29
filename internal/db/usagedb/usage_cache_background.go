@@ -719,6 +719,9 @@ func ensureUsageRollupsAcross(ctx context.Context, cache *UsageCache, snapshot u
 // advanceUsageCoverage reports whether every retained timezone could use
 // the journal. A concurrent claim winner can leave work for the next tick.
 func (store *Usage) advanceUsageCoverage(ctx context.Context, cache *UsageCache, cursor bool) (bool, error) {
+	if err := cache.sweepDeletionJournal(ctx, store); err != nil {
+		return false, err
+	}
 	locations, err := usageBackfillLocations(ctx, cache, (UsageFilter{}).Location())
 	if err != nil {
 		return false, err

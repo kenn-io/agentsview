@@ -353,6 +353,11 @@ func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
 	assert.Zero(t, usageCacheCount(t, cache, "usage_cached_sessions"))
 	assert.Zero(t, usageCacheCount(t, cache, "usage_rollup_installs"),
 		"deletion hygiene must reclaim every timezone rollup for the session")
+	through, err := database.SessionDeletionPublicationRevision(t.Context())
+	require.NoError(t, err)
+	require.Positive(t, through)
+	assert.Equal(t, fmt.Sprint(through), readUsageCacheMetadata(t, cache.DB)[UsageCacheMetadataDeletionRevision],
+		"exports should not replay deletions already swept by a warm backfill")
 }
 
 func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.T) {
