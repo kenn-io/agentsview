@@ -1470,9 +1470,10 @@ curl "http://127.0.0.1:8080/api/v1/sessions/<session-id>/md?depth=all&reveal=tru
   -o session-context.md
 ```
 
-Only a request made directly from localhost can use `reveal`. A remote or
-proxied request that asks for it receives HTTP 403, the same rule as revealing
-secrets in search and the secrets list.
+Only a direct localhost request can use `reveal=true`. Remote requests and
+requests with [proxy headers](/docs/remote-access/#local-access-behind-a-reverse-proxy)
+such as `Via` or any `X-Forwarded-*` header receive HTTP 403. This rule also
+applies to revealing secrets in search, the secrets list, and Gist publishing.
 
 ______________________________________________________________________
 
