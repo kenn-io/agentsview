@@ -613,7 +613,7 @@ func (fp *Processor) sqliteContainerSourceFresh(ctx context.Context, file parser
 	// source that the provider resolved for this pass.
 	if file.ProviderSource != nil {
 		// A watcher can see a reply that a trusted session listing missed.
-		if _, ok := opencode.SourceWatermarkOnlyMTimeNS(*file.ProviderSource); ok {
+		if src, ok := file.ProviderSource.Opaque.(opencode.OpenCodeFormatSource); ok && src.ReplyListed {
 			return false
 		}
 		if path := ProviderDiscoveredPath(*file.ProviderSource); path != "" {

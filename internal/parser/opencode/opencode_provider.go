@@ -315,6 +315,8 @@ type OpenCodeFormatSource struct {
 	// The engine may skip such a source against its stored composite
 	// watermark without resolving the child digest.
 	WatermarkOnly bool
+	// ReplyListed means a watcher listing found a finished-reply time.
+	ReplyListed bool
 }
 
 const (
@@ -1407,7 +1409,7 @@ func (s OpenCodeFormatSourceSet) sqliteSourceRefFromMeta(
 		src.MTimeNS = meta.FileMtime
 		src.CompositeMTime = meta.CompositeMtime
 		src.ChildDigest = meta.ChildDigest
-		src.WatermarkOnly = meta.WatermarkOnly
+		src.WatermarkOnly, src.ReplyListed = meta.WatermarkOnly, meta.ReplyMtime > 0
 		ref.Opaque = src
 	}
 	return ref, true
