@@ -3593,7 +3593,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
 			return err
 		}
-		if err := backfillToolCallReadFilePathsLocked(ctx, w); err != nil {
+		if err := runToolCallBatchesLocked(ctx, w, backfillToolCallReadFilePathsBatchLocked); err != nil {
 			return err
 		}
 		if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
@@ -4535,33 +4535,40 @@ func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) err
 
 // The original field backfill covered only edits and writes. Recover reads
 // from archived input even when the provider's recording is gone.
-func backfillToolCallReadFilePathsLocked(ctx context.Context, w *WriteHandle) error {
+func backfillToolCallReadFilePathsBatchLocked(ctx context.Context, w *WriteHandle, cursor *int64) (bool, error) {
 	var done bool
 	if err := w.QueryRow(ctx, `SELECT EXISTS(
 		SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
 		toolCallReadFilePathBackfillStatsKey).Scan(&done); err != nil {
-		return fmt.Errorf("checking read path backfill: %w", err)
+		return false, fmt.Errorf("checking read path backfill: %w", err)
 	}
 	if done {
-		return nil
+		return true, nil
+	}
+	maxID, done, err := nextToolCallBatch(ctx, w, *cursor)
+	if err != nil {
+		return false, fmt.Errorf("scanning read path batch: %w", err)
 	}
 	tx, err := w.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("beginning read path backfill: %w", err)
+		return false, fmt.Errorf("beginning read path backfill: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := RepairReadPathsTx(ctx, tx, ""); err != nil {
-		return err
+	if err := repairReadPathsTx(ctx, tx, " AND id > ? AND id <= ?", *cursor, maxID); err != nil {
+		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
-		return fmt.Errorf("marking read path backfill: %w", err)
+	if done {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
+			return false, fmt.Errorf("marking read path backfill: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing read path backfill: %w", err)
+		return false, fmt.Errorf("committing read path backfill: %w", err)
 	}
-	return nil
+	*cursor = maxID
+	return done, nil
 }
 
 // A replacement archive runs migrations before it has any sessions. Repair
@@ -4572,6 +4579,10 @@ func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 	if tempIDsTable != "" {
 		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
 	}
+	return repairReadPathsTx(ctx, tx, scope)
+}
+
+func repairReadPathsTx(ctx context.Context, tx *sql.Tx, scope string, args ...any) error {
 	// Keep the exact repair set for both updates, excluding calls without a
 	// usable path.
 	if _, err := tx.ExecContext(ctx, `
@@ -4585,7 +4596,7 @@ func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 		SELECT id, session_id, path
 		FROM paths WHERE path <> '';
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
-		WHERE tool_calls.id = r.id`); err != nil {
+		WHERE tool_calls.id = r.id`, args...); err != nil {
 		return fmt.Errorf("backfilling read paths: %w", err)
 	}
 	// Advance the mirror cursor even for same-millisecond or future markers.
@@ -4609,9 +4620,13 @@ func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 // resync (or the first populate) every row already carries the columns, so
 // later Opens skip the unindexed full-table NULL scan. Caller holds db.Mu.
 func (db *DB) backfillToolCallFieldsLocked(ctx context.Context, w *WriteHandle) error {
+	return runToolCallBatchesLocked(ctx, w, db.backfillToolCallFieldsBatchLocked)
+}
+
+func runToolCallBatchesLocked(ctx context.Context, w *WriteHandle, batch func(context.Context, *WriteHandle, *int64) (bool, error)) error {
 	var cursor int64
 	for {
-		done, err := db.backfillToolCallFieldsBatchLocked(ctx, w, &cursor)
+		done, err := batch(ctx, w, &cursor)
 		if done || err != nil {
 			return err
 		}

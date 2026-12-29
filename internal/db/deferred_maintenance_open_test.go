@@ -14,21 +14,26 @@ import (
 )
 
 func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it shrinks the package batch size.
+	t.Cleanup(db.SetToolCallFilesBatchSizeForTest(2))
 	ctx := t.Context()
 	d := coretest.Open(t)
 	path := d.Path()
 	coretest.InsertSession(t, d, "archive", "proj")
 	coretest.InsertMessages(t, d, coretest.UserMsg("archive", 0, "hello"))
 	w := d.Writer()
-	_, err := w.Exec(ctx, `INSERT INTO tool_calls
-		(message_id, session_id, tool_name, category, input_json, call_index)
-		SELECT id, session_id, 'list_directory', 'Read', '{"dir_path":"src"}', 0 FROM messages`)
+	_, err := w.Exec(ctx, `WITH ids(id) AS (VALUES (1), (7), (20))
+		INSERT INTO tool_calls(id, message_id, session_id, tool_name, category, input_json, call_index)
+		SELECT ids.id, m.id, m.session_id, 'list_directory', 'Read', '{"dir_path":"src"}', ids.id FROM messages m, ids`)
 	require.NoError(t, err)
 	needed, err := db.DeferredMaintenanceNeededLockedForTest(d, ctx, w)
 	require.NoError(t, err)
 	require.False(t, needed)
 	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, db.ToolCallReadFilePathBackfillStatsKeyForTest)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `CREATE TRIGGER stop_read_paths BEFORE INSERT ON stats
+		WHEN NEW.key = '`+db.ToolCallReadFilePathBackfillStatsKeyForTest+`'
+		BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -42,13 +47,24 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 		db.DeferredMaintenanceStatsKeyForTest, db.ToolCallFieldBackfillStatsKeyForTest).Scan(&oldMarkers))
 	require.Equal(t, 2, oldMarkers)
 	const state = `SELECT t.file_path, s.sync_marker, (SELECT value FROM stats WHERE key = ?)
-		FROM tool_calls t JOIN sessions s ON s.id = t.session_id`
+		FROM tool_calls t JOIN sessions s ON s.id = t.session_id WHERE t.id = 20`
 	var file sql.NullString
 	var marker, after string
 	var done sql.NullInt64
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &marker, &done))
 	assert.False(t, file.Valid)
 	assert.False(t, done.Valid)
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "stopped")
+	var repaired int
+	require.NoError(t, daemon.Reader().QueryRowContext(ctx, "SELECT count(*) FROM tool_calls WHERE file_path = 'src'").Scan(&repaired))
+	assert.Equal(t, 2, repaired, "only the last batch rolls back with the marker")
+	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &after, &done))
+	assert.False(t, file.Valid)
+	assert.False(t, done.Valid)
+	assert.Greater(t, after, marker)
+	marker = after
+	_, err = daemon.Writer().Exec(ctx, "DROP TRIGGER stop_read_paths")
+	require.NoError(t, err)
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, state, db.ToolCallReadFilePathBackfillStatsKeyForTest).Scan(&file, &after, &done))
 	assert.Equal(t, "src", file.String)

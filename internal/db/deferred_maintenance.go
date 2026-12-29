@@ -458,16 +458,15 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	var cursor int64
-	if err := db.runDeferredToolCallBackfill(ctx, func(ctx context.Context, w *WriteHandle) (bool, error) {
-		return db.backfillToolCallFieldsBatchLocked(ctx, w, &cursor)
-	}); err != nil {
-		return err
-	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return backfillToolCallReadFilePathsLocked(ctx, w)
-	}); err != nil {
-		return err
+	for _, batch := range []func(context.Context, *WriteHandle, *int64) (bool, error){
+		db.backfillToolCallFieldsBatchLocked, backfillToolCallReadFilePathsBatchLocked,
+	} {
+		var cursor int64
+		if err := db.runDeferredToolCallBackfill(ctx, func(ctx context.Context, w *WriteHandle) (bool, error) {
+			return batch(ctx, w, &cursor)
+		}); err != nil {
+			return err
+		}
 	}
 	if err := db.runDeferredToolCallBackfill(ctx, backfillToolCallFilesBatchLocked); err != nil {
 		return err
