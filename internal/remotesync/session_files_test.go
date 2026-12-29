@@ -164,9 +164,9 @@ func TestNestedCodexRunHomePreservesIndexAndMetadata(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{rollout, indexPath, metaPath}, listed)
 	_, err = PlanArchive(ctx, cfg, ArchiveRequest{TargetSet: targets, DeltaFiles: []string{secretPath}})
-	assert.ErrorIs(t, err, ErrFileNotAllowed)
+	require.ErrorIs(t, err, ErrFileNotAllowed)
 	_, err = PlanArchive(ctx, cfg, ArchiveRequest{TargetSet: targets, DeltaFiles: []string{outsideMeta}})
-	assert.ErrorIs(t, err, ErrFileNotAllowed)
+	require.ErrorIs(t, err, ErrFileNotAllowed)
 
 	mirror := t.TempDir()
 	db := dbtest.OpenTestDB(t)
