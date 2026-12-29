@@ -122,8 +122,16 @@ export interface HighlightSegment {
 const searchPhrase = /"(?:[^"]|"")*"|[“„]\s*([^“”„]*?)\s*[”“]|«\s*([^«»]*?)\s*»/g;
 
 /**
- * Like PrepareFTSQuery, use phrase syntax only for a leading quote.
- * A doubled quote inside a phrase is literal.
+ * Split plain snippet text into segments, flagging occurrences, ignoring case
+ * and accents, of the query's words (two or more characters). Used to
+ * emphasize matches when a backend returns snippets without <mark> tags.
+ */
+/**
+ * Split a search query into terms the way the backend does (see
+ * PrepareFTSQuery and FTSTerms in internal/db/searchdb/search.go): a query that starts
+ * with a double quote or a closed “…” or «…» phrase uses FTS syntax, where quoted runs are single terms and
+ * a doubled quote inside one is a literal quote; any other query is literal
+ * whitespace-separated words, quotes included.
  */
 export function searchTerms(raw: string): string[] {
   let query = raw.trim();
@@ -162,11 +170,6 @@ export function searchTerms(raw: string): string[] {
   return terms;
 }
 
-/**
- * Split plain snippet text into segments, flagging occurrences, ignoring case
- * and accents, of the query's words (two or more characters). Used to
- * emphasize matches when a backend returns snippets without <mark> tags.
- */
 export function highlightTerms(text: string, query: string): HighlightSegment[] {
   const terms = [...new Set(searchTerms(query).filter((term) => term.length >= 2))];
   if (terms.length === 0 || text === "") return [{ text, match: false }];
