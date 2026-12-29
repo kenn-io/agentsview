@@ -3,6 +3,7 @@ package sessionwrite
 import (
 	"context"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -69,20 +70,19 @@ func (w *Writer) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error
 
 // fromEarlierRovoRoot reports whether s comes from a Rovo root configured
 // before the root of the stored copy. Rovo's first root wins whatever its
-// length, because /prune can shorten the session there.
+// length, because /prune can shorten the session there. Both roots must be
+// configured: a stored copy from a removed root keeps its longer history.
 func (w *Writer) fromEarlierRovoRoot(s, stored *db.Session) bool {
 	if s.Agent != string(parser.AgentRovo) || s.FilePath == nil || stored.FilePath == nil {
 		return false
 	}
-	for _, root := range w.Sources().AgentDirs[parser.AgentRovo] {
-		if parser.IsContainedIn(*stored.FilePath, root) {
-			return false
-		}
-		if parser.IsContainedIn(*s.FilePath, root) {
-			return true
-		}
+	rank := func(path string) int {
+		return slices.IndexFunc(w.Sources().AgentDirs[parser.AgentRovo], func(root string) bool {
+			return parser.IsContainedIn(path, root)
+		})
 	}
-	return false
+	incoming := rank(*s.FilePath)
+	return incoming >= 0 && incoming < rank(*stored.FilePath)
 }
 
 // LongerCopySkipKey carries the size as a source hash, so an entry for another

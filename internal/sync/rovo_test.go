@@ -179,3 +179,21 @@ func TestRovoUnreadableCLICopyKeepsArchive(t *testing.T) {
 	engine.SyncPaths([]string{legacyPath})
 	assertRovoArchived(t, database, "unreadable", cliPath, "first", "second")
 }
+
+// With the Rovo CLI folder no longer configured, folder order says nothing
+// about the archived copy, so a shorter Rovo Dev copy must not replace it.
+func TestRovoRemovedCLIRootKeepsLongerArchive(t *testing.T) {
+	t.Parallel()
+	engine, database, cli, legacy := newRovoRoots(t)
+	cliPath := writeRovoSession(t, cli, "first", "second")
+	engine.SyncAll(t.Context(), nil)
+	writeRovoSession(t, legacy, "first")
+
+	legacyOnly := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentRovo: {legacy}},
+		Machine:   "local", DisableSignalRecomputation: true,
+	})
+	t.Cleanup(legacyOnly.Close)
+	legacyOnly.SyncAll(t.Context(), nil)
+	assertRovoArchived(t, database, "CLI root removed", cliPath, "first", "second")
+}
