@@ -8802,8 +8802,9 @@ schemas keep their existing ordering behavior.
   shared ids above), so a session in an earlier configured root hides the same
   id in later roots; the defaults list `~/.rovo/sessions` first. The check
   stats one file per earlier root, so a watcher event stays bounded by the
-  changed path. When the earlier copy is deleted, the next full discovery
-  imports the later copy.
+  changed path. Passes over some of the roots still compare all of them. When
+  the earlier copy is deleted, the later copy is imported only if it has at
+  least as many messages as the archive holds.
 
 [evener-source-1]: https://github.com/prime-radiant-inc/evener/blob/da7c06396c9848abfae362dcffce3861a6a0c95a/agent/transcript/transcript.go
 [evener-source-2]: https://github.com/prime-radiant-inc/evener/blob/da7c06396c9848abfae362dcffce3861a6a0c95a/agent/schema/turn.go

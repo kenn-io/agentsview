@@ -38,8 +38,13 @@ const longerCopySkipMarker = "?longer_copy"
 //     core/session-manager.ts in earendil-works/pi at 0c50accd9388.
 //   - Qwen Code never rewrites a chat, and a rewind is a record:
 //     services/chatRecordingService.ts in QwenLM/qwen-code at eca367e6527f.
+//
+// Rovo CLI is the exception: it has no public source, and its /prune command
+// can trim a file. It is listed because it copies Rovo Dev sessions, and when
+// one copy is deleted the other must not replace a longer archived history. A
+// shorter rewrite of the archived file itself still replaces the archive.
 func AppendOnlyTranscripts(agent parser.AgentType) bool {
-	return agent == parser.AgentPi || agent == parser.AgentQwen
+	return agent == parser.AgentPi || agent == parser.AgentQwen || agent == parser.AgentRovo
 }
 
 // keepLongerCopy marks a write of s to yield to a longer copy, and reports

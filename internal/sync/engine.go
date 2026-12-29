@@ -5036,7 +5036,7 @@ func (e *Engine) streamReconciliationCandidates(
 			}
 			planRetryRoots = append(planRetryRoots, scope.RetryRoots...)
 		}
-		if agent == parser.AgentKiro {
+		if arbitratesAcrossRoots(agent) {
 			traversalRoots = append([]string(nil), e.writer.Sources().AgentDirs[agent]...)
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
@@ -5066,8 +5066,8 @@ func (e *Engine) streamReconciliationCandidates(
 				groupRetryRoots = append(groupRetryRoots, scope.RetryRoots...)
 			}
 			discoveryRoots := group.roots
-			if agent == parser.AgentKiro {
-				// Kiro source arbitration spans every configured root even when
+			if arbitratesAcrossRoots(agent) {
+				// Source arbitration spans every configured root even when
 				// the proof scope is partial; only the winning candidate inside
 				// that proof is admitted to processing below.
 				discoveryRoots = e.writer.Sources().AgentDirs[agent]
@@ -5089,13 +5089,13 @@ func (e *Engine) streamReconciliationCandidates(
 				groupProofs[i] = sourcefile.StoredSourceDBHintScopes(scope.PhysicalProofScopes)
 			}
 			rankingRoots := traversalRoots
-			if agent == parser.AgentKiro {
-				// Kiro precedence uses configured roots for reordered scoped requests.
+			if arbitratesAcrossRoots(agent) {
+				// Precedence uses configured roots for reordered scoped requests.
 				rankingRoots = e.writer.Sources().AgentDirs[agent]
 			}
-			var kiroWinners map[string]reconciliationCandidate
-			if agent == parser.AgentKiro {
-				kiroWinners = make(map[string]reconciliationCandidate)
+			var rootWinners map[string]reconciliationCandidate
+			if arbitratesAcrossRoots(agent) {
+				rootWinners = make(map[string]reconciliationCandidate)
 			}
 			var spoolErr error
 			var emitted bool
@@ -5125,10 +5125,10 @@ func (e *Engine) streamReconciliationCandidates(
 				if !ok {
 					return nil
 				}
-				if agent == parser.AgentKiro {
-					current, exists := kiroWinners[candidate.Identity]
+				if arbitratesAcrossRoots(agent) {
+					current, exists := rootWinners[candidate.Identity]
 					if !exists || reconciliationCandidatePreferred(candidate, current) {
-						kiroWinners[candidate.Identity] = candidate
+						rootWinners[candidate.Identity] = candidate
 					}
 					return nil
 				}
@@ -5177,9 +5177,9 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 				return spoolErr
 			})
-			if err == nil && agent == parser.AgentKiro {
-				for _, identity := range slices.Sorted(maps.Keys(kiroWinners)) {
-					candidate := kiroWinners[identity]
+			if err == nil && arbitratesAcrossRoots(agent) {
+				for _, identity := range slices.Sorted(maps.Keys(rootWinners)) {
+					candidate := rootWinners[identity]
 					admitted := false
 					for _, proofScopes := range groupProofs {
 						if db.StoredSourcePathHintScopesContain(candidate.Path, proofScopes) {

@@ -1055,7 +1055,8 @@ per-reply token usage. Harness text that Rovo sends as user input, such as
 system reminders, is kept but hidden like other system messages. Subagent
 histories under `subagents/` are not imported yet. To read one other folder,
 set `ROVO_SESSIONS_DIR`. To read several, list them in `agents.rovo.dirs`; the
-first folder that holds a session wins.
+first folder that holds a session wins. If you delete that copy, a shorter copy
+in another folder does not replace the saved messages.
 
 **Qoder default directories.** Qoder discovery includes the legacy
 `~/.qoder/projects/` and `~/.qoderwork/projects/` export roots, the Qoder CLI CN
