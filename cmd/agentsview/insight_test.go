@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -27,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 func runInsightCommand(
@@ -664,8 +664,8 @@ func TestInsightContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	response, err := doInsightRequest(
-		ctx, daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: "http://127.0.0.1:1"},
-		"", http.MethodGet, "/api/v1/insights", nil, nil,
+		ctx, servicehttp.Server{URL: "http://127.0.0.1:1"},
+		http.MethodGet, "/api/v1/insights", nil, nil,
 	)
 	if response != nil {
 		defer response.Body.Close()

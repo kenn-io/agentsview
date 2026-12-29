@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -23,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -135,7 +135,7 @@ func TestFetchHTTPDailyUsageStreamsProgressAndResult(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 	var phases []string
-	got, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: ts.URL}, "test-token", DailyUsageQuery{
+	got, err := fetchHTTPDailyUsage(t.Context(), servicehttp.Server{URL: ts.URL, Token: "test-token"}, DailyUsageQuery{
 		Progress: func(phase string) { phases = append(phases, phase) },
 	})
 	require.NoError(t, err)
@@ -157,7 +157,7 @@ func TestFetchHTTPDailyUsageReportsStreamFailures(t *testing.T) {
 				fmt.Fprint(w, tc.input)
 			}))
 			t.Cleanup(ts.Close)
-			_, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: ts.URL}, "", DailyUsageQuery{
+			_, err := fetchHTTPDailyUsage(t.Context(), servicehttp.Server{URL: ts.URL}, DailyUsageQuery{
 				Progress: func(string) {},
 			})
 			require.ErrorContains(t, err, tc.want)

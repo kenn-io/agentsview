@@ -21,7 +21,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -178,19 +177,19 @@ func openStatsService(
 	if err := ApplySavedRemote(cmd); err != nil {
 		return nil, nil, err
 	}
-	server, token, err := selectedServer(cmd)
+	server, err := SelectedServer(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
-	if server != "" {
-		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), server, token)
+	if server.URL != "" {
+		caps, err := server.Probe(cmd.Context())
 		if err != nil {
 			return nil, nil, err
 		}
 		if !caps.SessionStatsAvailable {
 			return nil, nil, errors.New("stats not available from this server; try --local")
 		}
-		return servicehttp.NewHTTPBackendForServer(server, token, caps), func() {}, nil
+		return server.BackendForServer(caps), func() {}, nil
 	}
 
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)

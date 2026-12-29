@@ -13,7 +13,7 @@ import (
 // with --server and with --pg when present on flags).
 func registerRemoteReadFlags(cmd *cobra.Command, flags *pflag.FlagSet) {
 	flags.String("server", "", "Remote daemon URL")
-	flags.String("server-token-file", "", "File containing bearer token for explicit --server requests")
+	flags.String("server-token-file", "", "File containing the bearer token for a remote server")
 	AddLocalReadFlag(cmd, flags)
 }
 

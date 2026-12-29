@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/skills"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -397,8 +398,7 @@ func TestMemorySessionStartDispatchesHostedModes(t *testing.T) {
 		Mode: MemoryModeHostedContributor, Target: "team",
 	}, got[0])
 	assert.Equal(t, MemorySessionStartRequest{
-		Mode: MemoryModeHostedReader, Server: "https://memory.example",
-		ServerToken: "reader-token",
+		Mode: MemoryModeHostedReader, Server: servicehttp.Server{URL: "https://memory.example", Token: "reader-token"},
 	}, got[1])
 }
 
@@ -457,7 +457,7 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 	checkMemoryHostedReader = func(
 		_ context.Context, req MemorySessionStartRequest,
 	) error {
-		calls = append(calls, "reader:"+req.Server)
+		calls = append(calls, "reader:"+req.Server.URL)
 		return nil
 	}
 
@@ -469,7 +469,7 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 		}))
 	require.NoError(t, executeMemorySessionStart(t.Context(),
 		MemorySessionStartRequest{
-			Mode: MemoryModeHostedReader, Server: "https://memory.example",
+			Mode: MemoryModeHostedReader, Server: servicehttp.Server{URL: "https://memory.example"},
 		}))
 
 	assert.Equal(t, []string{
@@ -531,22 +531,16 @@ machine_name = "laptop"
 }
 
 func TestHostedReaderChecksExplicitServerWithToken(t *testing.T) {
-	original := probeMemoryHostedReaderHTTP
-	t.Cleanup(func() { probeMemoryHostedReaderHTTP = original })
-
-	probeMemoryHostedReaderHTTP = func(
-		_ context.Context, server, token string,
-	) error {
-		assert.Equal(t, "https://memory.example/base", server)
-		assert.Equal(t, "reader-token", token)
-		return nil
-	}
-
-	require.NoError(t, checkHostedReaderAvailability(t.Context(),
-		MemorySessionStartRequest{
-			Mode: MemoryModeHostedReader, Server: "https://memory.example/base",
-			ServerToken: "reader-token",
-		}))
+	t.Parallel()
+	hub, hits := clitest.CountingHub(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/base/api/v1/version", r.URL.Path)
+		assert.Equal(t, "Bearer reader-token", r.Header.Get("Authorization"))
+		clitest.WriteJSONResponse(w, `{"api_version":4}`)
+	})
+	require.NoError(t, checkHostedReaderAvailability(t.Context(), MemorySessionStartRequest{
+		Mode: MemoryModeHostedReader, Server: servicehttp.Server{URL: hub.URL + "/base", Token: "reader-token"},
+	}))
+	assert.Equal(t, int64(1), hits.Load())
 }
 
 func TestMemoryRefreshSchedulerCoalescesBurst(t *testing.T) {

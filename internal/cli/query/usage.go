@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/kit/tui/termtext"
@@ -579,8 +580,7 @@ func bufferedUsageSummaryQuery(q apiclient.GetAPIV1UsageSummaryStreamQuery) apic
 
 func fetchHTTPDailyUsage(
 	ctx context.Context,
-	tr daemonctl.Transport,
-	authToken string,
+	server servicehttp.Server,
 	query DailyUsageQuery,
 ) (dailyUsageReport, error) {
 	filter := query.Filter
@@ -639,7 +639,7 @@ func fetchHTTPDailyUsage(
 	if filter.MinUserMessages > 0 {
 		q.MinUserMessages = new(int64(filter.MinUserMessages))
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := server.APIClient(0)
 	if err != nil {
 		return dailyUsageReport{}, err
 	}
