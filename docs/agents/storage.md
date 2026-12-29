@@ -2271,9 +2271,9 @@ Failures are handled by cause:
 
 When the local reader is unavailable, the daemon logs once per failing step
 (install, server lookup, model load, or lost connection) and once for a server
-that needs a restart, then again only after a read succeeds. A second, different
-error at the same step isn't logged. When the reader changes, the previous
-reader's text stays until the new reader returns nonempty text for that image.
+that needs a restart, then again only after a read succeeds. When the reader
+changes, the previous reader's text stays until the new reader returns nonempty
+text for that image.
 
 A full archive rebuild preserves cache entries for retained images and rebuilds
 their occurrences. Removing the last occurrence removes its cached text during

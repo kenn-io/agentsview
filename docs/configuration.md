@@ -3333,8 +3333,7 @@ Restart the daemon. At the first unread PNG or JPEG, AgentsView downloads
 GLM-OCR (about 1.4 GB) and a separate copy of Kennembed so you can still search
 by meaning while it reads images. It logs the size before each download,
 including any GPU support files. Without a GPU, Kennembed uses one CPU core by
-default, and a screenshot can take five to seven minutes. If the reader can't be
-installed or started, the daemon logs the reason and tries again every minute.
+default, and a screenshot can take five to seven minutes.
 
 The local reader runs a second Kennembed server beside the one for search by
 meaning. Leave `listen` in `~/.kenn/kennembed.toml` and `KENNEMBED_LISTEN` unset,
@@ -3356,8 +3355,8 @@ until the new reader finds text to replace it. Images removed by the `drop`
 storage policy cannot be indexed. Disabling image text clears extracted text,
 and enabling it again extracts images from scratch. The endpoint must be an
 `http://` URL on a loopback host with an explicit port and the path
-`/glmocr/parse`. Image text is disabled when `archive_content` is `usage`. With
-`transcripts`, it indexes retained prompt images. See
+`/glmocr/parse`. Image text is disabled when `archive_content` is `usage`.
+With `transcripts`, it indexes retained prompt images. See
 [search text in images](commands.md#search-text-in-images) for supported images
 and search modes.
 

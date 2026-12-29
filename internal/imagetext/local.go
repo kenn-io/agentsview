@@ -66,10 +66,7 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 		}
 		installed, err := r.install(ctx, embedlocal.InstallOptions{
 			DataDir: filepath.Join(dir, "ocr"), Model: embedlocal.OCRModel,
-			Confirm: func(ctx context.Context, size int64) (bool, error) {
-				if ctx.Err() != nil {
-					return false, ctx.Err()
-				}
+			Confirm: func(_ context.Context, size int64) (bool, error) {
 				message := fmt.Sprintf("image text: downloading about %d MB for local OCR", size/1_000_000)
 				if !r.logged[message] {
 					log.Print(message)
@@ -97,16 +94,13 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 	readCtx, cancel := context.WithTimeout(ctx, glmocr.DefaultTimeout)
 	defer cancel()
 	text, err := embedclient.ReadImage(readCtx, endpoint, data)
-	if ctx.Err() != nil {
-		return ocr.Result{}, ctx.Err()
-	}
 	if err != nil {
 		api, _ := errors.AsType[*embedclient.APIError](err)
 		transport, _ := errors.AsType[*embedclient.TransportError](err)
 		switch {
 		case api != nil && api.StatusCode == http.StatusFailedDependency:
 			return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "model load", err)
-		case transport != nil && readCtx.Err() == nil && !transport.Timeout():
+		case transport != nil && readCtx.Err() == nil:
 			return ocr.Result{}, r.unavailable(ctx, errReaderLost, "connection", err)
 		case errors.Is(err, embedmodel.ErrUnsupportedContent), errors.Is(err, embedclient.ErrIncompleteOCR),
 			api != nil && (api.StatusCode == http.StatusBadRequest || api.StatusCode == http.StatusRequestEntityTooLarge):
