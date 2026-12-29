@@ -26,8 +26,13 @@ const (
 	subagentMarker = ":subagent:"
 )
 
+// querier is a database or a transaction on it.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 func queryAll[T any](
-	ctx context.Context, conn *sql.DB, query string, args []any,
+	ctx context.Context, conn querier, query string, args []any,
 	scan func(*sql.Rows, *T) error,
 ) ([]T, error) {
 	rows, err := conn.QueryContext(ctx, query, args...)
@@ -135,8 +140,15 @@ type threadData struct {
 // loadThread returns nil when the thread is gone. Alma moves a deleted thread to
 // thread_trash.
 func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData, error) {
+	// One transaction, so that a turn cannot start or end between the queries and
+	// make a partial reply look complete.
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("reading Alma thread: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	args := []any{threadID}
-	threads, err := queryAll(ctx, conn, `
+	threads, err := queryAll(ctx, tx, `
 		SELECT t.id, t.title, COALESCE(t.model, ''), COALESCE(t.reasoning_effort, ''),
 		       COALESCE(t.metadata, ''), t.updated_at,
 		       COALESCE(w.path, ''), COALESCE(w.worktree_branch, ''),
@@ -157,7 +169,7 @@ func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData
 		return nil, nil
 	}
 	data := &threadData{thread: threads[0], Usage: make(map[string]usageRow)}
-	data.Messages, err = queryAll(ctx, conn, `
+	data.Messages, err = queryAll(ctx, tx, `
 		SELECT id, message, metadata, timestamp, COALESCE(parent_tool_call_id, '')
 		FROM chat_messages WHERE thread_id = ? ORDER BY timestamp, rowid`, args,
 		func(rows *sql.Rows, m *message) error {
@@ -174,7 +186,7 @@ func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData
 		return rows.Scan(&u.Key, &u.Model, &u.TimestampRaw, &u.Input, &u.Output,
 			&u.CacheRead, &u.CacheWrite, &u.Reasoning)
 	}
-	usage, err := queryAll(ctx, conn, `
+	usage, err := queryAll(ctx, tx, `
 		SELECT message_id, COALESCE(model, ''), '', input_tokens, output_tokens,
 		       cached_input_tokens, cache_write_input_tokens, reasoning_tokens
 		FROM usage_records WHERE thread_id = ?`, args, scanUsage)
@@ -185,7 +197,7 @@ func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData
 		data.Usage[row.Key] = row
 	}
 	data.dropUnfinishedReply()
-	data.AuxUsage, err = queryAll(ctx, conn, `
+	data.AuxUsage, err = queryAll(ctx, tx, `
 		SELECT id, COALESCE(model, ''), timestamp, input_tokens, output_tokens,
 		       cached_input_tokens, cache_write_input_tokens, reasoning_tokens
 		FROM aux_usage_records WHERE thread_id = ? ORDER BY timestamp, id`,
