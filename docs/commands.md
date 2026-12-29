@@ -3617,13 +3617,13 @@ example, this finds a pasted screenshot of a terminal showing that error:
 agentsview session search 'connection refused' --in messages
 ```
 
-The local reader needs no GPU. It reads PNG and JPEG images
-up to 20 MiB and 8,192 pixels per side, and skips others. See
+The local reader needs no GPU. It reads PNG and JPEG images up to 20 MiB and
+8,192 pixels per side, and skips others. See
 [Image text](configuration.md#image-text) for its download size and speed.
 
-If you run a GLM-OCR service with vLLM, omit `local` and set `endpoint` if
-yours isn't the default, `http://127.0.0.1:30004/glmocr/parse`. The endpoint
-must be an `http://` URL on a loopback host with an explicit port and the path
+If you run a GLM-OCR service with vLLM, omit `local` and set `endpoint` if yours
+isn't the default, `http://127.0.0.1:30004/glmocr/parse`. The endpoint must be
+an `http://` URL on a loopback host with an explicit port and the path
 `/glmocr/parse`. It must serve the
 [Docbank v0.17.0 deployment](https://github.com/kenn-io/docbank/tree/v0.17.0/deploy/glmocr),
 which requires an NVIDIA GB10 host. This reader accepts PNG, JPEG, and WebP
@@ -3633,10 +3633,14 @@ Indexing starts with the daemon and continues in the background, so searches can
 return partial results at first. AgentsView checks for new images every minute
 and retries missing or damaged assets and failed extractions with backoff. You
 can search image text from the web palette or the CLI, for example with
-`agentsview session search 'invoice 42' --in tool_result`. Substring and regex searches include text from tool-result images (`tool_result`) and prompt screenshots (`messages`); `--fts`, `--terms`, and semantic searches don't. Substring searches match image text only as the exact query text; any-order word matching for multiword queries doesn't search image text. Other `--in` sources and
-in-session find search only text shown in the transcript. Each new extraction
-goes out on the next incremental push to PostgreSQL and ClickHouse, so
-`pg serve` and `clickhouse serve` return the same matches. Removing the last
+`agentsview session search 'invoice 42' --in tool_result`. Substring and regex
+searches include text from tool-result images (`tool_result`) and prompt
+screenshots (`messages`); `--fts`, `--terms`, and semantic searches don't.
+Substring searches match image text only as the exact query text; any-order word
+matching for multiword queries doesn't search image text. Other `--in` sources
+and in-session find search only text shown in the transcript. Each new
+extraction goes out on the next incremental push to PostgreSQL and ClickHouse,
+so `pg serve` and `clickhouse serve` return the same matches. Removing the last
 retained copy of an image deletes its extracted text, and disabling image text
 and restarting clears extracted text and removes replica matches on the next
 push. Session and artifact exports carry image references or placeholders

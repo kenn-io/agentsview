@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path/filepath"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/glmocr"
@@ -24,11 +25,10 @@ var (
 
 // LocalReader belongs to one daemon job, which processes images serially.
 type LocalReader struct {
-	install    func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)
-	endpoint   func(context.Context, embedlocal.Options) (string, error)
-	installed  *embedlocal.Installation
-	logged     map[string]bool
-	loggedSize bool
+	install   func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)
+	endpoint  func(context.Context, embedlocal.Options) (string, error)
+	installed *embedlocal.Installation
+	logged    map[string]bool
 }
 
 func NewLocalReader() *LocalReader {
@@ -55,22 +55,25 @@ func (r *LocalReader) unavailable(ctx context.Context, kind error, cause string,
 
 func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Result, error) {
 	defer source.Content.Close()
-	// A running embeddings server can advertise OCR before it has the model.
-	// Install first so the user sees the download size before the first read.
+	if source.MediaType != "image/png" && source.MediaType != "image/jpeg" {
+		return ocr.Result{}, &ocr.ProviderError{Kind: ocr.ErrorInvalidInput, Cause: embedmodel.ErrUnsupportedContent}
+	}
+	// Give OCR its own server so long reads don't block meaning search.
 	if r.installed == nil {
 		dir, err := embedlocal.DefaultDir()
 		if err != nil {
 			return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "install", err)
 		}
 		installed, err := r.install(ctx, embedlocal.InstallOptions{
-			DataDir: dir, Model: embedlocal.OCRModel,
+			DataDir: filepath.Join(dir, "ocr"), Model: embedlocal.OCRModel,
 			Confirm: func(ctx context.Context, size int64) (bool, error) {
 				if ctx.Err() != nil {
 					return false, ctx.Err()
 				}
-				if !r.loggedSize {
-					log.Printf("image text: downloading about %d MB for local OCR", size/1_000_000)
-					r.loggedSize = true
+				message := fmt.Sprintf("image text: downloading about %d MB for local OCR", size/1_000_000)
+				if !r.logged[message] {
+					log.Print(message)
+					r.logged[message] = true
 				}
 				return true, nil
 			},

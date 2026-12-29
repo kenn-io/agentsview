@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,7 +46,9 @@ func testReader(t *testing.T, url string) *LocalReader {
 	t.Helper()
 	r := NewLocalReader()
 	r.install = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		require.NotEmpty(t, opts.DataDir)
+		dir, err := embedlocal.DefaultDir()
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(dir, "ocr"), opts.DataDir)
 		require.Equal(t, embedlocal.OCRModel, opts.Model)
 		ok, err := opts.Confirm(ctx, 1_400_000_000)
 		require.NoError(t, err)
@@ -125,11 +128,21 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	server, _ := readerServer(t, 200, "stop")
 	r := testReader(t, server.URL)
 	install := r.install
-	r.install = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+	attempts := 0
+	r.install = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		attempts++
+		if attempts == 1 {
+			return embedlocal.Installation{}, errors.New("download failed")
+		}
+		for _, size := range []int64{1_400_000_000, 231_000_000} {
+			ok, err := opts.Confirm(ctx, size)
+			require.NoError(t, err)
+			require.True(t, ok)
+		}
 		return embedlocal.Installation{}, errors.New("download failed")
 	}
 	m := Manager{DB: d, Client: r}
-	for range 2 {
+	for range 3 {
 		require.NoError(t, m.Run(ctx))
 	}
 	require.Equal(t, 1, strings.Count(logs.String(), "download failed"))
@@ -151,6 +164,7 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 		require.NoError(t, m.Run(ctx))
 	}
 	require.Equal(t, 1, strings.Count(logs.String(), "1400 MB"))
+	require.Equal(t, 1, strings.Count(logs.String(), "231 MB"))
 	require.Equal(t, 1, strings.Count(logs.String(), "PID 1732"))
 	r.endpoint = endpoint
 	require.NoError(t, m.Run(ctx))
@@ -192,8 +206,12 @@ func TestLocalImageTextFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := localArchive(t, tc.image)
 			server, _ := readerServer(t, tc.status, tc.finish)
-			m := Manager{DB: d, Client: testReader(t, server.URL)}
+			reader := testReader(t, server.URL)
+			m := Manager{DB: d, Client: reader}
 			err := m.Run(t.Context())
+			if tc.name == "WebP" {
+				require.Nil(t, reader.installed)
+			}
 			if tc.retries > 0 {
 				require.Error(t, err)
 			} else {
