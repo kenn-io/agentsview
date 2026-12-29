@@ -101,8 +101,7 @@ function resetStore() {
   }
   analytics.selectedDate = null;
   analytics.selectedActivityRange = null;
-  analytics.selectedDow = null;
-  analytics.selectedHour = null;
+  analytics.selectedWeekHours = new Set();
   analytics.project = "";
   analytics.machine = "";
   analytics.branch = "";
@@ -1070,7 +1069,7 @@ describe("AnalyticsStore model filter", () => {
   it("drops stale drill-down-scoped signals when entering Quality without a model", async () => {
     // Analytics loaded signals under a heatmap drill-down (hour) and no model,
     // so the cache scope differs from Quality only by the drill-down filter.
-    analytics.selectedHour = 9;
+    analytics.selectedWeekHours = new Set([9]);
     await analytics.fetchSignals();
     expect(analytics.signals).not.toBeNull();
 
@@ -1386,14 +1385,12 @@ describe("AnalyticsStore rolling default date range", () => {
   it("setRollingWindow clears any active drill-down (selectedDate/Dow/Hour)", async () => {
     const { analytics } = await loadAnalyticsStore();
     analytics.selectedDate = "2026-04-20";
-    analytics.selectedDow = 3;
-    analytics.selectedHour = 14;
+    analytics.selectedWeekHours = new Set([86, 87]);
 
     analytics.setRollingWindow(7);
 
     expect(analytics.selectedDate).toBeNull();
-    expect(analytics.selectedDow).toBeNull();
-    expect(analytics.selectedHour).toBeNull();
+    expect(analytics.selectedWeekHours.size).toBe(0);
   });
 
   it("fetchSignalsForQuality clears hidden drill-down filters", async () => {
@@ -1406,15 +1403,13 @@ describe("AnalyticsStore rolling default date range", () => {
       from: "2026-04-08",
       to: "2026-04-14",
     };
-    analytics.selectedDow = 2;
-    analytics.selectedHour = 16;
+    analytics.selectedWeekHours = new Set([86, 87]);
 
     await analytics.fetchSignalsForQuality();
 
     expect(analytics.selectedDate).toBeNull();
     expect(analytics.selectedActivityRange).toBeNull();
-    expect(analytics.selectedDow).toBeNull();
-    expect(analytics.selectedHour).toBeNull();
+    expect(analytics.selectedWeekHours.size).toBe(0);
     expect(analyticsService.getApiV1AnalyticsSignals.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({
         from: "2026-04-01",
@@ -1423,7 +1418,7 @@ describe("AnalyticsStore rolling default date range", () => {
     );
     expect(analyticsService.getApiV1AnalyticsSignals.mock.lastCall?.[0]).toEqual(
       expect.not.objectContaining({
-        dow: expect.anything(),
+        week_hours: expect.anything(),
         hour: expect.anything(),
       }),
     );
@@ -1487,14 +1482,14 @@ describe("AnalyticsStore panel scopes", () => {
     await retry;
   });
 
-  it("passes the selected hour to activity and heatmap requests", async () => {
+  it("passes the selected week hours to activity and heatmap requests", async () => {
     await analytics.fetchAll();
-    analytics.selectHourOfWeek(1, 9);
+    analytics.selectWeekHours(new Set([33, 9]));
     for (const read of [
       analyticsService.getApiV1AnalyticsActivity,
       analyticsService.getApiV1AnalyticsHeatmap,
     ]) {
-      expect(read.mock.lastCall?.[0]).toMatchObject({ dow: 1, hour: 9 });
+      expect(read.mock.lastCall?.[0]).toMatchObject({ week_hours: "9,33" });
     }
     await vi.waitFor(() =>
       expect(analytics.querying.activity || analytics.querying.heatmap).toBe(false),

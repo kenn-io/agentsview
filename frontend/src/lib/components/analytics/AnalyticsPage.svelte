@@ -218,8 +218,7 @@
       isPinned: analytics.isPinned,
       windowDays: analytics.windowDays,
       selectedDate: analytics.selectedDate,
-      selectedDow: analytics.selectedDow,
-      selectedHour: analytics.selectedHour,
+      weekHours: [...analytics.selectedWeekHours],
     });
   }
 
@@ -391,8 +390,24 @@
   const outcomeFiltersUnsupported = $derived(Boolean(
     analytics.branch || analytics.machine || analytics.model || analytics.termination ||
     analytics.minUserMessages > 0 || analytics.recentlyActive ||
-    analytics.selectedDow !== null || analytics.selectedHour !== null,
+    analytics.selectedWeekHours.size > 0,
   ));
+
+  // The filter bar appears above the scrolling content. When a heatmap
+  // selection changes the bar's height, scroll by the same amount so the grid
+  // stays under the pointer.
+  let contentEl = $state<HTMLDivElement>();
+  let filterBarHeight = $state(0);
+  let settledBarHeight = 0;
+  let settledWeekHours = analytics.selectedWeekHours;
+  $effect(() => {
+    const delta = filterBarHeight - settledBarHeight;
+    if (delta === 0) return;
+    settledBarHeight = filterBarHeight;
+    const weekHours = untrack(() => analytics.selectedWeekHours);
+    if (weekHours !== settledWeekHours) contentEl?.scrollBy({ top: delta, behavior: "instant" });
+    settledWeekHours = weekHours;
+  });
 
   const outcomeWindow = $derived.by(() => {
     if (sync.serverVersion?.session_stats_available !== true) return null;
@@ -736,10 +751,13 @@
     </button>
   </div>
 
-  <ActiveFilters />
+  <div class="active-filters-slot" bind:offsetHeight={filterBarHeight}>
+    <ActiveFilters />
+  </div>
 
   <div
     class="analytics-content"
+    bind:this={contentEl}
     aria-busy={analytics.isQuerying}
     {@attach overlayScrollbars({ axis: "y", host: analyticsPageEl })}
   >
@@ -856,6 +874,10 @@
 </div>
 
 <style>
+  .active-filters-slot {
+    flex-shrink: 0;
+  }
+
   .analytics-page {
     flex: 1;
     display: flex;

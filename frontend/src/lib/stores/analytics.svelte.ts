@@ -97,8 +97,8 @@ class AnalyticsStore {
   includeAutomated: boolean = $state(false);
   automatedScope: AutomatedScope = $state("human");
   recentlyActive: boolean = $state(false);
-  selectedDow: number | null = $state(null);
-  selectedHour: number | null = $state(null);
+  /** Selected hours of the week, Monday 00:00 = 0. Empty means no filter. */
+  selectedWeekHours: ReadonlySet<number> = $state.raw(new Set<number>());
 
   summary = $state<AnalyticsSummary | null>(null);
   summaryFilterParams = $state<AnalyticsParams | null>(null);
@@ -281,8 +281,7 @@ class AnalyticsStore {
     this.minUserMessages = 0;
     this.includeOneShot = true;
     this.recentlyActive = false;
-    this.selectedDow = null;
-    this.selectedHour = null;
+    this.selectedWeekHours = new Set();
     if (clearUnknown) {
       this.hideUnknownProject = false;
       sessions.filters.hideUnknownProject = false;
@@ -459,18 +458,7 @@ class AnalyticsStore {
   }
 
   clearTimeFilter() {
-    this.selectedDow = null;
-    this.selectedHour = null;
-    void this.fetchSummary();
-    void this.fetchActivity();
-    void this.fetchHeatmap();
-    void this.fetchProjects();
-    void this.fetchSessionShape();
-    void this.fetchVelocity();
-    void this.fetchTools();
-    void this.fetchSkills();
-    void this.fetchTopSessions();
-    void this.fetchSignals();
+    this.selectWeekHours(new Set());
   }
 
   get excludeUnknownProject(): boolean {
@@ -512,9 +500,8 @@ class AnalyticsStore {
       p.active_since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     }
     if (includeTime) {
-      if (this.selectedDow !== null) p.dow = this.selectedDow;
-      if (this.selectedHour !== null) {
-        p.hour = this.selectedHour;
+      if (this.selectedWeekHours.size > 0) {
+        p.week_hours = [...this.selectedWeekHours].sort((a, b) => a - b).join(",");
       }
     }
     return p;
@@ -870,8 +857,7 @@ class AnalyticsStore {
       this.selectedActivityRange = null;
       this.restoreSessionsParentRange();
     }
-    this.selectedDow = null;
-    this.selectedHour = null;
+    this.selectedWeekHours = new Set();
     // The Quality page has no model control and the model filter is an
     // Analytics-only scope; omit it so a model selected on Analytics does not
     // silently narrow the Quality signal facts.
@@ -907,8 +893,7 @@ class AnalyticsStore {
     if (this.from !== from || this.to !== to) this.forgetSelectedDay();
     this.from = from;
     this.to = to;
-    this.selectedDow = null;
-    this.selectedHour = null;
+    this.selectedWeekHours = new Set();
   }
 
   applyRollingWindow(days: number) {
@@ -916,8 +901,7 @@ class AnalyticsStore {
     if (this.from !== next.from || this.to !== next.to) this.forgetSelectedDay();
     this.windowDays = days;
     this.isPinned = false;
-    this.selectedDow = null;
-    this.selectedHour = null;
+    this.selectedWeekHours = new Set();
     this.selectedActivityRange = null;
     this.rollDates();
   }
@@ -1019,15 +1003,9 @@ class AnalyticsStore {
     void this.fetchHeatmap();
   }
 
-  selectHourOfWeek(dow: number | null, hour: number | null) {
-    // Toggle off if clicking the same selection
-    if (this.selectedDow === dow && this.selectedHour === hour) {
-      this.selectedDow = null;
-      this.selectedHour = null;
-    } else {
-      this.selectedDow = dow;
-      this.selectedHour = hour;
-    }
+  selectWeekHours(hours: ReadonlySet<number>) {
+    // The whole week is the same as no filter.
+    this.selectedWeekHours = hours.size === 7 * 24 ? new Set() : hours;
     void this.fetchSummary();
     void this.fetchActivity();
     void this.fetchHeatmap();

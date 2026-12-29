@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { weekHoursLabel } from "./weekHours.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import {
@@ -62,9 +63,6 @@
     parseTerminationStatuses(analytics.termination),
   );
 
-  const DAY_LABELS = [
-    "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun",
-  ];
 
   const dateLabel = $derived.by(() => {
     if (!analytics.selectedDate) return "";
@@ -76,18 +74,7 @@
     });
   });
 
-  const timeLabel = $derived.by(() => {
-    const dow = analytics.selectedDow;
-    const hour = analytics.selectedHour;
-    if (dow !== null && hour !== null) {
-      return `${DAY_LABELS[dow]} ${String(hour).padStart(2, "0")}:00`;
-    }
-    if (dow !== null) return DAY_LABELS[dow]!;
-    if (hour !== null) {
-      return `${String(hour).padStart(2, "0")}:00`;
-    }
-    return "";
-  });
+  const timeLabel = $derived(weekHoursLabel(analytics.selectedWeekHours));
 
   const activityRangeLabel = $derived.by(() => {
     const range = analytics.selectedActivityRange;
@@ -95,10 +82,7 @@
     return formatDayRange(range.from, range.to, false);
   });
 
-  const hasTime = $derived(
-    analytics.selectedDow !== null ||
-    analytics.selectedHour !== null,
-  );
+  const hasTime = $derived(analytics.selectedWeekHours.size > 0);
 
   const filterCount = $derived(
     (analytics.selectedDate !== null ? 1 : 0) +

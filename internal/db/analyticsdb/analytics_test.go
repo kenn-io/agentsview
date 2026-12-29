@@ -4334,6 +4334,23 @@ func TestTimeFilter(t *testing.T) {
 		assert.Equal(t, 1, s.TotalSessions, "TotalSessions")
 	})
 
+	t.Run("FilterByWeekHours", func(t *testing.T) {
+		ff := f
+		var err error
+		// Saturday 14:00 and Monday 09:00: tf2 and tf3, but not tf1,
+		// which is on Saturday at 09:00.
+		ff.WeekHours, err = db.ParseWeekHours("134,9")
+		require.NoError(t, err)
+		assert.Equal(t, 2, mustSummary(t, d, ctx, ff).TotalSessions, "UTC")
+
+		// The same hours in New York are four hours later in UTC.
+		ff.Timezone = "America/New_York"
+		assert.Equal(t, 0, mustSummary(t, d, ctx, ff).TotalSessions, "New York")
+		ff.WeekHours, err = db.ParseWeekHours("130")
+		require.NoError(t, err)
+		assert.Equal(t, 1, mustSummary(t, d, ctx, ff).TotalSessions, "Saturday 10:00 New York")
+	})
+
 	t.Run("NoTimeFilter", func(t *testing.T) {
 		s := mustSummary(t, d, ctx, f)
 		// All 3 sessions

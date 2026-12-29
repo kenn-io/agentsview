@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
@@ -50,6 +51,7 @@ type AnalyticsFilterInput struct {
 	Model            string           `query:"model" doc:"Comma-separated model filter"`
 	DayOfWeek        optionalIntParam `query:"dow" minimum:"0" maximum:"6" doc:"Day of week, Monday=0 through Sunday=6"`
 	Hour             optionalIntParam `query:"hour" minimum:"0" maximum:"23" doc:"Hour of day, 0 through 23"`
+	WeekHours        string           `query:"week_hours" doc:"Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it."`
 	MinUserMessages  int              `query:"min_user_messages" minimum:"0" doc:"Minimum user message count"`
 	ActiveSince      string           `query:"active_since" format:"date-time" doc:"Filter sessions active since this RFC3339 timestamp"`
 	AutomatedScope   string           `query:"automated_scope" enum:"human,all,automated" doc:"Automation scope"`
@@ -115,6 +117,13 @@ func (s *Server) analyticsFilterFromInput(ctx context.Context, in AnalyticsFilte
 	if in.ActiveSince != "" && !timeutil.IsValidTimestamp(in.ActiveSince) {
 		return db.AnalyticsFilter{}, apiError(http.StatusBadRequest, "invalid active_since: use RFC3339 timestamp")
 	}
+	weekHours, err := db.ParseWeekHours(in.WeekHours)
+	if err != nil {
+		return db.AnalyticsFilter{}, apiError(http.StatusBadRequest, err.Error())
+	}
+	if _, local := s.db.(*archivedb.DB); weekHours.Active() && !local {
+		return db.AnalyticsFilter{}, apiError(http.StatusNotImplemented, "week_hours needs the local SQLite archive")
+	}
 	machine, err := db.ResolveMachineFilter(ctx, s.db, in.Machine)
 	if err != nil {
 		return db.AnalyticsFilter{}, serverError(err)
@@ -134,6 +143,7 @@ func (s *Server) analyticsFilterFromInput(ctx context.Context, in AnalyticsFilte
 		Timezone:         tz,
 		DayOfWeek:        optionalIntValue(in.DayOfWeek),
 		Hour:             optionalIntValue(in.Hour),
+		WeekHours:        weekHours,
 		MinUserMessages:  in.MinUserMessages,
 		ExcludeOneShot:   !in.IncludeOneShot,
 		ExcludeAutomated: !in.IncludeAutomated,

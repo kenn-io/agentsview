@@ -1,8 +1,8 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
   import { Chart, Layer, Rect, Text } from "layerchart";
-  import { Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { analytics } from "../../stores/analytics.svelte.js";
+  import { WEEK_ROWS, weekHour, weekHourBlock, weekHoursLabel, type GridPoint } from "./weekHours.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { m } from "../../i18n/index.js";
   import {
@@ -17,45 +17,42 @@
   const ROW_LABEL_WIDTH = 29;
   const COL_LABEL_HEIGHT = 18;
   const FALLBACK_WIDTH = 480;
-  const DAYS = [
-    { label: "Sun", dayIdx: 6 },
-    { label: "Mon", dayIdx: 0 },
-    { label: "Tue", dayIdx: 1 },
-    { label: "Wed", dayIdx: 2 },
-    { label: "Thu", dayIdx: 3 },
-    { label: "Fri", dayIdx: 4 },
-    { label: "Sat", dayIdx: 5 },
-  ];
-
-  const dayOptions: TypeaheadOption[] = DAYS.map((day) => ({
-    name: String(day.dayIdx),
-    label: day.label,
-  }));
-
-  const hourOptions: TypeaheadOption[] = Array.from({ length: 24 }, (_, hour) => ({
-    name: String(hour),
-    label: `${String(hour).padStart(2, "0")}:00`,
-  }));
-
-  const selectedDayValue = $derived(
-    analytics.selectedDow === null ? "" : String(analytics.selectedDow),
-  );
-  const selectedHourValue = $derived(
-    analytics.selectedHour === null ? "" : String(analytics.selectedHour),
-  );
 
   let chartEl = $state<HTMLDivElement>();
   let activeRow = $state(0);
   let activeHour = $state(0);
 
-  $effect(() => {
-    if (analytics.selectedDow !== null) {
-      const idx = DAYS.findIndex((day) => day.dayIdx === analytics.selectedDow);
-      if (idx >= 0) activeRow = idx;
+  type Zone = "cell" | "day" | "hour";
+  // A block being drawn with the pointer or with Shift+arrow keys. It becomes
+  // the filter only when the drag ends, so a drag loads the dashboard once.
+  let draft = $state.raw<{
+    zone: Zone;
+    from: GridPoint;
+    to: GridPoint;
+    add: boolean;
+    pointerId: number | null;
+  } | null>(null);
+
+  const draftBlock = $derived.by(() => {
+    if (!draft) return null;
+    const { zone, from, to } = draft;
+    if (zone === "day") return weekHourBlock({ row: from.row, hour: 0 }, { row: to.row, hour: 23 });
+    if (zone === "hour") return weekHourBlock({ row: 0, hour: from.hour }, { row: 6, hour: to.hour });
+    return weekHourBlock(from, to);
+  });
+
+  const selection = $derived.by<ReadonlySet<number>>(() => {
+    const current = analytics.selectedWeekHours;
+    if (!draft || !draftBlock) return current;
+    if (!draft.add) return draftBlock;
+    // Adding from an already selected block removes it instead.
+    const removing = [...draftBlock].every((hour) => current.has(hour));
+    const next = new Set(current);
+    for (const hour of draftBlock) {
+      if (removing) next.delete(hour);
+      else next.add(hour);
     }
-    if (analytics.selectedHour !== null) {
-      activeHour = analytics.selectedHour;
-    }
+    return next;
   });
 
   let tooltip = $state<{
@@ -76,21 +73,20 @@
 
     const rows: {
       day: string;
-      dayIdx: number;
       hours: {
         hour: number;
         value: number;
         level: number;
       }[];
     }[] = [];
-    for (const day of DAYS) {
+    for (const day of WEEK_ROWS) {
       const hours: {
         hour: number;
         value: number;
         level: number;
       }[] = [];
       for (let h = 0; h < 24; h++) {
-        const value = lookup.get(`${day.dayIdx}:${h}`) ?? 0;
+        const value = lookup.get(`${day.dow}:${h}`) ?? 0;
         hours.push({
           hour: h,
           value,
@@ -99,7 +95,6 @@
       }
       rows.push({
         day: day.label,
-        dayIdx: day.dayIdx,
         hours,
       });
     }
@@ -138,32 +133,91 @@
     });
   }
 
-  function handleCellLeave() {
+  function commitDraft() {
+    if (!draft) return;
+    const next = selection;
+    const current = analytics.selectedWeekHours;
+    draft = null;
+    // Selecting the same block again clears it.
+    const same = next.size === current.size && [...next].every((hour) => current.has(hour));
+    analytics.selectWeekHours(same ? new Set() : next);
+  }
+
+  function selectCell(point: GridPoint, add: boolean) {
+    draft = { zone: "cell", from: point, to: point, add, pointerId: null };
+    commitDraft();
+  }
+
+  function locate(event: PointerEvent): { zone: Zone | null; point: GridPoint } {
+    const rect = chartEl!.getBoundingClientRect();
+    // The app's zoom setting scales the rendered size but not chart units.
+    const scale = rect.width > 0 ? rect.width / chartWidth : 1;
+    const x = (event.clientX - rect.left) / scale - ROW_LABEL_WIDTH;
+    const y = (event.clientY - rect.top) / scale - COL_LABEL_HEIGHT;
+    const clamp = (value: number, max: number) => Math.min(max, Math.max(0, Math.floor(value)));
+    return {
+      zone: x >= 0 && y >= 0 ? "cell" : y >= 0 ? "day" : x >= 0 ? "hour" : null,
+      point: { row: clamp(y / ROW_STEP, 6), hour: clamp(x / cellStep, 23) },
+    };
+  }
+
+  function handlePointerDown(event: PointerEvent) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const { zone, point } = locate(event);
+    if (!zone) return;
+    event.preventDefault();
+    chartEl!.setPointerCapture?.(event.pointerId);
+    tooltip = null;
+    draft = {
+      zone,
+      from: point,
+      to: point,
+      add: event.metaKey || event.ctrlKey,
+      pointerId: event.pointerId,
+    };
+    if (zone === "cell") focusCell(point.row, point.hour);
+    showDraftTooltip();
+  }
+
+  function handlePointerMove(event: PointerEvent) {
+    if (!draft || draft.pointerId !== event.pointerId) return;
+    const { point } = locate(event);
+    if (point.row === draft.to.row && point.hour === draft.to.hour) return;
+    draft = { ...draft, to: point };
+    showDraftTooltip();
+  }
+
+  function handlePointerUp(event: PointerEvent) {
+    if (!draft || draft.pointerId !== event.pointerId) return;
+    tooltip = null;
+    commitDraft();
+  }
+
+  function cancelDraft() {
+    draft = null;
     tooltip = null;
   }
 
-  function handleCellClick(dow: number, hour: number) {
-    analytics.selectHourOfWeek(dow, hour);
-  }
-
-  function handleDayClick(dow: number) {
-    analytics.selectHourOfWeek(dow, null);
-  }
-
-  function handleHourClick(hour: number) {
-    analytics.selectHourOfWeek(null, hour);
-  }
-
-  function handleDaySelect(value: string) {
-    const nextDow = value === "" ? null : Number(value);
-    if (nextDow === analytics.selectedDow) return;
-    analytics.selectHourOfWeek(nextDow, analytics.selectedHour);
-  }
-
-  function handleHourSelect(value: string) {
-    const nextHour = value === "" ? null : Number(value);
-    if (nextHour === analytics.selectedHour) return;
-    analytics.selectHourOfWeek(analytics.selectedDow, nextHour);
+  // Shows the block being drawn and how many messages it holds.
+  function showDraftTooltip() {
+    if (!draft || !draftBlock || !grid || !chartEl) return;
+    const rect = chartEl.getBoundingClientRect();
+    const scale = rect.width > 0 ? rect.width / chartWidth : 1;
+    const { zone, from, to } = draft;
+    const firstHour = zone === "day" ? 0 : Math.min(from.hour, to.hour);
+    const lastHour = zone === "day" ? 23 : Math.max(from.hour, to.hour);
+    const top = zone === "hour" ? 0 : Math.min(from.row, to.row);
+    let messages = 0;
+    grid.forEach((row, rowIdx) => {
+      for (const cell of row.hours) {
+        if (draftBlock.has(weekHour(rowIdx, cell.hour))) messages += cell.value;
+      }
+    });
+    tooltip = {
+      x: rect.left + (ROW_LABEL_WIDTH + ((firstHour + lastHour + 1) / 2) * cellStep) * scale,
+      y: rect.top + (COL_LABEL_HEIGHT + top * ROW_STEP) * scale - 4,
+      text: `${weekHoursLabel(draftBlock)} · ${formatCount(messages)}`,
+    };
   }
 
   function focusCell(rowIdx: number, hour: number) {
@@ -171,48 +225,57 @@
     activeHour = hour;
     chartEl
       ?.querySelector<SVGElement>(`[data-how-row="${rowIdx}"][data-how-hour="${hour}"]`)
-      ?.focus();
+      ?.focus({ preventScroll: draft?.pointerId != null });
   }
 
-  function handleCellKeydown(
-    event: KeyboardEvent,
-    rowIdx: number,
-    dow: number,
-    hour: number,
-  ) {
+  function handleCellKeydown(event: KeyboardEvent, row: number, hour: number) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      handleCellClick(dow, hour);
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      focusCell(rowIdx, Math.min(23, hour + 1));
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      focusCell(rowIdx, Math.max(0, hour - 1));
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      focusCell(Math.min(DAYS.length - 1, rowIdx + 1), hour);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      focusCell(Math.max(0, rowIdx - 1), hour);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      focusCell(rowIdx, 0);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      focusCell(rowIdx, 23);
+      selectCell({ row, hour }, event.metaKey || event.ctrlKey);
+      return;
     }
+    if (event.key === "Escape") {
+      if (!draft && analytics.selectedWeekHours.size === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (draft) cancelDraft();
+      else analytics.clearTimeFilter();
+      return;
+    }
+    const moves: Record<string, GridPoint> = {
+      ArrowRight: { row, hour: Math.min(23, hour + 1) },
+      ArrowLeft: { row, hour: Math.max(0, hour - 1) },
+      ArrowDown: { row: Math.min(6, row + 1), hour },
+      ArrowUp: { row: Math.max(0, row - 1), hour },
+      Home: { row, hour: 0 },
+      End: { row, hour: 23 },
+    };
+    const to = moves[event.key];
+    if (!to) return;
+    event.preventDefault();
+    if (event.shiftKey) {
+      draft = {
+        zone: "cell",
+        from: draft?.from ?? { row, hour },
+        to,
+        add: event.metaKey || event.ctrlKey,
+        pointerId: null,
+      };
+    }
+    focusCell(to.row, to.hour);
+    if (event.shiftKey) showDraftTooltip();
   }
 
-  function isDimmed(dow: number, hour: number): boolean {
-    const sd = analytics.selectedDow;
-    const sh = analytics.selectedHour;
-    if (sd === null && sh === null) return false;
-    if (sd !== null && sh !== null) {
-      return dow !== sd || hour !== sh;
-    }
-    if (sd !== null) return dow !== sd;
-    return hour !== sh;
+  function handleKeyup(event: KeyboardEvent) {
+    if (event.key !== "Shift" || draft?.pointerId !== null) return;
+    tooltip = null;
+    commitDraft();
+  }
+
+  function handleFocusOut(event: FocusEvent) {
+    if (draft?.pointerId !== null) return;
+    if (event.relatedTarget instanceof Node && chartEl?.contains(event.relatedTarget)) return;
+    cancelDraft();
   }
 
 </script>
@@ -225,33 +288,19 @@
     onRetry={() => analytics.fetchHourOfWeek()}
   />
   {#if grid}
-    <!-- Full-size equivalent controls for selecting any day, hour, or exact
-         day/hour pair without precision clicking the compact heatmap cells. -->
-    <div class="how-controls">
-      <Typeahead
-        options={dayOptions}
-        value={selectedDayValue}
-        fallbackLabel={m.analytics_hour_of_week_all_days()}
-        placeholder={m.analytics_hour_of_week_day_label()}
-        title={m.analytics_hour_of_week_day_label()}
-        emptyLabel={m.analytics_hour_of_week_no_matching_days()}
-        allowClear={analytics.selectedDow !== null}
-        clearLabel={m.analytics_hour_of_week_all_days()}
-        onselect={handleDaySelect}
-      />
-      <Typeahead
-        options={hourOptions}
-        value={selectedHourValue}
-        fallbackLabel={m.analytics_hour_of_week_all_hours()}
-        placeholder={m.analytics_hour_of_week_hour_label()}
-        title={m.analytics_hour_of_week_hour_label()}
-        emptyLabel={m.analytics_hour_of_week_no_matching_hours()}
-        allowClear={analytics.selectedHour !== null}
-        clearLabel={m.analytics_hour_of_week_all_hours()}
-        onselect={handleHourSelect}
-      />
-    </div>
-    <div class="how-chart" bind:this={chartEl} bind:clientWidth={availableWidth}>
+    <div
+      class="how-chart"
+      class:dragging={draft !== null}
+      role="presentation"
+      bind:this={chartEl}
+      bind:clientWidth={availableWidth}
+      onpointerdown={handlePointerDown}
+      onpointermove={handlePointerMove}
+      onpointerup={handlePointerUp}
+      onpointercancel={cancelDraft}
+      onkeyup={handleKeyup}
+      onfocusout={handleFocusOut}
+    >
       <Chart
         width={chartWidth}
         height={svgHeight}
@@ -263,10 +312,9 @@
               value={hour}
               x={hour * cellStep + ROW_LABEL_WIDTH + cellWidth / 2}
               y={COL_LABEL_HEIGHT - 4}
-              class={`hour-label${analytics.selectedHour === hour ? " active-label" : ""}`}
+              class={`hour-label${WEEK_ROWS.every((_, row) => selection.has(weekHour(row, hour))) ? " active-label" : ""}`}
               textAnchor="middle"
               aria-hidden="true"
-              onclick={() => handleHourClick(hour)}
             />
           {/each}
 
@@ -275,15 +323,14 @@
               value={row.day}
               x={ROW_LABEL_WIDTH - 4}
               y={rowIdx * ROW_STEP + COL_LABEL_HEIGHT + CELL_HEIGHT - 2}
-              class={`day-label${analytics.selectedDow === row.dayIdx ? " active-label" : ""}`}
+              class={`day-label${row.hours.every((cell) => selection.has(weekHour(rowIdx, cell.hour))) ? " active-label" : ""}`}
               textAnchor="end"
               aria-hidden="true"
-              onclick={() => handleDayClick(row.dayIdx)}
             />
           {/each}
 
           <!-- One tab stop for the whole matrix; arrow keys move between cells. -->
-          <g role="grid" aria-label={m.analytics_activity_by_day_hour()}>
+          <g role="grid" aria-multiselectable="true" aria-label={m.analytics_activity_by_day_hour()}>
             {#each grid as row, rowIdx}
               <g role="row" aria-label={row.day}>
                 {#each row.hours as cell}
@@ -294,26 +341,33 @@
                     height={CELL_HEIGHT}
                     rx={2}
                     fill={heatmapLevelColor(cell.level)}
-                    class={`how-cell${isDimmed(row.dayIdx, cell.hour) ? " dimmed" : ""}`}
+                    class={`how-cell${selection.size === 0 ? "" : selection.has(weekHour(rowIdx, cell.hour)) ? " selected" : " dimmed"}`}
                     role="gridcell"
                     tabindex={rowIdx === activeRow && cell.hour === activeHour ? 0 : -1}
                     data-how-row={rowIdx}
                     data-how-hour={cell.hour}
                     aria-label={cellLabel(row.day, cell.hour, cell.value)}
-                    aria-selected={analytics.selectedDow === row.dayIdx &&
-                      analytics.selectedHour === cell.hour}
-                    onmouseenter={(event) =>
-                      showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value)}
-                    onmouseleave={handleCellLeave}
+                    aria-selected={selection.has(weekHour(rowIdx, cell.hour))}
+                    onmouseenter={(event) => {
+                      if (!draft) showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
+                    }}
+                    onmouseleave={() => {
+                      if (!draft) tooltip = null;
+                    }}
                     onfocus={(event) => {
                       activeRow = rowIdx;
                       activeHour = cell.hour;
-                      showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
+                      if (!draft) showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
                     }}
-                    onblur={handleCellLeave}
-                    onclick={() => handleCellClick(row.dayIdx, cell.hour)}
-                    onkeydown={(event) =>
-                      handleCellKeydown(event, rowIdx, row.dayIdx, cell.hour)}
+                    onblur={() => {
+                      if (!draft) tooltip = null;
+                    }}
+                    onclick={(event) => {
+                      // Pointer clicks were handled on release. Assistive
+                      // technology sends a click without one.
+                      if (event.detail === 0) selectCell({ row: rowIdx, hour: cell.hour }, false);
+                    }}
+                    onkeydown={(event) => handleCellKeydown(event, rowIdx, cell.hour)}
                   />
                 {/each}
               </g>
@@ -342,22 +396,16 @@
     flex: 1;
   }
 
-  .how-controls {
-    --typeahead-control-height: 26px;
-    --typeahead-control-font-size: 11px;
-    --typeahead-min-width: 96px;
-    --typeahead-max-width: 120px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-    margin-bottom: 6px;
-  }
-
+  /* Vertical touch swipes still scroll the page. */
   .how-chart {
     width: 100%;
     min-width: 0;
+    touch-action: pan-y;
+    user-select: none;
+  }
+
+  .how-chart.dragging {
+    cursor: crosshair;
   }
 
   .how-container :global(.how-svg) {
@@ -389,6 +437,13 @@
     transition: fill-opacity 0.15s;
   }
 
+  /* Quiet cells are nearly as dark as dimmed ones, so outline the selection. */
+  .how-container :global(.how-cell.selected) {
+    stroke: var(--accent-blue);
+    stroke-opacity: 0.6;
+    stroke-width: 1;
+  }
+
   .how-container :global(.how-cell:hover) {
     fill-opacity: 0.8;
     stroke: var(--text-muted);
@@ -398,7 +453,8 @@
   .how-container :global(.how-cell:focus-visible) {
     outline: none;
     stroke: var(--accent-blue);
-    stroke-width: 1.5;
+    stroke-opacity: 1;
+    stroke-width: 2;
   }
 
   .how-container :global(.how-cell.dimmed) {

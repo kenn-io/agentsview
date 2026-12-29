@@ -76,8 +76,7 @@ afterEach(() => {
   outcomeTotals.reset();
   settings.githubConfigured = false;
   sync.serverVersion = null;
-  analytics.selectedDow = null;
-  analytics.selectedHour = null;
+  analytics.selectedWeekHours = new Set();
   sessions.filters.date = "";
   sessions.loading = false;
   sessions.filters.dateFrom = "";
@@ -478,8 +477,7 @@ describe("AnalyticsPage outcome window", () => {
     ["termination", "completed", ""],
     ["minUserMessages", 2, 0],
     ["recentlyActive", true, false],
-    ["selectedDow", 0, null],
-    ["selectedHour", 0, null],
+    ["selectedWeekHours", new Set([0]), new Set<number>()],
   ] as const)(
     "withholds totals while %s is active and reloads when cleared",
     async (key, value, cleared) => {

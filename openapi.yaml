@@ -10978,6 +10978,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11204,6 +11211,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11430,6 +11444,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11644,6 +11665,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -11858,6 +11886,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12096,6 +12131,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12329,6 +12371,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12543,6 +12592,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12769,6 +12825,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -12990,6 +13053,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -13204,6 +13274,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -13430,6 +13507,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query
@@ -28956,6 +29040,13 @@ paths:
             maximum: 23
             minimum: 0
             type: integer
+        - description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+          explode: false
+          in: query
+          name: week_hours
+          schema:
+            description: Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+            type: string
         - description: Minimum user message count
           explode: false
           in: query

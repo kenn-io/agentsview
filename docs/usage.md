@@ -199,6 +199,12 @@ data.
 This 7x24 grid shows when you use agents most. Rows represent days of the week,
 columns represent hours, and color intensity reflects message volume.
 
+Drag across cells to filter the dashboard to those hours. Drag across day or
+hour labels to select whole days or hours. Hold `Ctrl` or `Cmd` while you select
+to add or remove a block. Select the same block again to clear the filter. From
+the keyboard, hold `Shift` with the arrow keys to select a block and press `Esc`
+to clear it. PostgreSQL and ClickHouse servers do not support this filter yet.
+
 ![Hour of week heatmap](/docs/assets/generated/screenshots/hour-of-week.png)
 
 ### Activity timeline
