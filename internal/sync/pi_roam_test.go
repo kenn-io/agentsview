@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -125,4 +126,39 @@ func TestSyncPiRoamFillsLateToolResult(t *testing.T) {
 	require.Empty(t, result())
 	piroamfixture.InsertEntry(t, store, 8, 1, `{"kind":"pi.tool-result","model":[{"role":"toolResult","toolCallId":"call-1","toolName":"bash","content":[{"type":"text","text":"build passed"}],"isError":false,"timestamp":1798126960000}]}`)
 	assert.Equal(t, "build passed", result())
+}
+
+// On a filesystem with coarse timestamps, a reply written right after a sync
+// leaves the modification times as they were.
+func TestSyncPiRoamSeesWALGrowthWithinOneTimestamp(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "default", "workers", "s1", "store.sqlite")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	store, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	_, err = store.ExecContext(t.Context(), "PRAGMA journal_mode = WAL;"+piroamfixture.Schema)
+	require.NoError(t, err)
+	written := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	insert := func(id int64, text string) {
+		piroamfixture.InsertEntry(t, store, id, 1, `{"kind":"pi.assistant","model":[{"role":"assistant","content":[{"type":"text","text":"`+text+`"}],"timestamp":1798126900000}]}`)
+		for _, file := range []string{path, path + "-wal"} {
+			require.NoError(t, os.Chtimes(file, written, written))
+		}
+	}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentPiRoam: {root}}, Machine: "test",
+	})
+	t.Cleanup(engine.Close)
+
+	insert(7, "First")
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	insert(8, "Second")
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	msgs, err := database.GetAllMessages(t.Context(), "pi-roam:s1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Second", msgs[1].Content)
 }

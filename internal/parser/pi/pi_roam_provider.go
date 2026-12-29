@@ -117,7 +117,13 @@ func piRoamFingerprint(_ context.Context, src sourceset.SingleFileSource) (parse
 	if err != nil {
 		return parser.SourceFingerprint{}, err
 	}
-	return parser.SourceFingerprint{Size: info.Size(), MTimeNS: mtime}, nil
+	size := info.Size()
+	// A WAL append can share its timestamp with the write before it, so the
+	// WAL's size counts too.
+	if wal, err := os.Stat(src.Path + "-wal"); err == nil && parser.SQLiteWALInfoHasFrames(wal) {
+		size += wal.Size()
+	}
+	return parser.SourceFingerprint{Size: size, MTimeNS: mtime}, nil
 }
 
 func piRoamParseFile(
