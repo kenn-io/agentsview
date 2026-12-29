@@ -64,7 +64,7 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 		serve       bool
 	}{
 		{name: "direct write links"},
-		{name: "serve leaves links to the poller", serve: true},
+		{name: "serve leaves T3 to the poller", serve: true},
 		{name: "no_sync skips T3", noSync: true},
 		{name: "archive-only skips T3", archiveOnly: true},
 	} {
@@ -75,6 +75,7 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
 			dbtest.WriteT3Delegations(t, statePath, t3JobOrchestrator, map[string]dbtest.T3Delegate{
 				"codex": {Driver: "codex", NativeID: "22222222-2222-4222-8222-222222222222"},
+				"agy":   {Driver: "antigravity", NativeID: "33333333-3333-4333-8333-333333333333"},
 			})
 			cfg := config.Config{DataDir: filepath.Join(home, "data"), NoSync: tc.noSync}
 			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
@@ -83,7 +84,8 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 			dbtest.SeedSession(t, seed, t3JobOrchestrator, "project")
 			dbtest.SeedSession(t, seed, t3JobCodex, "project")
 			dbtest.SeedSession(t, seed, t3JobAgy, "project")
-			require.NoError(t, daemonctl.SavePendingLaunch(cfg.DataDir, t3JobAgy, t3JobOrchestrator, time.Now()))
+			dbtest.SeedSession(t, seed, "launcher", "project")
+			require.NoError(t, daemonctl.SavePendingLaunch(cfg.DataDir, t3JobAgy, "launcher", time.Now()))
 			if tc.archiveOnly {
 				require.NoError(t, seed.EnableArchiveOnly(t.Context()))
 			}
@@ -98,18 +100,18 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 			t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 			children, err := database.GetChildSessions(t.Context(), t3JobOrchestrator)
 			require.NoError(t, err)
-			var ids []string
-			for _, child := range children {
-				ids = append(ids, child.ID)
+			if tc.serve || tc.noSync || tc.archiveOnly {
+				assert.Empty(t, children)
+			} else {
+				require.Len(t, children, 1)
+				assert.Equal(t, t3JobCodex, children[0].ID)
 			}
-			switch {
-			case tc.serve:
-				assert.Empty(t, ids)
-			case tc.noSync || tc.archiveOnly:
-				assert.Equal(t, []string{t3JobAgy}, ids)
-			default:
-				assert.ElementsMatch(t, []string{t3JobAgy, t3JobCodex}, ids)
+			if tc.serve {
+				require.NoError(t, daemonctl.T3DelegationsJob(statePath, cfg.DataDir, database, nil, nil, nil).Run(t.Context()))
 			}
+			link, err := database.GetSessionExternalParent(t.Context(), t3JobAgy)
+			require.NoError(t, err)
+			assert.Equal(t, "launcher", link.ParentSessionID)
 		})
 	}
 }

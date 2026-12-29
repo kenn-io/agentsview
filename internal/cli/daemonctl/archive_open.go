@@ -307,11 +307,16 @@ func openLockedArchive(
 		_ = lock.Close()
 		return nil, nil, err
 	}
+	// Pending launcher links must win before the T3 poller can claim a run.
+	if !runningAsSyncWorker() {
+		if err := LaunchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
+			log.Printf("replay launcher links: %v", err)
+		}
+	}
 	return database, lock, nil
 }
 
-// OpenWriteDBWith replays pending links for direct commands. The daemon
-// runs both jobs through its poller after opening the archive.
+// OpenWriteDBWith replays T3 links for direct commands that have no poller.
 func OpenWriteDBWith(
 	ctx context.Context, cfg config.Config,
 	openArchive func(context.Context, config.Config) (*archivedb.DB, error),
@@ -321,9 +326,6 @@ func OpenWriteDBWith(
 		return nil, nil, err
 	}
 	if !runningAsSyncWorker() {
-		if err := LaunchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
-			log.Printf("replay launcher links: %v", err)
-		}
 		// Same gate as runServe: no_sync and archive-only archives never
 		// read T3 state.
 		if archiveOnly, err := database.IsArchiveOnly(ctx); err != nil {
