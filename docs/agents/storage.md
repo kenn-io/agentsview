@@ -568,18 +568,18 @@ reports truncation, omitted fork branches are not tombstoned as source-missing.
 
 ### Emptied transcripts
 
-Keep archived messages when a transcript parses to no messages, even if the
-file grew. Count withdrawn messages as present. Factory and CodeBuddy allow
-empty replacements. Honor Grok summaries, Junie history edits, and Tau's
-selection of an empty branch.
-Honor explicit rollbacks in the Hermes and Augure Desktop databases.
+Keep archived messages when a transcript parses to no messages, even if the file
+grew. Count withdrawn messages as present. Factory and CodeBuddy allow empty
+replacements. Honor Grok summaries, Junie history edits, and Tau's selection of
+an empty branch. Honor explicit rollbacks in the Hermes and Augure Desktop
+databases.
 
 On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
-OMP append only messages beyond the saved message count; new messages up to
-that count aren't shown by that append. A local Codex fork
-keeps its own messages after removing parent replay. If the fork header
-survives, saved messages can remain alongside new ones. A zero-byte file
-loses that header, so a refill can replace the saved messages.
+OMP append only messages beyond the saved message count; new messages up to that
+count aren't shown by that append. A local Codex fork keeps its own messages
+after removing parent replay. If the fork header survives, saved messages can
+remain alongside new ones. A zero-byte file loses that header, so a refill can
+replace the saved messages.
 
 ### Compacted sources
 
@@ -2269,9 +2269,11 @@ Failures are handled by cause:
 - Oversized images, unsupported formats, invalid input, and local answers cut
   off before the end are terminal.
 
-The daemon logs each reason the local reader is unavailable once, then again
-only after a read succeeds. When the reader changes, the previous reader's text
-stays until the new reader returns nonempty text for that image.
+When the local reader is unavailable, the daemon logs once per failing step
+(install, server lookup, model load, or lost connection) and once for a server
+that needs a restart, then again only after a read succeeds. A second, different
+error at the same step isn't logged. When the reader changes, the previous
+reader's text stays until the new reader returns nonempty text for that image.
 
 A full archive rebuild preserves cache entries for retained images and rebuilds
 their occurrences. Removing the last occurrence removes its cached text during

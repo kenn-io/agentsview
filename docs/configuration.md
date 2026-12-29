@@ -3332,9 +3332,14 @@ local = true
 Restart the daemon. At the first unread PNG or JPEG, AgentsView downloads
 GLM-OCR (about 1.4 GB) and a separate copy of Kennembed so you can still search
 by meaning while it reads images. It logs the size before each download,
-including any GPU support files. On a CPU, each image can take tens of seconds.
-If the reader can't be installed or started, the daemon logs the reason and
-tries again every minute.
+including any GPU support files. Without a GPU, Kennembed uses one CPU core by
+default, and a screenshot can take five to seven minutes. If the reader can't be
+installed or started, the daemon logs the reason and tries again every minute.
+
+The local reader runs a second Kennembed server beside the one for search by
+meaning. Leave `listen` in `~/.kenn/kennembed.toml` and `KENNEMBED_LISTEN` unset,
+or use port 0, such as `127.0.0.1:0`. With a fixed port, whichever server starts
+second fails.
 
 To use your own vLLM service instead, omit `local`, which can't be combined with
 `endpoint`. This example shows the default endpoint:
