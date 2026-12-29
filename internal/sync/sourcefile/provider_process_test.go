@@ -70,7 +70,7 @@ func TestProcessFileProviderPiebaldVirtualSource(t *testing.T) {
 	dbPath := filepath.Join(root, "app.db")
 	piebaldDB := syncfixture.OpenPiebaldDB(t, dbPath)
 	syncfixture.SeedPiebaldChat(t, piebaldDB)
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentPiebald: {root},
 		},
@@ -257,7 +257,7 @@ func TestProcessFileProviderWarpVirtualSource(t *testing.T) {
 	dbPath := filepath.Join(root, "warp.sqlite")
 	warpDB := openProcessProviderWarpDB(t, dbPath)
 	seedProcessProviderWarpConversation(t, warpDB)
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentWarp: {root},
 		},
@@ -313,7 +313,7 @@ func TestProcessFileClaudeCachedSourceWithoutStoredSessionSkipsParse(t *testing.
 		FingerprintHashRequiredForFreshness: true,
 		SkipCacheFreshWithoutStoredRow:      true,
 	}
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {root},
 		},
@@ -372,7 +372,7 @@ func TestProcessFileRowlessCachedSourceChangedHashReparses(t *testing.T) {
 				FingerprintHashRequiredForFreshness: true,
 				SkipCacheFreshWithoutStoredRow:      true,
 			}
-			processor := newTestProcessor(t, openTestDB(t), testConfig{
+			processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 				AgentDirs: map[parser.AgentType][]string{agent: {root}},
 				Machine:   "devbox",
 				ProviderFactories: []parser.ProviderFactory{
@@ -421,7 +421,7 @@ func TestProcessFileClaudeCachedStoredSessionChangedHashReparses(t *testing.T) {
 		FingerprintHashRequiredForFreshness: true,
 		SkipCacheFreshWithoutStoredRow:      true,
 	}
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {root},
 		},

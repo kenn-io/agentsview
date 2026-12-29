@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // exclusionGateJob builds a FileResult whose parse supersedes the
@@ -208,7 +209,7 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 	require.Zero(t, second.Failed)
 	stale, err := database.GetSessionFull(ctx, "stale-allowed")
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
@@ -387,13 +388,11 @@ func seedPartialSourceMissingFailure(
 func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	path := fx.writeClaudeSession(t, "project", "partial-batch.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	firstID, failingID := seedPartialSourceMissingFailure(
 		t, fx.db, fx.sessionIDFor(t, path), path,
@@ -404,11 +403,11 @@ func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
 	assert.Equal(t, 1, stats.Failed)
 	assert.Equal(t, 1, stats.Tombstoned,
 		"a committed tombstone must remain visible in failed-pass statistics")
-	assert.Equal(t, []string{"sessions"}, emitter.got(),
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 		"a failed pass must notify clients about its committed tombstone")
 	first, err := fx.db.GetSessionFull(t.Context(), firstID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, first)
+	syncfixture.AssertSourceMissingState(t, first)
 	failing, err := fx.db.GetSession(t.Context(), failingID)
 	require.NoError(t, err)
 	assert.NotNil(t, failing, "the member that failed to tombstone must remain active")
@@ -417,13 +416,11 @@ func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
 func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	path := fx.writeClaudeSession(t, "project", "partial-coordinated.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	firstID, failingID := seedPartialSourceMissingFailure(
 		t, fx.db, fx.sessionIDFor(t, path), path,
@@ -437,11 +434,11 @@ func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
 	assert.Equal(t, 1, stats.Failed)
 	assert.Equal(t, 1, stats.Tombstoned,
 		"a committed tombstone must survive coordinated completion")
-	assert.Equal(t, []string{"sync"}, emitter.got(),
+	assert.Equal(t, []string{"sync"}, emitter.Scopes(),
 		"coordinated completion must notify clients about its committed tombstone")
 	first, err := fx.db.GetSessionFull(t.Context(), firstID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, first)
+	syncfixture.AssertSourceMissingState(t, first)
 	failing, err := fx.db.GetSession(t.Context(), failingID)
 	require.NoError(t, err)
 	assert.NotNil(t, failing, "the member that failed to tombstone must remain active")
@@ -450,13 +447,11 @@ func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
 func TestSyncSingleSessionEmitsPartialSourceMissingTombstones(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	path := fx.writeClaudeSession(t, "project", "partial-single.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	firstID, failingID := seedPartialSourceMissingFailure(
 		t, fx.db, fx.sessionIDFor(t, path), path,
@@ -465,11 +460,11 @@ func TestSyncSingleSessionEmitsPartialSourceMissingTombstones(t *testing.T) {
 	err := fx.engine.SyncSingleSession(fx.sessionIDFor(t, path))
 
 	require.ErrorContains(t, err, "injected later-member tombstone failure")
-	assert.Equal(t, []string{"sessions"}, emitter.got(),
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 		"a failed single-session sync must notify clients about its committed tombstone")
 	first, err := fx.db.GetSessionFull(t.Context(), firstID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, first)
+	syncfixture.AssertSourceMissingState(t, first)
 	failing, err := fx.db.GetSession(t.Context(), failingID)
 	require.NoError(t, err)
 	assert.NotNil(t, failing, "the member that failed to tombstone must remain active")

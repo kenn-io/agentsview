@@ -11,10 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/artifactdb"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -24,14 +26,14 @@ func TestCodexForkImportedOrdinalUsageSurvivesResolvedShortening(t *testing.T) {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")
-			pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+forkReviewParent+".jsonl")
-			meta := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, forkReviewParent, "/work/project", "user", forkReviewTime))
-			turn := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime))
+			cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+syncenv.CodexForkChild+".jsonl")
+			pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+syncenv.CodexForkParent+".jsonl")
+			meta := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(syncenv.CodexForkChild, syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))
+			turn := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime))
 			full := meta + turn + testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("user", "unlinked old prompt", forkReviewTime),
-				testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime),
-				testjsonl.CodexFunctionCallOutputJSON("call_test", "archived result body", forkReviewTime),
+				testjsonl.CodexMsgJSON("user", "unlinked old prompt", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallJSON("exec_command", "", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallOutputJSON("call_test", "archived result body", syncenv.CodexForkTime),
 			)
 			require.NoError(t, os.WriteFile(cp, []byte(full), 0o600))
 			provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "fixture"})
@@ -48,25 +50,25 @@ func TestCodexForkImportedOrdinalUsageSurvivesResolvedShortening(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, rows.Messages, 2)
 			require.Len(t, rows.Messages[1].ToolCalls, 1)
-			id := "fixture~codex:" + forkReviewChild
+			id := "fixture~codex:" + syncenv.CodexForkChild
 			rows.Session.ID, rows.Session.Machine = id, "fixture"
-			rows.Session.ParentSessionID = new("fixture~codex:" + forkReviewParent)
+			rows.Session.ParentSessionID = new("fixture~codex:" + syncenv.CodexForkParent)
 			for i := range rows.Messages {
 				rows.Messages[i].SessionID = id
 				for j := range rows.Messages[i].ToolCalls {
 					rows.Messages[i].ToolCalls[j].SessionID = id
 				}
 			}
-			d := openTestDB(t)
+			d := dbtest.OpenTestDB(t)
 			imported := artifactdb.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("b", 64), ImportedSessionID: id}
 			result, err := d.ApplyArtifactImportedSession(t.Context(), imported, db.SessionBatchWrite{
 				Session: rows.Session, Messages: rows.Messages,
-				UsageEvents:     []db.UsageEvent{{SessionID: id, MessageOrdinal: new(1), Source: "turn", Model: "gpt-5", InputTokens: 100, OutputTokens: 5, OccurredAt: forkReviewTime, DedupKey: "imported-ordinal"}},
+				UsageEvents:     []db.UsageEvent{{SessionID: id, MessageOrdinal: new(1), Source: "turn", Model: "gpt-5", InputTokens: 100, OutputTokens: 5, OccurredAt: syncenv.CodexForkTime, DedupKey: "imported-ordinal"}},
 				ReplaceMessages: true, DataVersion: 17, SkipSignalUpdates: true,
 			})
 			require.NoError(t, err)
 			require.True(t, result.Written)
-			require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
+			require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))), 0o600))
 			e := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "fixture", IDPrefix: "fixture~", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage})
 			t.Cleanup(e.Close)
 			for range 2 {
@@ -83,7 +85,7 @@ func TestCodexForkImportedOrdinalUsageSurvivesResolvedShortening(t *testing.T) {
 				require.Len(t, events, 1)
 				assert.Equal(t, new(1), events[0].MessageOrdinal)
 			}
-			require.NoError(t, os.WriteFile(cp, []byte(meta+turn+testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "replacement answer", forkReviewTime))), 0o600))
+			require.NoError(t, os.WriteFile(cp, []byte(meta+turn+testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "replacement answer", syncenv.CodexForkTime))), 0o600))
 			for range 3 {
 				stats := e.SyncAllForceParse(t.Context(), nil)
 				require.Zero(t, stats.Failed)

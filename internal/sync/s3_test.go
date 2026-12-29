@@ -237,7 +237,7 @@ func TestSyncClaudeS3SubagentTranscriptsEmitsSessionsForForkTombstone(
 		}},
 	))
 
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		Machine: "central",
 		Emitter: emitter,
@@ -247,11 +247,11 @@ func TestSyncClaudeS3SubagentTranscriptsEmitsSessionsForForkTombstone(
 		t.Context(), "laptop~parent-uuid", parser.AgentClaude, []string{childPath},
 	))
 
-	assert.Equal(t, []string{"messages", "sessions"}, emitter.got(),
+	assert.Equal(t, []string{"messages", "sessions"}, emitter.Scopes(),
 		"S3 fork cleanup must refresh messages and the session index")
 	stale, err := database.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestSyncClaudeS3SubagentTranscriptsContextUsesPrefixedChildProject(

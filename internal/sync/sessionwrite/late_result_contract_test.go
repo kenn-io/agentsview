@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -23,7 +24,7 @@ func TestIncrementalResultSanitizationRespectsCategory(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			cfg := &Writer{DisableSignalRecompute: true}
 			if tt.blocked {
 				cfg.BlockedResultCategories = ingest.BlockedCategorySet([]string{"Bash"})
@@ -56,7 +57,7 @@ func TestIncrementalResultSanitizationRespectsCategory(t *testing.T) {
 
 func TestCodexAppendedResultRetainsRawIdentity(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, database, &Writer{DisableSignalRecompute: true})
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "s1", Project: "project-a", Agent: "codex"}))
 	require.NoError(t, writer.WriteIncremental(t.Context(), &IncrementalUpdate{
@@ -92,7 +93,7 @@ func TestCodexAppendedResultRetainsRawIdentity(t *testing.T) {
 func TestIncrementalResultLinkReadAsText(t *testing.T) {
 	t.Parallel()
 	const output = `["saved","output"]`
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, database, &Writer{DisableSignalRecompute: true})
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "s1", Project: "project-a", Agent: "claude", MessageCount: 1}))
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{

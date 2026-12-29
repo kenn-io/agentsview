@@ -12,8 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -35,7 +37,7 @@ func TestScopedReparseRestoresPromptImagesInPlace(t *testing.T) {
 	log := `{"type":"user","uuid":"` + sourceUUID + `","timestamp":"` + timestamp + `","message":{"content":[{"type":"text","text":"` + text + `"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}]}}`
 	require.NoError(t, os.WriteFile(path, []byte(log+"\n"), 0o600))
 
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	d.SetAssetsDir(t.TempDir())
 	require.NoError(t, d.UpsertSession(ctx, db.Session{
 		ID: id, Agent: "claude", Machine: "local", Project: "project-a", FilePath: &path,
@@ -82,23 +84,23 @@ func TestScopedReparseRestoresPromptImagesInPlace(t *testing.T) {
 func TestCodexForkPreviewKeepsTextWithPromptImages(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	e, d, childPath, parentPath, childMeta := forkReviewEngine(t, 1, parser.AgentCodex)
+	e, d, childPath, parentPath, childMeta := syncenv.NewCodexFork(t, 1, parser.AgentCodex)
 	d.SetAssetsDir(t.TempDir())
 	parentTurns := testjsonl.JoinJSONL(
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
-		testjsonl.CodexMsgJSON("assistant", "parent answer", forkReviewTime),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", syncenv.CodexForkTime),
+		testjsonl.CodexMsgJSON("assistant", "parent answer", syncenv.CodexForkTime),
 	)
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
 	const text = "Review the fork screenshot"
 	childTurns := testjsonl.JoinJSONL(
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-		`{"timestamp":"`+forkReviewTime+`","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"`+text+`"},{"type":"input_image","image_url":"data:image/png;base64,`+png+`"}]}}`,
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+		`{"timestamp":"`+syncenv.CodexForkTime+`","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"`+text+`"},{"type":"input_image","image_url":"data:image/png;base64,`+png+`"}]}}`,
 	)
 	require.NoError(t, os.WriteFile(childPath, []byte(childMeta+parentTurns+childTurns), 0o600))
 	require.Equal(t, 1, e.SyncAll(ctx, nil).Deferred)
-	parentMeta := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))
+	parentMeta := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))
 	require.NoError(t, os.WriteFile(parentPath, []byte(parentMeta+parentTurns), 0o600))
-	id := "codex:" + forkReviewChild
+	id := "codex:" + syncenv.CodexForkChild
 	require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
 	session, err := d.GetSessionFull(ctx, id)
 	require.NoError(t, err)
@@ -143,7 +145,7 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			old := openTestDB(t)
+			old := dbtest.OpenTestDB(t)
 			require.NoError(t, old.UpsertSession(ctx, db.Session{
 				ID: id, Agent: "codex", Machine: "local", Project: "project-a", FilePath: &path,
 				FirstMessage: new(text), MessageCount: 3, UserMessageCount: 3, DataVersion: 231,
@@ -171,7 +173,7 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 
 			target := old
 			if rebuild {
-				target = openTestDB(t)
+				target = dbtest.OpenTestDB(t)
 			} else {
 				target, err = archivedb.Wrap(db.OpenIsolated(ctx, old.Path()))
 				require.NoError(t, err)
@@ -219,7 +221,7 @@ func TestClaudeTruncatedRewriteUnderKeepTakesChangedPromptImage(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	original := prompt(100) + testjsonl.NewSessionBuilder().AddClaudeAssistant(ts, "answer").String()
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	database.SetAssetsDir(t.TempDir())
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
 	t.Cleanup(engine.Close)

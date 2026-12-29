@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawwatch"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type hermesDiagnosticCase struct {
@@ -150,7 +152,7 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			require.NoError(t, err)
 			want := tc.warning(root)
 
-			logs := clitest.CaptureLogOutput(t)
+			logs := testutil.CaptureLog(t)
 			var output bytes.Buffer
 			err = runRawSyncBackfillAttempt(t.Context(), &output, backfill, checkpoint, spec,
 				[]parser.Provider{selected[0].Provider}, &acceptingRawSyncBackfillTransport{})
@@ -164,7 +166,7 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			assert.NotContains(t, output.String(), base, "JSON output names no local path")
 			assert.Contains(t, logs.String(), want)
 
-			logs.Reset()
+			logs.Take()
 			store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "watch.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -179,11 +181,11 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			worker := rawwatch.NewWorker(providers, capturer, auditor, nil)
 			// Each periodic audit does bounded work and resumes the scan until
 			// discovery completes.
-			for pass := 0; pass < 200 && !bytes.Contains(logs.Bytes(), []byte(want)); pass++ {
+			for pass := 0; pass < 200 && !strings.Contains(logs.String(), want); pass++ {
 				require.NoError(t, worker.AuditAll(t.Context()), "watch keeps running with the root skipped")
 			}
 			assert.Contains(t, logs.String(), want)
-			assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte(want)), "one warning per completed discovery pass")
+			assert.Equal(t, 1, strings.Count(logs.String(), want), "one warning per completed discovery pass")
 			if tc.refusesHome {
 				usage, err := store.OutboxUsage(t.Context())
 				require.NoError(t, err)

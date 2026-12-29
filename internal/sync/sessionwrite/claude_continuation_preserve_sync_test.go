@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -50,7 +51,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 				require.NoError(t, os.WriteFile(path, []byte(contents[i]), 0o600))
 			}
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
 			engine := sync.NewEngine(t.Context(), database, cfg)
 			if tc.single {
@@ -146,7 +147,7 @@ func TestClaudeContinuationUnlistableSiblingSubagentsPreservesArchive(t *testing
 		require.NoError(t, os.WriteFile(path, []byte(contents[i]), 0o600))
 	}
 
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{
 		Machine:   "local",
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},

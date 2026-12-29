@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -938,7 +939,7 @@ func TestSyncOmnigentCompleteContainerMissingConversationPreservesArchive(
 	assert.NotNil(t, active)
 	archived, err := archive.GetSessionFull(t.Context(), "omnigent:0:conv_0001")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount)
 }
 
@@ -978,7 +979,7 @@ func TestSyncOmnigentCompleteEmptyContainerPreservesFinalConversation(
 	assert.NotNil(t, active)
 	archived, err := archive.GetSessionFull(t.Context(), "omnigent:0:conv_0000")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount)
 }
 
@@ -1642,7 +1643,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 				t.Context(), "omnigent:0:"+deletedID,
 			)
 			require.NoError(t, err)
-			assertSourceMissingState(t, archived)
+			syncfixture.AssertSourceMissingState(t, archived)
 			assert.Equal(t, 1, archived.MessageCount)
 			survivor, err := archive.GetSession(
 				t.Context(), "omnigent:0:conv_0000",
@@ -1757,7 +1758,7 @@ func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.
 		t.Context(), "omnigent:0:conv_0064",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount,
 		"source-missing retirement must preserve archived messages")
 	survivor, err := archive.GetSession(
@@ -1811,7 +1812,7 @@ func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 		t.Context(), "omnigent:0:conv_0000",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, retired)
+	syncfixture.AssertSourceMissingState(t, retired)
 	survivor, err := archive.GetSession(
 		t.Context(), "omnigent:0:conv_0001",
 	)
@@ -1878,7 +1879,7 @@ func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
 		t.Context(), "omnigent:0:conv_0000",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, retired)
+	syncfixture.AssertSourceMissingState(t, retired)
 
 	frozen, err := archive.GetSession(
 		t.Context(), "omnigent:0:conv_0001",

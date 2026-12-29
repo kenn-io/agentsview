@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -14,7 +15,7 @@ import (
 
 func TestOmnigentContainerSkipCacheEntryFreshWithoutStoredRow(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	container := filepath.Join(t.TempDir(), "chat.db")
 	memberPath := container + "#member"
 	processor := &Processor{Writer: &sessionwrite.Writer{DB: database}}
@@ -53,7 +54,7 @@ func TestOmnigentContainerSkipCacheEntryFreshWithoutStoredRow(t *testing.T) {
 
 func TestSyncSemanticsUnchangedResultPolicies(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared.db#member")
 	size := int64(10)
 	mtime := int64(5678)

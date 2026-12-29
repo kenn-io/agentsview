@@ -1998,7 +1998,7 @@ func TestSetupVectorServingDisablesWhenWriteLockHeld(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, held.Close()) }()
 
-	logBuf := clitest.CaptureLogOutput(t)
+	logBuf := testutil.CaptureLog(t)
 
 	vs, err := SetupVectorServing(t.Context(), cfg, database, nil)
 	require.NoError(t, err, "a held lock must degrade, not fail, daemon startup")

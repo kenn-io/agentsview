@@ -226,7 +226,7 @@ func TestWatcherRetryFollowsWaitingClientPace(t *testing.T) {
 					t.Cleanup(override.Hold(live))
 				}
 
-				backend.sendBackendEvent(t, BackendEvent{
+				backend.SendEvent(t, BackendEvent{
 					Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 				})
 				synctest.Wait()

@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -102,7 +103,7 @@ func TestReconcileWatchRootsTombstonesMissingLabeledFilesystemSession(
 	assert.NotNil(t, active)
 	archived, err := database.GetSessionFull(t.Context(), "missing-session")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, "archivebox", archived.Machine)
 }
 
@@ -507,7 +508,7 @@ func TestReconcileTombstonesAfterSourceLabelChange(t *testing.T) {
 
 	archived, err := database.GetSessionFull(t.Context(), "archive-session")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, "archivebox", archived.Machine)
 }
 
@@ -570,7 +571,7 @@ func TestReconcileTombstonesLegacyEmptyMachineSession(t *testing.T) {
 	assert.NotNil(t, active)
 	archived, err := database.GetSessionFull(t.Context(), "legacy-empty-machine")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Empty(t, archived.Machine)
 }
 

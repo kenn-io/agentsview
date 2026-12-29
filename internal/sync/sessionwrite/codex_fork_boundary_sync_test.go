@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -28,27 +29,27 @@ func TestCodexForkArchivedIdlessAfterChildBoundary(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("stage=%d/%s", stage, tc.name), func(t *testing.T) {
 				t.Parallel()
-				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+				e, d, cp, pp, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
 				prefix := meta + testjsonl.JoinJSONL(
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "replayed parent question", forkReviewTime),
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "child boundary question", forkReviewTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "replayed parent question", syncenv.CodexForkTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "child boundary question", syncenv.CodexForkTime),
 				)
 				idless := testjsonl.JoinJSONL(
-					testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "retained idless child question", forkReviewTime),
+					testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "retained idless child question", syncenv.CodexForkTime),
 				)
 				require.NoError(t, os.WriteFile(cp, []byte(prefix+idless), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				require.Equal(t, []string{"replayed parent question", "child boundary question", "retained idless child question"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
+				require.Equal(t, []string{"replayed parent question", "child boundary question", "retained idless child question"}, syncfixture.MessageContents(t, d, "codex:"+syncenv.CodexForkChild))
 				parentBody := testjsonl.JoinJSONL(
-					testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime),
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "replayed parent question", forkReviewTime),
+					testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "replayed parent question", syncenv.CodexForkTime),
 				)
 				if tc.parentIdless {
-					parentBody += testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime), testjsonl.CodexMsgJSON("user", "old idless parent question", forkReviewTime))
+					parentBody += testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime), testjsonl.CodexMsgJSON("user", "old idless parent question", syncenv.CodexForkTime))
 				}
 				current := prefix
 				if tc.keepIdlessInSource {
@@ -56,8 +57,8 @@ func TestCodexForkArchivedIdlessAfterChildBoundary(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(cp, []byte(current), 0o600))
 				require.NoError(t, os.WriteFile(pp, []byte(parentBody), 0o600))
-				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				got := syncfixture.MessageContents(t, d, "codex:"+forkReviewChild)
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+syncenv.CodexForkChild))
+				got := syncfixture.MessageContents(t, d, "codex:"+syncenv.CodexForkChild)
 				t.Logf("RECOVERED_TRANSCRIPT: %q", got)
 				assert.Equal(t, []string{"child boundary question", "retained idless child question"}, got)
 			})
@@ -73,30 +74,30 @@ func TestCodexForkArchivedPreTurnReplayRecovery(t *testing.T) {
 		for _, parentIdless := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stage=%d/parentIdless=%v", stage, parentIdless), func(t *testing.T) {
 				t.Parallel()
-				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+				e, d, cp, pp, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
 				body := meta + testjsonl.JoinJSONL(
-					testjsonl.CodexMsgJSON("user", "pre-turn replay question", forkReviewTime),
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "named parent replay question", forkReviewTime),
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "genuine child question", forkReviewTime),
+					testjsonl.CodexMsgJSON("user", "pre-turn replay question", syncenv.CodexForkTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "named parent replay question", syncenv.CodexForkTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "genuine child question", syncenv.CodexForkTime),
 				)
 				require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				require.Equal(t, []string{"pre-turn replay question", "named parent replay question", "genuine child question"}, syncfixture.MessageContents(t, d, "codex:"+forkReviewChild))
+				require.Equal(t, []string{"pre-turn replay question", "named parent replay question", "genuine child question"}, syncfixture.MessageContents(t, d, "codex:"+syncenv.CodexForkChild))
 				parentBody := testjsonl.JoinJSONL(
-					testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "pre-turn replay question", forkReviewTime),
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("user", "named parent replay question", forkReviewTime),
+					testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "pre-turn replay question", syncenv.CodexForkTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("user", "named parent replay question", syncenv.CodexForkTime),
 				)
 				if parentIdless {
-					parentBody += testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime), testjsonl.CodexMsgJSON("user", "old idless parent question", forkReviewTime))
+					parentBody += testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime), testjsonl.CodexMsgJSON("user", "old idless parent question", syncenv.CodexForkTime))
 				}
 				require.NoError(t, os.WriteFile(pp, []byte(parentBody), 0o600))
-				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				got := syncfixture.MessageContents(t, d, "codex:"+forkReviewChild)
-				sess, err := d.GetSession(t.Context(), "codex:"+forkReviewChild)
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+syncenv.CodexForkChild))
+				got := syncfixture.MessageContents(t, d, "codex:"+syncenv.CodexForkChild)
+				sess, err := d.GetSession(t.Context(), "codex:"+syncenv.CodexForkChild)
 				require.NoError(t, err)
 				require.NotNil(t, sess)
 				t.Logf("RECOVERED_TRANSCRIPT: %q; PREVIEW: %v", got, *sess.FirstMessage)
@@ -115,19 +116,19 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 				for _, archivedChild := range []bool{true, false} {
 					t.Run(fmt.Sprintf("stage=%d/unresolvedRetries=%d/parentIdless=%v/archivedChild=%v", stage, unresolvedRetries, parentIdless, archivedChild), func(t *testing.T) {
 						t.Parallel()
-						e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-						id := "codex:" + forkReviewChild
-						replay := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "same answer", forkReviewTime))
-						child := testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "same answer", forkReviewTime))
+						e, d, cp, pp, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
+						id := "codex:" + syncenv.CodexForkChild
+						replay := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "same answer", syncenv.CodexForkTime))
+						child := testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime), testjsonl.CodexMsgJSON("assistant", "same answer", syncenv.CodexForkTime))
 						if parentIdless {
-							replay = testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime)) + replay
-							child = testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-boundary", forkReviewTime)) + child
+							replay = testjsonl.JoinJSONL(testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime)) + replay
+							child = testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-boundary", syncenv.CodexForkTime)) + child
 						}
-						full := meta + replay + testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(forkReviewTime, 100, 40, 0))
+						full := meta + replay + testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(syncenv.CodexForkTime, 100, 40, 0))
 						initialContents := []string{"same answer"}
 						wantTokens := 0
 						if archivedChild {
-							full += child + testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+							full += child + testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(syncenv.CodexForkTime, 20, 5, 0))
 							initialContents = append(initialContents, "same answer")
 							wantTokens = 5
 						}
@@ -143,7 +144,7 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 							require.NotNil(t, usage)
 							assert.Zero(t, usage.TotalOutputTokens, "usage remains withheld while ownership is unresolved")
 						}
-						require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))+replay), 0o600))
+						require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))+replay), 0o600))
 						for range 2 {
 							require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 							assert.Equal(t, []string{"same answer"}, syncfixture.MessageContents(t, d, id), "only the genuine child occurrence remains")

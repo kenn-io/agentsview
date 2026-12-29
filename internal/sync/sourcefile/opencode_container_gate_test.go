@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -25,7 +26,7 @@ func TestStoredMemberFreshnessPagerEmitsOnlyVouchableRows(t *testing.T) {
 	for _, allStale := range []bool{false, true} {
 		t.Run(strconv.FormatBool(allStale), func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			const container = "/data/opencode.db"
 			for _, id := range []string{"a", "b", "c"} {
 				path := container + "#" + id
@@ -96,8 +97,8 @@ func TestOpenCodeWriteDuringPassKeepsVerification(t *testing.T) {
 			capture, ok := parser.StatSQLiteContainerState(dbPath)
 			require.True(t, ok)
 			states := map[string]parser.SQLiteContainerState{dbPath: capture}
-			e := &Processor{Writer: &sessionwrite.Writer{DB: openTestDB(t)}}
-			writeContainerVerification(t, e.Writer.DB, dbPath, capture, prior)
+			e := &Processor{Writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+			syncfixture.WriteSyncState(t, e.Writer.DB, SqliteContainerSyncStatePrefix+dbPath, SqliteContainerVerification{Version: 1, State: capture, VerifiedAt: prior})
 			require.NoError(t, e.PrepareSQLiteContainerVerification(t.Context(), states))
 			file := parser.DiscoveredFile{Agent: parser.AgentOpenCode, Path: dbPath + "#ses-1"}
 			e.BeginSQLiteContainerPass([]parser.DiscoveredFile{file}, states)
@@ -107,7 +108,7 @@ func TestOpenCodeWriteDuringPassKeepsVerification(t *testing.T) {
 			require.NoError(t, err)
 			e.FinishSQLiteContainerPass(t.Context(), tc.incomplete, false)
 
-			record, found := readContainerVerification(t, e.Writer.DB, dbPath)
+			record, found := syncfixture.ReadSyncState[SqliteContainerVerification](t, e.Writer.DB, SqliteContainerSyncStatePrefix+dbPath)
 			require.True(t, found)
 			assert.Equal(t, capture, record.State, "a write during the pass must not advance trust")
 			assert.True(t, prior.Equal(record.VerifiedAt), "a write during the pass must not renew verification")
@@ -141,8 +142,8 @@ func TestOpenCodePrepareWritesOnlyToConsumeAuthority(t *testing.T) {
 			if authority {
 				stored = capture
 			}
-			archive := openTestDB(t)
-			writeContainerVerification(t, archive, dbPath, stored, prior)
+			archive := dbtest.OpenTestDB(t)
+			syncfixture.WriteSyncState(t, archive, SqliteContainerSyncStatePrefix+dbPath, SqliteContainerVerification{Version: 1, State: stored, VerifiedAt: prior})
 			require.NoError(t, archive.CloseWriter())
 			t.Cleanup(func() { require.NoError(t, archive.ReopenWriter()) })
 
@@ -425,15 +426,15 @@ func TestSQLiteContainerTrustLifecycle(t *testing.T) {
 			}
 
 			if tc.durable {
-				e.Writer.DB = openTestDB(t)
+				e.Writer.DB = dbtest.OpenTestDB(t)
 				for path, state := range states {
-					writeContainerVerification(t, e.Writer.DB, path, state, prior)
+					syncfixture.WriteSyncState(t, e.Writer.DB, SqliteContainerSyncStatePrefix+path, SqliteContainerVerification{Version: 1, State: state, VerifiedAt: prior})
 				}
 				require.NoError(t, e.PrepareSQLiteContainerVerification(t.Context(), states))
 			}
 			const unloaded = "/data/legacy/opencode.db"
 			if tc.unloaded {
-				writeContainerVerification(t, e.Writer.DB, unloaded, parser.SQLiteContainerState{}, prior)
+				syncfixture.WriteSyncState(t, e.Writer.DB, SqliteContainerSyncStatePrefix+unloaded, SqliteContainerVerification{Version: 1, State: parser.SQLiteContainerState{}, VerifiedAt: prior})
 				e.DigestVerifiedAt[unloaded] = prior
 			}
 			if tc.watermarkAdvance {
@@ -505,19 +506,19 @@ func TestSQLiteContainerTrustLifecycle(t *testing.T) {
 
 			if tc.unloaded {
 				for _, path := range []string{siblingPath, unloaded} {
-					_, found := readContainerVerification(t, e.Writer.DB, path)
+					_, found := syncfixture.ReadSyncState[SqliteContainerVerification](t, e.Writer.DB, SqliteContainerSyncStatePrefix+path)
 					assert.Equal(t, tc.finish != finishFull, found)
 				}
 				_, stamped := e.DigestVerifiedAt[unloaded]
 				assert.Equal(t, tc.finish != finishFull, stamped)
 			} else if tc.watermarkAdvance {
-				record, found := readContainerVerification(t, e.Writer.DB, dbPath)
+				record, found := syncfixture.ReadSyncState[SqliteContainerVerification](t, e.Writer.DB, SqliteContainerSyncStatePrefix+dbPath)
 				require.True(t, found)
 				assert.Equal(t, states[dbPath], record.State)
 				assert.True(t, prior.Equal(record.VerifiedAt), "watermark passes preserve the original deadline")
 			} else if tc.durable {
 				for path := range states {
-					record, found := readContainerVerification(t, e.Writer.DB, path)
+					record, found := syncfixture.ReadSyncState[SqliteContainerVerification](t, e.Writer.DB, SqliteContainerSyncStatePrefix+path)
 					require.True(t, found)
 					assert.Zero(t, record.State)
 					assert.True(t, prior.Equal(record.VerifiedAt))
@@ -670,7 +671,7 @@ func TestSQLiteContainerTrustLifecycle(t *testing.T) {
 // never verified against the archive and must parse.
 func TestSQLiteContainerGateParsesNewlyUnshadowedSession(t *testing.T) {
 	t.Parallel()
-	archive := openTestDB(t)
+	archive := dbtest.OpenTestDB(t)
 	e := &Processor{Writer: &sessionwrite.Writer{DB: archive}}
 	dbPath, _ := syncfixture.NewContainerTestDB(t)
 	state, ok := parser.StatSQLiteContainerState(dbPath)
@@ -715,7 +716,7 @@ func TestSQLiteContainerGateParsesNewlyUnshadowedSession(t *testing.T) {
 
 func TestSQLiteContainerGateUsesCarriedSourcePath(t *testing.T) {
 	t.Parallel()
-	archive := openTestDB(t)
+	archive := dbtest.OpenTestDB(t)
 	e := &Processor{
 		Writer: &sessionwrite.Writer{
 			DB: archive,
@@ -799,7 +800,7 @@ func TestSQLiteContainerFullPassDropsUndiscoveredTrust(t *testing.T) {
 	t.Parallel()
 	t.Run("newer record stays untouched", func(t *testing.T) {
 		t.Parallel()
-		archive := openTestDB(t)
+		archive := dbtest.OpenTestDB(t)
 		path, _ := syncfixture.NewContainerTestDB(t)
 		state, ok := parser.StatSQLiteContainerState(path)
 		require.True(t, ok)
@@ -847,7 +848,7 @@ func TestOpenCodeContainerDiscoveryReplacementMovesAdmission(t *testing.T) {
 }
 
 func TestOpenCodePersistedVerificationAdmission(t *testing.T) {
-	archive := openTestDB(t)
+	archive := dbtest.OpenTestDB(t)
 	now := time.Unix(1000, 0)
 	origNow := OpenCodeContainerDigestVerifyNow
 	t.Cleanup(func() { OpenCodeContainerDigestVerifyNow = origNow })
@@ -898,7 +899,7 @@ func TestOpenCodePersistedVerificationAdmission(t *testing.T) {
 			state, ok := parser.StatSQLiteContainerState(path)
 			require.True(t, ok)
 			if !tc.absent {
-				writeContainerVerification(t, archive, path, state, now.Add(-tc.age))
+				syncfixture.WriteSyncState(t, archive, SqliteContainerSyncStatePrefix+path, SqliteContainerVerification{Version: 1, State: state, VerifiedAt: now.Add(-tc.age)})
 			}
 			if tc.raw != "" {
 				require.NoError(t, archive.SetSyncState(t.Context(), SqliteContainerSyncStatePrefix+path, tc.raw))
@@ -982,23 +983,4 @@ func TestOpenCodePersistedVerificationAdmission(t *testing.T) {
 			}
 		})
 	}
-}
-
-func writeContainerVerification(t *testing.T, archive *archivedb.DB, path string, state parser.SQLiteContainerState, at time.Time) {
-	t.Helper()
-	raw, err := json.Marshal(SqliteContainerVerification{Version: 1, State: state, VerifiedAt: at})
-	require.NoError(t, err)
-	require.NoError(t, archive.SetSyncState(t.Context(), SqliteContainerSyncStatePrefix+path, string(raw)))
-}
-
-func readContainerVerification(t *testing.T, archive *archivedb.DB, path string) (SqliteContainerVerification, bool) {
-	t.Helper()
-	raw, err := archive.GetSyncState(t.Context(), SqliteContainerSyncStatePrefix+path)
-	require.NoError(t, err)
-	var record SqliteContainerVerification
-	if raw == "" {
-		return record, false
-	}
-	require.NoError(t, json.Unmarshal([]byte(raw), &record))
-	return record, true
 }

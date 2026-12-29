@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestSyncEngineForgeBulkSync(t *testing.T) {
@@ -139,7 +140,7 @@ func TestReconcileWatchRootsForgeDeletedMemberTombstonesSession(t *testing.T) {
 		"full sync must baseline dedicated streaming sources for later reconciliation")
 	archived, err := env.DB.GetSessionFull(t.Context(), "forge:deleted-member")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
 		"source loss must retain the archived transcript")
 	surviving, err := env.DB.GetSession(t.Context(), "forge:surviving-member")

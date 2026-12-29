@@ -10,23 +10,25 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestCodexForkRebuildBeforeProvenanceSchema(t *testing.T) {
 	t.Parallel()
-	e, database, cp, pp, meta := forkReviewEngine(t, 1<<30, parser.AgentCodex)
+	e, database, cp, pp, meta := syncenv.NewCodexFork(t, 1<<30, parser.AgentCodex)
 	require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-		testjsonl.CodexMsgJSON("assistant", "fork answer", forkReviewTime),
-		testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+		testjsonl.CodexMsgJSON("assistant", "fork answer", syncenv.CodexForkTime),
+		testjsonl.CodexTokenCountJSON(syncenv.CodexForkTime, 20, 5, 0),
 	)), 0o600))
-	id := "codex:" + forkReviewChild
+	id := "codex:" + syncenv.CodexForkChild
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "local", Project: "project", FilePath: &cp}))
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), id, []db.Message{{SessionID: id, Role: "assistant", Content: "fork answer", Timestamp: forkReviewTime, OutputTokens: 5, HasOutputTokens: true}}))
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), id, []db.Message{{SessionID: id, Role: "assistant", Content: "fork answer", Timestamp: syncenv.CodexForkTime, OutputTokens: 5, HasOutputTokens: true}}))
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "codex:orphan", Agent: "codex", Machine: "local", Project: "project"}))
 	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "codex:orphan", []db.Message{{SessionID: "codex:orphan", Role: "assistant", Content: "archived answer"}}))
 	// Archives from before fork provenance have no state table. A rebuild
@@ -41,7 +43,7 @@ func TestCodexForkRebuildBeforeProvenanceSchema(t *testing.T) {
 	assert.Equal(t, 1, stats.Deferred)
 	assert.Equal(t, []string{"fork answer"}, syncfixture.MessageContents(t, database, id))
 	assert.Equal(t, []string{"archived answer"}, syncfixture.MessageContents(t, database, "codex:orphan"))
-	require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
+	require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))), 0o600))
 	require.Zero(t, e.SyncAll(t.Context(), nil).Deferred)
 	usage, err := database.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)
@@ -79,7 +81,7 @@ func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", timestamp),
 				testjsonl.CodexMsgJSON("user", "parent question", timestamp),
 			))
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			legacyID := "codex:" + parent
 			// Before version 40, the copied parent metadata replaced the fork ID.
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{

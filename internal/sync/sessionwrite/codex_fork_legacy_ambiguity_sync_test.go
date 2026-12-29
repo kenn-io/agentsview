@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -75,7 +76,7 @@ func TestCodexForkLegacyDuplicateUsageOwnership(t *testing.T) {
 				} else {
 					require.Equal(t, key0, key1)
 				}
-				d := openTestDB(t)
+				d := dbtest.OpenTestDB(t)
 				_, err = d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: rows.Session, Messages: rows.Messages, UsageEvents: rows.UsageEvents, DataVersion: db.CurrentDataVersion() - 1, ReplaceMessages: true, SkipSignalUpdates: true}})
 				require.NoError(t, err)
 				state, err := d.GetCodexForkState(t.Context(), id)

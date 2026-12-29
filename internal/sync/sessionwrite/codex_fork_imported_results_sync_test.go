@@ -14,10 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -28,12 +30,12 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 			t.Run(strconv.FormatInt(stage, 10)+"/"+replacement, func(t *testing.T) {
 				t.Parallel()
 				root := t.TempDir()
-				cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")
-				pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+forkReviewParent+".jsonl")
-				meta := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, forkReviewParent, "/work/project", "user", forkReviewTime))
+				cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+syncenv.CodexForkChild+".jsonl")
+				pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+syncenv.CodexForkParent+".jsonl")
+				meta := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(syncenv.CodexForkChild, syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))
 				prefix := meta + testjsonl.JoinJSONL(
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-					testjsonl.CodexFunctionCallWithCallIDJSON("wait", "call_wait", map[string]any{"ids": []string{"agent-a", "agent-b", "agent-c"}}, forkReviewTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+					testjsonl.CodexFunctionCallWithCallIDJSON("wait", "call_wait", map[string]any{"ids": []string{"agent-a", "agent-b", "agent-c"}}, syncenv.CodexForkTime),
 				)
 				full := prefix + testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_wait", `{"status":{"agent-a":{"completed":"alpha"},"agent-b":{"completed":"beta"}}}`, "2026-09-01T10:01:00Z"))
 				require.NoError(t, os.WriteFile(cp, []byte(full), 0o600))
@@ -53,9 +55,9 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 				require.Len(t, rows.Messages[0].ToolCalls, 1)
 				require.Equal(t, "agent-a:\nalpha\n\nagent-b:\nbeta", rows.Messages[0].ToolCalls[0].ResultContent)
 				require.Len(t, rows.Messages[0].ToolCalls[0].ResultEvents, 2)
-				id := "fixture~codex:" + forkReviewChild
+				id := "fixture~codex:" + syncenv.CodexForkChild
 				rows.Session.ID, rows.Session.Machine = id, "fixture"
-				rows.Session.ParentSessionID = new("fixture~codex:" + forkReviewParent)
+				rows.Session.ParentSessionID = new("fixture~codex:" + syncenv.CodexForkParent)
 				rows.Messages[0].SessionID = id
 				call := &rows.Messages[0].ToolCalls[0]
 				call.SessionID = id
@@ -69,7 +71,7 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 					call.ResultEvents[i].RawContentDigest = nil
 					call.ResultEvents[i].SummaryParticipates = nil
 				}
-				d := openTestDB(t)
+				d := dbtest.OpenTestDB(t)
 				result, err := d.ApplyArtifactImportedSession(t.Context(), artifactdb.ArtifactImportedSession{Origin: "fixture", GID: id, ManifestHash: strings.Repeat("a", 64), ImportedSessionID: id}, db.SessionBatchWrite{Session: rows.Session, Messages: rows.Messages, ReplaceMessages: true, DataVersion: 17, SkipSignalUpdates: true})
 				require.NoError(t, err)
 				require.True(t, result.Written)
@@ -149,7 +151,7 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 				require.NoError(t, os.WriteFile(cp, []byte(fresh), 0o600))
 				for retry := range 3 {
 					if retry == 2 {
-						require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
+						require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))), 0o600))
 					}
 					require.Zero(t, e.SyncAllForceParse(t.Context(), nil).Failed)
 					messages, err := d.GetAllMessages(t.Context(), id)

@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestArchiveAuditRetriesWithBackoffOnFailure(t *testing.T) {
@@ -538,7 +539,7 @@ func TestArchiveAuditSurfacesWorkerFailureWithoutFallback(t *testing.T) {
 // TestArchiveAuditAttemptLogsWorkerError proves the worker's terminal Error is
 // no longer swallowed: a failed attempt logs the actual error and reports false.
 func TestArchiveAuditAttemptLogsWorkerError(t *testing.T) {
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ok := runArchiveAuditAttempt(
 		t.Context(), nil,
 		func(context.Context) error { return errors.New("audit boom") },
@@ -551,7 +552,7 @@ func TestArchiveAuditAttemptLogsWorkerError(t *testing.T) {
 // TestArchiveAuditAttemptSilentOnCancel proves a failure during shutdown does not
 // log: the cancelled context suppresses the spurious failure line.
 func TestArchiveAuditAttemptSilentOnCancel(t *testing.T) {
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	ok := runArchiveAuditAttempt(
@@ -566,7 +567,7 @@ func TestArchiveAuditAttemptSilentOnCancel(t *testing.T) {
 // TestArchiveAuditLoopSuppressesBackoffLogOnShutdown proves the loop stays quiet
 // once the context is cancelled: the "next attempt" backoff line is suppressed.
 func TestArchiveAuditLoopSuppressesBackoffLogOnShutdown(t *testing.T) {
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	wait := func(ctx context.Context, _ time.Duration) bool {
 		return ctx.Err() == nil
@@ -583,7 +584,7 @@ func TestArchiveAuditLoopSuppressesBackoffLogOnShutdown(t *testing.T) {
 // TestArchiveAuditLoopLogsBackoffWhileRunning proves the backoff line is still
 // logged for a genuine mid-run failure, so suppression is scoped to shutdown.
 func TestArchiveAuditLoopLogsBackoffWhileRunning(t *testing.T) {
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	attempts := 0
 	wait := func(ctx context.Context, _ time.Duration) bool {

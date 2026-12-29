@@ -1,50 +1,15 @@
 package filewatch
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
-	"log"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
-
-// captureWatcherLogs redirects the standard logger into a goroutine-safe
-// buffer with no date prefix, restoring it when the test ends.
-func captureWatcherLogs(t *testing.T) *watcherLogBuffer {
-	t.Helper()
-	output, flags := log.Writer(), log.Flags()
-	buffer := &watcherLogBuffer{}
-	log.SetOutput(buffer)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(output)
-		log.SetFlags(flags)
-	})
-	return buffer
-}
-
-type watcherLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *watcherLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *watcherLogBuffer) take() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 func TestWatcherFullSyncLogsCauseWithoutPendingOverflow(t *testing.T) {
 	for _, tc := range []struct {
@@ -59,7 +24,7 @@ func TestWatcherFullSyncLogsCauseWithoutPendingOverflow(t *testing.T) {
 		{name: "fallback buffer", reasons: watchReasonFallbackBuffer, wantReasons: watchReasonFallbackBuffer, wantLabels: "fallback_buffer_overflow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := captureWatcherLogs(t)
+			logs := testutil.CaptureLog(t)
 			backend := newFakeWatchBackend()
 			calls := make(chan WatchBatch, 1)
 			watcher, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
@@ -69,10 +34,10 @@ func TestWatcherFullSyncLogsCauseWithoutPendingOverflow(t *testing.T) {
 			require.NoError(t, err)
 			watcher.Start()
 			t.Cleanup(watcher.Stop)
-			backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: tc.reasons})
+			backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: tc.reasons})
 			assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, Reasons: tc.wantReasons}, receiveWatchBatch(t, calls))
 			var fullSyncLogs []string
-			for line := range strings.SplitSeq(logs.take(), "\n") {
+			for line := range strings.SplitSeq(logs.Take(), "\n") {
 				if strings.HasPrefix(line, "watcher: authoritative full sync requested") {
 					fullSyncLogs = append(fullSyncLogs, line)
 				}
@@ -148,7 +113,7 @@ func TestWatchReasonsSurviveNarrowedRetry(t *testing.T) {
 	require.NoError(t, err)
 	watcher.Start()
 	t.Cleanup(watcher.Stop)
-	backend.sendBackendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: watchReasonNativeRecovery})
+	backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: watchReasonNativeRecovery})
 	assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonNativeRecovery}, receiveWatchBatch(t, calls))
 	assert.Equal(t, WatchBatch{
 		Paths: []string{}, Renames: []WatchRename{}, ReconcileRoots: []string{"/sessions"}, LostEvents: true,
@@ -203,5 +168,3 @@ func TestWatchReasonLabelsAreStableAndBounded(t *testing.T) {
 		assert.Equal(t, tc.want, tc.reasons.String())
 	}
 }
-
-var _ io.Writer = (*watcherLogBuffer)(nil)

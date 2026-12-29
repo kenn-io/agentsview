@@ -55,7 +55,9 @@ func requireClaudeCheckpointHash(t *testing.T, fx *engineFixture, path string) {
 }
 
 func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
-	for _, padding := range []int{10 << 10, 2 << 20} {
+	// The larger transcript exceeds the 128 KiB before the end that an append
+	// verifies again.
+	for _, padding := range []int{10 << 10, 160 << 10} {
 		t.Run(strconv.Itoa(padding), func(t *testing.T) {
 			fx := newEngineFixture(t)
 			t.Cleanup(fx.engine.Close)
@@ -368,7 +370,7 @@ func TestClaudeCheckpointRestrictedArchives(t *testing.T) {
 			fx := newEngineFixture(t)
 			t.Cleanup(fx.engine.Close)
 			fx.db.SetArchiveContent(content)
-			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", strings.Repeat("x", 2<<20))
+			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", strings.Repeat("x", 4<<10))
 			require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
 			claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
 			requireClaudeCheckpointHash(t, fx, path)

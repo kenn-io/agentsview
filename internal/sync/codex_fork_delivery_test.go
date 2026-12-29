@@ -1,4 +1,4 @@
-package sync
+package sync_test
 
 import (
 	"os"
@@ -12,7 +12,9 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -30,11 +32,11 @@ func TestCodexForkStagedPreservesOptionalResultMetadata(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
-			e.writer.ToolResultImages = tc.images
-			require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))), 0o600))
+			e, d, cp, _, meta := syncenv.NewCodexFork(t, 1, parser.AgentCodex)
+			sync.EngineWriter(e).ToolResultImages = tc.images
+			require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime), testjsonl.CodexFunctionCallJSON("exec_command", "", syncenv.CodexForkTime))), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-			id := "codex:" + forkReviewChild
+			id := "codex:" + syncenv.CodexForkChild
 			messages, err := d.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
 			require.Len(t, messages, 1)
@@ -73,13 +75,13 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 	for _, threshold := range []int64{1, 64 << 10} {
 		t.Run(strconv.FormatInt(threshold, 10), func(t *testing.T) {
 			t.Parallel()
-			e, d, cp, _, meta := forkReviewEngine(t, threshold, parser.AgentCodex)
+			e, d, cp, _, meta := syncenv.NewCodexFork(t, threshold, parser.AgentCodex)
 			var body strings.Builder
 			body.WriteString(meta)
-			body.WriteString(testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)))
+			body.WriteString(testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime)))
 			for i := range 4 {
 				id := "call-" + strconv.Itoa(i)
-				body.WriteString(testjsonl.JoinJSONL(testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, map[string]any{"cmd": "echo fixture"}, forkReviewTime), testjsonl.CodexFunctionCallOutputJSON(id, strings.Repeat("x", 32<<10), forkReviewTime)))
+				body.WriteString(testjsonl.JoinJSONL(testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, map[string]any{"cmd": "echo fixture"}, syncenv.CodexForkTime), testjsonl.CodexFunctionCallOutputJSON(id, strings.Repeat("x", 32<<10), syncenv.CodexForkTime)))
 			}
 			require.NoError(t, os.WriteFile(cp, []byte(body.String()), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
@@ -87,18 +89,18 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 			// archive still contains the four large result bodies.
 			require.NoError(t, os.WriteFile(cp, []byte(meta), 0o600))
 			e.Close()
-			e = NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {filepath.Dir(cp)}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: threshold})
+			e = sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {filepath.Dir(cp)}}, Machine: "local", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: threshold})
 			t.Cleanup(e.Close)
 			info, err := os.Stat(cp)
 			require.NoError(t, err)
-			result := e.files.Process(t.Context(), parser.DiscoveredFile{Agent: parser.AgentCodex, Path: cp, SourceSize: info.Size(), ForceParse: true})
+			result := sync.EngineProcessor(e).Process(t.Context(), parser.DiscoveredFile{Agent: parser.AgentCodex, Path: cp, SourceSize: info.Size(), ForceParse: true})
 			defer result.ReleaseStaged()
 			defer result.RetentionLease.Release()
 			require.NoError(t, result.Err)
 			require.Len(t, result.Results, 1)
 			assert.NotNil(t, result.Staged, "retained fork history requires scratch staging even after source shortening")
 			before := d.MessagesLoads.Load()
-			prepared, verdict, err := e.writer.PrepareSessionNormalizedContext(t.Context(), sessionwrite.PendingWrite{Sess: result.Results[0].Session, Msgs: result.Results[0].Messages, Staged: result.Staged}, nil, false)
+			prepared, verdict, err := sync.EngineWriter(e).PrepareSessionNormalizedContext(t.Context(), sessionwrite.PendingWrite{Sess: result.Results[0].Session, Msgs: result.Results[0].Messages, Staged: result.Staged}, nil, false)
 			require.NoError(t, err)
 			require.Equal(t, sessionwrite.OK, verdict)
 			assert.Equal(t, before, d.MessagesLoads.Load(), "staging must not hydrate all archived results")
@@ -122,7 +124,7 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 					require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 				}
 				assert.Equal(t, before, d.MessagesLoads.Load(), "retries and rebuilds must not hydrate all archived results")
-				stored, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+				stored, err := d.GetAllMessages(t.Context(), "codex:"+syncenv.CodexForkChild)
 				require.NoError(t, err)
 				require.Len(t, stored, 4)
 				for _, m := range stored {
@@ -136,18 +138,18 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 
 func TestCodexForkStagedRetainedResultsKeepImagesUnderDrop(t *testing.T) {
 	t.Parallel()
-	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
-	e.writer.ToolResultImages = config.ToolResultImagesKeep
-	prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))
+	e, d, cp, _, meta := syncenv.NewCodexFork(t, 1, parser.AgentCodex)
+	sync.EngineWriter(e).ToolResultImages = config.ToolResultImagesKeep
+	prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime), testjsonl.CodexFunctionCallJSON("exec_command", "", syncenv.CodexForkTime))
 	const image = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
-	require.NoError(t, os.WriteFile(cp, []byte(prefix+testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_test", image, forkReviewTime))), 0o600))
+	require.NoError(t, os.WriteFile(cp, []byte(prefix+testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_test", image, syncenv.CodexForkTime))), 0o600))
 	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-	id := "codex:" + forkReviewChild
+	id := "codex:" + syncenv.CodexForkChild
 	before, err := d.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
 	require.Len(t, before, 1)
 	require.Contains(t, before[0].ToolCalls[0].ResultContent, "data:image/png")
-	e.writer.ToolResultImages = config.ToolResultImagesDrop
+	sync.EngineWriter(e).ToolResultImages = config.ToolResultImagesDrop
 	require.NoError(t, os.WriteFile(cp, []byte(prefix), 0o600))
 	require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 	stored, err := d.GetAllMessages(t.Context(), id)

@@ -35,12 +35,12 @@ func TestWatcherFlushPendingWaitsForLocalSnapshot(t *testing.T) {
 		synctest.Wait()
 		require.Len(t, calls, 1)
 		assert.Equal(t, []string{"/first"}, (<-calls).Paths)
-		backend.events <- BackendEvent{Path: "/queued", Op: BackendOpWrite}
+		backend.EventCh <- BackendEvent{Path: "/queued", Op: BackendOpWrite}
 		flushed := make(chan error, 1)
 		go func() { flushed <- w.FlushPending(t.Context()) }()
 		synctest.Wait()
 		assert.Empty(t, flushed, "the running local write must finish first")
-		backend.events <- BackendEvent{Path: "/later", Op: BackendOpWrite}
+		backend.EventCh <- BackendEvent{Path: "/later", Op: BackendOpWrite}
 		releases <- struct{}{}
 		synctest.Wait()
 		require.Len(t, calls, 1)
@@ -63,7 +63,7 @@ func TestWatcherFlushPendingIncludesReadyBackendDelivery(t *testing.T) {
 		for range 32 {
 			synctest.Test(t, func(t *testing.T) {
 				backend := newFakeWatchBackend()
-				backend.events = make(chan BackendEvent, capacity)
+				backend.EventCh = make(chan BackendEvent, capacity)
 				paths := []string{"/ready"}
 				if capacity > 0 {
 					paths = []string{"/first", "/second", "/third"}
@@ -71,7 +71,7 @@ func TestWatcherFlushPendingIncludesReadyBackendDelivery(t *testing.T) {
 				go func() {
 					for _, path := range paths {
 						select {
-						case backend.events <- BackendEvent{Path: path, Op: BackendOpWrite}:
+						case backend.EventCh <- BackendEvent{Path: path, Op: BackendOpWrite}:
 						case <-backend.stopped:
 							return
 						}

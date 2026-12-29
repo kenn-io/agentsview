@@ -223,6 +223,10 @@ var (
 	stagedGCPrev int
 )
 
+// SetGCPercent sets the process GC target. Tests replace it to record the
+// values without changing the target of the test process.
+var SetGCPercent = debug.SetGCPercent
+
 // BeginStagedColdSync lowers the process GC percent for the duration of one
 // staged Codex cold sync and returns the function that restores the prior
 // value. Concurrent staged syncs share one lowered window via a refcount.
@@ -230,7 +234,7 @@ func BeginStagedColdSync() func() {
 	StagedGCMu.Lock()
 	defer StagedGCMu.Unlock()
 	if StagedGCRefs == 0 {
-		stagedGCPrev = debug.SetGCPercent(StagedColdSyncGCPercent)
+		stagedGCPrev = SetGCPercent(StagedColdSyncGCPercent)
 	}
 	StagedGCRefs++
 	released := false
@@ -243,7 +247,7 @@ func BeginStagedColdSync() func() {
 		released = true
 		StagedGCRefs--
 		if StagedGCRefs == 0 {
-			debug.SetGCPercent(stagedGCPrev)
+			SetGCPercent(stagedGCPrev)
 		}
 	}
 }

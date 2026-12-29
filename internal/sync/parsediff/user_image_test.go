@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -25,7 +26,7 @@ func TestDropPromptImageSyncAndParseDiff(t *testing.T) {
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
 	log := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(rawID, "/workspace/project-a", "user", ts), `{"timestamp":"`+ts+`","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review screenshot"},{"type":"input_image","image_url":"data:image/png;base64,`+png+`"}]}}`)
 	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	d := openTestDB(t)
+	d := dbtest.OpenTestDB(t)
 	dir := t.TempDir()
 	d.SetAssetsDir(dir)
 	d.SetToolResultImages(config.ToolResultImagesDrop)

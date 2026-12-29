@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -32,7 +33,7 @@ func TestClaudeContinuationRetentionIncludesCompanion(t *testing.T) {
 		paths[i], sizes[i] = path, int64(len(content))
 		total += sizes[i]
 	}
-	processor := newTestProcessor(t, openTestDB(t), testConfig{
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{
 		Machine:   "local",
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 	})
@@ -63,7 +64,7 @@ func TestParseRetentionFallsBackToContainerSizeWithoutPass(t *testing.T) {
 	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
-	processor := newTestProcessor(t, openTestDB(t), testConfig{Machine: "local"})
+	processor := newTestProcessor(t, dbtest.OpenTestDB(t), testConfig{Machine: "local"})
 	require.Nil(t, processor.ContainerPass)
 
 	assert.Equal(t, int64(67108864), processor.ParseRetentionSourceBytes(
@@ -75,7 +76,7 @@ func TestParseRetentionFallsBackToContainerSizeWithoutPass(t *testing.T) {
 }
 
 func TestWriteBatchBulkBoundsRestoredPersistedToolResults(t *testing.T) {
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	processor := newTestProcessor(t, database, testConfig{Machine: "local"})
 
 	prevPending := sessionwrite.BulkPendingRetentionBytes

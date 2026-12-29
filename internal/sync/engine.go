@@ -355,6 +355,9 @@ type Engine struct {
 		context.Context, []db.SessionSourcePath,
 	) ([]sourcedb.SessionSourceAttribution, error)
 
+	// pendingBatchOverride replaces how many parsed sessions fill a write
+	// batch, so tests can fill one with a few sessions.
+	pendingBatchOverride int
 	// passTurnOverride replaces how long a pass runs after a live handoff
 	// before it hands off again, so tests need not time real handoffs.
 	passTurnOverride func(handoff time.Duration) time.Duration
@@ -8113,7 +8116,10 @@ func (e *Engine) collectAndBatch(
 
 // pendingBatchLimit flushes the first-import wave in small batches so
 // recent sessions become readable before the full wave completes.
-func pendingBatchLimit(ctx context.Context) int {
+func (e *Engine) pendingBatchLimit(ctx context.Context) int {
+	if e.pendingBatchOverride > 0 {
+		return e.pendingBatchOverride
+	}
 	if wave := firstImportFromContext(ctx); wave != nil && wave.limit > 0 {
 		return 10
 	}
@@ -9301,7 +9307,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					sourceFingerprint: r.SourceFingerprint,
 				})
 			}
-			if len(pending) >= pendingBatchLimit(ctx) || (options.flushOnNoWrite && stats.Synced == 0 && len(pending) >= 10) ||
+			if len(pending) >= e.pendingBatchLimit(ctx) || (options.flushOnNoWrite && stats.Synced == 0 && len(pending) >= 10) ||
 				(archiveRetention &&
 					pendingRetentionBytes >= pendingRetentionLimit) ||
 				(!archiveRetention && (budget.UnderPressure() ||

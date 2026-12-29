@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -371,7 +372,7 @@ func TestResyncContributorPostSwapReopenFailureReturnsCoordinatorError(t *testin
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local",
@@ -394,7 +395,7 @@ func TestResyncContributorPostSwapReopenFailureReturnsCoordinatorError(t *testin
 	assert.True(t, stats.Aborted)
 	assert.Contains(t, stats.Warnings,
 		"resync swap completed but reopening active database failed: reopen sentinel")
-	assert.Empty(t, emitter.got(), "failed reopen published a successful sync")
+	assert.Empty(t, emitter.Scopes(), "failed reopen published a successful sync")
 	assert.True(t, engine.LastSyncStats().Aborted)
 
 	// The rename already completed and the barrier recovery performed a full
@@ -1224,7 +1225,7 @@ func TestResyncBuildFailureDoesNotReportDiscardedTombstones(t *testing.T) {
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local",
@@ -1249,7 +1250,7 @@ func TestResyncBuildFailureDoesNotReportDiscardedTombstones(t *testing.T) {
 	assert.Zero(t, stats.LinksUpdated, "repairs in a discarded replacement must not be reported")
 	assert.Zero(t, engine.LastSyncStats().LinksUpdated)
 	requireGroupedChildParent(t, database, false, "the original archive must remain unchanged")
-	assert.Empty(t, emitter.got(),
+	assert.Empty(t, emitter.Scopes(),
 		"a discarded replacement must not publish a sync event")
 	stale, err := database.GetSession(t.Context(), staleID)
 	require.NoError(t, err)
@@ -1263,7 +1264,7 @@ func TestResyncPreInstallSwapFailureDoesNotReportDiscardedTombstones(
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local",
@@ -1298,7 +1299,7 @@ func TestResyncPreInstallSwapFailureDoesNotReportDiscardedTombstones(
 	assert.Zero(t, stats.LinksUpdated, "repairs in a discarded replacement must not be reported")
 	assert.Zero(t, engine.LastSyncStats().LinksUpdated)
 	requireGroupedChildParent(t, database, false, "the original archive must remain unchanged")
-	assert.Empty(t, emitter.got(),
+	assert.Empty(t, emitter.Scopes(),
 		"a discarded replacement must not publish a sync event")
 	stale, err := database.GetSession(t.Context(), staleID)
 	require.NoError(t, err)

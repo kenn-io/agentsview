@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -17,7 +18,7 @@ func TestRecordedRepositoryIdentityWritePaths(t *testing.T) {
 	for _, mode := range []string{"ordinary", "bulk", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/team/replacement.git\n"), 0o644))

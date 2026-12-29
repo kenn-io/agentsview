@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -139,7 +140,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 	require.True(t, found)
 
 	// Prior content via the collecting path (the complete old version).
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	legacySink := codex.NewCodexCollectingSink(0)
 	legacySess, legacyMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), syncfixture.NewCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)

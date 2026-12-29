@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestRestartDoesNotWaitForIdleCatchup(t *testing.T) {
@@ -288,7 +289,7 @@ func TestDaemonIngestionFailedCatchupClearsPending(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, os.Chmod(path, 0o600)) })
 	_, err := os.ReadFile(path)
 	require.ErrorIs(t, err, os.ErrPermission)
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, f.ingestion)
 	headers, body := searchIngestionArchive(t, ts.URL, "overnight")
 	f.ingestion.applying.Wait()

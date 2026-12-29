@@ -12,16 +12,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
-	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/glmocr"
 	"go.kenn.io/docbank/document/ocr"
 )
 
 func TestImageTextRespectsArchiveContent(t *testing.T) {
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name                           string
@@ -47,7 +47,7 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 			require.NoError(t, d.SaveImageText(ctx, db.MarkdownAssetImages(content)[0].SHA256, identity, "invoice", false))
 			d.SetArchiveContent(tc.databaseContent)
 			cfg := config.Config{ArchiveContent: tc.configContent, ImageText: config.ImageTextConfig{Enabled: tc.name != "disabled"}}
-			logs.Reset()
+			logs.Take()
 			manager, err := setupImageText(ctx, cfg, d)
 			require.NoError(t, err)
 			if tc.wantEnabled {

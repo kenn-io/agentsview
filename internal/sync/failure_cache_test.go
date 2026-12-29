@@ -1048,7 +1048,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NotEmpty(t, messages)
 				assert.Equal(t, "yo session", messages[0].Content)
 			} else {
-				assertSourceMissingState(t, session)
+				syncfixture.AssertSourceMissingState(t, session)
 				messages, err := database.GetAllMessages(t.Context(), "session")
 				require.NoError(t, err)
 				require.NotEmpty(t, messages)
@@ -1368,7 +1368,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 				archived, err := database.GetSessionFull(t.Context(), "second")
 				require.NoError(t, err)
 				require.NotNil(t, archived)
-				assertSourceMissingState(t, archived)
+				syncfixture.AssertSourceMissingState(t, archived)
 				return
 			}
 			require.False(t, stats.Aborted, "%+v", stats)
@@ -1401,7 +1401,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 				session, err := database.GetSessionFull(t.Context(), "vanished")
 				require.NoError(t, err)
 				require.NotNil(t, session)
-				assertSourceMissingState(t, session)
+				syncfixture.AssertSourceMissingState(t, session)
 			default:
 				require.Zero(t, stats.Failed, "%+v", stats)
 				canonical, err := database.GetSession(t.Context(), "vibe:canonical")

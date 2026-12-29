@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // writeCodebuffTestFiles creates the three files that make up a Codebuff
@@ -1134,7 +1135,7 @@ func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
 	const sessionID = "freebuff:project-0:2026-07-15T10-00-00.000Z"
 	full, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, full)
+	syncfixture.AssertSourceMissingState(t, full)
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess, "a missing source must not hide the archived session")
@@ -1883,7 +1884,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 			for _, id := range tt.sourceMissing {
 				full, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)
-				assertSourceMissingState(t, full)
+				syncfixture.AssertSourceMissingState(t, full)
 			}
 		})
 	}

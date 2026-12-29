@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -16,18 +17,18 @@ func TestCodexForkIdlessResultFindingKeepsCoordinates(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
 			t.Parallel()
-			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+			e, d, cp, _, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
 			// This synthetic key is shared with the existing secret-scan fixtures.
 			const output = "AWS_ACCESS_KEY_ID=AKIA7QHWN2DKR4FYPLJM"
 			source := meta + testjsonl.JoinJSONL(
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-				testjsonl.CodexMsgJSON("user", "inspect example configuration", forkReviewTime),
-				testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime),
-				testjsonl.CodexFunctionCallOutputJSON("call_test", output, forkReviewTime),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+				testjsonl.CodexMsgJSON("user", "inspect example configuration", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallJSON("exec_command", "", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallOutputJSON("call_test", output, syncenv.CodexForkTime),
 			)
 			require.NoError(t, os.WriteFile(cp, []byte(source), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-			id := "codex:" + forkReviewChild
+			id := "codex:" + syncenv.CodexForkChild
 			messages, err := d.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
 			require.Len(t, messages, 2)
@@ -56,17 +57,17 @@ func TestCodexForkIdlessResultSignalsKeepOccurrences(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
 			t.Parallel()
-			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+			e, d, cp, _, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
 			source := meta + testjsonl.JoinJSONL(
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "failure", nil, forkReviewTime),
-				testjsonl.CodexFunctionCallOutputJSON("failure", "command not found", forkReviewTime),
-				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "success", nil, forkReviewTime),
-				testjsonl.CodexFunctionCallOutputJSON("success", "command completed successfully", forkReviewTime),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "failure", nil, syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallOutputJSON("failure", "command not found", syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "success", nil, syncenv.CodexForkTime),
+				testjsonl.CodexFunctionCallOutputJSON("success", "command completed successfully", syncenv.CodexForkTime),
 			)
 			require.NoError(t, os.WriteFile(cp, []byte(source), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-			id := "codex:" + forkReviewChild
+			id := "codex:" + syncenv.CodexForkChild
 			messages, err := d.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
 			for i := range messages {
