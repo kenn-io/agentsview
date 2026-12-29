@@ -14,22 +14,23 @@ import (
 
 func TestAnalyticsModelsForSessionIDs(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	for id, models := range map[string][]string{
-		"a": {"shared", "alpha"},
-		"b": {"shared", "other"},
-		"c": {""},
-	} {
-		coretest.InsertSession(t, d.DB, id, "project")
-		for ordinal, model := range models {
-			coretest.InsertMessages(t, d.DB, db.Message{
-				SessionID: id, Ordinal: ordinal, Role: "assistant", Content: "answer", Model: model,
-			})
-		}
-	}
-
 	for _, mode := range []string{"indexed", "fallback"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			for id, models := range map[string][]string{
+				"a": {"shared", "alpha"},
+				"b": {"shared", "other"},
+				"c": {""},
+			} {
+				coretest.InsertSession(t, d.DB, id, "project")
+				for ordinal, model := range models {
+					coretest.InsertMessages(t, d.DB, db.Message{
+						SessionID: id, Ordinal: ordinal, Role: "assistant", Content: "answer", Model: model,
+					})
+				}
+			}
+
 			if mode == "fallback" {
 				_, err := d.Writer().Exec(t.Context(), "DROP INDEX idx_messages_model_session")
 				require.NoError(t, err)
