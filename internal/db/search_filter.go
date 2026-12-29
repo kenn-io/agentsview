@@ -354,8 +354,10 @@ func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
 // SearchPhrase matches a phrase in " ", “ ”, or « ». The first opening mark that
 // has a closer wins, so other marks inside the phrase are literal.
-var SearchPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]|«[\s\p{Z}]*([^«»]*?)[\s\p{Z}]*»`)
-var rewritePhrase = regexp.MustCompile(SearchPhrase.String() + `|"[^"]*$`)
+var (
+	SearchPhrase  = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]|«[\s\p{Z}]*([^«»]*?)[\s\p{Z}]*»`)
+	rewritePhrase = regexp.MustCompile(SearchPhrase.String() + `|"[^"]*$`)
+)
 
 // SearchPhraseText returns the text inside raw when raw is one quoted phrase.
 func SearchPhraseText(raw string) (string, bool) {
