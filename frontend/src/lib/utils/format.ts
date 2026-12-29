@@ -118,8 +118,8 @@ export interface HighlightSegment {
   match: boolean;
 }
 
-// Mirrors SearchPhrase in internal/db/search_filter.go.
-const searchPhrase = /"(?:[^"]|"")*"|[“„]\s*([^“”„]*?)\s*[”“]|«\s*([^«»]*?)\s*»/g;
+// Mirrors rewritePhrase in internal/db/search_filter.go.
+const searchPhrase = /"(?:[^"]|"")*"|[“„]([^“”„]*)[”“]|«([^«»]*)»|"[^"]*$/g;
 
 /**
  * Split plain snippet text into segments, flagging occurrences, ignoring case
@@ -137,7 +137,7 @@ export function searchTerms(raw: string): string[] {
   let query = raw.trim();
   if (query.search(searchPhrase) === 0) {
     query = query.replace(searchPhrase, (phrase, curly?: string, angled?: string) => {
-      const inner = curly ?? angled;
+      const inner = curly ?? angled?.trim();
       return inner === undefined ? phrase : `"${inner.replaceAll('"', '""')}"`;
     });
   }
