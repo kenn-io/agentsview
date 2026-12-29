@@ -318,6 +318,7 @@ func usageDescendantsFromSessions(sessions []db.Session) []listingdb.UsageDescen
 			PeakContextTokens:    s.PeakContextTokens,
 			HasTotalOutputTokens: s.HasTotalOutputTokens,
 			HasPeakContextTokens: s.HasPeakContextTokens,
+			DataVersion:          s.DataVersion,
 		}
 	}
 	return out

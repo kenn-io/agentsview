@@ -2669,8 +2669,8 @@ func (db *DB) SetSessionDataVersionsContext(
 	return db.setSessionDataVersions(ctx, ids, version, true)
 }
 
-// SetExistingSessionDataVersions atomically stamps every listed session that
-// already exists, ignoring IDs that have not been inserted yet.
+// SetExistingSessionDataVersions marks existing sessions for retry without
+// promoting older rows whose stored totals still include duplicate snapshots.
 func (db *DB) SetExistingSessionDataVersions(
 	ctx context.Context, ids []string, version int,
 ) error {
@@ -2698,10 +2698,10 @@ func (db *DB) setSessionDataVersions(
 		result, err := tx.ExecContext(
 			ctx,
 			`UPDATE sessions SET
-				data_version = ?,
+				data_version = CASE WHEN ? THEN ? ELSE MIN(data_version, ?) END,
 				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE id = ?`,
-			version, id,
+			requireAll, version, version, id,
 		)
 		if err != nil {
 			return fmt.Errorf(
@@ -3127,6 +3127,26 @@ func updateSessionIncrementalTx(ctx context.Context,
 	return nil
 }
 
+// Each Claude record repeats the output so far. Only the part above the
+// previous maximum adds tokens, even when that maximum precedes this range.
+// Limit the outer scan to the changed suffix and look up each response by ID.
+func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int) (int64, error) {
+	var repeated int64
+	err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
+			SELECT MAX(p.output_tokens) FROM messages p
+			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
+			  AND p.claude_message_id = m.claude_message_id
+			  AND p.claude_request_id = m.claude_request_id
+			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''
+		), 0))), 0)
+		FROM messages m
+		WHERE m.session_id = ? AND m.ordinal >= ?
+		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`,
+		id, from).Scan(&repeated)
+	return repeated, err
+}
+
 // messageRangeTotals is what the rows at or after one ordinal contribute
 // to a session's message-derived aggregates. The expressions mirror
 // ingest.ApplySessionMessageDerivedFieldsContext and
@@ -3165,7 +3185,9 @@ func messageRangeTotalsTx(ctx context.Context,
 			sessionID, fromOrdinal, err,
 		)
 	}
-	return t, nil
+	repeated, err := repeatedClaudeOutputTx(ctx, tx, sessionID, fromOrdinal)
+	t.outputTokens -= repeated
+	return t, err
 }
 
 // replaceSessionIncrementalTx advances the file cursor after a ranged
@@ -4373,7 +4395,7 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET deleted_at = NULL,
-				 data_version = ?,
+				 data_version = MIN(data_version, ?),
 				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE id = ?`,
 			max(CurrentDataVersion()-1, 0), id,

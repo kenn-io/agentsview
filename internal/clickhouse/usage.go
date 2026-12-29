@@ -3479,7 +3479,7 @@ func (s *Store) GetSessionUsage(
 	}
 	out := &usagedb.SessionUsage{
 		SessionID: sessionID, Agent: sess.Agent, Project: sess.Project,
-		TotalOutputTokens: max(sess.TotalOutputTokens-deduplicatedOutputTokens, 0),
+		TotalOutputTokens: usagedb.SessionOutputTotalForUsage(sess.TotalOutputTokens, deduplicatedOutputTokens, sess.DataVersion),
 		PeakContextTokens: sess.PeakContextTokens,
 		HasTokenData:      sess.HasTotalOutputTokens || sess.HasPeakContextTokens,
 		Models:            db.SortedKeys(models),

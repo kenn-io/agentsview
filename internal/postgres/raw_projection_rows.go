@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 const (
@@ -76,6 +77,22 @@ func syncSelectedRawPRLinks(ctx context.Context, tx *sql.Tx, group string, dialo
 			return false, err
 		}
 		links := db.EncodePRLinks(parser.CombinePRLinks(payload.Session.PRLinks, promptLinks, toolLinks))
+		// Even after a dialogue refresh, the retained payload can still
+		// contain a total from before split responses were counted once.
+		if normalizeRetainedClaudeOutputTotal(&payload.Session, payload.Messages) {
+			res, err := tx.ExecContext(ctx, `UPDATE sessions
+ SET total_output_tokens=$2, has_total_output_tokens=TRUE, updated_at=NOW()
+ WHERE id=$1 AND (total_output_tokens<>$2 OR NOT has_total_output_tokens)`,
+				id, payload.Session.TotalOutputTokens)
+			if err != nil {
+				return false, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return false, err
+			}
+			changed = changed || n > 0
+		}
 		var linksChanged bool
 		err = tx.QueryRowContext(ctx, `WITH prior AS (
  SELECT pr_links FROM sessions WHERE id=$1 FOR UPDATE
@@ -306,6 +323,30 @@ SELECT (SELECT count(*) FROM upserted)+(SELECT count(*) FROM pruned),
 	return retained+materialized > 0, nil
 }
 
+func normalizeRetainedClaudeOutputTotal(session *db.Session, messages []db.Message) bool {
+	switch parser.AgentType(session.Agent) {
+	case parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate:
+	default:
+		return false
+	}
+	snapshots := make(usagefacts.ClaudeOutput)
+	var total int
+	var repeated bool
+	for i := range messages {
+		m := &messages[i]
+		if m.HasOutputTokens {
+			delta := snapshots.Add(session.ID, m.ClaudeMessageID, m.ClaudeRequestID, m.OutputTokens)
+			repeated = repeated || delta < m.OutputTokens
+			total += delta
+		}
+	}
+	if repeated {
+		session.TotalOutputTokens = total
+		session.HasTotalOutputTokens = true
+	}
+	return repeated
+}
+
 func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, group, revision string, p ingest.PreparedSession) error {
 	// Capture parser provenance while p.Session.ID still holds the original
 	// identifier (such as agent-*), before replacing it with the hosted row ID.
@@ -317,6 +358,7 @@ func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, g
 	p.Session.Machine = "hosted"
 	p.Session.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	p.Session.TranscriptRevision = &revision
+	normalizeRetainedClaudeOutputTotal(&p.Session, p.Messages)
 	p.Session.DataVersion = db.CurrentMirrorDataVersion()
 	p.Session.IsAutomated = refreshRawSessionAutomation(
 		p.Session, p.Messages, s.options.Content.ArchiveContent.UsageOnly(),
