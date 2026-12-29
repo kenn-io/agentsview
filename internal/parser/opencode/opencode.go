@@ -128,8 +128,8 @@ func ListOpenCodeSessionWatermarkMeta(
 	ctx context.Context, dbPath string,
 ) ([]OpenCodeSessionMeta, error) {
 	var metas []OpenCodeSessionMeta
-	err := forEachOpenCodeSessionWatermarkMeta(
-		ctx, dbPath, false,
+	err := ForEachOpenCodeSessionWatermarkMeta(
+		ctx, dbPath,
 		func(meta OpenCodeSessionMeta) error {
 			metas = append(metas, meta)
 			return nil
@@ -138,9 +138,9 @@ func ListOpenCodeSessionWatermarkMeta(
 	return metas, err
 }
 
-// ForEachOpenCodeWatcherWatermark streams session and recent reply timestamps as the watcher does.
-func ForEachOpenCodeWatcherWatermark(ctx context.Context, dbPath string, yield func(OpenCodeSessionMeta) error) error {
-	return forEachOpenCodeSessionWatermarkMeta(ctx, dbPath, true, yield)
+// ForEachOpenCodeSessionWatermarkMeta streams session timestamps without reading children.
+func ForEachOpenCodeSessionWatermarkMeta(ctx context.Context, dbPath string, yield func(OpenCodeSessionMeta) error) error {
+	return forEachOpenCodeSessionWatermarkMeta(ctx, dbPath, false, yield)
 }
 
 // Bound message reads per watcher event to sessions updated in the last 24 hours.

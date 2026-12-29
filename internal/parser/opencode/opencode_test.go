@@ -2237,7 +2237,7 @@ func TestOpenCodeFinishedReplyWatermark(t *testing.T) {
 	check := func(want int64) {
 		t.Helper()
 		var metas []OpenCodeSessionMeta
-		err := ForEachOpenCodeWatcherWatermark(t.Context(), dbPath, func(meta OpenCodeSessionMeta) error {
+		err := forEachOpenCodeSessionWatermarkMeta(t.Context(), dbPath, true, func(meta OpenCodeSessionMeta) error {
 			metas = append(metas, meta)
 			return nil
 		})

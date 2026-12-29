@@ -197,7 +197,7 @@ func measureSQLiteScans(ctx context.Context, r *report, sources []source, active
 		name string
 		run  func(context.Context, string, func(opencode.OpenCodeSessionMeta) error) error
 	}{
-		{"metadata_scan", opencode.ForEachOpenCodeWatcherWatermark},
+		{"metadata_scan", opencode.ForEachOpenCodeSessionWatermarkMeta},
 		{"full_digest_scan", opencode.ForEachOpenCodeSessionMeta},
 	} {
 		if err := r.measure("warm", scan.name, func() error {
