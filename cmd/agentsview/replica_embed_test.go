@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,7 +176,7 @@ func TestReplicaPushEmbedPushesSessionsThenVectors(t *testing.T) {
 				Endpoint: endpoint.URL + "/v1", BatchSize: 16, Concurrency: 1,
 				Timeout: "10s", MaxRetries: 1,
 			}
-			published := publishedRecipe()
+			published := clitest.PublishedRecipe(vectors.VectorGeneration)
 			if adopted {
 				cfg.Vector.Embed.BackstopInterval = "24h"
 				cfg.DeploymentEmbeddings = &server
@@ -335,7 +334,7 @@ func TestReplicaPushEmbedSettleAfter(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, archive, "s1", "project",
 		[]db.Message{dbtest.UserMsg("s1", 0, "initial")},
 		func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
-	replica := &embedPushReplica{Gens: []storage.VectorGenerationInfo{publishedRecipe()}}
+	replica := &embedPushReplica{Gens: []storage.VectorGenerationInfo{clitest.PublishedRecipe(vectors.VectorGeneration)}}
 	prepare := func() *replicaEmbedder {
 		t.Helper()
 		e, err := newReplicaEmbedder(cfg, replica, embedTarget(), archive)
@@ -385,7 +384,7 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	require.Error(t, embedder.startScheduler(t.Context()))
 	assert.Equal(t, []bool{true}, replica.skipped)
 
-	published := publishedRecipe()
+	published := clitest.PublishedRecipe(vectors.VectorGeneration)
 	replica.setGenerations([]storage.VectorGenerationInfo{published})
 	require.NoError(t, pusher.push(t.Context(), reasonChange, false))
 	require.NoError(t, embedder.startScheduler(t.Context()))
@@ -437,7 +436,7 @@ func TestReplicaWatchEmbedSpacesRecipeLookups(t *testing.T) {
 	assert.Equal(t, 1, replica.opens, "no second lookup before resolveRetry elapses")
 	assert.Equal(t, 1, strings.Count(logs.String(), "embeddings not started"))
 
-	replica.setGenerations([]storage.VectorGenerationInfo{publishedRecipe()})
+	replica.setGenerations([]storage.VectorGenerationInfo{clitest.PublishedRecipe(vectors.VectorGeneration)})
 	embedder.retryResolveAt = time.Time{}
 	embedder.ensureScheduler(t.Context())
 	assert.Equal(t, 2, replica.opens)
@@ -492,7 +491,7 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 			defer cancel()
 			var releaseBuild func()
 			if notReady {
-				replica.setGenerations([]storage.VectorGenerationInfo{publishedRecipe()})
+				replica.setGenerations([]storage.VectorGenerationInfo{clitest.PublishedRecipe(vectors.VectorGeneration)})
 				started := make(chan struct{})
 				release := make(chan struct{})
 				var once stdsync.Once
@@ -572,7 +571,7 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 							if notReady {
 								releaseBuild()
 							} else {
-								replica.setGenerations([]storage.VectorGenerationInfo{publishedRecipe()})
+								replica.setGenerations([]storage.VectorGenerationInfo{clitest.PublishedRecipe(vectors.VectorGeneration)})
 								require.NoError(t, embedder.resolve(ctx))
 								require.NoError(t, embedder.build(ctx))
 							}
@@ -617,7 +616,7 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 	cfg.DeploymentEmbeddings.Endpoint = endpoint.URL + "/v1"
 	cfg.Vector.Embed.BackstopInterval = "1s"
 	archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	replica := &embedPushReplica{Gens: []storage.VectorGenerationInfo{publishedRecipe()}}
+	replica := &embedPushReplica{Gens: []storage.VectorGenerationInfo{clitest.PublishedRecipe(vectors.VectorGeneration)}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var push func(context.Context, pushReason, *filewatch.WatchBatch) error
@@ -909,12 +908,4 @@ func TestReplicaEmbedderExportsOnlyTheRecipeGeneration(t *testing.T) {
 		"an older active generation is not the recipe's vectors")
 	assert.False(t, ok)
 	assert.Nil(t, export)
-}
-
-func publishedRecipe() storage.VectorGenerationInfo {
-	gen := vectors.VectorGeneration(clitest.PublishedRecipeConfig("published-model"))
-	return storage.VectorGenerationInfo{
-		Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions,
-		Params: maps.Clone(gen.Params),
-	}
 }

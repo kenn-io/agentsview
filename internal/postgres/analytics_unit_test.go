@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -81,6 +82,8 @@ func (c *analyticsProbeConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("begin not implemented")
 }
 
+func (c *analyticsProbeConn) CheckNamedValue(*driver.NamedValue) error { return nil }
+
 func (c *analyticsProbeConn) QueryContext(
 	_ context.Context, query string, args []driver.NamedValue,
 ) (driver.Rows, error) {
@@ -96,21 +99,16 @@ func (c *analyticsProbeConn) QueryContext(
 	normalized := strings.ToLower(query)
 	switch {
 	case strings.Contains(normalized, "select distinct model"):
-		sessionModels := make([][]driver.Value, 0)
-		for _, value := range values {
-			sessionID, ok := value.(string)
-			if !ok || !strings.HasPrefix(sessionID, "s") {
-				continue
-			}
-			sessionModels = append(sessionModels,
-				[]driver.Value{"model-" + sessionID},
-			)
+		if len(values) != 2 || values[0] != pgx.QueryExecModeDescribeExec {
+			return nil, errors.New("expected model lookup planned for the session array")
 		}
-		if len(sessionModels) == 0 {
-			sessionModels = [][]driver.Value{
-				{"model-s1"},
-				{"model-s2"},
-			}
+		ids, ok := values[1].([]string)
+		if !ok {
+			return nil, errors.New("expected session IDs")
+		}
+		sessionModels := make([][]driver.Value, 0, len(ids))
+		for _, id := range ids {
+			sessionModels = append(sessionModels, []driver.Value{"model-" + id})
 		}
 		return &analyticsProbeRows{
 			columns: []string{"model"},
@@ -196,9 +194,8 @@ func TestQueryVelocityMsgsScansNativeTimestamps(t *testing.T) {
 }
 
 func TestGetAnalyticsSummaryModelsFollowFilteredSessions(t *testing.T) {
-	store := &Store{
-		pg: newAnalyticsProbeDB(t, &analyticsProbeState{}),
-	}
+	t.Parallel()
+	store := &Store{pg: newAnalyticsProbeDB(t, &analyticsProbeState{})}
 
 	resp, err := store.GetAnalyticsSummary(
 		t.Context(),

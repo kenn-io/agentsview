@@ -216,15 +216,15 @@ func liveSyncDuringSyncAll(t *testing.T) {
 		writeGroupedClaudeFixture(t, root, id)
 	}
 	passDone := make(chan SyncStats, 1)
-	backend := newFakeWatchBackend()
-	watcher, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, _ filewatch.WatchBatch) error {
+	backend := testutil.NewWatchBackend[filewatch.BackendEvent](filewatch.RecursiveWatchResult{Watched: 1})
+	watcher, err := filewatch.NewWatcherWithBackendOptions(0, 0, func(ctx context.Context, _ filewatch.WatchBatch) error {
 		passDone <- engine.SyncAll(ctx, nil)
 		return nil
-	}, backend, 32, 4096)
+	}, backend, 32, 4096, filewatch.WatcherOptions{LivePathHandoffs: true})
 	require.NoError(t, err)
 	watcher.Start()
 	t.Cleanup(func() { releaseFirst(); releaseLater(); watcher.Stop() })
-	backend.sendEvent(t, filepath.Join(root, "pass"))
+	backend.SendEvent(t, filewatch.BackendEvent{Path: filepath.Join(root, "pass"), Op: filewatch.BackendOpWrite})
 	testutil.RequireReceiveWithin(t, started, 10*time.Second)
 	testutil.RequireReceiveWithin(t, started, 10*time.Second)
 	writeGroupedClaudeFixture(t, root, "live")
@@ -494,7 +494,7 @@ func TestFlushPendingHandsOffPathsWithLiveCallbackBusy(t *testing.T) {
 	}
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	backend := newFakeWatchBackend()
+	backend := testutil.NewWatchBackend[filewatch.BackendEvent](filewatch.RecursiveWatchResult{Watched: 1})
 	started := make(chan struct{})
 	handoff := make(chan struct{})
 	handoffOnce := sync.OnceFunc(func() { close(handoff) })
@@ -503,7 +503,7 @@ func TestFlushPendingHandsOffPathsWithLiveCallbackBusy(t *testing.T) {
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	var count atomic.Int32
 	var inbox *filewatch.EventSink // set before started closes
-	w, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, batch filewatch.WatchBatch) error {
+	w, err := filewatch.NewWatcherWithBackendOptions(0, 0, func(ctx context.Context, batch filewatch.WatchBatch) error {
 		if count.Add(1) == 1 {
 			inbox = filewatch.LiveInboxFrom(ctx)
 			ctx, _ = engine.bindLiveDrain(ctx)
@@ -518,13 +518,13 @@ func TestFlushPendingHandsOffPathsWithLiveCallbackBusy(t *testing.T) {
 		}
 		_, err := engine.SyncWatchBatchThenRun(ctx, batch, nil, nil)
 		return err
-	}, backend, 32, 4096)
+	}, backend, 32, 4096, filewatch.WatcherOptions{LivePathHandoffs: true})
 	require.NoError(t, err)
 	w.Start()
 	t.Cleanup(func() { handoffOnce(); releaseOnce(); w.Stop() })
-	backend.sendEvent(t, filepath.Join(root, "primary"))
+	backend.SendEvent(t, filewatch.BackendEvent{Path: filepath.Join(root, "primary"), Op: filewatch.BackendOpWrite})
 	testutil.RequireReceiveWithin(t, started, 10*time.Second)
-	backend.sendEvent(t, filepath.Join(root, "project", "secondary.jsonl"))
+	backend.SendEvent(t, filewatch.BackendEvent{Path: filepath.Join(root, "project", "secondary.jsonl"), Op: filewatch.BackendOpWrite})
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	path := filepath.Join(root, "project", "flushed.jsonl")
 	inbox.Add(filewatch.BackendEvent{Path: path, Op: filewatch.BackendOpWrite})
@@ -586,12 +586,12 @@ func TestFlushDrainRetriesFailedPath(t *testing.T) {
 	}}
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{wrapped}})
 	t.Cleanup(engine.Close)
-	backend := newFakeWatchBackend()
+	backend := testutil.NewWatchBackend[filewatch.BackendEvent](filewatch.RecursiveWatchResult{Watched: 1})
 	started, handoff, handedOff, release := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	handoffOnce, releaseOnce := sync.OnceFunc(func() { close(handoff) }), sync.OnceFunc(func() { close(release) })
 	var calls atomic.Int32
 	var inbox *filewatch.EventSink // set before started closes
-	w, err := newLiveWatcherWithBackend(0, 0, func(ctx context.Context, batch filewatch.WatchBatch) error {
+	w, err := filewatch.NewWatcherWithBackendOptions(0, 0, func(ctx context.Context, batch filewatch.WatchBatch) error {
 		if calls.Add(1) == 1 {
 			inbox = filewatch.LiveInboxFrom(ctx)
 			ctx, drain := engine.bindLiveDrain(ctx)
@@ -606,13 +606,13 @@ func TestFlushDrainRetriesFailedPath(t *testing.T) {
 		}
 		_, err := engine.SyncWatchBatchThenRun(ctx, batch, nil, nil)
 		return err
-	}, backend, 32, 4096)
+	}, backend, 32, 4096, filewatch.WatcherOptions{LivePathHandoffs: true})
 	require.NoError(t, err)
 	w.Start()
 	t.Cleanup(func() { handoffOnce(); releaseOnce(); w.Stop() })
-	backend.sendEvent(t, filepath.Join(root, "primary"))
+	backend.SendEvent(t, filewatch.BackendEvent{Path: filepath.Join(root, "primary"), Op: filewatch.BackendOpWrite})
 	testutil.RequireReceiveWithin(t, started, 10*time.Second)
-	backend.sendEvent(t, filepath.Join(root, "project", "secondary.jsonl"))
+	backend.SendEvent(t, filewatch.BackendEvent{Path: filepath.Join(root, "project", "secondary.jsonl"), Op: filewatch.BackendOpWrite})
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	path := filepath.Join(root, "project", "flushed.jsonl")
 	inbox.Add(filewatch.BackendEvent{Path: path, Op: filewatch.BackendOpWrite})

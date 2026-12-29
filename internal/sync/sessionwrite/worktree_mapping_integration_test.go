@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -57,7 +58,7 @@ func TestApplyWorktreeMappingToSingleSessionUsesSameFileSiblingForEmptyCwd(
 func TestIncrementalWorktreeMappingRetractsRecallPastWatermark(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	const machine, sessionID, generation = "test-host", "sample-session", "fp-a"
 	prefix := filepath.Join(t.TempDir(), "repo.worktrees")
 	cwd := filepath.Join(prefix, "branch")

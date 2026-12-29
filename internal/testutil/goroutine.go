@@ -13,8 +13,7 @@ import (
 // the text of every goroutine's stack. Tests use it to act only once another
 // goroutine is parked on a lock.
 func GoroutineBlockedOnMutexIn(fn string) bool {
-	buf := make([]byte, 1<<20)
-	for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+	for g := range strings.SplitSeq(allStacks(), "\n\n") {
 		header, _, _ := strings.Cut(g, "\n")
 		if !strings.Contains(g, fn) {
 			continue
@@ -28,4 +27,15 @@ func GoroutineBlockedOnMutexIn(fn string) bool {
 		}
 	}
 	return false
+}
+
+// allStacks returns every goroutine's stack. runtime.Stack cuts its text to the
+// buffer without a warning, so the buffer grows until the text leaves room.
+func allStacks() string {
+	for size := 1 << 20; ; size *= 2 {
+		buf := make([]byte, size)
+		if n := runtime.Stack(buf, true); n < size {
+			return string(buf[:n])
+		}
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,10 +27,9 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-// parseRetentionFinalizerMarker is padded past 16 bytes so the runtime cannot
-// batch it into a tiny allocation slot with a live neighbor, which would stop
-// its finalizer from ever running (see runtime.SetFinalizer).
-type parseRetentionFinalizerMarker struct {
+// parseRetentionMarker is padded past 16 bytes so the runtime cannot batch it
+// with other tiny allocations, which would keep it alive with them.
+type parseRetentionMarker struct {
 	value bool
 	_     [16]byte
 }
@@ -89,33 +89,31 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 			engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 			t.Cleanup(engine.Close)
 
-			flushed := make(chan struct{})
+			engine.pendingBatchOverride = 2
+			flushes := 0
 			engine.writeBatchOverride = func(
 				pending []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 			) (int, int, int, int) {
-				close(flushed)
+				flushes++
 				return len(pending), 0, 0, 0
 			}
 
-			results := make(chan FileResult, batchSize+1)
-			finalized := make(chan struct{})
-			func() {
+			results := make(chan FileResult, 4)
+			// Only weak pointers to the first result stay in this test.
+			released := func() func() bool {
 				if staged {
 					sink, err := sessionwrite.NewCodexStagingSink(t.Context(), t.TempDir(), nil)
 					require.NoError(t, err)
-					runtime.SetFinalizer(sink, func(*sessionwrite.CodexStagingSink) { close(finalized) })
 					results <- FileResult{
 						Staged: sink,
 						Results: []parser.ParseResult{{Session: parser.ParsedSession{
 							ID: "first", Agent: parser.AgentCodex,
 						}}},
 					}
-					return
+					pointer := weak.Make(sink)
+					return func() bool { return pointer.Value() == nil }
 				}
-				marker := &parseRetentionFinalizerMarker{}
-				runtime.SetFinalizer(marker, func(*parseRetentionFinalizerMarker) {
-					close(finalized)
-				})
+				marker := &parseRetentionMarker{}
 				results <- FileResult{
 					Results: []parser.ParseResult{{
 						Session: parser.ParsedSession{
@@ -124,51 +122,41 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 						},
 					}},
 				}
+				pointer := weak.Make(marker)
+				return func() bool { return pointer.Value() == nil }
 			}()
-			for i := 1; i < batchSize; i++ {
+			for _, id := range []string{"fills-batch", "after-flush"} {
 				results <- FileResult{
 					Results: []parser.ParseResult{{
-						Session: parser.ParsedSession{
-							ID:    fmt.Sprintf("session-%d", i),
-							Agent: parser.AgentClaude,
-						},
+						Session: parser.ParsedSession{ID: id, Agent: parser.AgentClaude},
 					}},
 				}
 			}
 
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				engine.collectAndBatch(
-					t.Context(), results, batchSize+1, batchSize+1,
-					nil, sessionwrite.ModeBulk,
+			// The third result arrives after the collector finished the batch with
+			// the first two.
+			var flushesBefore int
+			var releasedBefore bool
+			seen := 0
+			stats := func() SyncStats {
+				results <- FileResult{Err: errors.New("finish")}
+				close(results)
+				return engine.collectAndBatchWithOptions(
+					t.Context(), results, 4, 4, nil, sessionwrite.ModeBulk,
+					collectAndBatchOptions{observeResult: func(FileResult) {
+						seen++
+						if seen == 3 {
+							flushesBefore = flushes
+							runtime.GC()
+							releasedBefore = released()
+						}
+					}},
 				)
 			}()
-			select {
-			case <-flushed:
-			case <-time.After(5 * time.Second):
-				require.FailNow(t, "collector did not flush the full parsed batch")
-			}
-
-			assert.Eventually(t, func() bool {
-				runtime.GC()
-				runtime.Gosched()
-				select {
-				case <-finalized:
-					return true
-				default:
-					return false
-				}
-			}, 2*time.Second, 10*time.Millisecond,
+			assert.Equal(t, 1, flushesBefore, "the first two results must fill a batch")
+			assert.True(t, releasedBefore,
 				"flushed parsed batch remained live while the collector awaited more results")
-
-			results <- FileResult{Err: errors.New("finish")}
-			close(results)
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				require.FailNow(t, "collector did not finish")
-			}
+			assert.Equal(t, 1, stats.Failed, "the collector must reach the last result")
 		})
 	}
 }

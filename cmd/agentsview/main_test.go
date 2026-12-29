@@ -52,6 +52,7 @@ import (
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/glmocr"
 	"go.kenn.io/kit/stacktest"
 )
@@ -314,7 +315,7 @@ func TestApplyRequiredCursorSecret(t *testing.T) {
 }
 
 func TestRuntimeWarningHelper(t *testing.T) {
-	logOutput := clitest.CaptureLogOutput(t)
+	logOutput := testutil.CaptureLog(t)
 	var visible bytes.Buffer
 
 	daemonctl.ReportRuntimeRecordWrite(
@@ -1096,7 +1097,7 @@ func TestSetupLogFileLiveWriterRotation(t *testing.T) {
 
 func TestSetupLogFileOpenFailure(t *testing.T) {
 	// Capture log output to verify warning is emitted.
-	buf := clitest.CaptureLogOutput(t)
+	buf := testutil.CaptureLog(t)
 
 	// Pass a path that can't be opened (dir doesn't exist
 	// and we use a file as the "dir").
@@ -2404,7 +2405,7 @@ func TestStartupReconciliationHandlerPartialDiscoveryStillOpensDispatch(t *testi
 func TestStartupReconciliationHandlerLogsBusyCheckpointBeforeOpeningDispatch(
 	t *testing.T,
 ) {
-	logs := clitest.CaptureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	opened := false
 	loggedBeforeOpen := false
 	handler := newStartupReconciliationHandler(

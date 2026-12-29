@@ -1,10 +1,7 @@
 package query
 
 import (
-	"io"
-
 	"github.com/spf13/cobra"
-	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
@@ -24,8 +21,4 @@ func newRootCommand() *cobra.Command {
 		NewSecretsCommand(), NewSessionCommand(), NewStatsCommand(), NewTokenUseCommand(),
 		NewUsageCommand(), NewWhyCommand(),
 	)
-}
-
-func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) error {
-	return cli.Execute(newRootCommand(), args, stdout, stderr)
 }

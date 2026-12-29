@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestBuildCodexFullParseCheckpointUsesParseSnapshotIdentity(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, database, &Writer{Machine: "local"})
 
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")

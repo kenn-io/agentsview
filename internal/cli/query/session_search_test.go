@@ -922,7 +922,7 @@ func TestSessionSearchRebuilding(t *testing.T) {
 		}))
 		t.Cleanup(ts.Close)
 		var stdout, stderr bytes.Buffer
-		err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", tc.mode, "--server", ts.URL}, &stdout, &stderr)
+		err := cli.Execute(newRootCommand(), []string{"session", "search", "deploy", tc.mode, "--server", ts.URL}, &stdout, &stderr)
 		require.Error(t, err)
 		assert.Equal(t, cli.UnavailableExitCode, cli.ReportError(err, &stderr))
 		assert.Contains(t, stderr.String(), tc.display+"\n")

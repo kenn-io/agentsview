@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -58,7 +59,7 @@ func TestFullParseKeepsFoundCheckout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cwd, err := filepath.EvalSymlinks(tc.setup(t))
 			require.NoError(t, err)
-			archive := openTestDB(t)
+			archive := dbtest.OpenTestDB(t)
 			e := &Writer{DB: archive, Machine: "machine"}
 			started := time.Now().UTC().Format(time.RFC3339)
 			s := db.Session{ID: "historical", Project: "project", Machine: "machine", Agent: tc.agent, Cwd: cwd, StartedAt: &started, MessageCount: 1}

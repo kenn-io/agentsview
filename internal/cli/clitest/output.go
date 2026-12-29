@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,17 +168,6 @@ func CaptureStderr(t *testing.T, fn func()) string {
 		func() *os.File { return os.Stderr },
 		fn,
 	)
-}
-
-// CaptureLogOutput redirects the standard logger into a buffer for the
-// duration of the test and restores the previous writer on cleanup.
-func CaptureLogOutput(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	prev := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(prev) })
-	return &buf
 }
 
 // WriteTestFile writes content to path, failing the test on error.

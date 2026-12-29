@@ -1,4 +1,4 @@
-package daemonctl
+package daemonctl_test
 
 import (
 	"bytes"
@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -26,7 +28,7 @@ func TestDaemonWaitForLaunchContentionDoesNotAcceptRecordWhileLockHeld(t *testin
 	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
 	dir := runtimetest.RuntimeTestDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	lock, ok := AcquireBackgroundLaunchLock(dir)
+	lock, ok := daemonctl.AcquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
 	locked := true
 	t.Cleanup(func() {
@@ -42,11 +44,11 @@ func TestDaemonWaitForLaunchContentionDoesNotAcceptRecordWhileLockHeld(t *testin
 
 	attempted := make(chan struct{})
 	var attemptOnce sync.Once
-	waitDeps := DefaultDaemonLaunchWaitDeps()
+	waitDeps := daemonctl.DefaultDaemonLaunchWaitDeps()
 	waitDeps.OnAttempt = func() { attemptOnce.Do(func() { close(attempted) }) }
-	resultCh := make(chan DaemonLaunchObservation, 1)
+	resultCh := make(chan daemonctl.DaemonLaunchObservation, 1)
 	go func() {
-		resultCh <- WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
+		resultCh <- daemonctl.WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
 	}()
 	select {
 	case <-attempted:
@@ -80,7 +82,7 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 	runtimetest.SetStartProbeTick(t, 10*time.Millisecond)
 	dir := runtimetest.RuntimeTestDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	lock, ok := AcquireBackgroundLaunchLock(dir)
+	lock, ok := daemonctl.AcquireBackgroundLaunchLock(dir)
 	require.True(t, ok)
 	locked := true
 	t.Cleanup(func() {
@@ -98,11 +100,11 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 
 	attempted := make(chan struct{})
 	var attemptOnce sync.Once
-	waitDeps := DefaultDaemonLaunchWaitDeps()
+	waitDeps := daemonctl.DefaultDaemonLaunchWaitDeps()
 	waitDeps.OnAttempt = func() { attemptOnce.Do(func() { close(attempted) }) }
-	resultCh := make(chan DaemonLaunchObservation, 1)
+	resultCh := make(chan daemonctl.DaemonLaunchObservation, 1)
 	go func() {
-		resultCh <- WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
+		resultCh <- daemonctl.WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
 	}()
 	select {
 	case <-attempted:
@@ -112,7 +114,7 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 	require.NoError(t, lock.Unlock())
 	locked = false
 
-	var observation DaemonLaunchObservation
+	var observation daemonctl.DaemonLaunchObservation
 	select {
 	case observation = <-resultCh:
 	case <-time.After(10 * time.Second):
@@ -123,7 +125,7 @@ func TestDaemonWaitForLaunchContentionRejectsUnconfirmedLiveWriter(t *testing.T)
 	assert.Equal(t, pid, observation.UnconfirmedRecords[0].PID)
 
 	var out bytes.Buffer
-	err = ReportDaemonLaunchContention(&out, dir, observation, time.Now())
+	err = daemonctl.ReportDaemonLaunchContention(&out, dir, observation, time.Now())
 	require.Error(t, err)
 	require.ErrorContains(t, err, fmt.Sprintf("pid %d", pid))
 	require.ErrorContains(t, err, path)
@@ -142,7 +144,7 @@ func TestDaemonWaitForLaunchContentionRejectsIncompatibleResponsiveWriter(t *tes
 	rec.Metadata[runtimestate.RuntimePort] = strconv.Itoa(endpoint.Port)
 	rec.Metadata[runtimestate.RuntimeAPIVersion] = strconv.Itoa(runtimestate.DaemonAPIVersion + 1)
 
-	waitDeps := DefaultDaemonLaunchWaitDeps()
+	waitDeps := daemonctl.DefaultDaemonLaunchWaitDeps()
 	waitDeps.LoadReadOnlyConfig = func() (config.Config, error) {
 		return config.Config{DataDir: dir}, nil
 	}
@@ -150,14 +152,14 @@ func TestDaemonWaitForLaunchContentionRejectsIncompatibleResponsiveWriter(t *tes
 		return []daemon.RuntimeRecord{rec}, nil
 	}
 
-	observation := WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
+	observation := daemonctl.WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
 	select {
 	case <-probed:
 	case <-time.After(10 * time.Second):
 		require.Fail(t, "responsive writer was not probed")
 	}
 	var out bytes.Buffer
-	err := ReportDaemonLaunchContention(&out, dir, observation, time.Now())
+	err := daemonctl.ReportDaemonLaunchContention(&out, dir, observation, time.Now())
 	require.Error(t, err)
 	require.ErrorContains(t, err, "incompatible")
 	require.ErrorContains(t, err, fmt.Sprintf("pid %d", rec.PID))
@@ -174,7 +176,7 @@ func TestDaemonWaitForLaunchContentionRejectsCompatibleUnresponsiveWriter(t *tes
 	require.True(t, ok)
 	rec.Metadata[runtimestate.RuntimeCreateTime] = strconv.FormatInt(createTime, 10)
 
-	waitDeps := DefaultDaemonLaunchWaitDeps()
+	waitDeps := daemonctl.DefaultDaemonLaunchWaitDeps()
 	waitDeps.LoadReadOnlyConfig = func() (config.Config, error) {
 		return config.Config{DataDir: dir}, nil
 	}
@@ -182,9 +184,9 @@ func TestDaemonWaitForLaunchContentionRejectsCompatibleUnresponsiveWriter(t *tes
 		return []daemon.RuntimeRecord{rec}, nil
 	}
 
-	observation := WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
+	observation := daemonctl.WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
 	var out bytes.Buffer
-	err := ReportDaemonLaunchContention(&out, dir, observation, time.Now())
+	err := daemonctl.ReportDaemonLaunchContention(&out, dir, observation, time.Now())
 	require.Error(t, err)
 	require.ErrorContains(t, err, "not responding")
 	require.ErrorContains(t, err, fmt.Sprintf("pid %d", rec.PID))
@@ -194,22 +196,22 @@ func TestDaemonWaitForLaunchContentionRejectsCompatibleUnresponsiveWriter(t *tes
 
 func TestDaemonWaitForLaunchContentionSurfacesReadOnlyConfigError(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
-	waitDeps := DefaultDaemonLaunchWaitDeps()
+	waitDeps := daemonctl.DefaultDaemonLaunchWaitDeps()
 	waitDeps.LoadReadOnlyConfig = func() (config.Config, error) {
 		return config.Config{}, errors.New("read-only config failed")
 	}
 
-	observation := WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
+	observation := daemonctl.WaitForDaemonLaunchContentionWithDeps(t.Context(), dir, waitDeps)
 	require.Error(t, observation.Err)
 	require.ErrorContains(t, observation.Err, "read-only config failed")
 	var out bytes.Buffer
-	err := ReportDaemonLaunchContention(&out, dir, observation, time.Now())
+	err := daemonctl.ReportDaemonLaunchContention(&out, dir, observation, time.Now())
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "read-only config failed")
 }
 
 func TestDaemonStopRevalidatesIdentityBeforeEverySignal(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	records := []daemon.RuntimeRecord{
 		runtimetest.WritableRecord(201, "/runtime/201.json"),
 		runtimetest.WritableRecord(202, "/runtime/202.json"),
@@ -228,7 +230,7 @@ func TestDaemonStopRevalidatesIdentityBeforeEverySignal(t *testing.T) {
 		return nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "stop")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "stop")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "partial stop")
 	require.ErrorContains(t, err, "stopped pid 201")
@@ -256,13 +258,13 @@ func TestDaemonStopRequiresLocalIdentityDespiteMatchingPing(t *testing.T) {
 			}
 			path := runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
 			require.NotNil(t, runtimestate.FindDaemonRuntime(t.Context(), dir), "both identities remain discoverable")
-			deps := DefaultDaemonCommandDeps()
+			deps := daemonctl.DefaultDaemonCommandDeps()
 			deps.ResolveDataDir = func() (string, error) { return dir, nil }
 			deps.LoadConfig = func() (config.Config, error) {
 				return config.Config{DataDir: dir}, nil
 			}
 			var out bytes.Buffer
-			err := RunDaemonStop(t.Context(), &out, deps)
+			err := daemonctl.RunDaemonStop(t.Context(), &out, deps)
 			if knownIdentity {
 				require.NoError(t, err)
 				<-reaped
@@ -274,11 +276,11 @@ func TestDaemonStopRequiresLocalIdentityDespiteMatchingPing(t *testing.T) {
 			assert.True(t, daemon.ProcessAlive(pid), "a ping must not authorize signaling this child")
 			assert.FileExists(t, path)
 			assert.True(t, runtimestate.HasLiveWritableDaemonRuntime(t.Context(), dir), "the record must still exclude another writer")
-			assert.True(t, DaemonRecordPingConfirmed(rec, ""))
+			assert.True(t, daemonctl.DaemonRecordPingConfirmed(rec, ""))
 
 			rt := runtimestate.FindDaemonRuntime(t.Context(), dir)
 			require.NotNil(t, rt)
-			err = StopDaemonRuntimeForUpgradeImpl(t.Context(), config.Config{DataDir: dir}, rt)
+			err = daemonctl.StopDaemonRuntimeForUpgradeImpl(t.Context(), config.Config{DataDir: dir}, rt)
 			require.ErrorContains(t, err, "cannot confirm")
 			assert.True(t, daemon.ProcessAlive(pid), "replacement must also refuse to signal")
 			assert.FileExists(t, path)
@@ -287,7 +289,7 @@ func TestDaemonStopRequiresLocalIdentityDespiteMatchingPing(t *testing.T) {
 }
 
 func TestDaemonStopRevalidationFailureBeforeFirstSignalSaysAborted(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	rec := runtimetest.WritableRecord(204, "/runtime/204.json")
 	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{rec}, nil
@@ -303,7 +305,7 @@ func TestDaemonStopRevalidationFailureBeforeFirstSignalSaysAborted(t *testing.T)
 		return nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "stop")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "stop")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "stop aborted before signaling")
 	require.ErrorContains(t, err, "no process was signalled")
@@ -313,14 +315,14 @@ func TestDaemonStopRevalidationFailureBeforeFirstSignalSaysAborted(t *testing.T)
 }
 
 func TestDaemonStartSlowReadinessIsNotReportedRunning(t *testing.T) {
-	deps, out := daemonCommandTestDeps(t)
-	deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
-		return BackgroundLaunchResult{
+	deps, out := daemontest.DaemonCommandTestDeps(t)
+	deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
+		return daemonctl.BackgroundLaunchResult{
 			Started: true, LogPath: "/tmp/slow-start.log", ChildPID: 301,
 		}, nil
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "start")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "start")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "startup is still in progress")
 	require.ErrorContains(t, err, "pid 301")
@@ -331,19 +333,19 @@ func TestDaemonStartSlowReadinessIsNotReportedRunning(t *testing.T) {
 func TestDaemonRestartSlowReadinessIsNotReportedSuccessful(t *testing.T) {
 	for _, wasRunning := range []bool{false, true} {
 		t.Run(fmt.Sprintf("was-running-%t", wasRunning), func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			if wasRunning {
 				deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 					return []daemon.RuntimeRecord{runtimetest.WritableRecord(302, "/runtime/302.json")}, nil
 				}
 			}
-			deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
-				return BackgroundLaunchResult{
+			deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
+				return daemonctl.BackgroundLaunchResult{
 					Started: true, LogPath: "/tmp/slow-restart.log", ChildPID: 303,
 				}, nil
 			}
 
-			err := executeDaemonCommand(t, *deps, out, "restart")
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, "restart")
 			require.Error(t, err)
 			require.ErrorContains(t, err, "startup is still in progress")
 			require.ErrorContains(t, err, "pid 303")
@@ -357,7 +359,7 @@ func TestDaemonRestartSlowReadinessIsNotReportedSuccessful(t *testing.T) {
 func TestDaemonCanonicalCleanupFailureStopsRestart(t *testing.T) {
 	for _, command := range []string{"stop", "restart"} {
 		t.Run(command, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 				return []daemon.RuntimeRecord{runtimetest.WritableRecord(401, "/runtime/401.json")}, nil
 			}
@@ -366,12 +368,12 @@ func TestDaemonCanonicalCleanupFailureStopsRestart(t *testing.T) {
 				return errors.New("caddy would not stop")
 			}
 			starts := 0
-			deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+			deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 				starts++
-				return BackgroundLaunchResult{}, nil
+				return daemonctl.BackgroundLaunchResult{}, nil
 			}
 
-			err := executeDaemonCommand(t, *deps, out, command)
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, command)
 			require.Error(t, err)
 			require.ErrorContains(t, err, "managed caddy")
 			require.ErrorContains(t, err, "caddy would not stop")
@@ -383,7 +385,7 @@ func TestDaemonCanonicalCleanupFailureStopsRestart(t *testing.T) {
 
 func TestDaemonStatusReportsIncompatibleAndNotResponding(t *testing.T) {
 	t.Parallel()
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.StatusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		rec := runtimetest.WritableRecord(501, "/runtime/501.json")
 		rec.Metadata[runtimestate.RuntimeAPIVersion] = "0"
@@ -393,7 +395,7 @@ func TestDaemonStatusReportsIncompatibleAndNotResponding(t *testing.T) {
 		return daemon.PingInfo{}, false
 	}
 
-	require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+	require.NoError(t, daemontest.ExecuteDaemonCommand(t, *deps, out, "status"))
 	assert.Contains(t, out.String(), "incompatible")
 	assert.Contains(t, out.String(), "API version")
 	assert.Contains(t, out.String(), "not responding")
@@ -403,8 +405,8 @@ func TestDaemonStatusReportsIncompatibleAndNotResponding(t *testing.T) {
 func TestDaemonCanonicalCommandsSurfaceLaunchLockErrors(t *testing.T) {
 	for _, command := range []string{"start", "stop", "restart"} {
 		t.Run(command, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
-			deps.AcquireLaunchLockWithError = func(string) (DaemonLaunchLock, bool, error) {
+			deps, out := daemontest.DaemonCommandTestDeps(t)
+			deps.AcquireLaunchLockWithError = func(string) (daemonctl.DaemonLaunchLock, bool, error) {
 				return nil, false, errors.New("permission denied")
 			}
 			configLoads := 0
@@ -413,7 +415,7 @@ func TestDaemonCanonicalCommandsSurfaceLaunchLockErrors(t *testing.T) {
 				return config.Config{}, nil
 			}
 
-			err := executeDaemonCommand(t, *deps, out, command)
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, command)
 			require.Error(t, err)
 			require.ErrorContains(t, err, "acquiring launch lock")
 			require.ErrorContains(t, err, "permission denied")
@@ -426,7 +428,7 @@ func TestDaemonCanonicalCommandsSurfaceLaunchLockErrors(t *testing.T) {
 func TestDaemonMutationRejectsLoadedDataDirMismatch(t *testing.T) {
 	for _, command := range []string{"start", "stop", "restart"} {
 		t.Run(command, func(t *testing.T) {
-			deps, out := daemonCommandTestDeps(t)
+			deps, out := daemontest.DaemonCommandTestDeps(t)
 			lockedDir := t.TempDir()
 			loadedDir := t.TempDir()
 			deps.ResolveDataDir = func() (string, error) { return lockedDir, nil }
@@ -443,12 +445,12 @@ func TestDaemonMutationRejectsLoadedDataDirMismatch(t *testing.T) {
 				return nil, nil
 			}
 			deps.StopProcess = func(daemon.RuntimeRecord, time.Duration) error { signals++; return nil }
-			deps.StartBackground = func(context.Context, config.Config, []string, ServeReplacementOptions, BackgroundLaunchPolicy) (BackgroundLaunchResult, error) {
+			deps.StartBackground = func(context.Context, config.Config, []string, daemonctl.ServeReplacementOptions, daemonctl.BackgroundLaunchPolicy) (daemonctl.BackgroundLaunchResult, error) {
 				starts++
-				return BackgroundLaunchResult{}, nil
+				return daemonctl.BackgroundLaunchResult{}, nil
 			}
 
-			err := executeDaemonCommand(t, *deps, out, command)
+			err := daemontest.ExecuteDaemonCommand(t, *deps, out, command)
 			require.Error(t, err)
 			require.ErrorContains(t, err, "data dir changed after launch lock")
 			require.ErrorContains(t, err, strconv.Quote(lockedDir))
@@ -472,7 +474,7 @@ func TestStopOrphanedCaddyChildWithWriterReportsCanonicalOutput(t *testing.T) {
 	}}
 	var out bytes.Buffer
 
-	require.NoError(t, StopOrphanedCaddyChildWithWriter(&out, rec))
+	require.NoError(t, daemonctl.StopOrphanedCaddyChildWithWriter(&out, rec))
 	<-reaped
 	assert.Contains(t, out.String(), fmt.Sprintf("Stopped managed caddy (pid %d).", pid))
 }
@@ -484,7 +486,7 @@ func TestStopOrphanedCaddyChildWithWriterRejectsUnknownIdentity(t *testing.T) {
 	}}
 	var out bytes.Buffer
 
-	err := StopOrphanedCaddyChildWithWriter(&out, rec)
+	err := daemonctl.StopOrphanedCaddyChildWithWriter(&out, rec)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "identity could not be confirmed")
 	require.ErrorContains(t, err, fmt.Sprintf("pid %d", pid))
@@ -498,7 +500,7 @@ func TestStopOrphanedCaddyChildLegacyWarnsOnUnknownIdentity(t *testing.T) {
 		runtimestate.RuntimeCaddyPID: strconv.Itoa(pid),
 	}}
 
-	out := clitest.CaptureStdout(t, func() { StopOrphanedCaddyChild(rec) })
+	out := clitest.CaptureStdout(t, func() { daemonctl.StopOrphanedCaddyChild(rec) })
 	assert.Contains(t, out, "warning: could not stop managed caddy")
 	assert.Contains(t, out, fmt.Sprintf("pid %d", pid))
 	assert.Contains(t, out, "identity could not be confirmed")

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestSyncSingleSessionZedUsesVirtualSourcePath(t *testing.T) {
@@ -256,7 +257,7 @@ func TestReconcileWatchRootsZedDeletedMemberTombstonesSession(t *testing.T) {
 		"a missing source must leave the archived session browsable")
 	archived, err := database.GetSessionFull(t.Context(), "zed:deleted-thread")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
 		"source loss must retain the archived transcript")
 	surviving, err := database.GetSession(t.Context(), "zed:surviving-thread")

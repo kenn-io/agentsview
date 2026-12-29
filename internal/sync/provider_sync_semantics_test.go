@@ -446,7 +446,7 @@ func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 	archived, err := database.GetSessionFull(t.Context(), "omnigent:missing")
 	require.NoError(t, err)
 	assert.Empty(t, archived.Machine)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 
 	// The revived member re-appears through a real container change: the
 	// database fingerprint moves, so the promoted container cache entry no

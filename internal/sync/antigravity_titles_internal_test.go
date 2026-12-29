@@ -186,11 +186,11 @@ func TestNativeTitleFailureDoesNotRetryOtherAgents(t *testing.T) {
 				calls := make(chan filewatch.WatchBatch, 2)
 				switch mode {
 				case "watcher", "watcher-read":
-					watcher, err := newWatcherWithBackend(0, 20*time.Millisecond, func(ctx context.Context, batch filewatch.WatchBatch) error {
+					watcher, err := filewatch.NewWatcherWithBackendOptions(0, 20*time.Millisecond, func(ctx context.Context, batch filewatch.WatchBatch) error {
 						err := ApplyWatchBatch(ctx, engine, batch, nil)
 						calls <- batch
 						return err
-					}, newFakeWatchBackend(), 8, 10_000)
+					}, testutil.NewWatchBackend[filewatch.BackendEvent](filewatch.RecursiveWatchResult{Watched: 1}), 8, 10_000, filewatch.WatcherOptions{})
 					require.NoError(t, err)
 					watcher.Start()
 					defer watcher.Stop()

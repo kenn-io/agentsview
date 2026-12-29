@@ -12,4 +12,5 @@ type UsageDescendant struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
+	DataVersion          int
 }

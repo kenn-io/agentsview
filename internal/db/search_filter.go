@@ -352,10 +352,30 @@ func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
+var angledOrCurlyPhrase = regexp.MustCompile(`^(?:[“„]([^“”„]*)[”“]|«([^«»]*)»)$`)
+
+// SearchPhraseText returns the text inside raw when raw is one phrase in “ ” or « ».
+func SearchPhraseText(raw string) (string, bool) {
+	m := angledOrCurlyPhrase.FindStringSubmatch(strings.TrimSpace(raw))
+	if m == nil {
+		return "", false
+	}
+	text := m[1] + strings.TrimSpace(m[2])
+	return text, strings.TrimSpace(text) != ""
+}
+
+// StraightSearchQuotes puts raw in straight quotes when it is one phrase in “ ” or « ».
+func StraightSearchQuotes(raw string) string {
+	if text, ok := SearchPhraseText(raw); ok {
+		return `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
+	}
+	return raw
+}
+
 // PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
 // A leading quote also allows phrases and explicit Boolean operators.
 func PrepareFTSQuery(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = StraightSearchQuotes(strings.TrimSpace(raw))
 	if raw == "" {
 		return raw
 	}

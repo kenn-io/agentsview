@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
@@ -38,7 +39,7 @@ func TestAgentSetupReplacesExistingMCP(t *testing.T) {
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			clitest.FakeAgent(t, tc.agent, "")
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -148,7 +149,7 @@ func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
 		} {
 			t.Run(config.agent+" "+tc.name, func(t *testing.T) {
 				home := t.TempDir()
-				setDoctorMemoryTestEnvironment(t, home)
+				clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 				clitest.FakeAgent(t, config.agent, "")
 				if tc.onPath {
 					clitest.PutSelfOnPath(t)
@@ -163,7 +164,7 @@ func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
 				require.NoError(t, err, out)
 				got := readMCPEntry(t, config.agent, path)
 				require.Equal(t, mcpEntry{Command: tc.want, Args: fullArgs}, got)
-				if tc.existing == config.bare && tc.onPath {
+				if tc.existing == config.bare && tc.onPath && config.agent == "claude" {
 					data, err := os.ReadFile(path)
 					require.NoError(t, err)
 					require.Equal(t, tc.existing, string(data), "setup rewrote an entry PATH already reaches")
@@ -182,7 +183,7 @@ func TestAgentSetupMovesItsOwnPathEntryToBareName(t *testing.T) {
 	for _, config := range mcpConfigs {
 		t.Run(config.agent, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			clitest.FakeAgent(t, config.agent, "")
 			path := filepath.Join(home, config.config)
 			out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
@@ -203,7 +204,7 @@ func TestAgentSetupMovesRecordedMCPFromOldPath(t *testing.T) {
 	for _, config := range mcpConfigs {
 		t.Run(config.agent, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			clitest.FakeAgent(t, config.agent, "")
 			path := filepath.Join(home, config.config)
 			old := filepath.Join(home, "old-install", "agentsview"+clitest.ExeSuffix())
@@ -229,7 +230,7 @@ func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 		}{{}, {force: true}, {recorded: true, force: true}} {
 			t.Run(fmt.Sprintf("%s recorded=%t force=%t", config.agent, tc.recorded, tc.force), func(t *testing.T) {
 				home := t.TempDir()
-				setDoctorMemoryTestEnvironment(t, home)
+				clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 				clitest.FakeAgent(t, config.agent, "")
 				path := filepath.Join(home, config.config)
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -276,7 +277,7 @@ func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 }
 
 func TestAgentSetupFormatJSON(t *testing.T) {
-	setDoctorMemoryTestEnvironment(t, t.TempDir())
+	clitest.SetDoctorMemoryEnvironment(t, t.TempDir(), &SetupHooks)
 	clitest.FakeAgent(t, "claude", "")
 	out, _ := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--check", "--format", "json")
 	var report struct {
@@ -286,25 +287,65 @@ func TestAgentSetupFormatJSON(t *testing.T) {
 	require.NotEmpty(t, report.Rows)
 }
 
-func TestAgentSetupPreservesCodexOptions(t *testing.T) {
+func TestAgentSetupForwardsShellVariables(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	clitest.FakeAgent(t, "codex", "")
 	clitest.PutSelfOnPath(t)
+	t.Chdir(home)
 	path := filepath.Join(home, ".codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\n"
+	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp']\nenabled_tools = ['get_memory_status']\nenv_vars = ['CUSTOM_VAR']\n"
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
-	require.NoError(t, err, out)
-	got, err := os.ReadFile(path)
+	t.Setenv("AGENTSVIEW_AUTH_TOKEN", "example-secret")
+	t.Setenv("PGPASSWORD", "example-secret")
+	t.Setenv("PG_PASSWORD", "example-secret")
+	t.Setenv("PG_OTHER-SERVICE", "example-secret")
+	t.Setenv("PGP_PRIVATE_KEY", "example-secret")
+	t.Setenv("AGENTSVIEW_CURSOR_ADMIN_API_KEY", "example-secret")
+	setup := func(wantDir string) []byte {
+		t.Helper()
+		out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+		require.NoError(t, err, out)
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NotContains(t, string(got), "example-secret")
+		var saved struct {
+			Servers map[string]struct {
+				Env          map[string]string `toml:"env"`
+				EnvVars      []string          `toml:"env_vars"`
+				EnabledTools []string          `toml:"enabled_tools"`
+			} `toml:"mcp_servers"`
+		}
+		require.NoError(t, toml.Unmarshal(got, &saved))
+		server := saved.Servers["agentsview"]
+		assert.Equal(t, map[string]string{"AGENTSVIEW_DATA_DIR": wantDir}, server.Env)
+		assert.Equal(t, []string{"get_memory_status"}, server.EnabledTools)
+		assert.NotContains(t, server.EnvVars, "PGP_PRIVATE_KEY")
+		assert.NotContains(t, server.EnvVars, "PG_OTHER-SERVICE")
+		assert.NotContains(t, server.EnvVars, "AGENTSVIEW_CURSOR_ADMIN_API_KEY")
+		assert.Subset(t, server.EnvVars, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD", "PG_PASSWORD"})
+		assert.Subset(t, server.EnvVars, []string{"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_MEMORY_SERVER"})
+		assert.Subset(t, server.EnvVars, []string{"AGENTSVIEW_SIGNING_URL", "AGENTSVIEW_SIGNING_KEY_ID", "AGENTSVIEW_SIGNING_KEY_FILE"})
+		return got
+	}
+
+	t.Setenv("AGENT_VIEWER_DATA_DIR", "~/archive")
+	setup(filepath.Join(home, "archive"))
+	t.Setenv("AGENTSVIEW_DATA_DIR", "moved")
+	moved, err := filepath.Abs("moved")
 	require.NoError(t, err)
-	require.Equal(t, config, string(got))
+	got := setup(moved)
+
+	t.Setenv("AGENTSVIEW_DATA_DIR", "")
+	t.Setenv("AGENT_VIEWER_DATA_DIR", "")
+	t.Setenv("PG_PASSWORD", "")
+	require.Equal(t, got, setup(moved))
 }
 
 func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	clitest.FakeAgent(t, "codex", "")
 	path := filepath.Join(home, ".codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -329,7 +370,7 @@ func TestAgentSetupForcePreservesOptionsAtOldAbsolutePath(t *testing.T) {
 	for _, config := range mcpConfigs {
 		t.Run(config.agent, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			clitest.FakeAgent(t, config.agent, "")
 			path := filepath.Join(home, config.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -387,7 +428,7 @@ func TestAgentSetupUpdatesOrProtectsSkillChanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			clitest.FakeAgent(t, "claude", "")
 			out, err := clitest.ExecuteCommand(
 				newRootCommand(), "skills", "install", "--harness", "claude")
@@ -429,7 +470,7 @@ func TestAgentSetupSkillRepairPreservesOtherAgent(t *testing.T) {
 	for _, withMCP := range []bool{true, false} {
 		t.Run(fmt.Sprintf("mcp=%t", withMCP), func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			clitest.FakeAgent(t, "claude", "")
 			clitest.FakeAgent(t, "codex", "")
 			codexConfig := filepath.Join(home, ".codex", "config.toml")
@@ -493,7 +534,7 @@ func TestAgentSetupUsesSkillRemoteEnvironment(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			t.Setenv("AGENTSVIEW_SKILLS_SERVER", tc.server)
 			t.Setenv("AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE", tc.tokenFile)
 			clitest.FakeAgent(t, "claude", "")
@@ -524,7 +565,7 @@ func TestSkillsInstallMCPPointer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			if tc.client {
 				clitest.FakeAgent(t, "claude", "")
 			}
@@ -554,7 +595,7 @@ func TestAgentSetupWithoutMCP(t *testing.T) {
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
@@ -590,7 +631,7 @@ func TestAgentSetupWithoutMCPWriteErrorAfterRefusal(t *testing.T) {
 		t.Skip("requires unprivileged Unix file permissions")
 	}
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup", "--agent", "claude", "--mcp=false")
 	require.NoError(t, err, out)
 	dir := skills.TargetDir(skills.HarnessClaude, home)
@@ -630,7 +671,7 @@ func TestAgentSetupWithoutMCPWriteErrorAfterRefusal(t *testing.T) {
 
 func TestAgentSetupWithoutMCPFormatJSON(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	path := filepath.Join(home, ".claude.json")
 	original := `{"mcpServers":{"agentsview":{"command":"custom"}}}`
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
@@ -662,7 +703,7 @@ func TestAgentSetupWithoutMCPFormatJSON(t *testing.T) {
 
 func TestSkillsInstallRefusalMessage(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	path := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("custom skill"), 0o600))
@@ -679,7 +720,7 @@ func TestAgentSetupWithoutMCPRejectsPrint(t *testing.T) {
 
 func TestAgentSetupWithoutMCPTwoAgentsPartialFailure(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	claudeConfig := filepath.Join(home, ".claude.json")
 	codexConfig := filepath.Join(home, ".codex", "config.toml")
 	claudeEntry := `{"mcpServers":{"agentsview":{"command":"custom-claude"}}}`
@@ -748,7 +789,7 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s mcp=%t", tc.agent, tc.mcp), func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			SetupHooks = agentsetup.Hooks
 			clitest.FakeAgent(t, tc.agent, "")
 			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "agentsview"+clitest.ExeSuffix()), []byte("#!/bin/sh\n"), 0o755))
@@ -858,7 +899,7 @@ func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			SetupHooks = agentsetup.Hooks
 			clitest.FakeAgent(t, tc.agent, "")
 			clitest.PutSelfOnPath(t)
@@ -934,7 +975,7 @@ func setupNamedHookExecutable(t *testing.T, home string) {
 
 func writeUnrecordedHook(t *testing.T, home, command string) (path string, data []byte) {
 	t.Helper()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	setupNamedHookExecutable(t, home)
 	clitest.FakeAgent(t, "claude", "")
 	path = filepath.Join(home, ".claude", "settings.json")
@@ -989,7 +1030,7 @@ func TestAgentSetupReplaceForeignHookKeepsEditedSkill(t *testing.T) {
 		t.Skip("shell-form hook fixture")
 	}
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	setupNamedHookExecutable(t, home)
 	clitest.FakeAgent(t, "claude", "")
 	path := filepath.Join(home, ".claude", "settings.json")

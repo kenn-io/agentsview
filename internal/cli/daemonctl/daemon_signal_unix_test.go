@@ -1,6 +1,6 @@
 //go:build !windows
 
-package daemonctl
+package daemonctl_test
 
 import (
 	"context"
@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/kit/daemon"
@@ -35,14 +37,14 @@ func TestDaemonRestartSIGTERMHelperProcess(t *testing.T) {
 		t.Skip("subprocess helper")
 	}
 
-	deps, out := daemonCommandTestDeps(t)
+	deps, out := daemontest.DaemonCommandTestDeps(t)
 	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{runtimetest.WritableRecord(91, "/runtime/91.json")}, nil
 	}
 	deps.StartBackground = func(ctx context.Context,
-		_ config.Config, _ []string, _ ServeReplacementOptions,
-		policy BackgroundLaunchPolicy,
-	) (BackgroundLaunchResult, error) {
+		_ config.Config, _ []string, _ daemonctl.ServeReplacementOptions,
+		policy daemonctl.BackgroundLaunchPolicy,
+	) (daemonctl.BackgroundLaunchResult, error) {
 		policy.OnLaunch(92, "/data/serve.log")
 		// Signal only after launch. During the database-lock wait, cancellation
 		// intentionally prevents a replacement from starting.
@@ -54,12 +56,12 @@ func TestDaemonRestartSIGTERMHelperProcess(t *testing.T) {
 		}
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 		t.Log("replacement launch observed canceled context")
-		return BackgroundLaunchResult{
+		return daemonctl.BackgroundLaunchResult{
 			Started: true, ChildPID: 92, LogPath: "/data/serve.log",
 		}, context.Canceled
 	}
 
-	err := executeDaemonCommand(t, *deps, out, "restart")
+	err := daemontest.ExecuteDaemonCommand(t, *deps, out, "restart")
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "child continues running")
 }

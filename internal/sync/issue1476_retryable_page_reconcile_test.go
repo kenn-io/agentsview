@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type issue1476WatchProvider struct {
@@ -511,12 +512,12 @@ func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 			})
 			t.Cleanup(engine.Close)
 
-			backend := newFakeWatchBackend()
+			backend := testutil.NewWatchBackend[filewatch.BackendEvent](filewatch.RecursiveWatchResult{Watched: 1})
 			calls := make(chan filewatch.WatchBatch, 2)
 			startedAt := make(chan time.Time, 2)
 			statsCh := make(chan SyncStats, 1)
 			const retryFloor = 20 * time.Millisecond
-			watcher, err := newWatcherWithBackend(
+			watcher, err := filewatch.NewWatcherWithBackendOptions(
 				0, retryFloor,
 				func(ctx context.Context, batch filewatch.WatchBatch) error {
 					calls <- batch
@@ -528,16 +529,17 @@ func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 					return err
 				},
 				backend, filewatch.DefaultMaxEntries, filewatch.DefaultMaxPathBytes,
+				filewatch.WatcherOptions{},
 			)
 			require.NoError(t, err)
 			watcher.Start()
 			t.Cleanup(watcher.Stop)
 
-			backend.sendBackendEvent(t, filewatch.BackendEvent{
+			backend.SendEvent(t, filewatch.BackendEvent{
 				Path: root, Root: root, Op: filewatch.BackendOpReconcileRootChange,
 			})
-			first := receiveWatchBatch(t, calls)
-			second := receiveWatchBatch(t, calls)
+			first := testutil.RequireReceiveWithin(t, calls, 5*time.Second)
+			second := testutil.RequireReceiveWithin(t, calls, 5*time.Second)
 			stats := <-statsCh
 			firstStarted := <-startedAt
 			secondStarted := <-startedAt
@@ -701,7 +703,7 @@ func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
 	missingSession, err := fixture.database.GetSessionFull(t.Context(), "session-001")
 	require.NoError(t, err)
 	require.NotNil(t, missingSession)
-	assertSourceMissingState(t, missingSession)
+	syncfixture.AssertSourceMissingState(t, missingSession)
 	failedSession, err := fixture.database.GetSessionFull(t.Context(), "session-000")
 	require.NoError(t, err)
 	require.NotNil(t, failedSession)
@@ -728,7 +730,7 @@ func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
 	session, err := fixture.database.GetSessionFull(t.Context(), "session-000")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
+	syncfixture.AssertSourceMissingState(t, session)
 	messages, err := fixture.database.GetAllMessages(t.Context(), "session-000")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)

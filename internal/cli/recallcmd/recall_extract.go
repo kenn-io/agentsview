@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
@@ -603,7 +604,7 @@ func runRecallExtractPreview(
 	if strings.TrimSpace(sessionID) == "" {
 		return errors.New("recall extract preview requires --session")
 	}
-	svc, cleanup, err := resolveExplicitRecallEntryService(cmd)
+	svc, cleanup, err := query.ResolveService(cmd)
 	if err != nil {
 		return err
 	}

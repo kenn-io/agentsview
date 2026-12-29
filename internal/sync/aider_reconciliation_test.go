@@ -46,7 +46,7 @@ func TestAiderEmptiedTranscript(t *testing.T) {
 		for _, id := range ids {
 			session, err := d.GetSessionFull(ctx, id)
 			require.NoError(t, err)
-			assertSourceMissingState(t, session)
+			syncfixture.AssertSourceMissingState(t, session)
 			assert.Equal(t, 2, session.MessageCount)
 		}
 	}
@@ -166,7 +166,7 @@ func TestReconcileWatchRootsAiderTombstonesDeletedVirtualRun(t *testing.T) {
 	assert.NotNil(t, active)
 	archived, err := database.GetSessionFull(t.Context(), deletedID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	surviving, err := database.GetSession(t.Context(), survivingID)
 	require.NoError(t, err)
 	assert.NotNil(t, surviving)
@@ -207,7 +207,7 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	assert.NotNil(t, deleted)
 	archived, err := database.GetSessionFull(t.Context(), deletedID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	shifted, err := database.GetSessionFull(t.Context(), shiftedID)
 	require.NoError(t, err)
 	require.NotNil(t, shifted)

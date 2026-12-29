@@ -1,13 +1,18 @@
 package clitest
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -35,4 +40,43 @@ func NewMCPCacheDaemon(
 	t.Cleanup(server.Close)
 	host, port = SplitTestServerURL(t, server.URL)
 	return host, port, pings
+}
+
+// SetDoctorMemoryEnvironment gives the test an empty home and clears every
+// agentsview and PostgreSQL variable of the shell. setupHooks is
+// &agenttools.SetupHooks.
+func SetDoctorMemoryEnvironment(
+	t *testing.T, home string,
+	setupHooks *func(string, agenthook.InstallOptions) agentsetup.Item,
+) {
+	t.Helper()
+	SetTestHome(t, home)
+	t.Setenv("PATH", t.TempDir())
+	// Start with no shell settings for setup to add to the Codex entry.
+	for _, item := range os.Environ() {
+		name, _, _ := strings.Cut(item, "=")
+		if strings.HasPrefix(name, "AGENTSVIEW_") || strings.HasPrefix(name, "PG") {
+			t.Setenv(name, "")
+		}
+	}
+	for _, name := range []string{
+		"AGENT_VIEWER_DATA_DIR",
+		"PLUGIN_ROOT",
+		"CLAUDE_PLUGIN_ROOT",
+		"CLAUDE_CONFIG_DIR",
+		"CODEX_HOME",
+	} {
+		t.Setenv(name, "")
+	}
+	// Codex reports a new hook untrusted until the user reviews it, so tests
+	// of other setup rows stand in a ready hook. Hook tests restore kit's.
+	Swap(t, setupHooks, func(string, agenthook.InstallOptions) agentsetup.Item {
+		return agentsetup.Item{
+			Name: "hooks",
+			Check: func(context.Context) (agentsetup.Status, error) {
+				return agentsetup.Status{State: agentsetup.StateOK}, nil
+			},
+			Install: func(context.Context) error { return nil },
+		}
+	})
 }

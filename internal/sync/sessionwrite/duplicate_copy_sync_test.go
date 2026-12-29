@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -63,7 +64,7 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 					require.NoError(t, os.Chtimes(path, tick, tick))
 					return path
 				}
-				database := openTestDB(t)
+				database := dbtest.OpenTestDB(t)
 				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{tc.agent: roots}, Machine: "local",
 				})
@@ -139,7 +140,7 @@ func TestResyncKeepsLongerCopyFromRemovedRoot(t *testing.T) {
 	live, backup := t.TempDir(), t.TempDir()
 	syncfixture.WritePiCopy(t, live, id, 8)
 	syncfixture.WritePiCopy(t, backup, id, 2)
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	for _, roots := range [][]string{{live, backup}, {backup}} {
 		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{parser.AgentPi: roots}, Machine: "local",
@@ -204,7 +205,7 @@ func TestResyncKeepsLongerQwenCopyItMisses(t *testing.T) {
 			write(t, backup, tc.path, id, "/backup/app", 2)
 			// A rebuild that saves nothing is dropped, so it needs another session.
 			write(t, backup, "project/chats/"+other+".jsonl", other, "/backup/app", 1)
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			cfg := sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {live, backup}}, Machine: "local",
 			}
@@ -234,7 +235,7 @@ func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 	live, backup := t.TempDir(), t.TempDir()
 	syncfixture.WritePiCopy(t, live, id, 8)
 	path := syncfixture.WritePiCopy(t, backup, id, 2)
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {live, backup}}, Machine: "local"}
 	engine := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(func() { engine.Close() })
@@ -279,7 +280,7 @@ func TestSyncFollowsEditedChatDespiteLongerCopy(t *testing.T) {
 				require.NoError(t, os.Chtimes(path, tick, tick))
 				return path
 			}
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {live, backup}}, Machine: "local",
 			})

@@ -8,7 +8,7 @@ import (
 
 func TestMain(m *testing.M) {
 	// Keep the limits that tests cross with real rows small.
-	frictionMaxRows, frictionMaxBytes = 50, 64<<10
+	frictionMaxRows, FrictionMaxBytes = 50, 64<<10
 	coretest.Main(m)
 }
 

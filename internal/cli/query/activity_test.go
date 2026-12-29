@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -27,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -281,7 +281,7 @@ func TestFetchHTTPActivityReportContinuesRequestedGeneration(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	report, err := fetchHTTPActivityReport(
-		t.Context(), daemonctl.Transport{URL: ts.URL}, "", ActivityReportConfig{
+		t.Context(), servicehttp.Server{URL: ts.URL}, ActivityReportConfig{
 			Preset: "day", Date: "2026-06-16", Timezone: "UTC",
 			SessionsReportID: "original-report",
 			SessionsCursor:   "original-cursor",
@@ -612,7 +612,7 @@ func TestActivityPageClearsPreviousContinuationCursor(t *testing.T) {
 	}))
 	defer endpoint.Close()
 
-	report, err := fetchHTTPActivitySessionPage(t.Context(), daemonctl.Transport{URL: endpoint.URL}, "",
+	report, err := fetchHTTPActivitySessionPage(t.Context(), servicehttp.Server{URL: endpoint.URL},
 		ActivityReportConfig{SessionsLimit: 200},
 		activity.Report{ReportID: "report-a", SessionsNextCursor: "previous-page"})
 

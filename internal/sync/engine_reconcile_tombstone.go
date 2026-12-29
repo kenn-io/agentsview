@@ -603,10 +603,10 @@ func (e *Engine) markSessionSourceMissing(
 	// Clear durable freshness state first. If this fails, leave the session
 	// unchanged so a later reconciliation can retry the cache invalidation and
 	// source-state transition as one recoverable operation.
-	if _, err := e.files.ClearSkipPersistent(ctx, filePath); err != nil {
+	if err := e.files.ClearSkipPersistent(ctx, filePath); err != nil {
 		return false, fmt.Errorf("clear source skip cache: %w", err)
 	}
-	if _, err := e.files.ClearSkipPersistent(ctx, sessionwrite.ProviderAgentSkipCacheKey(
+	if err := e.files.ClearSkipPersistent(ctx, sessionwrite.ProviderAgentSkipCacheKey(
 		filePath, parser.AgentType(agent),
 	)); err != nil {
 		return false, fmt.Errorf("clear agent source skip cache: %w", err)

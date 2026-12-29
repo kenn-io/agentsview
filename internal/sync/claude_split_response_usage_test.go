@@ -28,8 +28,8 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 	split := func(requestID string) []record {
 		return []record{
 			{kind: "prompt"},
-			{kind: "thinking", messageID: "msg_split", requestID: requestID, output: 460},
-			{kind: "tool_a", messageID: "msg_split", requestID: requestID, output: 460},
+			{kind: "thinking", messageID: "msg_split", requestID: requestID, output: 329},
+			{kind: "tool_a", messageID: "msg_split", requestID: requestID, output: 329},
 			{kind: "result"},
 			{kind: "tool_b", messageID: "msg_split", requestID: requestID, output: 460},
 			{kind: "text", messageID: "msg_final", requestID: strings.ToUpper(requestID), output: 5},
@@ -139,6 +139,12 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 			assert.Equal(t, 3, input)
 			assert.Equal(t, 100, cacheCreation)
 			assert.Equal(t, 1010, cacheRead)
+
+			session, err := database.GetSession(ctx, sessionID)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, 465, session.TotalOutputTokens,
+				"session total must match session usage")
 
 			daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{
 				From: "2026-01-10", To: "2026-01-10", Timezone: "UTC",

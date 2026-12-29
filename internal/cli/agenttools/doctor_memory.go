@@ -104,7 +104,7 @@ func newDoctorMemoryCommand() *cobra.Command {
 	}
 	cmd.Flags().String("server", "", "Remote daemon URL")
 	cmd.Flags().String("server-token-file", "",
-		"File containing bearer token for explicit --server requests")
+		"File containing the bearer token for a remote server")
 	cmd.Flags().Bool("pg", false,
 		"Read memory readiness from configured PostgreSQL")
 	cmd.Flags().StringVar(&pluginRoot, "plugin-root", "",

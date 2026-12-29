@@ -66,9 +66,10 @@ AGENTSVIEW_MEMORY_SERVER, AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE, and
 AGENTSVIEW_MEMORY_PG select the archive when no target flag is given, with
 either profile.
 
-The server talks to the local agentsview daemon, starting it when needed, and
-reuses the connection until the daemon restarts or a call fails. A failed call
-is not retried. Use --server to target an explicit daemon URL.
+Otherwise MCP reads the server configured in [remote], or the local daemon
+when no remote is set. Use --server for an explicit URL or --local for the
+local archive. MCP starts the local daemon when needed and reuses the
+connection until the daemon restarts or a call fails. A failed call is not retried.
 
 Add to your MCP client config (e.g. Claude Desktop):
   {
@@ -86,9 +87,6 @@ Add to your MCP client config (e.g. Claude Desktop):
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := applyMemoryTargetEnv(cmd); err != nil {
-				return err
-			}
 			profile, err := mcpserver.ParseProfile(profileName)
 			if err != nil {
 				return err
@@ -183,7 +181,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 	// and --pg select their requested remote/read-store backends.
 	cmd.Flags().String("server", "", "Remote daemon URL")
 	cmd.Flags().String("server-token-file", "",
-		"File containing bearer token for explicit --server requests")
+		"File containing the bearer token for a remote server")
 	cmd.Flags().Bool("pg", false,
 		"Read session data from configured PostgreSQL")
 	query.AddLocalReadFlag(cmd, cmd.Flags())
@@ -220,6 +218,9 @@ func applyMemoryTargetEnv(cmd *cobra.Command) error {
 			}
 		}
 	}
+	if err := query.ApplySavedRemote(cmd); err != nil {
+		return err
+	}
 	server, err := cmd.Flags().GetString("server")
 	if err != nil {
 		return err
@@ -230,7 +231,7 @@ func applyMemoryTargetEnv(cmd *cobra.Command) error {
 	}
 	if strings.TrimSpace(tokenFile) != "" && strings.TrimSpace(server) == "" {
 		return errors.New(
-			"mcp: --server-token-file or AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE requires --server or AGENTSVIEW_MEMORY_SERVER",
+			"mcp: --server-token-file or AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE requires --server, AGENTSVIEW_MEMORY_SERVER or a configured remote",
 		)
 	}
 	return nil
@@ -243,28 +244,19 @@ func applyMemoryTargetEnv(cmd *cobra.Command) error {
 func ResolveMCPService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
-	if err := query.ApplySavedRemote(cmd); err != nil {
+	if err := applyMemoryTargetEnv(cmd); err != nil {
 		return nil, nil, err
 	}
-	remote, _ := cmd.Flags().GetString("server")
-	if remote != "" {
-		if query.PgReadRequested(cmd) {
-			return nil, nil, errors.New(
-				"--server and --pg are mutually exclusive",
-			)
-		}
-		token, err := query.ExplicitServerToken(cmd)
+	remote, err := query.SelectedServer(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if remote.URL != "" {
+		capabilities, err := remote.Probe(cmd.Context())
 		if err != nil {
 			return nil, nil, err
 		}
-		capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
-			cmd.Context(), remote, token,
-		)
-		if err != nil {
-			return nil, nil, err
-		}
-		return servicehttp.NewHTTPBackendForServer(remote, token, capabilities),
-			func() {}, nil
+		return remote.BackendForServer(capabilities), func() {}, nil
 	}
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeVector)
 	if err != nil {

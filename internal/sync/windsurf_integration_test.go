@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
-	"go.kenn.io/kit/stacktest"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestReconcileWatchRootsWindsurfManyMembersUsesOneExactBoundedScan(t *testing.T) {
@@ -69,13 +68,13 @@ func TestReconcileWatchRootsWindsurfManyMembersUsesOneExactBoundedScan(t *testin
 
 	overlapTarget := min(4, engine.writer.WorkerCount())
 	require.Equal(t, 2, overlapTarget)
-	probe := newRetainedOverlapProbe(parser.AgentWindsurf, overlapTarget)
-	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.observe)
+	probe := syncfixture.NewRetainedOverlapProbe(parser.AgentWindsurf, overlapTarget)
+	ctx := parser.WithReconciliationRetainedMemberObserver(t.Context(), probe.Observe)
 	done := make(chan error, 1)
 	go func() {
 		done <- engine.ReconcileWatchRoots(ctx, []string{root}, false)
 	}()
-	probe.waitAndRelease(t)
+	probe.WaitAndRelease(t)
 	require.NoError(t, <-done)
 
 	result := engine.LastReconciliationResult()
@@ -84,8 +83,8 @@ func TestReconcileWatchRootsWindsurfManyMembersUsesOneExactBoundedScan(t *testin
 		"exact rehydration must not rescan the container per member")
 	assert.Equal(t, reconciliationPageSize, result.Metrics.MaxSpoolPageRows)
 	assert.Positive(t, result.Metrics.MaxProviderRetainedBytes)
-	assert.GreaterOrEqual(t, probe.maxActive.Load(), int32(overlapTarget))
-	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, probe.maxBytes.Load(),
+	assert.GreaterOrEqual(t, probe.MaxActive.Load(), int32(overlapTarget))
+	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, probe.MaxBytes.Load(),
 		"aggregate metric must include every concurrently retained worker member")
 	assert.GreaterOrEqual(t, result.Metrics.MaxProviderRetainedBytes, int64(len(manifest)),
 		"workspace manifest must be charged for its discovery lifetime")
@@ -125,7 +124,7 @@ func TestReconcileWatchRootsWindsurfTombstonesDeletedVirtualMember(t *testing.T)
 	assert.NotNil(t, active)
 	archived, err := database.GetSessionFull(t.Context(), "windsurf:deleted-member")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	surviving, err := database.GetSession(t.Context(), "windsurf:surviving-member")
 	require.NoError(t, err)
 	assert.NotNil(t, surviving)
@@ -163,7 +162,7 @@ func TestSyncPathsWindsurfTombstonesRemovedVirtualMember(t *testing.T) {
 	assert.NotNil(t, active, "removed member must remain browsable")
 	archived, err := database.GetSessionFull(t.Context(), "windsurf:removed-member")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	surviving, err := database.GetSession(t.Context(), "windsurf:surviving-member")
 	require.NoError(t, err)
 	assert.NotNil(t, surviving)
@@ -194,77 +193,6 @@ func windsurfTabsPayload(t *testing.T, sessionIDs ...string) string {
 	encoded, err := json.Marshal(payload)
 	require.NoError(t, err)
 	return string(encoded)
-}
-
-type retainedOverlapProbe struct {
-	provider  parser.AgentType
-	target    int
-	arrived   chan struct{}
-	release   chan struct{}
-	active    atomic.Int32
-	liveBytes atomic.Int64
-	maxActive atomic.Int32
-	maxBytes  atomic.Int64
-}
-
-func newRetainedOverlapProbe(provider parser.AgentType, target int) *retainedOverlapProbe {
-	return &retainedOverlapProbe{
-		provider: provider, target: target,
-		arrived: make(chan struct{}, target), release: make(chan struct{}),
-	}
-}
-
-func (probe *retainedOverlapProbe) observe(provider parser.AgentType, retained int64) {
-	if provider != probe.provider || retained <= 0 {
-		return
-	}
-	active := probe.active.Add(1)
-	liveBytes := probe.liveBytes.Add(retained)
-	atomicMaxInt32(&probe.maxActive, active)
-	atomicMaxInt64(&probe.maxBytes, liveBytes)
-	select {
-	case probe.arrived <- struct{}{}:
-	case <-probe.release:
-	}
-	<-probe.release
-	probe.liveBytes.Add(-retained)
-	probe.active.Add(-1)
-}
-
-func (probe *retainedOverlapProbe) waitAndRelease(t *testing.T) {
-	t.Helper()
-	defer func() {
-		select {
-		case <-probe.release:
-		default:
-			close(probe.release)
-		}
-	}()
-	for range probe.target {
-		select {
-		case <-probe.arrived:
-		case <-time.After(30 * time.Second):
-			stacktest.Dump(t)
-			require.FailNow(t, "timed out waiting for concurrent retained members")
-		}
-	}
-	close(probe.release)
-}
-
-func atomicMaxInt32(value *atomic.Int32, candidate int32) {
-	for current := value.Load(); candidate > current; current = value.Load() {
-		if value.CompareAndSwap(current, candidate) {
-			return
-		}
-	}
-}
-
-func atomicMaxInt64(value *atomic.Int64, candidate int64) {
-	for current := value.Load(); candidate > current; current = value.Load() {
-		if value.CompareAndSwap(current, candidate) {
-			return
-		}
-	}
 }
 
 func TestReconcileWatchRootsWindsurfDiskIndexFailuresStayIncomplete(t *testing.T) {

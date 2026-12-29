@@ -497,7 +497,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 	}
 	removed, getErr := database.GetSessionFull(t.Context(), "healthy-removed")
 	require.NoError(t, getErr)
-	assertSourceMissingState(t, removed)
+	syncfixture.AssertSourceMissingState(t, removed)
 	var retryErr reconciliationRetryRootError
 	require.ErrorAs(t, err, &retryErr)
 	assert.Equal(t, []string{failedRoot}, retryErr.ReconciliationRetryRoots())
@@ -722,7 +722,7 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 	assert.NotNil(t, healthyStored)
 	healthyMissing, getErr := database.GetSessionFull(t.Context(), "healthy-missing")
 	require.NoError(t, getErr)
-	assertSourceMissingState(t, healthyMissing)
+	syncfixture.AssertSourceMissingState(t, healthyMissing)
 	healthyOwnership, listErr := database.ListActiveSessionSourceOwnershipScopesPage(
 		t.Context(), "local", "partial-healthy",
 		[]db.StoredSourcePathHintScope{{Path: healthyRoot}}, db.SessionSourceCursor{},
@@ -778,7 +778,7 @@ func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	assertPreparedRetry(t, engine, link, retry)
 	removed, err := database.GetSessionFull(t.Context(), "removed")
 	require.NoError(t, err)
-	assertSourceMissingState(t, removed)
+	syncfixture.AssertSourceMissingState(t, removed)
 
 	require.NoError(t, os.WriteFile(healthyPath, []byte(
 		`{"id":"healthy","text":"healthy after"}`,
@@ -807,7 +807,7 @@ func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
 	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{link}}, nil))
 	missing, err := database.GetSessionFull(t.Context(), "linked")
 	require.NoError(t, err)
-	assertSourceMissingState(t, missing)
+	syncfixture.AssertSourceMissingState(t, missing)
 }
 
 func TestWatchDiscoveryFailurePreservesSessionsWithRelativeRoot(t *testing.T) {
@@ -846,7 +846,7 @@ func TestWatchDiscoveryFailurePreservesSessionsWithRelativeRoot(t *testing.T) {
 	assert.Equal(t, []string{"retained transcript"}, partialDiscoverySessionContents(t, database, "linked"))
 	missing, err := database.GetSessionFull(t.Context(), "removed")
 	require.NoError(t, err)
-	assertSourceMissingState(t, missing)
+	syncfixture.AssertSourceMissingState(t, missing)
 
 	require.NoError(t, os.Rename(parked, target))
 	require.NoError(t, ApplyWatchBatch(t.Context(), engine, retry, recovery))

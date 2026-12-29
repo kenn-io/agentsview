@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -39,7 +40,7 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	builder.AddClaudeAssistantUsage("2026-07-28T12:01:01Z", "answer", testjsonl.ClaudeAssistantUsage{MessageID: "m1", RequestID: "r1", Model: "model-a", OutputTokens: 19})
 	require.NoError(t, os.WriteFile(source, []byte(builder.String()), 0o644))
 
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		Machine:        "local",

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
@@ -46,7 +47,7 @@ func TestCommandsRefuseListsOfOnlySeparators(t *testing.T) {
 func TestAgentSetupRefusesBlankAgent(t *testing.T) {
 	for _, command := range []string{"agent setup", "agent setup --mcp=false"} {
 		t.Run(command, func(t *testing.T) {
-			setDoctorMemoryTestEnvironment(t, t.TempDir())
+			clitest.SetDoctorMemoryEnvironment(t, t.TempDir(), &agenttools.SetupHooks)
 			requireBlankRefused(t, strings.Fields(command), "agent")
 		})
 	}

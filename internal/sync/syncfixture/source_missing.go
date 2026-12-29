@@ -1,4 +1,4 @@
-package sync_test
+package syncfixture
 
 import (
 	"testing"
@@ -8,7 +8,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-func assertSourceMissingState(t *testing.T, session *db.Session) {
+// AssertSourceMissingState checks that session is kept as an archived session
+// whose source is gone, and is not marked as deleted.
+func AssertSourceMissingState(t *testing.T, session *db.Session) {
 	t.Helper()
 
 	require.NotNil(t, session)

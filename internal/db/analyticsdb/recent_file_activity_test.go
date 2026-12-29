@@ -3,6 +3,7 @@ package analyticsdb
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -44,7 +45,7 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 				}
 				assert.NotRegexp(t, `(SEARCH|SCAN) m\b`, plan)
 			}
-			err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+			_, _, err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
 				check(q, args...)
 				return d.Reader().QueryContext(ctx, q, args...)
 			}, nil)
@@ -284,16 +285,49 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	coretest.SeedEdit(t, d.DB, "proj", "abs", 1, 0, "/repo/pkg/a.go", "2026-06-24T12:00:00Z")
 	coretest.SeedEdit(t, d.DB, "proj", "second", 1, 0, "/repo/pkg/b.go", "2026-06-24T11:00:00Z")
 	coretest.SeedEdit(t, d.DB, "proj", "older", 1, 0, "/repo/pkg/c.go", "2026-06-24T09:00:00Z")
+	coretest.SeedEdit(t, d.DB, "proj", "tied", 1, 0, "/repo/pkg/d.go", "2026-06-24T09:00:00Z")
 	_, err := d.Writer().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'rel'")
 	require.NoError(t, err)
 	dialect := db.SQLiteQueryDialect()
 	dialect.FileActivityCopy = true
-	var got [][2]string
-	require.NoError(t, ResolveActivityPaths(ctx, NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1}), dialect, d.Reader().QueryContext, func(_, _, recorded, resolved, _ string) error {
-		got = append(got, [2]string{recorded, resolved})
-		return nil
-	}))
-	assert.ElementsMatch(t, [][2]string{{"pkg/a.go", "/repo/pkg/a.go"}, {"/repo/pkg/a.go", "/repo/pkg/a.go"}, {"/repo/pkg/b.go", "/repo/pkg/b.go"}}, got)
+	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 2})
+	resolve := func(params RecentFileActivityParams) ([][5]string, bool) {
+		t.Helper()
+		var paths [][5]string
+		offset, hasMore, err := ResolveActivityPaths(ctx, params, dialect, d.Reader().QueryContext, func(project, cwd, recorded, resolved, display string) error {
+			paths = append(paths, [5]string{project, cwd, recorded, resolved, display})
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Zero(t, offset)
+		assert.True(t, hasMore)
+		return paths, hasMore
+	}
+	second, _ := resolve(RecentFileActivityParams{Limit: 1, Offset: 1})
+	assert.ElementsMatch(t, [][5]string{
+		{"proj", "", "/repo/pkg/b.go", "/repo/pkg/b.go", "/repo/pkg/b.go"},
+	}, second)
+	paths, hasMore := resolve(p)
+	assert.ElementsMatch(t, [][5]string{
+		{"proj", "/repo", "pkg/a.go", "/repo/pkg/a.go", "/repo/pkg/a.go"},
+		{"proj", "", "/repo/pkg/a.go", "/repo/pkg/a.go", "/repo/pkg/a.go"},
+		{"proj", "", "/repo/pkg/b.go", "/repo/pkg/b.go", "/repo/pkg/b.go"},
+	}, paths)
+
+	// Mirrors can lose a file between discovery and ranking.
+	_, err = d.Writer().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 'second'")
+	require.NoError(t, err)
+	data, err := json.Marshal(paths)
+	require.NoError(t, err)
+	b := db.NewQueryBuilder(dialect, 0)
+	query := BuildRecentFileActivityQuery(p, b, b.Add(string(data)))
+	rows, err := d.Reader().QueryContext(ctx, query, b.Args()...)
+	require.NoError(t, err)
+	defer rows.Close()
+	page, err := ScanRecentFileActivity(rows, p, hasMore)
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.True(t, page.HasMore)
 }
 
 func TestRecentFileActivityCopyPagingParity(t *testing.T) {

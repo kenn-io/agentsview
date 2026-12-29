@@ -56,7 +56,7 @@ func TestSessionCompactions(t *testing.T) {
 	})
 	t.Run("usage error", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := executeCLIWithLegacyFlagCompat([]string{"session", "compactions", "compacted", "--limit", "-1"}, &stdout, &stderr)
+		err := cli.Execute(newRootCommand(), []string{"session", "compactions", "compacted", "--limit", "-1"}, &stdout, &stderr)
 		require.Error(t, err)
 		assert.Equal(t, 64, cli.ReportError(err, &stderr))
 		assert.Contains(t, stderr.String(), "fatal: --limit must be 0 or more\n")

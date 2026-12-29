@@ -485,8 +485,10 @@ class UIStore {
     }
   }
 
-  toggleTheme() {
-    this.theme = this.theme === "light" ? "dark" : "light";
+  /** Light, dark, then match device, the order kit-ui's ThemeToggle uses. */
+  cycleTheme() {
+    const next: Record<ThemeMode, ThemeMode> = { light: "dark", dark: "system", system: "light" };
+    this.themeMode = next[this.themeMode];
   }
 
   isBlockVisible(type: BlockType): boolean {

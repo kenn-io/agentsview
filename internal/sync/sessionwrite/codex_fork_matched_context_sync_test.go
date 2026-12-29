@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -32,27 +33,27 @@ func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("stage=%d/%s", stage, tc.name), func(t *testing.T) {
 				t.Parallel()
-				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-				id := "codex:" + forkReviewChild
+				e, d, cp, pp, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
+				id := "codex:" + syncenv.CodexForkChild
 				replay := testjsonl.JoinJSONL(
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("assistant", "parent replay", forkReviewTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("assistant", "parent replay", syncenv.CodexForkTime),
 				)
 				child := testjsonl.JoinJSONL(
-					testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
-					testjsonl.CodexMsgJSON("assistant", "retained idless child", forkReviewTime),
+					testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("assistant", "retained idless child", syncenv.CodexForkTime),
 				)
 				first := meta + replay
 				if tc.firstBoundary != "" {
-					first += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.firstBoundary, forkReviewTime))
+					first += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.firstBoundary, syncenv.CodexForkTime))
 				}
-				first += child + testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+				first += child + testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(syncenv.CodexForkTime, 20, 5, 0))
 				require.NoError(t, os.WriteFile(cp, []byte(first), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 				require.Equal(t, []string{"parent replay", "retained idless child"}, syncfixture.MessageContents(t, d, id))
 				second := meta + replay
 				if tc.secondBoundary != "" {
-					second += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.secondBoundary, forkReviewTime))
+					second += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.secondBoundary, syncenv.CodexForkTime))
 				}
 				if tc.secondChild {
 					second += child
@@ -68,14 +69,14 @@ func TestCodexForkMatchedMessageKeepsSourceBoundary(t *testing.T) {
 					wantTokens = 0
 				}
 				require.Equal(t, wantUnresolved, syncfixture.MessageContents(t, d, id))
-				parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime)) + replay
+				parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime)) + replay
 				if tc.parentBoundary != "" {
-					parent += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.parentBoundary, forkReviewTime))
+					parent += testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", tc.parentBoundary, syncenv.CodexForkTime))
 				}
 				if tc.parentIdless {
 					parent += testjsonl.JoinJSONL(
-						testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
-						testjsonl.CodexMsgJSON("assistant", "different old idless parent answer", forkReviewTime),
+						testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime),
+						testjsonl.CodexMsgJSON("assistant", "different old idless parent answer", syncenv.CodexForkTime),
 					)
 				}
 				require.NoError(t, os.WriteFile(pp, []byte(parent), 0o600))
@@ -107,16 +108,16 @@ func TestCodexForkMatchedContextSurvivesResolvedRefreshes(t *testing.T) {
 		for _, keepBoundary := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stage=%d/keep_boundary=%v", stage, keepBoundary), func(t *testing.T) {
 				t.Parallel()
-				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-				id := "codex:" + forkReviewChild
+				e, d, cp, pp, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
+				id := "codex:" + syncenv.CodexForkChild
 				replay := testjsonl.JoinJSONL(
-					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime),
-					testjsonl.CodexMsgJSON("assistant", "parent replay", forkReviewTime),
+					testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("assistant", "parent replay", syncenv.CodexForkTime),
 				)
-				boundary := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "message-free-child", forkReviewTime))
+				boundary := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "message-free-child", syncenv.CodexForkTime))
 				child := testjsonl.JoinJSONL(
-					testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
-					testjsonl.CodexMsgJSON("assistant", "retained idless child", forkReviewTime),
+					testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("assistant", "retained idless child", syncenv.CodexForkTime),
 				)
 				require.NoError(t, os.WriteFile(cp, []byte(meta+replay+boundary+child), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
@@ -127,18 +128,18 @@ func TestCodexForkMatchedContextSurvivesResolvedRefreshes(t *testing.T) {
 				shortened += child
 				require.NoError(t, os.WriteFile(cp, []byte(shortened), 0o600))
 				// The first parent snapshot has no idless turn yet.
-				parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime)) + replay
+				parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime)) + replay
 				require.NoError(t, os.WriteFile(pp, []byte(parent), 0o600))
 				for range 2 {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 					require.Equal(t, []string{"retained idless child"}, syncfixture.MessageContents(t, d, id))
 				}
 				// An idless parent page arrives after the intervening refreshes.
-				page := filepath.Join(filepath.Dir(pp), "rollout-2026-09-01T10-01-00-"+forkReviewParent+"_44444444-4444-4444-8444-444444444444.jsonl")
+				page := filepath.Join(filepath.Dir(pp), "rollout-2026-09-01T10-01-00-"+syncenv.CodexForkParent+"_44444444-4444-4444-8444-444444444444.jsonl")
 				require.NoError(t, os.WriteFile(page, []byte(testjsonl.JoinJSONL(
-					testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime),
-					testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
-					testjsonl.CodexMsgJSON("assistant", "different old idless parent answer", forkReviewTime),
+					testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime),
+					testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime),
+					testjsonl.CodexMsgJSON("assistant", "different old idless parent answer", syncenv.CodexForkTime),
 				)), 0o600))
 				for range 2 {
 					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
@@ -156,22 +157,22 @@ func TestCodexForkChangedParentKeepsMessages(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(fmt.Sprintf("stage=%d", stage), func(t *testing.T) {
 			t.Parallel()
-			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-			id := "codex:" + forkReviewChild
+			e, d, cp, _, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
+			id := "codex:" + syncenv.CodexForkChild
 			body := testjsonl.JoinJSONL(
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-1", forkReviewTime),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-2", forkReviewTime),
-				testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
-				testjsonl.CodexMsgJSON("assistant", "first answer", forkReviewTime),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-1", syncenv.CodexForkTime),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-2", syncenv.CodexForkTime),
+				testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime),
+				testjsonl.CodexMsgJSON("assistant", "first answer", syncenv.CodexForkTime),
 			)
 			require.NoError(t, os.WriteFile(cp, []byte(meta+body), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 
 			const other = "33333333-3333-4333-8333-333333333333"
 			changed := testjsonl.JoinJSONL(
-				testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, other, "/work/project", "user", forkReviewTime),
-				testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
-				testjsonl.CodexMsgJSON("assistant", "second answer", forkReviewTime),
+				testjsonl.CodexForkedSessionMetaJSON(syncenv.CodexForkChild, other, "/work/project", "user", syncenv.CodexForkTime),
+				testjsonl.CodexTurnContextJSON("gpt-5", syncenv.CodexForkTime),
+				testjsonl.CodexMsgJSON("assistant", "second answer", syncenv.CodexForkTime),
 			)
 			require.NoError(t, os.WriteFile(cp, []byte(changed), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
@@ -185,23 +186,23 @@ func TestCodexForkChangedParentCountsUsageOnce(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(fmt.Sprintf("stage=%d", stage), func(t *testing.T) {
 			t.Parallel()
-			e, d, cp, pp, _ := forkReviewEngine(t, stage, parser.AgentCodex)
-			id := "codex:" + forkReviewChild
+			e, d, cp, pp, _ := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
+			id := "codex:" + syncenv.CodexForkChild
 			body := testjsonl.JoinJSONL(
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
-				testjsonl.CodexMsgJSON("assistant", "child answer", forkReviewTime),
-				testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", syncenv.CodexForkTime),
+				testjsonl.CodexMsgJSON("assistant", "child answer", syncenv.CodexForkTime),
+				testjsonl.CodexTokenCountJSON(syncenv.CodexForkTime, 20, 5, 0),
 			)
 			write := func(path, content string) {
 				t.Helper()
 				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 			}
 			const missing = "33333333-3333-4333-8333-333333333333"
-			write(cp, testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, missing, "/work/project", "user", forkReviewTime))+body)
+			write(cp, testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(syncenv.CodexForkChild, missing, "/work/project", "user", syncenv.CodexForkTime))+body)
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 
-			write(pp, testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime)))
-			write(cp, testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, forkReviewParent, "/work/project", "user", forkReviewTime))+body)
+			write(pp, testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime)))
+			write(cp, testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(syncenv.CodexForkChild, syncenv.CodexForkParent, "/work/project", "user", syncenv.CodexForkTime))+body)
 			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 
 			assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, d, id))

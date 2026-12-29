@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 type savedRemoteKey struct{}
@@ -51,23 +51,18 @@ func ApplySavedRemote(cmd *cobra.Command) error {
 	if err != nil {
 		return cli.WithHint(fmt.Errorf("loading saved remote: %w", err), savedRemoteConfigHint(cmd))
 	}
-	if tokenFile, _ := flags.GetString("server-token-file"); strings.TrimSpace(tokenFile) != "" {
-		if remote.URL == "" {
-			return nil
-		}
-		return cli.UsageError(errors.New("--server-token-file requires --server"),
-			savedRemoteTokenFileHint(cmd))
-	}
-	if err := remote.Validate(); err != nil {
+	tokenFile, _ := flags.GetString("server-token-file")
+	target, err := servicehttp.NewRemoteServer(remote, tokenFile)
+	if err != nil {
 		return cli.WithHint(err, savedRemoteConfigHint(cmd))
 	}
-	if remote.URL == "" {
+	if target.URL == "" {
 		return nil
 	}
-	if err := flags.Lookup("server").Value.Set(remote.URL); err != nil {
+	if err := flags.Lookup("server").Value.Set(target.URL); err != nil {
 		return err
 	}
-	cmd.SetContext(context.WithValue(cmd.Context(), savedRemoteKey{}, remote))
+	cmd.SetContext(context.WithValue(cmd.Context(), savedRemoteKey{}, target))
 	return nil
 }
 
@@ -78,18 +73,11 @@ func savedRemoteConfigHint(cmd *cobra.Command) string {
 	return "fix [remote] in config.toml, or pass --server URL"
 }
 
-func savedRemoteTokenFileHint(cmd *cobra.Command) string {
-	if cmd.Flags().Lookup("local") != nil {
-		return "pass --server URL with it, omit it to read the saved [remote] target, or pass --local"
-	}
-	return "pass --server URL with it, or omit it to read the saved [remote] target"
-}
-
-func savedRemote(cmd *cobra.Command) (config.RemoteConfig, bool) {
+func savedRemote(cmd *cobra.Command) (servicehttp.Server, bool) {
 	if cmd == nil || cmd.Context() == nil {
-		return config.RemoteConfig{}, false
+		return servicehttp.Server{}, false
 	}
-	remote, ok := cmd.Context().Value(savedRemoteKey{}).(config.RemoteConfig)
+	remote, ok := cmd.Context().Value(savedRemoteKey{}).(servicehttp.Server)
 	return remote, ok
 }
 

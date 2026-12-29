@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // engineWithDispatchHandler builds an engine over the fixture archive whose
@@ -120,7 +121,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := clitest.CaptureLogOutput(t)
+			logs := testutil.CaptureLog(t)
 			reconcileCalls := 0
 			queued := false
 			var recordedErr error

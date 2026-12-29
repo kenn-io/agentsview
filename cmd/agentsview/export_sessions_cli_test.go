@@ -203,7 +203,7 @@ func TestExportSessionsStartsRealWorker(t *testing.T) {
 	stubExportDaemon(t, filepath.Dir(path))
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	out, done := exportWaitCommand(t, ctx, io.Discard)
+	out, done := clitest.StartExportWait(ctx, newRootCommand(), io.Discard)
 	require.NoError(t, <-done)
 	doc := clitest.DecodeExportSessionsDocument(t, out.String())
 	require.Len(t, doc.Sessions, 2)
@@ -272,7 +272,7 @@ func testExportFailureRecovery(t *testing.T, mode string, verify func(*testing.T
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	out, done := exportWaitCommand(t, ctx, io.Discard)
+	out, done := clitest.StartExportWait(ctx, newRootCommand(), io.Discard)
 	err = <-done
 	require.ErrorContains(t, err, "agentsview daemon restart")
 	assert.Contains(t, err.Error(), "agentsview export status")
@@ -291,21 +291,10 @@ func testExportFailureRecovery(t *testing.T, mode string, verify func(*testing.T
 	require.NoError(t, err)
 	_, err = exportcmd.StartExportDaemon(t.Context(), &cfg)
 	require.NoError(t, err)
-	out, done = exportWaitCommand(t, ctx, io.Discard)
+	out, done = clitest.StartExportWait(ctx, newRootCommand(), io.Discard)
 	require.NoError(t, <-done)
 	assert.Len(t, clitest.DecodeExportSessionsDocument(t, out.String()).Sessions, 2)
 	status, _, err := clitest.ExecuteExportSessionsCommand(newRootCommand(), "export", "status")
 	require.NoError(t, err)
 	assert.Contains(t, status, "completed")
-}
-
-func exportWaitCommand(t *testing.T, ctx context.Context, progress io.Writer) (*bytes.Buffer, <-chan error) {
-	t.Helper()
-	root, out := newRootCommand(), new(bytes.Buffer)
-	root.SetArgs([]string{"export", "sessions", "--limit", "500", "--wait"})
-	root.SetOut(out)
-	root.SetErr(progress)
-	done := make(chan error, 1)
-	go func() { done <- root.ExecuteContext(ctx) }()
-	return out, done
 }

@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/query"
-	"go.kenn.io/agentsview/internal/cli/querytest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -144,6 +143,8 @@ func TestMCPExplicitTargetFlagWinsOverMemoryEnvironment(t *testing.T) {
 }
 
 func TestMCPMemoryEnvironmentRejectsTokenFileWithoutServer(t *testing.T) {
+	clitest.NewAgentDataDir(t)
+	clitest.ClearSavedRemoteEnv(t)
 	t.Setenv("AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE", "/tmp/token")
 	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags(nil))
@@ -153,6 +154,8 @@ func TestMCPMemoryEnvironmentRejectsTokenFileWithoutServer(t *testing.T) {
 }
 
 func TestMCPRejectsExplicitTokenFileWithoutServer(t *testing.T) {
+	clitest.NewAgentDataDir(t)
+	clitest.ClearSavedRemoteEnv(t)
 	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags([]string{"--server-token-file", "/tmp/token"}))
 	err := applyMemoryTargetEnv(cmd)
@@ -183,6 +186,7 @@ func TestRootCommand_RegistersMCP(t *testing.T) {
 
 func TestResolveMCPServicePGFlagUsesPGReadStore(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
+	clitest.WriteTestConfig(t, dataDir, "[remote]\nurl = 'https://hub.example'\ntoken_file = 'missing'\n")
 	remoteDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	t.Setenv("AGENTSVIEW_PG_SCHEMA", "custom_schema")
@@ -190,7 +194,7 @@ func TestResolveMCPServicePGFlagUsesPGReadStore(t *testing.T) {
 	daemontest.SeedSession(t, remoteDir, "pg-session", "remote")
 
 	remoteDB := dbtest.OpenTestDBAt(t, filepath.Join(remoteDir, "sessions.db"))
-	stub := querytest.StubPGReadStore(t, remoteDB)
+	stub := clitest.StubPGReadStore(t, &query.OpenPGReadStore, remoteDB)
 	daemontest.ForbidStartBackgroundServeForTransport(t,
 		"agentsview mcp --pg must use the PG read store, not the daemon")
 

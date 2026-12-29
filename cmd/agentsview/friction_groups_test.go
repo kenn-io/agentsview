@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/querytest"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
@@ -193,7 +193,7 @@ func TestFrictionGroupsCommandPostgresTargets(t *testing.T) {
 				p += "raw_tenant = 'test-tenant'\n"
 			}
 			clitest.WriteTestConfig(t, dataDir, p)
-			stub := querytest.StubPGReadStore(t, dbtest.OpenTestDB(t))
+			stub := clitest.StubPGReadStore(t, &query.OpenPGReadStore, dbtest.OpenTestDB(t))
 			out, _, err := runInsightCommand(t, "friction", "groups", "--pg", "--json")
 			if hosted {
 				require.ErrorContains(t, err, "friction groups does not support hosted PostgreSQL tenants")

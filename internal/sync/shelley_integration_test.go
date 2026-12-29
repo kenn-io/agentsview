@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 var (
@@ -184,8 +185,8 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 				main := assertArchived("shelley:cMAIN1")
 				gone := assertArchived("shelley:cGONE1")
 				if method != "ResyncAll" {
-					assertSourceMissingState(t, main)
-					assertSourceMissingState(t, gone)
+					syncfixture.AssertSourceMissingState(t, main)
+					syncfixture.AssertSourceMissingState(t, gone)
 				}
 			})
 		}

@@ -8,12 +8,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestWatchBatchFixtureMatchesUpsertSession(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	syncfixture.SeedUnrelatedSessions(t, database, 3, "candidate-")
 	referencePath := filepath.Join(t.TempDir(), "reference.jsonl")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{

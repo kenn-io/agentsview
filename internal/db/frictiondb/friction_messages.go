@@ -8,14 +8,18 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-// The friction review budget. Variables so tests can cross it with little data.
+// The friction review budget bounds the memory one review holds, and how long
+// it holds the sync lock. Detectors are linear: a 66,000-row, 39 MiB session
+// loads and reviews in about 0.4s with a 164 MiB heap peak. Raising a limit
+// needs a friction.RulesVersion bump so sessions already skipped are reviewed.
+// Variables so tests can cross it with little data.
 var (
-	frictionMaxRows  = 2000
-	frictionMaxBytes = 4 << 20
+	frictionMaxRows  = 100_000
+	FrictionMaxBytes = 128 << 20
 )
 
 // FrictionInputFits applies the friction review budget to loaded rows:
-// 2,000 message, tool-call and result-event rows and 4 MiB of their text.
+// 100,000 message, tool-call and result-event rows and 128 MiB of their text.
 // Every friction path checks it, so a session is reviewed or settled empty
 // the same way whether sync, backfill or hosted ingest sees it.
 func FrictionInputFits(msgs []db.Message) bool {
@@ -33,7 +37,7 @@ func FrictionInputFits(msgs []db.Message) bool {
 				bytes += len(ev.Content)
 			}
 		}
-		if rows > frictionMaxRows || bytes > frictionMaxBytes {
+		if rows > frictionMaxRows || bytes > FrictionMaxBytes {
 			return false
 		}
 	}
@@ -64,7 +68,7 @@ func (store *Friction) GetFrictionMessages(ctx context.Context, sessionID string
 // frictionInputWithinBudget is FrictionInputFits measured in SQL, so an
 // oversized transcript is rejected without loading its text.
 func frictionInputWithinBudget(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
-	remainingRows, remainingBytes := frictionMaxRows, frictionMaxBytes
+	remainingRows, remainingBytes := frictionMaxRows, FrictionMaxBytes
 	// octet_length reads SQLite record metadata without loading TEXT payloads.
 	for _, table := range []struct{ name, length string }{
 		{"messages", "octet_length(content) + octet_length(thinking_text)"},

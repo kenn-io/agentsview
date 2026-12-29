@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"go.kenn.io/docbank/document"
@@ -9,6 +10,7 @@ import (
 
 type ImageTextConfig struct {
 	Enabled  bool   `json:"enabled" toml:"enabled"`
+	Local    bool   `json:"local,omitempty" toml:"local"`
 	Endpoint string `json:"endpoint" toml:"endpoint"`
 }
 
@@ -21,6 +23,12 @@ func (c ImageTextConfig) Policy() (glmocr.Policy, error) {
 }
 
 func (c ImageTextConfig) Validate() error {
+	if c.Local {
+		if c.Endpoint != "" {
+			return errors.New("image_text: local cannot be combined with endpoint")
+		}
+		return nil
+	}
 	if !c.Enabled && c.Endpoint == "" {
 		return nil
 	}

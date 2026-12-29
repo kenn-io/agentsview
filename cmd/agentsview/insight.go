@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/requestsign"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -62,7 +63,7 @@ func newInsightCommand() *cobra.Command {
 	)
 	cmd.PersistentFlags().String(
 		"server-token-file", "",
-		"File containing bearer token for explicit --server requests",
+		"File containing the bearer token for a remote server",
 	)
 	query.AddLocalReadFlag(cmd, cmd.PersistentFlags())
 
@@ -86,7 +87,7 @@ func newInsightListCommand() *cobra.Command {
 			if err := query.ApplySavedRemote(cmd); err != nil {
 				return err
 			}
-			tr, token, err := resolveInsightTransport(cmd)
+			server, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
 			}
@@ -104,7 +105,7 @@ func newInsightListCommand() *cobra.Command {
 				query.Set("date_to", dateTo)
 			}
 			resp, err := doInsightRequest(
-				cmd.Context(), tr, token, http.MethodGet,
+				cmd.Context(), server, http.MethodGet,
 				"/api/v1/insights", query, nil,
 			)
 			if err != nil {
@@ -148,12 +149,12 @@ func newInsightGetCommand() *cobra.Command {
 			if err := query.ApplySavedRemote(cmd); err != nil {
 				return err
 			}
-			tr, token, err := resolveInsightTransport(cmd)
+			server, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
 			}
 			resp, err := doInsightRequest(
-				cmd.Context(), tr, token, http.MethodGet,
+				cmd.Context(), server, http.MethodGet,
 				"/api/v1/insights/"+strconv.FormatInt(id, 10), nil, nil,
 			)
 			if err != nil {
@@ -198,7 +199,7 @@ func newInsightGenerateCommand() *cobra.Command {
 			if err := cli.RejectBlankFilters(cmd, "project", "session-id"); err != nil {
 				return err
 			}
-			tr, token, err := resolveInsightTransport(cmd)
+			server, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
 			}
@@ -206,7 +207,7 @@ func newInsightGenerateCommand() *cobra.Command {
 				req.Timezone = cli.LocalTimezone()
 			}
 			result, err := postInsightGenerate(
-				cmd.Context(), tr, token, req, cmd.ErrOrStderr(),
+				cmd.Context(), server, req, cmd.ErrOrStderr(),
 			)
 			if err != nil {
 				return err
@@ -238,46 +239,38 @@ func newInsightGenerateCommand() *cobra.Command {
 
 func resolveInsightTransport(
 	cmd *cobra.Command,
-) (daemonctl.Transport, string, error) {
-	remote, _ := cmd.Flags().GetString("server")
-	remote = strings.TrimSpace(remote)
-	if remote != "" {
-		token, err := query.ExplicitServerToken(cmd)
-		if err != nil {
-			return daemonctl.Transport{}, "", err
-		}
-		return daemonctl.Transport{
-			Mode: daemonctl.TransportHTTP,
-			URL:  remote,
-		}, token, nil
+) (servicehttp.Server, error) {
+	remote, err := query.SelectedServer(cmd)
+	if err != nil || remote.URL != "" {
+		return remote, err
 	}
 
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
-		return daemonctl.Transport{}, "", fmt.Errorf("loading config: %w", err)
+		return servicehttp.Server{}, fmt.Errorf("loading config: %w", err)
 	}
 	tr, err := daemonctl.EnsureTransport(
 		cmd.Context(), &cfg, daemonctl.IntentRead, 0,
 	)
 	if err != nil {
-		return daemonctl.Transport{}, "", err
+		return servicehttp.Server{}, err
 	}
 	if tr.Mode != daemonctl.TransportHTTP || strings.TrimSpace(tr.URL) == "" {
-		return daemonctl.Transport{}, "", errors.New(
+		return servicehttp.Server{}, errors.New(
 			"insight commands require a running daemon; start one or pass --server",
 		)
 	}
-	return tr, cfg.AuthToken, nil
+	return servicehttp.Server{URL: tr.URL, Token: cfg.AuthToken}, nil
 }
 
 func doInsightRequest(
 	ctx context.Context,
-	tr daemonctl.Transport,
-	token, method, path string,
+	server servicehttp.Server,
+	method, path string,
 	query url.Values,
 	body io.Reader,
 ) (*http.Response, error) {
-	baseURL := strings.TrimSuffix(tr.URL, "/")
+	baseURL := strings.TrimSuffix(server.URL, "/")
 	if baseURL == "" {
 		return nil, errors.New("insight server URL is empty")
 	}
@@ -294,16 +287,16 @@ func doInsightRequest(
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
-		if origin := daemonctl.DaemonOriginURL(tr.URL); origin != "" {
+		if origin := daemonctl.DaemonOriginURL(server.URL); origin != "" {
 			req.Header.Set("Origin", origin)
 		}
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if server.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+server.Token)
 	}
-	httpClient := &http.Client{
-		Timeout:       0,
-		CheckRedirect: apiclient.SameOriginCheckRedirect(baseURL),
+	httpClient := server.Client(0)
+	if httpClient.CheckRedirect == nil {
+		httpClient.CheckRedirect = apiclient.SameOriginCheckRedirect(baseURL)
 	}
 	client, err := requestsign.ClientFromEnvironment(baseURL, httpClient)
 	if err != nil {
@@ -342,8 +335,7 @@ func insightRequestBaseURL(raw string) string {
 
 func postInsightGenerate(
 	ctx context.Context,
-	tr daemonctl.Transport,
-	token string,
+	server servicehttp.Server,
 	req insightGenerateRequest,
 	progress io.Writer,
 ) (*annotationdb.Insight, error) {
@@ -352,7 +344,7 @@ func postInsightGenerate(
 		return nil, fmt.Errorf("encoding insight request: %w", err)
 	}
 	resp, err := doInsightRequest(
-		ctx, tr, token, http.MethodPost,
+		ctx, server, http.MethodPost,
 		"/api/v1/insights/generate", nil, bytes.NewReader(data),
 	)
 	if err != nil {

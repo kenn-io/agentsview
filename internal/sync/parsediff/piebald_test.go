@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
@@ -24,7 +25,7 @@ func TestParseDiffPiebaldFailureBypassesMemo(t *testing.T) {
 	)
 	provider.Discovered = []parser.SourceRef{source}
 	provider.ParseErr = errors.New("report-only Piebald parse failure")
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	engine := sync.NewDiffEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentPiebald: {root},

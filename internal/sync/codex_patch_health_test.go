@@ -125,15 +125,26 @@ func TestCodexLatePatchFailureCountsInToolHealth(t *testing.T) {
 // shorter on the retry. Their results are staged again from the archive.
 func TestCodexForkRetainedPatchFailureCountsInToolHealth(t *testing.T) {
 	t.Parallel()
-	engine, database, childPath, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
+	const child, parent = "22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"
+	const start = "2024-01-01T10:00:00Z"
+	root := t.TempDir()
+	childPath := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+child+".jsonl")
+	meta := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(child, parent, "/workspace", "user", start))
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs:                map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		Machine:                  "local",
+		StagedCodexParseMinBytes: 1,
+	})
+	t.Cleanup(engine.Close)
 	body := meta + testjsonl.JoinJSONL(
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", start),
 		codexPatchCallLine(0), codexPatchOutputLine(0, codexPatchWriteFailed),
 	)
 	require.NoError(t, os.WriteFile(childPath, []byte(body), 0o600))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Deferred)
 
-	sessionID := "codex:" + forkReviewChild
+	sessionID := "codex:" + child
 	require.NoError(t, os.WriteFile(childPath, []byte(meta), 0o600))
 	require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), sessionID))
 	session, err := database.GetSessionFull(t.Context(), sessionID)

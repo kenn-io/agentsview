@@ -21,7 +21,7 @@ import (
 
 func TestCodexRecordedRepositorySurvivesMissingCheckout(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	id := "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	source := filepath.Join(root, "rollout-"+id+".jsonl")
@@ -45,7 +45,7 @@ func TestCodexRecordedRepositorySurvivesMissingCheckout(t *testing.T) {
 func TestCodexSymlinkCheckoutUpgrade(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	checkout, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
@@ -101,7 +101,7 @@ func TestCodexRemoteWorktreeProjectSurvivesAppendAndRebuild(t *testing.T) {
 	} {
 		t.Run(cwd, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			id := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 			source := filepath.Join(root, "rollout-"+id+".jsonl")
@@ -147,7 +147,7 @@ func TestCodexRemoteWorktreeProjectSurvivesAppendAndRebuild(t *testing.T) {
 
 func TestCodexLabeledRunResyncAndExplicitWorktreeMappingWins(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	cwd := filepath.Join(root, "checkout")
@@ -195,7 +195,7 @@ func TestCodexLabeledCopyWinsSync(t *testing.T) {
 	for _, mode := range []string{"quick sync", "ordinary event after labeled copy", "ordinary first in batch", "missed event", "id refresh"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			ordinary, logs := filepath.Join(root, "a-ordinary"), filepath.Join(root, "logs")
 			const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -253,7 +253,7 @@ func TestCodexLabeledCopyWinsSync(t *testing.T) {
 
 func TestCodexRefreshPrefersDirectRunRoot(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	ordinary := filepath.Join(root, "ordinary")
 	home := filepath.Join(root, ".codex-run-v1-test")
@@ -282,7 +282,7 @@ func TestCodexRefreshPrefersDirectRunRoot(t *testing.T) {
 
 func TestCodexLabeledRunIndexRename(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	home := filepath.Join(root, "label", ".codex-run-v1-abc")
@@ -303,7 +303,7 @@ func TestCodexLabeledRunIndexRename(t *testing.T) {
 
 func TestCodexLabelIsNotRepositoryAlias(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	checkout := filepath.Join(t.TempDir(), "checkout")
 	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
@@ -328,7 +328,7 @@ func TestCodexLabelIsNotRepositoryAlias(t *testing.T) {
 
 func TestCodexRecordedProjectCorrectsSnapshot(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	cwd := filepath.Join(root, "missing-checkout")
 	const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

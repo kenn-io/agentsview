@@ -7,12 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestClaudeContinuationWriteFailureContinuesBatch(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, database, &Writer{Machine: "local"})
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER reject_claude_sources
@@ -45,7 +46,7 @@ func TestClaudeContinuationWriteFailureContinuesBatch(t *testing.T) {
 
 func TestClaudeS3WritesDoNotRetainTemporaryContributors(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	writer := newTestWriter(t, database, &Writer{Machine: "local"})
 	write := PendingWrite{
 		Sess: parser.ParsedSession{

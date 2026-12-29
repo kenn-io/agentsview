@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,7 +44,9 @@ import (
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/ocr"
 )
 
@@ -1577,7 +1578,7 @@ func TestSyncEngineKiroPartialSQLitePreservesShadowedAndMarksRemovedSourceMissin
 		t.Context(), "kiro:removed",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedRemoved)
+	syncfixture.AssertSourceMissingState(t, archivedRemoved)
 	activeShadowed, err = env.DB.GetSession(t.Context(), "kiro:shadowed")
 	require.NoError(t, err)
 	assert.NotNil(t, activeShadowed)
@@ -1698,7 +1699,7 @@ func TestSyncRootsSinceKiroMarksRemovedAllShadowedMemberSourceMissing(
 		t.Context(), "kiro:removed",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func TestSyncRootsSinceKiroOverlappingRootsKeepInScopeWinner(t *testing.T) {
@@ -1770,7 +1771,7 @@ func TestReconcileWatchRootsKiroDiscoveryFailureDoesNotAbortOtherAgents(
 		"a missing Claude source must remain browsable")
 	claudeArchived, err := env.DB.GetSessionFull(t.Context(), "claude-session")
 	require.NoError(t, err)
-	assertSourceMissingState(t, claudeArchived)
+	syncfixture.AssertSourceMissingState(t, claudeArchived)
 	kiroKept, err := env.DB.GetSession(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	assert.NotNil(t, kiroKept,
@@ -1791,25 +1792,6 @@ func TestSyncEngineKiroLegacyOnlySyncPath(t *testing.T) {
 		t, env.DB, "kiro:legacy-only-session", "legacy_kiro",
 	)
 	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:legacy-only-session", 2)
-}
-
-type fakeEmitter struct {
-	mu     gosync.Mutex
-	scopes []string
-}
-
-func (f *fakeEmitter) Emit(scope string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.scopes = append(f.scopes, scope)
-}
-
-func (f *fakeEmitter) got() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.scopes))
-	copy(out, f.scopes)
-	return out
 }
 
 func TestSyncEngineIntegration(t *testing.T) {
@@ -1873,7 +1855,8 @@ func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
 
 func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing.T) {
 	t.Parallel()
-	for _, total := range []int{3, 300} {
+	// The larger case has a missing source on the second reconciliation page.
+	for _, total := range []int{3, sync.PageSizeForTest + 1} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
 			t.Parallel()
 			env := syncenv.SetupAgent(t, parser.AgentClaude)
@@ -1897,9 +1880,10 @@ func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing
 			require.NoError(t, err)
 			require.NotNil(t, kept, "the one retained local source must stay active")
 			for i := 1; i < total; i++ {
-				gone, err := env.DB.GetSession(t.Context(), fmt.Sprintf("full-%03d", i))
+				gone, err := env.DB.GetSessionFull(t.Context(), fmt.Sprintf("full-%03d", i))
 				require.NoError(t, err)
-				assert.NotNil(t, gone, "full reconciliation keeps missing source %d browsable", i)
+				require.NotNil(t, gone, "full reconciliation keeps missing source %d browsable", i)
+				assert.NotNil(t, gone.SourceMissingAt, "missing source %d must be marked", i)
 			}
 		})
 	}
@@ -2339,7 +2323,7 @@ func TestOpenClawSQLiteChangedPathRetainsArchivedMessagesWhenStaleJSONLRemains(
 	session, err := database.GetSessionFull(t.Context(), "openclaw:main:deleted")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
+	syncfixture.AssertSourceMissingState(t, session)
 	assertMessageContent(t, database, "openclaw:main:deleted", "hello", "old response")
 }
 
@@ -2455,7 +2439,7 @@ func TestReconcileWatchRootsOpenClawRetainsArchivedMessagesWhenStaleJSONLRemains
 	session, err := database.GetSessionFull(t.Context(), "openclaw:main:watch-delete")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
+	syncfixture.AssertSourceMissingState(t, session)
 	assertMessageContent(t, database, "openclaw:main:watch-delete", "hello", "old response")
 }
 
@@ -2479,7 +2463,7 @@ func TestOpenClawSQLiteChangedPathTombstonesOnlyDeletedMember(t *testing.T) {
 	dropped, err := database.GetSessionFull(t.Context(), "openclaw:main:drop")
 	require.NoError(t, err)
 	require.NotNil(t, dropped)
-	assertSourceMissingState(t, dropped)
+	syncfixture.AssertSourceMissingState(t, dropped)
 	assertMessageContent(t, database, "openclaw:main:keep", "hello", "old response")
 }
 
@@ -2804,7 +2788,7 @@ func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 	))
 	prior, getErr = env.DB.GetSessionFull(t.Context(), "opencode:"+priorID)
 	require.NoError(t, getErr)
-	assertSourceMissingState(t, prior)
+	syncfixture.AssertSourceMissingState(t, prior)
 }
 
 func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
@@ -3056,7 +3040,7 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			require.NotNil(t, deletedSession)
 			full, err := env.DB.GetSessionFull(t.Context(), "changed-session")
 			require.NoError(t, err)
-			assertSourceMissingState(t, full)
+			syncfixture.AssertSourceMissingState(t, full)
 			deleted := full.SourceMissingAt != nil
 			assert.True(t, deleted,
 				"authoritative reconciliation must tombstone the deleted source")
@@ -3208,7 +3192,7 @@ func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 	assert.NotNil(t, active, "watcher deletion must preserve the missing source")
 	archived, err := env.DB.GetSessionFull(t.Context(), "watcher-delete")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
@@ -4298,7 +4282,7 @@ func TestResyncAllTombstonesOmittedStaleClaudeFork(t *testing.T) {
 
 	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 	messages, err := env.DB.GetAllMessages(t.Context(), staleID)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
@@ -4352,7 +4336,7 @@ func TestResyncContributorTombstonesOmittedStaleClaudeFork(t *testing.T) {
 
 	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestResyncContributorExclusionIsNotRestoredAsOrphan(t *testing.T) {
@@ -9980,7 +9964,7 @@ func TestSyncSingleSessionOpenCodeStoragePreservedUpdateDoesNotEmit(
 	t *testing.T,
 ) {
 	t.Parallel()
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	env := syncenv.Setup(t, WithEmitter(em))
 	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
@@ -10013,9 +9997,7 @@ func TestSyncSingleSessionOpenCodeStoragePreservedUpdateDoesNotEmit(
 		Skipped:       0,
 	})
 
-	em.mu.Lock()
-	em.scopes = em.scopes[:0]
-	em.mu.Unlock()
+	em.Reset()
 
 	require.NoError(t, os.Remove(messagePath), "remove message file")
 	future := time.Now().Add(2 * time.Second)
@@ -10026,7 +10008,7 @@ func TestSyncSingleSessionOpenCodeStoragePreservedUpdateDoesNotEmit(
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
-	assert.Empty(t, em.got(), "expected no emissions for preserved update")
+	assert.Empty(t, em.Scopes(), "expected no emissions for preserved update")
 	assertMessageContent(
 		t, env.DB, "opencode:"+sessionID,
 		"question", "answer",
@@ -10083,7 +10065,7 @@ func TestSyncPathsOpenCodeStoragePreservedUpdateDoesNotEmitOrCountSynced(
 	t *testing.T,
 ) {
 	t.Parallel()
-	em := &fakeEmitter{}
+	em := &syncfixture.Emitter{}
 	env := syncenv.Setup(t, WithEmitter(em))
 	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
@@ -10116,15 +10098,13 @@ func TestSyncPathsOpenCodeStoragePreservedUpdateDoesNotEmitOrCountSynced(
 		Skipped:       0,
 	})
 
-	em.mu.Lock()
-	em.scopes = em.scopes[:0]
-	em.mu.Unlock()
+	em.Reset()
 
 	require.NoError(t, os.Remove(messagePath), "remove message file")
 
 	env.Engine.SyncPaths([]string{messagePath})
 
-	assert.Empty(t, em.got(), "expected no emissions for preserved SyncPaths update")
+	assert.Empty(t, em.Scopes(), "expected no emissions for preserved SyncPaths update")
 	stats := env.Engine.LastSyncStats()
 	require.Equal(t, 0, stats.Synced, "LastSyncStats().Synced = %d, want 0", stats.Synced)
 	assertMessageContent(
@@ -13386,10 +13366,7 @@ func TestClaudeIncrementalCausePrecedesSubagentTitleChange(t *testing.T) {
 	require.NoError(t, env.DB.InsertMessages(t.Context(), []db.Message{{SessionID: "agent-precedence", Ordinal: 2, Role: "user", Content: "stray"}}))
 	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
 	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsZeroS5))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	env.Engine.SyncPaths([]string{path})
 	assert.Contains(t, logs.String(), "full parse claude "+path+": stored ordinals drifted")
 	assert.NotContains(t, logs.String(), "full parse claude "+path+": subagent title changed")
@@ -14409,31 +14386,6 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	assert.Equal(t, len("done"), msgs[1].ToolCalls[0].ResultContentLength)
 }
 
-// lockedLogBuffer captures process-global log output; the engine may log
-// from background goroutines while a sync runs.
-type lockedLogBuffer struct {
-	mu  gosync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedLogBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-func (b *lockedLogBuffer) Reset() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf.Reset()
-}
-
 // A Codex incremental decline must be logged with a provider-agnostic
 // fallback reason, not as appended Claude lines.
 func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
@@ -14456,13 +14408,9 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 	f.Close()
 	require.NoError(t, writeErr, "append")
 
-	var logBuf lockedLogBuffer
-	prev := log.Writer()
-	log.SetOutput(&logBuf)
-	t.Cleanup(func() { log.SetOutput(prev) })
+	logBuf := testutil.CaptureLog(t)
 
 	env.Engine.SyncPaths([]string{path})
-	log.SetOutput(prev)
 
 	logs := logBuf.String()
 	require.Contains(t, logs, "full parse codex "+path+": subagent event",
@@ -14480,10 +14428,7 @@ func TestIncrementalSync_FirstImportsHaveNoFullParseCause(t *testing.T) {
 			testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 		))
 	}
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	require.Equal(t, 4, env.Engine.SyncAll(t.Context(), nil).Synced)
 	assert.NotContains(t, logs.String(), "full parse claude ")
 	assert.NotContains(t, logs.String(), "full parse codex ")
@@ -14500,10 +14445,7 @@ func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, marked)
 	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", syncenv.TsEarlyS5))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	env.Engine.SyncPaths([]string{path})
 	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
 	assert.Contains(t, logs.String(), "full parse claude "+path+": source restored")
@@ -14524,10 +14466,7 @@ func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {
 	path := env.WriteCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
 	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "other", 1)), 0o644))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	env.Engine.SyncPaths([]string{path})
 	assert.Contains(t, logs.String(), "full parse codex "+path+": mtime changed, size unchanged")
 }
@@ -14539,10 +14478,7 @@ func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
 		testjsonl.ClaudeAssistantJSON("hello", syncenv.TsEarlyS1),
 	))
 	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	require.NoError(t, env.Engine.SyncSingleSessionContext(t.Context(), "refresh"))
 	assert.NotContains(t, logs.String(), "full parse claude "+path)
 	content, err := os.ReadFile(path)
@@ -18267,7 +18203,7 @@ func TestSyncAllRetriesStaleClaudeForkCleanupAfterEstablishingBaseline(
 	require.Zero(t, second.Failed)
 	stale, err = env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestSyncAllTombstonesStaleClaudeForkAfterZeroResultParse(t *testing.T) {
@@ -18368,7 +18304,7 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			env := syncenv.Setup(t, WithEmitter(emitter))
 			original := strings.Join([]string{
 				`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"notify-original","message":{"content":"first question"}}`,
@@ -18385,9 +18321,7 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 				t, "project", "notify-replay.jsonl", pureReplay,
 			)
 			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
+			emitter.Reset()
 
 			parentID := "notify-replay"
 			staleID := parentID + "-11111111-2222-4333-8444-555555555555"
@@ -18409,11 +18343,11 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 			stats := tt.run(t, env, t.Context())
 			assert.Zero(t, stats.Synced,
 				"the replay tombstone must not count as an ordinary sync write")
-			assert.Equal(t, []string{"sessions"}, emitter.got(),
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 				"a member-only tombstone must notify connected clients")
 			stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 			require.NoError(t, err)
-			assertSourceMissingState(t, stale)
+			syncfixture.AssertSourceMissingState(t, stale)
 		})
 	}
 }

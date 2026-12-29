@@ -32,7 +32,7 @@ The dashboard header gives you quick access to common controls:
   navigate, press Enter to select, and press Escape to close.
 - **Search bar.** Opens the command palette (`Cmd+K`).
 - **Sync button.** Runs a manual sync of your session files.
-- **Theme toggle.** Switches between light and dark mode.
+- **Theme button.** Cycles through light, dark, and matching your device.
 - **More actions → Import conversations.** Opens the
   [Chat Import](/docs/chat-import/) dialog.
 - **Shortcuts button (`?`).** Shows all keyboard shortcuts.
@@ -1470,9 +1470,10 @@ curl "http://127.0.0.1:8080/api/v1/sessions/<session-id>/md?depth=all&reveal=tru
   -o session-context.md
 ```
 
-Only a request made directly from localhost can use `reveal`. A remote or
-proxied request that asks for it receives HTTP 403, the same rule as revealing
-secrets in search and the secrets list.
+Only a direct localhost request can use `reveal=true`. Remote requests and
+requests with [proxy headers](/docs/remote-access/#local-access-behind-a-reverse-proxy)
+such as `Via` or any `X-Forwarded-*` header receive HTTP 403. This rule also
+applies to revealing secrets in search, the secrets list, and Gist publishing.
 
 ______________________________________________________________________
 
@@ -1489,7 +1490,9 @@ contents, with only detected secrets masked.
 For local publishing, AgentsView prefers your existing GitHub CLI login. If no
 token is saved in AgentsView and `AGENTSVIEW_GITHUB_TOKEN` is not set, it runs
 `gh auth token` and uses that token to create the gist. If the GitHub CLI is not
-authenticated yet, run `gh auth login` once.
+authenticated yet, run `gh auth login` once. Publishing uses the new login at
+once. The **Settings** page and the pull request totals in Analytics can take up
+to five minutes to show it.
 
 For remote or proxied AgentsView access, save a GitHub token in AgentsView
 before publishing. Remote requests do not fall back to the server process
@@ -1681,8 +1684,9 @@ ______________________________________________________________________
 Open **Settings > Appearance > Theme** to choose **Match device**, **Light**, or
 **Dark**. **Match device** follows the light or dark setting reported by your
 browser or desktop app and switches live when that setting changes. You can also
-click the theme toggle in the header to switch directly between light and dark
-mode. Your choice persists across sessions.
+click the theme button in the header to cycle through **Light**, **Dark**, and
+**Match device**; its icon shows the current choice. Your choice persists across
+sessions.
 
 ![Light theme](/docs/assets/generated/screenshots/theme-light.png)
 

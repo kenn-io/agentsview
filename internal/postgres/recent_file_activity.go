@@ -18,7 +18,7 @@ func (s *Store) RecentFileActivity(
 	p = analyticsdb.NormalizeRecentFileActivityParams(p)
 	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
 	var projects, dirs, recorded, resolved, displays []string
-	err := analyticsdb.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(project, dir, path, full, display string) error {
+	offset, hasMore, err := analyticsdb.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(project, dir, path, full, display string) error {
 		projects = append(projects, project)
 		dirs = append(dirs, dir)
 		recorded = append(recorded, path)
@@ -29,6 +29,7 @@ func (s *Store) RecentFileActivity(
 	if err != nil {
 		return analyticsdb.RecentFileActivityResult{}, err
 	}
+	p.Offset = offset
 	paths := "unnest(" + b.Add(projects) + "::text[], " + b.Add(dirs) + "::text[], " + b.Add(recorded) + "::text[], " + b.Add(resolved) + "::text[], " + b.Add(displays) + "::text[]) AS paths(project, cwd, recorded, resolved, display)"
 	query := analyticsdb.BuildRecentFileActivityQuery(p, b, paths)
 	rows, err := s.pg.QueryContext(ctx, query, append([]any{pgx.QueryExecModeDescribeExec}, b.Args()...)...)
@@ -36,5 +37,5 @@ func (s *Store) RecentFileActivity(
 		return analyticsdb.RecentFileActivityResult{}, fmt.Errorf("pg recent file activity: %w", err)
 	}
 	defer rows.Close()
-	return analyticsdb.ScanRecentFileActivity(rows, p)
+	return analyticsdb.ScanRecentFileActivity(rows, p, hasMore)
 }

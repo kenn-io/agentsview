@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func seedOpenCodeContainerSessions(
@@ -72,7 +73,7 @@ func TestReconcileProviderRootsOpenCodeContainerSyncsAndTombstonesMembers(
 		t.Context(), "opencode:oc-container-removed",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 // TestReconcileProviderRootsOpenCodeMemberPassCannotTrustPartialMembership

@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestScheduledReconcileTargetsSelectsOnlyOptedInProviders(t *testing.T) {
@@ -245,7 +245,7 @@ func TestRunScheduledSyncPassLogsLifecycle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := clitest.CaptureLogOutput(t)
+			logs := testutil.CaptureLog(t)
 			engine := &fakeScheduledEngine{err: tc.err}
 			runScheduledSyncPass(t.Context(), engine,
 				[]scheduledReconcileTarget{{

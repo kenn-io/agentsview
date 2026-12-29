@@ -1,7 +1,7 @@
 ---
 title: Remote Access
 description: Access AgentsView from other devices on your network
-last_edited: 2026-12-22
+last_edited: 2026-12-29
 ---
 
 By default, AgentsView binds to `127.0.0.1`, so only your local machine can
@@ -88,6 +88,189 @@ the HTML shell, while API requests fail with `401` until you supply the correct
 token.
 
 When `require_auth` is disabled, normal local loopback use remains ungated.
+
+## Configure a remote client
+
+On the machine running the CLI or MCP, put the server's bearer token in a
+private file named `hub-token` beside `~/.agentsview/config.toml`. Save the
+server and check the result with these commands.
+
+```sh
+printf '%s\n' '{"version":1,"url":"https://hub.example.com/archive","token_file":"hub-token"}' |
+  agentsview remote configure
+agentsview remote show
+```
+
+This writes the following table. You can also add it by hand.
+
+```toml
+[remote]
+url = "https://hub.example.com/archive"
+token_file = "hub-token"
+```
+
+Run `agentsview session list --json` to check access. An MCP client can now
+start `agentsview mcp` with no server flags. Both use the saved URL for
+[supported reads](/docs/configuration/#default-remote-reads). Pass `--local`
+to read the workstation archive. The client reports connection or credential
+failures without switching archives. This setting does not change `serve`,
+raw sync, or the collector's `[[remote_hosts]]`.
+
+`agentsview remote configure` reads one JSON object from stdin, up to
+16 KiB including whitespace. The required fields are `version` (the number
+`1`) and `url` (a string). You can also supply one [credential source](#choose-credentials),
+a `certificate` string with PEM newlines escaped as `\n`, and a boolean
+`allow_insecure`. Omit unused fields. Unknown or duplicate fields, nulls,
+blank values and invalid settings exit with code 2 without changing the
+file. A successful write atomically replaces all of `[remote]`, so changing
+servers clears any credentials and certificates you leave out.
+
+`agentsview remote configure --json` and `agentsview remote show --json`
+print the same status. It reports the saved URL, `allow_insecure`, and
+any token file path, variable name or provider command and arguments.
+Keep secrets out of provider arguments. The `token_set` and `certificate_set`
+flags indicate whether an inline token and a certificate are present.
+Neither command looks up credentials, runs a helper or applies environment
+overrides.
+
+Run `agentsview remote remove` to delete just this table. It also succeeds
+when there is no saved server. In that case `remote show --json` reports
+`"configured":false`. Unset `AGENTSVIEW_REMOTE_URL` as well if it selects
+a server in your environment.
+
+### Server URL and trust
+
+Use an HTTP or HTTPS base URL with an optional mount path. Omit user
+information, query strings and fragments. Use HTTPS outside loopback
+(`localhost`, `127.0.0.1` or `[::1]`). Setting `allow_insecure = true`
+allows plaintext HTTP elsewhere and exposes the bearer token to anyone who
+can read that traffic. The default is `false`. The existing spelling
+`allow_insecure_http` also works. Saved remotes never follow redirects.
+
+For a self-signed server or private certificate authority, set `certificate`
+to a TOML multiline string containing one or more complete PEM
+`CERTIFICATE` blocks. AgentsView uses only those roots for that HTTPS target,
+still checks the hostname and validity dates, and leaves system trust
+unchanged. Private keys, other block types and extra text are invalid.
+
+### Choose credentials
+
+Set at most one credential source in `[remote]`.
+
+| Setting | Source |
+| --- | --- |
+| `token_file` | A private file owned by the user. Use mode `0600` on Unix and keep it in a directory others cannot modify. Relative paths start at the config directory. |
+| `token_env` | The name of an environment variable, for example `"HUB_TOKEN"`. Use letters, digits and underscores, starting with a letter or underscore. The variable must have a nonempty value when used. |
+| `token` | A literal bearer token. Protect `config.toml` as a secret. Saving an inline token with `remote configure` makes the file private to your user (mode `0600` on Unix). |
+| `credential_provider` | A trusted local program and its arguments, as described below. |
+
+`AGENTSVIEW_REMOTE_URL` replaces the saved URL **and keeps the saved
+credential and certificate settings**. Set it only to a trusted endpoint.
+An empty value disables the saved target for this process. A value consisting
+only of spaces leaves the saved URL in effect.
+
+For a saved target, the first supplied source wins in this order.
+
+1. `--server-token-file PATH`
+1. `AGENTSVIEW_SERVER_TOKEN`
+1. `AGENTSVIEW_REMOTE_TOKEN_FILE`, with relative paths resolved from the
+   working directory
+1. The credential source in `[remote]`
+
+For a different server, use `--server URL`. It takes only
+`--server-token-file` or `AGENTSVIEW_SERVER_TOKEN` and ignores the saved
+certificate and credentials. The local daemon's `auth_token` is separate.
+
+### Credential provider protocol
+
+To use short-lived credentials, replace the static source with a helper.
+
+```toml
+[remote]
+url = "https://hub.example.com/archive"
+credential_provider = ["/usr/local/bin/example-helper", "--profile", "reader"]
+```
+
+Only configure programs you trust. AgentsView starts the executable directly
+with the remaining arguments, without a shell. It runs as your user and
+inherits the process environment. No remote response selects the executable.
+
+The helper reads one JSON document from stdin and writes one to stdout.
+Each document is limited to 16 KiB including whitespace. The exchange has a
+60-second deadline or the caller's shorter deadline. AgentsView discards
+stderr. Exit with `0` for a decision, including a refusal, `2` for invalid
+input or `1` for another failure. On a nonzero exit the client ignores stdout.
+
+An initial request names the exact base URL including its mount path.
+
+```json
+{
+  "version": 1,
+  "operation": "authorize",
+  "request_id": "11111111-1111-4111-8111-111111111111",
+  "endpoint": "https://hub.example.com/archive"
+}
+```
+
+A successful response echoes all four fields and supplies a nonzero
+credential UUID, positive generation, RFC 3339 times and a bearer token.
+
+```json
+{
+  "version": 1,
+  "operation": "authorize",
+  "request_id": "11111111-1111-4111-8111-111111111111",
+  "endpoint": "https://hub.example.com/archive",
+  "status": "ready",
+  "credential_id": "22222222-2222-4222-8222-222222222222",
+  "credential_generation": 1,
+  "issued_at": "2026-12-01T12:00:00Z",
+  "expires_at": "2026-12-01T12:05:00Z",
+  "credential": {"type": "bearer", "token": "example-token"}
+}
+```
+
+AgentsView keeps the credential in memory. Before each request it checks
+the lifetime (`expires_at` minus `issued_at`) against elapsed time since
+the helper started. It counts the greater of monotonic and wall-clock time
+so a suspended machine can renew on waking. Renewal starts 30 seconds
+before expiry or halfway through a lifetime shorter than a minute. An HTTP
+401 also causes renewal on the next call. The client never replays the
+failed HTTP request.
+
+A renewal uses a new request UUID and identifies the previous success.
+
+```json
+{
+  "version": 1,
+  "operation": "renew",
+  "request_id": "33333333-3333-4333-8333-333333333333",
+  "endpoint": "https://hub.example.com/archive",
+  "previous_request_id": "11111111-1111-4111-8111-111111111111",
+  "credential_id": "22222222-2222-4222-8222-222222222222",
+  "expected_generation": 1
+}
+```
+
+Reply in the same `ready` format, echoing the new operation, request ID and
+endpoint, with a different credential ID and a higher generation. Omit the
+predecessor fields. If the usable lifetime ends during the exchange, the
+call fails and the next call renews.
+
+For a refusal, return only `version`, `operation`, `request_id` and one of
+these `status` and `reason` pairs.
+
+| Status | Reason |
+| --- | --- |
+| `sign_in_required` | `no_current_sign_in` |
+| `approval_required` | `account_approval_required` |
+| `denied` | `delegation_inactive` or `delegation_expired` |
+| `conflict` | `generation_changed` |
+| `unavailable` | `authority_unavailable` |
+
+Unknown or duplicate fields, extra documents and mismatched replies fail
+the call. After a refusal, failed exchange or restart, the next call starts
+with `authorize`. The client never falls back to another credential.
 
 ## Push one archived session
 
@@ -176,7 +359,7 @@ does not grant that permission or widen its 4 MiB request limit.
 ## Reports from a hub
 
 Health, projects, usage daily, activity report, and stats use the saved remote.
-Pass `--server` or `--server-token-file` to choose a target explicitly, or
+Pass `--server` to choose a different server, or
 `--local` to read the workstation archive. An unreachable hub is an error;
 reports do not fall back to local data. For usage daily and activity,
 `--offline` selects the local archive when a remote is saved and prints a note
@@ -222,8 +405,22 @@ When the remote has a local AgentsView archive, HTTP and SSH remote sync also
 fetch originating-machine session project identity snapshots (Git remote,
 worktree relationship, and repository project label) incrementally by revision
 and apply them to imported sessions without probing the collector's local
-filesystem. Remotes without an archive or running an older AgentsView continue
-syncing transcripts with unresolved project identity as before.
+filesystem. Remotes running an older AgentsView continue syncing
+transcripts with unresolved project identity as before.
+
+An SSH remote does not need an archive for this. The collector asks it for the
+Git repositories of session directories, so sessions in a linked worktree are
+filed under its repository. This includes sessions imported before. A project
+name or a different Git remote that the agent recorded itself is kept.
+
+The directory must still exist when it is looked up. A session whose worktree
+was deleted before then keeps its folder name. One that was looked up in time
+keeps its repository, unless the remote gains an AgentsView archive later that
+reports something else. Run a sync with `--full` after turning an existing
+directory into a repository.
+
+If AgentsView is installed on the remote's `PATH`, it must be new enough to
+support the lookup. With an older one, sessions sync without it.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or
@@ -340,8 +537,9 @@ removed, the install still succeeds. If another collector's cleanup removes a
 binary right after a sync picked it, that sync installs it again and carries on.
 
 Each sync runs a short `agentsview remote-sync serve` process per step: target
-resolution, manifest, and archive. Each process reads its own configuration
-read-only, writes only temporary SQLite snapshots that it removes before
+resolution, saved project identities, manifest, archive, and, when sessions have
+no known repository, a Git lookup of their working directories. Each process
+reads its own configuration read-only, writes only temporary SQLite snapshots that it removes before
 exiting, and then ends. Nothing stays running on the remote. AgentsView
 compresses responses with zstd and turns off ssh compression so the stream is
 not compressed twice.
@@ -753,6 +951,28 @@ public_origins = [
 You do not need to repeat `public_url` in `public_origins`. Neither setting
 enables bearer-token authentication; `--require-auth` controls that.
 
+### Local access behind a reverse proxy
+
+Only a direct loopback connection can reveal masked secrets, read the server's
+auth token, or change `auth_token` or `require_auth` through the API. Even with a
+valid bearer token, remote clients get HTTP 403 for `reveal=true` and for
+changes to either authentication setting. They can still read settings, but
+the response omits `auth_token`.
+
+AgentsView treats a request as proxied if it carries any of these headers,
+regardless of capitalization or value, including an empty value:
+
+- `Via`, `Forwarded`, or `X-Real-IP`
+- Any `X-Forwarded-*` header, including `X-Forwarded-Host`, `X-Forwarded-Proto`,
+  `X-Forwarded-Port`, and `X-Forwarded-For`
+- `CF-Connecting-IP`, `CF-Connecting-IPv6`, or `True-Client-IP`
+- Any `Tailscale-User-*` header
+
+If your proxy connects to AgentsView over loopback, configure it to set at
+least one of these headers on every request. Without one, AgentsView cannot
+distinguish that connection from a direct local client. Keep bearer-token
+authentication enabled for remote access.
+
 ### Reverse proxy subpaths
 
 If an external reverse proxy mounts AgentsView under a URL prefix, pass
@@ -950,8 +1170,8 @@ Requests from outside the allowed subnets receive `403`.
 You can also configure remote access from the **Settings** page. In the
 **Remote access** section, you can:
 
-- toggle `require_auth`
-- view the auto-generated auth token
+- toggle `require_auth` from a [direct local connection](#local-access-behind-a-reverse-proxy)
+- view the auto-generated auth token from a direct local connection
 - connect the frontend to another AgentsView server by URL and token
 
 Desktop builds after 0.52.0 remember the selected server and token across

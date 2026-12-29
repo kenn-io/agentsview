@@ -30,12 +30,15 @@ func (te *testEnv) patch(
 }
 
 func (te *testEnv) requestJSON(
-	t *testing.T, method, path string, body string,
+	t *testing.T, method, path string, body string, opts ...requestOpt,
 ) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://127.0.0.1:0")
+	for _, opt := range opts {
+		opt(req)
+	}
 	w := httptest.NewRecorder()
 	te.handler.ServeHTTP(w, req)
 	return w

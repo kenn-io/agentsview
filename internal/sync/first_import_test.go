@@ -63,17 +63,19 @@ func TestFirstImportStagedFailureLeavesNoSession(t *testing.T) {
 }
 
 func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
-	t.Parallel()
+	// The import publishes one wave of the newest sessions first, then writes
+	// batches; make both the same size, so the pauses below fall on batch ends.
+	useSmallImportWave(t)
+	wave := firstImportWaveSize
 	for _, tc := range []struct {
 		name           string
 		count, pauseAt int
 		cancel         bool
 	}{
-		{"resume", 250, 200, false},
-		{"cancel", 350, 200, true},
+		{"resume", 5 * wave / 2, 2 * wave, false},
+		{"cancel", 7 * wave / 2, 2 * wave, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			root := t.TempDir()
 			project := filepath.Join(root, "project")
 			require.NoError(t, os.MkdirAll(project, 0o755))
@@ -102,7 +104,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 							}
 						} else {
 							page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
-							if err == nil && len(page.Sessions) > 100 && events.CompareAndSwap(0, 1) {
+							if err == nil && len(page.Sessions) > wave && events.CompareAndSwap(0, 1) {
 								refresh <- struct{}{}
 							}
 						}
@@ -110,6 +112,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 				})
 				t.Cleanup(engine.Close)
 				engine.writer.WorkerCountOverride = 1
+				engine.pendingBatchOverride = wave
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				done := make(chan error, 1)
@@ -122,7 +125,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 							paused <- progress.SessionsDone
 							<-resumeFirst
 						}
-						if tc.cancel && progress.Phase == PhaseSyncing && progress.SessionsDone == tc.pauseAt+batchSize {
+						if tc.cancel && progress.Phase == PhaseSyncing && progress.SessionsDone == tc.pauseAt+wave {
 							paused <- progress.SessionsDone
 							<-resumeSecond
 						}
@@ -159,7 +162,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 					unblockFirst()
 					select {
 					case got := <-paused:
-						require.Equal(t, tc.pauseAt+batchSize, got)
+						require.Equal(t, tc.pauseAt+wave, got)
 					case <-time.After(30 * time.Second):
 						require.FailNow(t, "import did not reach the second pause")
 					}
@@ -187,9 +190,9 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 				} else {
 					page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
 					require.NoError(t, err)
-					assert.Greater(t, len(page.Sessions), 100)
+					assert.Greater(t, len(page.Sessions), wave)
 					assert.Less(t, len(page.Sessions), tc.count)
-					newer, err := archive.GetSession(t.Context(), "session-149")
+					newer, err := archive.GetSession(t.Context(), fmt.Sprintf("session-%03d", tc.count-wave-1))
 					require.NoError(t, err)
 					older, err := archive.GetSession(t.Context(), "session-000")
 					require.NoError(t, err)

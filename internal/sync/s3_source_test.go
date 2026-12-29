@@ -132,7 +132,7 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	assert.NotNil(t, fork)
 	archivedFork, err := database.GetSessionFull(t.Context(), forkID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 
 	engine.Close()
 	freshEngine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
@@ -962,7 +962,7 @@ func TestSyncAllCodexS3DuplicatePreferenceAcrossRoots(t *testing.T) {
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 1, stats.Synced)
 			const sessionID = "laptop~" + compressedRolloutSession
-			assert.Equal(t, []string{"one", "new answer"}, compressedRolloutTexts(t, database, sessionID))
+			assert.Equal(t, []string{"one", "new answer"}, syncfixture.MessageContents(t, database, sessionID))
 			assert.Equal(t, newerPath, database.GetSessionFilePath(t.Context(), sessionID))
 		})
 	}
@@ -1577,7 +1577,7 @@ func TestSyncRootsSinceTombstonesStaleClaudeS3Fork(t *testing.T) {
 	require.Zero(t, second.Failed)
 	stale, err = database.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestSyncRootsSinceSkipsZeroResultClaudeS3SourceWithOnlyRejectedFork(
@@ -1674,7 +1674,7 @@ func TestSyncRootsSinceSkipsZeroResultClaudeS3SourceWithOnlyRejectedFork(
 		"an actionable stale fork must force a complete source parse")
 	allowed, err := database.GetSessionFull(t.Context(), allowedID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, allowed)
+	syncfixture.AssertSourceMissingState(t, allowed)
 
 	second := engine.SyncRootsSince(
 		t.Context(), []string{remoteRoot}, time.Time{}, nil,
@@ -1769,7 +1769,7 @@ func TestProcessS3ClaudeSourceMissingPrimaryUsesRowlessMarker(
 		"rowless freshness must avoid downloading the unchanged S3 object again")
 	primary, err := database.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, primary)
+	syncfixture.AssertSourceMissingState(t, primary)
 }
 
 // An oversized Cursor object is a skip on the first S3 pass, not an

@@ -61,7 +61,7 @@ func TestWhyPGArchive(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	pgDB := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "pg.db"))
-	stub := stubPGReadStore(t, pgDB)
+	stub := clitest.StubPGReadStore(t, &OpenPGReadStore, pgDB)
 	out, err := clitest.ExecuteCommand(newRootCommand(), "why", "--commit", "abc1234", "--pg", "--json")
 	require.NoError(t, err)
 	got := clitest.DecodeCLIJSON[whyResult](t, out)

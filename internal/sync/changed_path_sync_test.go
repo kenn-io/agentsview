@@ -338,7 +338,7 @@ func TestSyncChangedPathPlanRemoteForceReplacePreservesMissingOwnedMember(t *tes
 func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 	t.Parallel()
 	run := func(t *testing.T, unrelatedRoots int) (
-		providerCalls, unrelatedDiscoveries, globalLinkPasses int,
+		providerCalls, unrelatedProviders, unrelatedDiscoveries, globalLinkPasses int,
 	) {
 		t.Helper()
 		database := dbtest.OpenTestDB(t)
@@ -356,6 +356,7 @@ func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 			agent: unrelatedAgent, caps: changedPathPlanCapabilities(),
 		}
 		unrelatedFactory.provider = func(parser.ProviderConfig) *changedPathPlanProvider {
+			unrelatedProviders++
 			return &changedPathPlanProvider{discoveries: &unrelatedDiscoveries}
 		}
 		roots := make([]string, 0, unrelatedRoots)
@@ -385,22 +386,24 @@ func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 		ctx := context.WithValue(
 			t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics,
 		)
+		unrelatedProviders = 0 // the engine constructs each provider once at start
 		result, err := engine.SyncChangedPathPlanContext(ctx, ChangedPathPlan{
 			Files: []parser.DiscoveredFile{file},
 		}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, result.FilesProcessed)
-		return len(provider.Calls), unrelatedDiscoveries,
+		return len(provider.Calls), unrelatedProviders, unrelatedDiscoveries,
 			metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses
 	}
 
 	var baselineCalls int
 	for _, cardinality := range []int{1, 1_000, 10_000} {
-		calls, unrelated, globalLinks := run(t, cardinality)
+		calls, providers, unrelated, globalLinks := run(t, cardinality)
 		if cardinality == 1 {
 			baselineCalls = calls
 		}
 		assert.Equal(t, baselineCalls, calls)
+		assert.Zero(t, providers, "a planned source must not construct unrelated providers")
 		assert.Zero(t, unrelated)
 		assert.Zero(t, globalLinks,
 			"bounded changed-path work must not invoke archive-wide linking")

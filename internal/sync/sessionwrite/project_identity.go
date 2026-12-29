@@ -102,6 +102,7 @@ func (w *Writer) projectIdentityObservation(
 }
 
 func (w *Writer) projectIdentityObservationForWrite(
+	ctx context.Context,
 	pw PendingWrite,
 	s db.Session,
 ) (export.ProjectIdentityObservation, bool) {
@@ -109,6 +110,9 @@ func (w *Writer) projectIdentityObservationForWrite(
 		return export.ProjectIdentityObservation{}, false
 	}
 	if obs, ok := w.originProjectIdentityObservation(s, pw.Sess.GitRemote); ok {
+		return obs, true
+	}
+	if obs, ok := w.storedOriginCheckout(ctx, pw, s); ok {
 		return obs, true
 	}
 	obs, ok := w.projectIdentityObservation(s)
@@ -124,7 +128,7 @@ func (w *Writer) projectIdentityObservationForWrite(
 
 // Worktree associations are verified when the session file is parsed; when the checkout can't be verified then, the relationship stays unknown until the file changes or a full resync.
 func (w *Writer) projectIdentityObservationForFullParse(ctx context.Context, pw PendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
-	obs, ok := w.projectIdentityObservationForWrite(pw, s)
+	obs, ok := w.projectIdentityObservationForWrite(ctx, pw, s)
 	if ok && !obs.OriginImported {
 		obs = w.withSourceRecordedRoot(obs, pw, s)
 		if strings.TrimSpace(s.GitBranch) == "" && s.ID != "" {

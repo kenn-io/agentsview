@@ -127,7 +127,7 @@ func (db *DB) SaveImageText(ctx context.Context, hash string, identity ocr.Ident
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache WHERE image_hash=? AND processor<>? AND EXISTS (SELECT 1 FROM image_text_cache WHERE image_hash=? AND processor=? AND succeeded=1)`, hash, identity.Fingerprint, hash, identity.Fingerprint); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache WHERE image_hash=? AND processor<>? AND EXISTS (SELECT 1 FROM image_text_cache WHERE image_hash=? AND processor=? AND succeeded=1 AND text<>'')`, hash, identity.Fingerprint, hash, identity.Fingerprint); err != nil {
 		return err
 	}
 	// Advance the mirror cursor without invalidating Recall's content stamp.

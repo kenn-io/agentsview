@@ -143,6 +143,10 @@ The latest release is
 
 **Bug fixes**
 
+- The Friction Log now reviews your longest sessions. It skips a session only
+  above 100,000 message, tool-call, and result-event rows or 128 MiB of text, up
+  from 2,000 rows or 4 MiB. After the upgrade, AgentsView reviews every session
+  again once in the background, including the ones it skipped before.
 - Keep saved chats, pins, stars, and names while a transcript holds no messages.
   New messages Claude or Codex later write to that file can replace the saved
   ones. Factory, CodeBuddy, Grok, Junie, Tau, and the Hermes and Augure Desktop

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -273,7 +274,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			database, engine, repo, first, runGit := commitTrailerFixture(t)
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine.emitter = emitter
 			if tt.wrapper {
 				engine.ReconcileCommitTrailers(t.Context())
@@ -281,7 +282,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				unchanged := engine.SyncAll(t.Context(), nil)
 				assert.False(t, unchanged.ChangedArchive())
 			}
-			assert.Empty(t, emitter.got())
+			assert.Empty(t, emitter.Scopes())
 
 			runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Later\n\nAgent-Session: claude:editor-session")
 			second := runGit(repo, "rev-parse", "HEAD")
@@ -296,7 +297,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				require.Len(t, list.Commits, 1)
 				assert.Equal(t, first, list.Commits[0].SHA)
 				assert.Equal(t, "trailer", list.Commits[0].Source)
-				assert.Empty(t, emitter.got())
+				assert.Empty(t, emitter.Scopes())
 			}
 
 			if tt.wrapper {
@@ -308,7 +309,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				assert.True(t, stats.ChangedArchive())
 				assert.Equal(t, 1, engine.LastSyncStats().LinksUpdated)
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits[0].Links, 1)
@@ -324,7 +325,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				unchanged := engine.SyncAll(t.Context(), nil)
 				assert.False(t, unchanged.ChangedArchive())
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 		})
 	}
 }

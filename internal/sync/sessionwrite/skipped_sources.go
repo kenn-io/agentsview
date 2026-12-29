@@ -125,15 +125,15 @@ func NormalizeSourceHashSkipCache(
 }
 
 // CacheSkip records a file so it won't be retried until its mtime changes.
-// The returned work count measures sibling-index probes and is used by the
-// cardinality regression to keep watcher-time work independent of cache size.
+// It finds an older entry of the same source through SkipHashKeys and never
+// scans the cache, so a watcher event costs the same in every archive.
 func (w *Writer) CacheSkip(
 	path string, mtime int64, sourceFingerprint ...string,
-) int {
+) {
 	w.SkipMu.Lock()
 	old, exists := w.SkipCache[path]
 	previousSize, previouslyDirty := len(w.SkipCache), w.SkipCacheDirty
-	work := w.RemoveSkipHashSiblingsLocked(path)
+	w.RemoveSkipHashSiblingsLocked(path)
 	if !exists || old != mtime {
 		w.SkipCacheDirty = true
 	}
@@ -157,10 +157,9 @@ func (w *Writer) CacheSkip(
 		delete(w.SkipFingerprints, path)
 	}
 	w.SkipMu.Unlock()
-	return work
 }
 
-func (w *Writer) RemoveSkipHashSiblingsLocked(path string) int {
+func (w *Writer) RemoveSkipHashSiblingsLocked(path string) {
 	before := len(w.SkipCache)
 	defer func() { w.SkipCacheDirty = w.SkipCacheDirty || len(w.SkipCache) != before }()
 	if w.SkipHashKeys == nil {
@@ -175,7 +174,7 @@ func (w *Writer) RemoveSkipHashSiblingsLocked(path string) int {
 			delete(w.SkipFingerprints, sibling)
 			delete(w.SkipHashKeys, path)
 		}
-		return 1
+		return
 	}
 	delete(w.SkipCache, base)
 	delete(w.SkipFingerprints, base)
@@ -184,5 +183,4 @@ func (w *Writer) RemoveSkipHashSiblingsLocked(path string) int {
 		delete(w.SkipFingerprints, sibling)
 		delete(w.SkipHashKeys, base)
 	}
-	return 2
 }

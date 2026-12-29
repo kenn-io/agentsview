@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -34,7 +35,7 @@ func importRepositoryTouchSession(t *testing.T, agent parser.AgentType, sourceRo
 	parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
 	require.NoError(t, err)
 	require.Len(t, parsed.Results, 1)
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	writer := newTestWriter(t, database, &Writer{Machine: "local"})
 	result := parsed.Results[0].Result
@@ -179,7 +180,7 @@ func TestRepositoryTouchScopeFailureRetriesSessionWrite(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			ctx := t.Context()
-			database := openTestDB(t)
+			database := dbtest.OpenTestDB(t)
 			raw, err := sql.Open("sqlite3", database.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = raw.Close() })
@@ -209,7 +210,7 @@ func TestRepositoryTouchScopeFailureRetriesSessionWrite(t *testing.T) {
 
 func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
 	t.Parallel()
-	database := openTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	database.SetArchiveContent(config.ArchiveContentTranscripts)
 	root := t.TempDir()
 	checkout := filepath.Join(root, "app")

@@ -68,22 +68,40 @@ func TestMarkdownExportMasksSecretsInToolArguments(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "creds.txt", "unmasked arguments are kept")
 }
 
-func TestSessionExportRevealRejectsProxiedCallers(t *testing.T) {
+func TestRevealRequiresDirectLoopback(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
+	te.srv.SetGithubToken("fixture-token")
 	seedSecretSession(t, te)
+	assertStatus(t, te.post(t, "/api/v1/secrets/scan", ""), http.StatusOK)
 
 	for _, tc := range []struct {
 		method, path string
 	}{
 		{http.MethodGet, "/api/v1/sessions/leaky/export?reveal=true"},
 		{http.MethodGet, "/api/v1/sessions/leaky/md?reveal=true"},
-		{http.MethodPost, "/api/v1/sessions/leaky/publish?reveal=true"},
+		{http.MethodGet, "/api/v1/search/content?pattern=deploy&reveal=true"},
+		{http.MethodGet, "/api/v1/secrets?reveal=true"},
+		// A missing session keeps the direct request from publishing a Gist.
+		{http.MethodPost, "/api/v1/sessions/missing/publish?reveal=true"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			w := te.wrappedRequest(tc.method, tc.path,
-				withHeader("X-Forwarded-For", "203.0.113.10"))
-			assert.Equal(t, http.StatusForbidden, w.Code, "body: %s", w.Body.String())
-			assert.NotContains(t, w.Body.String(), exportFakeAWSKey)
+			t.Parallel()
+			w := te.wrappedRequest(tc.method, tc.path)
+			if tc.method == http.MethodPost {
+				assertStatus(t, w, http.StatusNotFound)
+			} else {
+				assertStatus(t, w, http.StatusOK)
+				assert.Contains(t, w.Body.String(), exportFakeAWSKey)
+			}
+			for _, header := range proxyHeaders {
+				t.Run(header.name, func(t *testing.T) {
+					w := te.wrappedRequest(tc.method, tc.path, withHeader(header.name, header.value))
+					assertStatus(t, w, http.StatusForbidden)
+					assertErrorResponse(t, w, "reveal is only permitted from localhost")
+					assert.NotContains(t, w.Body.String(), exportFakeAWSKey)
+				})
+			}
 		})
 	}
 }
