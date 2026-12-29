@@ -16,9 +16,20 @@ func ReplayT3Delegations(ctx context.Context, path, dataDir string, database *ar
 	if err != nil || len(pairs) == 0 {
 		return false, err
 	}
+	children := make([]string, len(pairs))
+	for i, pair := range pairs {
+		children[i] = pair.Child
+	}
+	stored, err := database.SessionExternalParentsBySession(ctx, children)
+	if err != nil {
+		return false, err
+	}
 	var parents []string
 	runs := make(map[string][]string)
 	for _, pair := range pairs {
+		if _, linked := stored[pair.Child]; linked {
+			continue
+		}
 		if runs[pair.Parent] == nil {
 			parents = append(parents, pair.Parent)
 		}

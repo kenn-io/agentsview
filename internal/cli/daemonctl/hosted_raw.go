@@ -75,7 +75,7 @@ func OpenServeDBWith(ctx context.Context, cfg config.Config, openArchive func(co
 		database, err := OpenReadOnlyDB(ctx, cfg)
 		return database, nil, err
 	}
-	return OpenWriteDBWith(ctx, cfg, openArchive)
+	return openLockedArchive(ctx, cfg, openArchive)
 }
 
 func RequireNoPendingCompaction(path string) error {

@@ -273,7 +273,7 @@ func OpenWriteDB(
 // Explicit ownership adoption uses the same writer exclusion and interrupted
 // compaction recovery as every other direct archive write, before normal
 // startup can require an ownership choice.
-func OpenWriteDBWith(
+func openLockedArchive(
 	ctx context.Context, cfg config.Config,
 	openArchive func(context.Context, config.Config) (*archivedb.DB, error),
 ) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
@@ -305,6 +305,19 @@ func OpenWriteDBWith(
 	if err := applyCursorSecret(database, cfg); err != nil {
 		database.Close()
 		_ = lock.Close()
+		return nil, nil, err
+	}
+	return database, lock, nil
+}
+
+// OpenWriteDBWith replays pending links for direct commands. The daemon
+// runs both jobs through its poller after opening the archive.
+func OpenWriteDBWith(
+	ctx context.Context, cfg config.Config,
+	openArchive func(context.Context, config.Config) (*archivedb.DB, error),
+) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
+	database, lock, err := openLockedArchive(ctx, cfg, openArchive)
+	if err != nil {
 		return nil, nil, err
 	}
 	if !runningAsSyncWorker() {

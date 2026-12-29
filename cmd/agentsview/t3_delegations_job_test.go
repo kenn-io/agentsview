@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,11 +61,12 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 		name        string
 		noSync      bool
 		archiveOnly bool
-		linked      bool
+		serve       bool
 	}{
-		{"direct write links", false, false, true},
-		{"no_sync skips", true, false, false},
-		{"archive-only skips", false, true, false},
+		{name: "direct write links"},
+		{name: "serve leaves links to the poller", serve: true},
+		{name: "no_sync skips T3", noSync: true},
+		{name: "archive-only skips T3", archiveOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -80,20 +82,33 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 			dbtest.SeedSession(t, seed, t3JobOrchestrator, "project")
 			dbtest.SeedSession(t, seed, t3JobCodex, "project")
+			dbtest.SeedSession(t, seed, t3JobAgy, "project")
+			require.NoError(t, daemonctl.SavePendingLaunch(cfg.DataDir, t3JobAgy, t3JobOrchestrator, time.Now()))
 			if tc.archiveOnly {
 				require.NoError(t, seed.EnableArchiveOnly(t.Context()))
 			}
 			require.NoError(t, seed.Close())
 
-			database, lock, err := daemonctl.OpenWriteDBWith(t.Context(), cfg, daemonctl.OpenDB)
+			open := daemonctl.OpenWriteDBWith
+			if tc.serve {
+				open = daemonctl.OpenServeDBWith
+			}
+			database, lock, err := open(t.Context(), cfg, daemonctl.OpenDB)
 			require.NoError(t, err)
 			t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 			children, err := database.GetChildSessions(t.Context(), t3JobOrchestrator)
 			require.NoError(t, err)
-			if tc.linked {
-				assert.Len(t, children, 1)
-			} else {
-				assert.Empty(t, children)
+			var ids []string
+			for _, child := range children {
+				ids = append(ids, child.ID)
+			}
+			switch {
+			case tc.serve:
+				assert.Empty(t, ids)
+			case tc.noSync || tc.archiveOnly:
+				assert.Equal(t, []string{t3JobAgy}, ids)
+			default:
+				assert.ElementsMatch(t, []string{t3JobAgy, t3JobCodex}, ids)
 			}
 		})
 	}
