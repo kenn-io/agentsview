@@ -41,10 +41,10 @@ func ReplayT3Delegations(ctx context.Context, path, dataDir string, database *ar
 	moved := false
 	for _, parent := range parents {
 		changed, err := database.SaveLaunchedRuns(ctx, parent, runs[parent], skip)
+		moved = moved || changed
 		if err != nil {
 			return moved, err
 		}
-		moved = moved || changed
 	}
 	return moved, nil
 }

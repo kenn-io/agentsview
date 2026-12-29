@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,6 +87,36 @@ func TestReplayT3Delegations(t *testing.T) {
 	require.NotNil(t, child)
 	assert.Nil(t, child.ParentSessionID)
 	assert.Empty(t, child.RelationshipType)
+}
+
+func TestReplayT3DelegationsReportsCommittedBatchOnError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	statePath := filepath.Join(dir, "statev2.sqlite")
+	children := make(map[string]dbtest.T3Delegate)
+	for i := range 1000 {
+		children[fmt.Sprintf("%03d", i)] = dbtest.T3Delegate{
+			Driver: "claudeAgent", NativeID: fmt.Sprintf("22222222-2222-4222-8222-%012d", i),
+		}
+	}
+	dbtest.WriteT3Delegations(t, statePath, t3Orchestrator, children)
+	dbtest.SeedSession(t, database, t3Orchestrator, "project")
+	dbtest.SeedSession(t, database, children["000"].NativeID, "project")
+	_, err := database.Writer().Exec(ctx, `CREATE TRIGGER fail_last_link
+		BEFORE INSERT ON session_external_parents WHEN NEW.session_id LIKE '%999'
+		BEGIN SELECT RAISE(ABORT, 'last link failed'); END`)
+	require.NoError(t, err)
+
+	moved, err := service.ReplayT3Delegations(ctx, statePath, dir, database)
+	require.ErrorContains(t, err, "last link failed")
+	assert.True(t, moved)
+	link, err := database.GetSessionExternalParent(ctx, children["000"].NativeID)
+	require.NoError(t, err)
+	assert.Equal(t, t3Orchestrator, link.ParentSessionID)
+	_, err = database.GetSessionExternalParent(ctx, children["999"].NativeID)
+	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 // addDelegate adds one more delegated thread to a state database written by
