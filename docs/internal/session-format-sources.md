@@ -3745,22 +3745,12 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     watcher listing therefore also reads `message.time_updated` from the newest
     message with `time.completed` in each v1 session whose
     `session.time_updated` is in the last 24 hours, and keeps the session when
-    that time is above the stored composite. It skips unfinished messages
-    because a queued prompt can be newer than the reply. The read needs
-    composite support and a `message` index starting with
-    `(session_id, time_created)`. A turn that finishes more than 24 hours after
-    the session row's last update waits for a complete check or the session's
-    next prompt. When the session row does not move, these still wait for a
-    complete check or a newer finished reply:
-
-    - Edits to parts alone, or to a message other than the newest finished one.
-    - Child edits in `session_v2` sessions, or in databases without that index.
-    - A reply saved in the same millisecond as the newest archived child or
-      session row time.
-
-    Discovery passes that list only timestamps do not read replies, so a reply
-    finished while AgentsView was stopped waits for a complete check or the next
-    OpenCode write.
+    that time is above the stored composite. The read needs composite support
+    and a `message` index starting with `(session_id, time_created)`. A turn
+    that finishes more than 24 hours after the session row's last update waits
+    for a complete check or the session's next prompt. So does a reply saved in
+    the same millisecond as the newest archived time. Other child-only edits
+    still wait as described below.
 
     Workers restore prior SQLite state and the original verification time from
     durable sync metadata. Native identity and counter rollback checks reject
