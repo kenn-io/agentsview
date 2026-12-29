@@ -1505,15 +1505,17 @@ func TestDeferredAutomationAuditAllowsSync(t *testing.T) {
 	d := seedDeferredAutomationAudit(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
+	require.NoError(t, err)
+	require.NotNil(t, audit)
 	// Occupy both the writer lock and its single connection during the scan.
 	tx, err := d.Writer().Begin(ctx)
 	require.NoError(t, err)
 	d.Mu.Lock()
-	audit, err := db.ReadDeferredAutomationAuditForTest(d, ctx)
+	err = db.ReadDeferredAutomationAuditForTest(d, ctx, audit)
 	d.Mu.Unlock()
 	require.NoError(t, tx.Rollback())
 	require.NoError(t, err)
-	require.NotNil(t, audit)
 
 	// Simulate sync writing under the previous rules after the read.
 	db.SetUserAutomationPrefixes(nil)
@@ -1539,9 +1541,10 @@ func TestDeferredAutomationAuditAllowsSync(t *testing.T) {
 func TestDeferredAutomationAuditRestartsAfterRulesRevert(t *testing.T) {
 	d := seedDeferredAutomationAudit(t)
 	ctx := t.Context()
-	audit, err := db.ReadDeferredAutomationAuditForTest(d, ctx)
+	audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
 	require.NoError(t, err)
 	require.NotNil(t, audit)
+	require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
 	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
 	var marked int
 	const count = "SELECT count(*) FROM sessions WHERE is_automated = 1"
@@ -1553,4 +1556,55 @@ func TestDeferredAutomationAuditRestartsAfterRulesRevert(t *testing.T) {
 	reopened := coretest.OpenAt(t, path)
 	require.NoError(t, reopened.Reader().QueryRow(ctx, count).Scan(&marked))
 	assert.Zero(t, marked)
+}
+
+func TestDeferredAutomationAuditBatchesExistingFlags(t *testing.T) {
+	d := seedDeferredAutomationAudit(t)
+	ctx := t.Context()
+	_, err := d.Writer().Exec(ctx, `WITH RECURSIVE n(i) AS (
+		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 1001
+	) INSERT INTO sessions(id, project, agent, user_message_count, first_message)
+	SELECT 'old-' || i, 'proj', 'claude', 1, 'Analyze the report.' FROM n`)
+	require.NoError(t, err)
+	audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
+	require.NoError(t, err)
+	require.NotNil(t, audit)
+	require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
+	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
+	var marked int
+	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT count(*) FROM sessions
+		WHERE id LIKE 'old-%' AND is_automated = 1 AND automation_audit = 0`).Scan(&marked))
+	assert.Equal(t, 1001, marked)
+}
+
+func TestDeferredAutomationAuditDiscardsSupersededRead(t *testing.T) {
+	for _, mode := range []string{"completed audit", "writer handoff", "replacement without hash"} {
+		t.Run(mode, func(t *testing.T) {
+			d := seedDeferredAutomationAudit(t)
+			ctx := t.Context()
+			audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
+			require.NoError(t, err)
+			require.NotNil(t, audit)
+			require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "stable", []db.Message{coretest.UserMsg("stable", 0, "Explain this function.")}))
+			require.NoError(t, d.ForceBackfillIsAutomated(ctx))
+			switch mode {
+			case "writer handoff":
+				require.NoError(t, d.CloseWriter())
+				require.NoError(t, d.ReopenWriter())
+			case "replacement without hash":
+				// A failed rebuild can leave the replacement without a hash.
+				_, err := d.Writer().Exec(ctx, "DELETE FROM stats WHERE key = ?", db.ClassifierHashKey)
+				require.NoError(t, err)
+				require.NoError(t, d.CloseConnections(ctx))
+				require.NoError(t, d.Reopen())
+			}
+			require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
+			require.NoError(t, db.FinishDeferredAutomationAuditForTest(d, ctx, audit))
+			s, err := d.GetSession(ctx, "stable")
+			require.NoError(t, err)
+			require.NotNil(t, s)
+			assert.False(t, s.IsAutomated)
+		})
+	}
 }

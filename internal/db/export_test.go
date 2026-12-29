@@ -41,6 +41,7 @@ const (
 
 var (
 	ApplyDeferredAutomationAuditForTest                 = (*DB).applyDeferredAutomationAudit
+	PrepareDeferredAutomationAuditForTest               = (*DB).prepareDeferredAutomationAudit
 	ReadDeferredAutomationAuditForTest                  = (*DB).readDeferredAutomationAudit
 	FinishDeferredAutomationAuditForTest                = (*DB).finishDeferredAutomationAudit
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
