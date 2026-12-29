@@ -466,6 +466,36 @@ func TestFormatToolUseVariants(t *testing.T) {
 			"[Write: new.go]",
 		},
 		{
+			"create_file (Rovo)",
+			`{"type":"tool_use","name":"create_file","input":{"file_path":"new.go","initial_content":""}}`,
+			"[Write: new.go]",
+		},
+		{
+			"open_files (Rovo)",
+			`{"type":"tool_use","name":"open_files","input":{"file_paths":["a.go","b.go"]}}`,
+			"[Read: a.go, b.go]",
+		},
+		{
+			"expand_code_chunks (Rovo)",
+			`{"type":"tool_use","name":"expand_code_chunks","input":{"file_path":"a.go","patterns":["func main"]}}`,
+			"[Read: a.go]",
+		},
+		{
+			"find_and_replace_code (Rovo)",
+			`{"type":"tool_use","name":"find_and_replace_code","input":{"file_path":"a.go","find":"x","replace":"y"}}`,
+			"[Edit: a.go]",
+		},
+		{
+			"delete_file (Rovo)",
+			`{"type":"tool_use","name":"delete_file","input":{"file_path":"old.go"}}`,
+			"[Delete: old.go]",
+		},
+		{
+			"move_file (Rovo)",
+			`{"type":"tool_use","name":"move_file","input":{"file_path":"old.go","new_path":"new.go"}}`,
+			"[Move: old.go]",
+		},
+		{
 			"shell_command",
 			`{"type":"tool_use","name":"shell_command","input":{"command":"echo hi"}}`,
 			"[Bash]\n$ echo hi",

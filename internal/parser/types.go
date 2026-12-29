@@ -102,6 +102,7 @@ const (
 	AgentFreebuff       AgentType = "freebuff"
 	AgentCrush          AgentType = "crush"
 	AgentMuse           AgentType = "muse"
+	AgentRovo           AgentType = "rovo"
 )
 
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
@@ -1366,6 +1367,19 @@ var Registry = []AgentDef{
 		DefaultDirs:       []string{".local/share/muse/sessions"},
 		IDPrefix:          "muse:",
 		FileBased:         true,
+	},
+	{
+		// Rovo CLI keeps sessions in ~/.rovo/sessions. The Rovo Dev CLI it
+		// replaces used ~/.rovodev/sessions, and Rovo CLI copies those
+		// sessions into its own root under the same IDs, so the provider
+		// reads both and keeps the first root that holds an ID.
+		Type:        AgentRovo,
+		DisplayName: "Rovo CLI",
+		EnvVar:      "ROVO_SESSIONS_DIR",
+		ConfigKey:   "rovo_dirs",
+		DefaultDirs: []string{".rovo/sessions", ".rovodev/sessions"},
+		IDPrefix:    "rovo:",
+		FileBased:   true,
 	},
 }
 

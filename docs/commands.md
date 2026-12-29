@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-24
+last_edited: 2026-12-29
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -3560,6 +3560,7 @@ agentsview help
 | `QWENPAW_DIR`                         | `~/.copaw/workspaces` if `~/.copaw` exists, else `~/.qwenpaw/workspaces`        | QwenPaw workspaces directory                                                                                    |
 | `REASONIX_DIR`                        | `~/.reasonix` and `~/AppData/Roaming/reasonix`                                  | Reasonix data directory                                                                                         |
 | `ROOCODE_DIR`                         | (platform-specific)                                                             | RooCode VS Code extension data directory                                                                        |
+| `ROVO_SESSIONS_DIR`                   | `~/.rovo/sessions` and `~/.rovodev/sessions`                                    | Rovo CLI sessions directory; replaces both defaults                                                             |
 | `SHELLEY_DIR`                         | `~/.config/shelley`                                                             | Shelley data directory                                                                                          |
 | `TRAE_DIR`                            | (platform-specific)                                                             | Trae editor user-data directory                                                                                 |
 | `VISUALSTUDIO_COPILOT_DIR`            | (platform-specific)                                                             | Visual Studio Copilot traces directory                                                                          |

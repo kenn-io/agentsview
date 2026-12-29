@@ -910,6 +910,7 @@ keeps the default directories.
 | QwenPaw               | `~/.copaw/workspaces/` if `~/.copaw/` exists, otherwise `~/.qwenpaw/workspaces/`                                                                                 | JSON session files                                                                                                                                            |
 | Reasonix              | `~/.reasonix/` and `~/AppData/Roaming/reasonix/`                                                                                                                 | JSONL sessions plus `.jsonl.meta` sidecars                                                                                                                    |
 | RooCode               | (platform-specific, see below)                                                                                                                                   | `history_item.json` + `ui_messages.json` per task                                                                                                             |
+| Rovo CLI              | `~/.rovo/sessions/` and `~/.rovodev/sessions/`                                                                                                                   | `<session-id>/session_context.json` per session; override with `ROVO_SESSIONS_DIR`                                                                            |
 | Shelley               | `~/.config/shelley/`                                                                                                                                             | SQLite database (`shelley.db`)                                                                                                                                |
 | Visual Studio Copilot | (platform-specific, see below)                                                                                                                                   | Trace JSONL files                                                                                                                                             |
 | VS Code Copilot       | (platform-specific, see below)                                                                                                                                   | JSON / JSONL per session                                                                                                                                      |
@@ -1043,6 +1044,18 @@ Subagent runs under `subagent/<child-id>/` appear as child sessions of the
 session that holds them. AgentsView ignores Muse's generated session names such
 as `quiet-lyra` as titles, while keeping any name you set. To use another
 sessions root, set `MUSE_SESSIONS_DIR` or `agents.muse.dirs`.
+
+**Rovo CLI.** Rovo CLI keeps each session in
+`~/.rovo/sessions/<session-id>/session_context.json`, and the Rovo Dev CLI
+before it used `~/.rovodev/sessions/`. AgentsView reads both. Rovo CLI copies
+Rovo Dev sessions into its own folder under the same id, so when both folders
+hold a session AgentsView shows the copy in `~/.rovo/sessions/`. AgentsView
+shows prompts, replies, tool calls and results, compaction summaries, and
+per-reply token usage. Harness text that Rovo sends as user input, such as
+system reminders, is kept but hidden like other system messages. Subagent
+histories under `subagents/` are not imported yet. To read one other folder,
+set `ROVO_SESSIONS_DIR`. To read several, list them in `agents.rovo.dirs`; the
+first folder that holds a session wins.
 
 **Qoder default directories.** Qoder discovery includes the legacy
 `~/.qoder/projects/` and `~/.qoderwork/projects/` export roots, the Qoder CLI CN
@@ -1569,6 +1582,7 @@ export QWEN_PROJECTS_DIR=~/custom/qwen
 export QWENPAW_DIR=~/custom/qwenpaw
 export REASONIX_DIR=~/custom/reasonix
 export ROOCODE_DIR=~/custom/roocode
+export ROVO_SESSIONS_DIR=~/custom/rovo/sessions
 export SHELLEY_DIR=~/custom/shelley
 export TRAE_DIR=~/custom/trae/User
 export TRAEX_SESSIONS_DIR=~/custom/trae/cli/sessions
@@ -3112,7 +3126,7 @@ fallback pass first compares each root's session files against the previous pass
 by size, modification time, change time, and file identity. Those providers are
 Amp, Codex Cloud, DeepSeek TUI, Direct API, gptme, iFlow, Kimi Work, Kiro IDE,
 Muse Code, OhMyPi, OMO, Open Code Review, Pi, Prime Agent, Qwen Code, QwenPaw,
-StepCode, Tau, WorkBuddy, and Zencoder. It syncs only the files that changed,
+Rovo CLI, StepCode, Tau, WorkBuddy, and Zencoder. It syncs only the files that changed,
 the same way it handles a native file event. The pass reconciles the whole root
 instead on the first poll of that root, when a file has disappeared, when more
 than 1,024 files changed, or when it cannot compare a file (such as a symlinked

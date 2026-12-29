@@ -342,8 +342,9 @@ func FormatToolUseInput(name string, input gjson.Result) string {
 	// Amp tools
 	case "edit_file":
 		return fmt.Sprintf("[Edit: %s]", input.Get("path").Str)
+	// Amp names the target "path"; Rovo CLI names it "file_path".
 	case "create_file":
-		return fmt.Sprintf("[Write: %s]", input.Get("path").Str)
+		return fmt.Sprintf("[Write: %s]", resolveFilePath(input))
 	case "shell_command":
 		return "[Bash]\n$ " + input.Get("command").Str
 	case "glob":
@@ -360,6 +361,22 @@ func FormatToolUseInput(name string, input gjson.Result) string {
 		return fmt.Sprintf("[Find: %s]", input.Get("query").Str)
 	case "read_web_page":
 		return fmt.Sprintf("[Web: %s]", input.Get("url").Str)
+	// Rovo CLI tools
+	case "open_files":
+		var paths []string
+		input.Get("file_paths").ForEach(func(_, path gjson.Result) bool {
+			paths = append(paths, path.Str)
+			return true
+		})
+		return fmt.Sprintf("[Read: %s]", strings.Join(paths, ", "))
+	case "expand_code_chunks":
+		return fmt.Sprintf("[Read: %s]", input.Get("file_path").Str)
+	case "find_and_replace_code":
+		return fmt.Sprintf("[Edit: %s]", input.Get("file_path").Str)
+	case "delete_file":
+		return fmt.Sprintf("[Delete: %s]", input.Get("file_path").Str)
+	case "move_file":
+		return fmt.Sprintf("[Move: %s]", input.Get("file_path").Str)
 	// Pi tools (lowercase variants)
 	case "read":
 		return fmt.Sprintf("[Read: %s]", resolveFilePath(input))

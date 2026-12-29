@@ -60,6 +60,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/qwenpaw"
 	"go.kenn.io/agentsview/internal/parser/reasonix"
 	"go.kenn.io/agentsview/internal/parser/roocode"
+	"go.kenn.io/agentsview/internal/parser/rovo"
 	"go.kenn.io/agentsview/internal/parser/shelley"
 	"go.kenn.io/agentsview/internal/parser/tau"
 	"go.kenn.io/agentsview/internal/parser/trae"
@@ -206,6 +207,8 @@ func providerFactoryForDef(def parser.AgentDef) parser.ProviderFactory {
 		return pi.NewProviderFactory(def)
 	case parser.AgentFx:
 		return fx.NewProviderFactory(def)
+	case parser.AgentRovo:
+		return rovo.NewProviderFactory(def)
 	case parser.AgentTau:
 		return tau.NewProviderFactory(def)
 	case parser.AgentMusePersonal:

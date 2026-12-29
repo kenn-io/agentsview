@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-27
+last_edited: 2026-12-29
 ---
 
 # Session Format Source Inventory
@@ -8707,6 +8707,103 @@ schemas keep their existing ordering behavior.
   authorize a complete discovery or replacement. An unfinished header also
   defers parsing and makes discovery nonauthoritative until the rewrite
   completes.
+
+## Rovo CLI (`rovo`)
+
+- **Format:** Atlassian's Rovo CLI keeps one folder per session under
+  `~/.rovo/sessions/<session-id>/`; the Rovo Dev CLI it replaces used
+  `~/.rovodev/sessions/`. `session_context.json` holds the whole agent state
+  and is rewritten every turn. Its top-level keys include `id`, an integer
+  Unix-seconds `timestamp` that precedes the first message, `workspace_path`,
+  `prompts` (the prompts the user typed, in order), the session total `usage`,
+  `message_history`, and `deps.artifacts["metadata.json"]`, an embedded copy
+  of the sibling `metadata.json` that carries the session `title`.
+  `message_history` is pydantic-ai's message serialization: `request` messages
+  with `system-prompt`, `user-prompt`, `tool-return` and `retry-prompt` parts,
+  and `response` messages with `text`, `thinking`, `tool-call`,
+  `builtin-tool-call`, `builtin-tool-return` and `compaction` parts plus
+  `model_name`, `usage`, `finish_reason` and `timestamp`. Tool-call `args` is
+  an object or a JSON-encoded string. User-prompt `content` is a string or a
+  list of strings and `binary` items. The folder also holds `metadata.json`,
+  `subagents/<id>/session_context.json` and `session_end_transcripts/`.
+- **Evidence:** `source`.
+- **Upstream:** Rovo CLI's own code is not public: release 202612.18.1 ships as
+  a bundled Python application whose code is obfuscated, with
+  `pydantic_ai_slim` 1.96.1 inside. The message history is pydantic-ai's
+  serialization, so the source cited here is that library, not Rovo's own
+  producer code. Clone `https://github.com/pydantic/pydantic-ai.git` at
+  `c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6` (tag `v1.96.1`): the part kinds,
+  `RetryPromptPart`, `CompactionPart`, `ToolCallPart.args` and `FinishReason`
+  match
+  [`messages.py`](https://github.com/pydantic/pydantic-ai/blob/c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6/pydantic_ai_slim/pydantic_ai/messages.py),
+  and the token fields, including the deprecated `request_tokens` and
+  `response_tokens` aliases, match
+  [`usage.py`](https://github.com/pydantic/pydantic-ai/blob/c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6/pydantic_ai_slim/pydantic_ai/usage.py).
+  The folder layout also appears in two readable first-party files, checked
+  2026-12-29 against release 202612.18.1. The launcher written by the
+  [installer](https://acli.atlassian.com/plugins/rovodev/install) starts one
+  binary as either product and reads `workspace_path` from
+  `~/.rovo/sessions/<id>/session_context.json` or its `~/.rovodev/` twin. The
+  bundled `auto-jira-update` skill documents `metadata.json`,
+  `message_history`, the `request` and `response` kinds, and the text, tool-call
+  and tool-result part fields. The remaining top-level keys come from recorded
+  artifacts. Shapes were checked on 2026-12-26 against one machine's recorded sessions, counted
+  without copying any content; none is a repository fixture: 688 sessions in
+  `~/.rovo/sessions/` and 913 in `~/.rovodev/sessions/`, 1,599
+  `session_context.json` files in all. 471 ids were in both folders: 465
+  copies were byte-identical, 5 Rovo Dev copies had more messages because the
+  Rovo Dev CLI kept writing after Rovo CLI copied them, and one id had a
+  session file in only one folder. `internal/parser/testdata/rovo/` is
+  synthetic.
+- **Conversation mapping:** a `user-prompt` part whose text equals a `prompts`
+  entry is a user message. Rovo also sends harness text as `user-prompt`
+  parts, such as `<system-reminder>` blocks, iteration counters in older Rovo
+  Dev releases, and images a tool returned (133 list-content parts, each after
+  a tool return), so every other `user-prompt` part is stored as a system
+  message, with `[image]` or `[attachment]` for binary items. 16,694 `prompts`
+  entries matched a part; 153 matched none and are not rebuilt. `tool-return`
+  parts are tool results. pydantic-ai's `outcome` maps `success` to completed,
+  `failed` to errored and `denied` to denied; the recorded returns had
+  `success` (5,825, from 2026-09-27) or no outcome (54,023, up to 2026-10-02),
+  so the field arrived in a release around then. Result content is a string
+  except for 1,595 objects and 1,445 string lists from tools, 421 builtin
+  results and 135 validation-error lists, which are kept as JSON text. A
+  `retry-prompt` (3,286, each with `tool_name`) answers a call whose arguments
+  failed validation and is stored as that call's errored result. `compaction`
+  parts (7, each with Anthropic's readable summary) become compact boundaries.
+  Release note 202612.8.1 says compaction trims the request to the model
+  "while retaining the full stored session", so the document keeps the earlier
+  messages and the archive needs no compaction rule.
+  `thinking` text is kept when present, but all 6,185 recorded thinking parts
+  had empty content and a provider signature, so they add nothing. Builtin tool
+  calls and returns stay on their assistant message. `finish_reason` was
+  `tool_call`, `stop`, `length` or null. Requests from older releases have no
+  message `timestamp`, so the first part timestamp is used. About 80 older
+  sessions carry a title only in the sibling `metadata.json`; they show their
+  first prompt instead.
+- **Usage and cost:** current responses carry pydantic-ai `RequestUsage`, whose
+  `input_tokens` includes cache reads and writes: input equaled uncached input
+  plus `cache_read_tokens` plus `cache_write_tokens` in all 55,491 Anthropic
+  responses with a provider breakdown, and uncached input was never negative.
+  Agentsview stores `input_tokens - cache_read_tokens - cache_write_tokens` as
+  uncached input with the cache counts beside it. 1,092 responses from Rovo
+  Dev releases before pydantic-ai 1.0 carry `request_tokens` and
+  `response_tokens` with no cache split, stored as input and output. The
+  session total `usage` is not read: it differed from the summed responses in
+  39 of 1,599 sessions, where subagent and compaction requests add tokens that
+  no stored response records. Costs are computed from `model_name` with the
+  pricing catalog.
+- **Agentsview:** `internal/parser/rovo/rovo.go` and
+  `internal/parser/rovo/rovo_provider.go` read only
+  `<root>/<session-id>/session_context.json` and use `rovo:<session-id>`. Every
+  parse replaces the stored messages because Rovo rewrites the whole document.
+  Subagent histories are not imported. The recorded folders show Rovo CLI
+  copying Rovo Dev sessions into its own folder under the same id (the 471
+  shared ids above), so a session in an earlier configured root hides the same
+  id in later roots; the defaults list `~/.rovo/sessions` first. The check
+  stats one file per earlier root, so a watcher event stays bounded by the
+  changed path. When the earlier copy is deleted, the next full discovery
+  imports the later copy.
 
 [evener-source-1]: https://github.com/prime-radiant-inc/evener/blob/da7c06396c9848abfae362dcffce3861a6a0c95a/agent/transcript/transcript.go
 [evener-source-2]: https://github.com/prime-radiant-inc/evener/blob/da7c06396c9848abfae362dcffce3861a6a0c95a/agent/schema/turn.go
