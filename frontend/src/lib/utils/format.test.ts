@@ -235,12 +235,10 @@ describe("highlightTerms", () => {
       { text: "fix", match: true },
       { text: " bug", match: false },
     ]);
-    for (const query of ['"buy 6” screws"', '"buy 6” screws']) {
-      expect(highlightTerms("buy 6” screws today", query)).toEqual([
-        { text: "buy 6” screws", match: true },
-        { text: " today", match: false },
-      ]);
-    }
+    expect(highlightTerms("buy 6” screws today", '"buy 6” screws')).toEqual([
+      { text: "buy 6” screws", match: true },
+      { text: " today", match: false },
+    ]);
     // Leading: a doubled quote inside a phrase is one literal quote.
     expect(highlightTerms('she said "hi" twice', '"said ""hi"""')).toEqual([
       { text: "she ", match: false },

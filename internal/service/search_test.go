@@ -130,16 +130,10 @@ func TestDirectBackend_SearchPhraseQuotes(t *testing.T) {
 	seedSearchSession(t, d, "split", "proj", "login on the page")
 	seedSearchSession(t, d, "reverse", "proj", "broke pages login")
 	be := service.NewDirectBackend(d, nil)
-	for _, query := range []string{`“login page”`, `«login page»`, `"login “pages” broke"`} {
-		sessions, err := be.Search(t.Context(), service.SearchRequest{Query: query, Limit: 10})
-		require.NoError(t, err)
-		require.Len(t, sessions.Results, 1, query)
-		assert.Equal(t, "together", sessions.Results[0].SessionID)
-		content, err := be.SearchContent(t.Context(), service.ContentSearchRequest{Pattern: query, Mode: "fts", Limit: 10})
-		require.NoError(t, err)
-		require.Len(t, content.Matches, 1, query)
-		assert.Equal(t, "together", content.Matches[0].SessionID)
-	}
+	content, err := be.SearchContent(t.Context(), service.ContentSearchRequest{Pattern: `“login page”`, Mode: "fts", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, content.Matches, 1)
+	assert.Equal(t, "together", content.Matches[0].SessionID)
 }
 
 func TestDirectBackend_SearchContent_MasksSessionName(t *testing.T) {

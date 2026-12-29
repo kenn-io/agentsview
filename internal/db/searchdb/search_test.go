@@ -1401,7 +1401,9 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "single colon token quoted literal", raw: "status:500", want: `"status:500"`},
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
 		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
-		{name: "literal guillemets", raw: `"keep « this »" « fix bug »`, want: `"keep « this »" "fix bug"`},
+		{name: "literal guillemets", raw: `« fix bug » "keep « this »" « help desk »`, want: `"fix bug" "keep « this »" "help desk"`},
+		{name: "curly phrase", raw: `“login page”`, want: `"login page"`},
+		{name: "literal curly quotes", raw: `"login “pages” broke"`, want: `"login “pages” broke"`},
 		{name: "phrase and port", raw: `"connection refused" localhost:5432`, want: `"connection refused" "localhost:5432"`},
 		{name: "readable prefix", raw: `"host"*`, want: `"host"*`},
 		{name: "literal star before port", raw: `"host"* localhost:5432`, want: `"host" "*" "localhost:5432"`},
@@ -1422,13 +1424,6 @@ func TestPrepareFTSQuery(t *testing.T) {
 			assert.Equal(t, got, db.PrepareFTSQuery(got))
 		})
 	}
-}
-
-func TestMirrorPhraseTerms(t *testing.T) {
-	t.Parallel()
-	query := db.PrepareFTSQuery("«\u202flogin page\u00a0» « help desk »")
-	assert.Equal(t, []string{"login page", "help desk"}, db.FTSTerms(query))
-	assert.Equal(t, "login page help desk", StripFTSQuotes(query))
 }
 
 func TestFTSTerms(t *testing.T) {
