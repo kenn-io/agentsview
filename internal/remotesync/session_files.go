@@ -79,6 +79,7 @@ var sessionPatterns = map[parser.AgentType][]string{
 		"unified/*/generations/*/runtime-state.json",
 	},
 	parser.AgentPoolside: {"trajectory-*.ndjson"},
+	parser.AgentRovo:     {"*/session_context.json"},
 	parser.AgentCodebuff: {"*/chats/*/chat-messages.json", "*/chats/*/run-state.json", "*/chats/*/chat-meta.json"},
 }
 
