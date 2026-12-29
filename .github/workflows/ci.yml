@@ -45,7 +45,6 @@ jobs:
     outputs:
       groups: ${{ steps.changes.outputs.groups }}
       all: ${{ steps.changes.outputs.all }}
-      windows-lint: ${{ steps.windows_lint.outputs.needed }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'push' && !github.event.forced
@@ -93,22 +92,6 @@ jobs:
               - '.github/workflows/release-commands.yml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/actions.lock'
-
-      # The merge commit's first parent is the base branch.
-      - uses: actions/checkout@v7.0.1
-        if: github.event_name == 'pull_request'
-        with:
-          fetch-depth: 2
-          path: windows-lint-scope
-          persist-credentials: false
-
-      - name: Decide whether Windows lint can find anything new
-        if: github.event_name == 'pull_request'
-        id: windows_lint
-        working-directory: windows-lint-scope
-        run: |
-          needed="$(python3 scripts/windows-lint-needed.py HEAD^1)"
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
 
   release-commands:
     needs: changes
@@ -162,7 +145,19 @@ jobs:
       - name: Run Go linters
         run: make lint-workflow-retries lint-config-check lint-sql lint-golangci-ci
 
-      # A second run, because NilAway makes the cache less effective for all
+      # SQLite needs a C compiler for the system that the linters load it for.
+      - name: Install a C compiler for Windows
+        id: windows_cc
+        if: ${{ !cancelled() && github.event_name != 'merge_group' && steps.lint_tools.outcome == 'success' }}
+        run: |
+          kit-retry 3 5 sudo apt-get update
+          kit-retry 3 5 sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32
+
+      - name: Run Go linters for Windows
+        if: ${{ !cancelled() && steps.windows_cc.outcome == 'success' }}
+        run: make lint-golangci-windows
+
+      # A separate run, because NilAway makes the cache less effective for all
       # linters that share a run with it. Report its findings beside theirs.
       - name: Run NilAway
         if: ${{ !cancelled() && steps.lint_tools.outcome == 'success' }}
@@ -322,7 +317,6 @@ jobs:
           bash scripts/e2e-server_test.sh
           bash scripts/macos-watcher-tests_test.sh
           bash scripts/test-lease_test.sh
-          bash scripts/windows-lint-needed_test.sh
           bash desktop/scripts/test-repair-appimage-diricon.sh
 
   # Merge groups run these Linux suites. test-extended shares their steps and
@@ -331,12 +325,11 @@ jobs:
   test:
     needs: changes
     if: *go-lane
-    name: &go-test-name Go ${{ matrix.testSet == 'lint' && 'Lint' || 'Test' }} (${{ matrix.name }})
+    name: &go-test-name Go Test (${{ matrix.name }})
     runs-on: *linux-runner
     timeout-minutes: ${{ matrix.timeout }}
     env: &go-test-env
       DOWNLOAD_RETRY: kit-retry 3 5
-      MSYS2_PACKAGES: mingw-w64-x86_64-gcc ${{ matrix.testSet == 'lint' && 'make' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -381,7 +374,7 @@ jobs:
         with:
           msystem: MINGW64
           update: false
-          install: ${{ env.MSYS2_PACKAGES }}
+          install: mingw-w64-x86_64-gcc
           path-type: inherit
 
       - name: Setup MinGW (Windows, retry on transient failure)
@@ -391,7 +384,7 @@ jobs:
           release: false
           msystem: MINGW64
           update: false
-          install: ${{ env.MSYS2_PACKAGES }}
+          install: mingw-w64-x86_64-gcc
           path-type: inherit
 
       - name: Restore pricing snapshot
@@ -576,9 +569,9 @@ jobs:
 
       # These shards own the shared Linux and Windows caches, and their tests
       # compile every cgo package with SQLITE_NO_SYNC. Downstream jobs (Linux
-      # e2e, Windows lint, and Windows desktop builds) restore the cache and
-      # build with the default flags, so build those objects too, or the save
-      # prunes them and those jobs recompile SQLite and the packages above it.
+      # e2e and Windows desktop builds) restore the cache and build with the
+      # default flags, so build those objects too, or the save prunes them and
+      # those jobs recompile SQLite and the packages above it.
       - name: Warm default-flag builds for jobs that share the cache
         if: (matrix.testSet == 'linux' || matrix.testSet == 'windows-other') && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
         run: go build -tags "fts5" ./...
@@ -594,7 +587,7 @@ jobs:
 
       - name: Resolve linter version
         id: linter_version
-        if: runner.os == 'macOS' || (runner.os == 'Windows' && matrix.testSet == 'lint')
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           version="$(sed -nE "/^[[:space:]]*FASTGCL_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
@@ -603,50 +596,6 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Restore Windows linter cache
-        if: runner.os == 'Windows' && matrix.testSet == 'lint'
-        uses: $/.github/actions/go-cache-restore
-        with: &linter-cache
-          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
-          include-go-cache: "false"
-          owner: "true"
-          extra-path: ${{ runner.temp }}/golangci-lint
-
-      - name: Prepare Go linters (Windows)
-        id: prepare_windows_linter
-        if: runner.os == 'Windows' && matrix.testSet == 'lint'
-        shell: msys2 {0}
-        run: |
-          set -e
-          export GOBIN="$GOLANGCI_LINT_CACHE/bin"
-          linter_dir="$(cygpath -u "$GOBIN")"
-          export PATH="$linter_dir:$PATH"
-          if [ -f "$linter_dir/custom-gcl.exe" ]; then exit 0; fi
-          mkdir -p "$linter_dir"
-          kit-retry 3 5 make nilaway-golangci-build
-          mv custom-gcl.exe "$linter_dir/custom-gcl.exe"
-        env:
-          CGO_ENABLED: "1"
-          GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
-
-      - name: Run Go linters (Windows)
-        if: runner.os == 'Windows' && matrix.testSet == 'lint'
-        shell: pwsh
-        run: |
-          # Windows-only files never reach the Linux lint job.
-          $linterDir = Join-Path $env:GOLANGCI_LINT_CACHE 'bin'
-          $customLinter = Join-Path $linterDir 'custom-gcl.exe'
-          & $customLinter run ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        env:
-          CGO_ENABLED: "1"
-          GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
-
-      - name: Save Windows linter cache
-        if: ${{ !cancelled() && runner.os == 'Windows' && matrix.testSet == 'lint' && steps.prepare_windows_linter.outcome == 'success' }}
-        continue-on-error: true
-        uses: $/.github/actions/go-cache-save
 
       - name: Run pooled Go tests (macOS)
         if: runner.os == 'macOS'
@@ -689,7 +638,11 @@ jobs:
       - name: Restore macOS linter cache
         if: runner.os == 'macOS'
         uses: $/.github/actions/go-cache-restore
-        with: *linter-cache
+        with:
+          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
+          include-go-cache: "false"
+          owner: "true"
+          extra-path: ${{ runner.temp }}/golangci-lint
 
       - name: Prepare Go linters (macOS)
         id: prepare_macos_linter
@@ -745,25 +698,6 @@ jobs:
           - os: macos-latest
             name: macos-latest
             timeout: 40
-    steps: *go-test-steps
-
-  # The Linux lint job covers files that build on both systems, so a pull
-  # request runs this job only when scripts/windows-lint-needed.py finds a
-  # change it alone can check. Other events always run it.
-  lint-windows:
-    needs: changes
-    if: ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows-lint != 'false' && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go'))) }}
-    name: *go-test-name
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout }}
-    env: *go-test-env
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            name: windows-latest
-            testSet: lint
-            timeout: 21
     steps: *go-test-steps
 
   # Pull requests skip this job; see docs/agents/build.md#checks-that-wait-for-main.

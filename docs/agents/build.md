@@ -11,12 +11,6 @@ lanes when unavailable or on forced pushes), so frontend-only and docs-only
 merges skip unchanged Go and Windows shards without hiding an earlier failing or
 cancelled push.
 
-Windows lint checks only what the Linux lint job cannot: files that build on
-Windows but not on Linux, and the lint setup. A pull request runs it when
-`scripts/windows-lint-needed.py` finds such a change. Pushes to `main` that run
-the Go jobs always run it, which also catches a Windows-only file that a change
-elsewhere made unused.
-
 ## Merge queue checks
 
 Every PR runs the CI suite, except the
@@ -130,9 +124,9 @@ builds reuse compile results from test jobs and let local worktrees share one
 build cache. See the [README](../../README.md#shared-go-build-cache) for opting
 out and debugging.
 
-Windows Go test and lint jobs in `ci.yml` put caches and temp files under
-`RUNNER_TEMP`. Capture tests use a private system-drive temporary directory so
-ancestor permissions satisfy their checks.
+Windows Go test jobs in `ci.yml` put caches and temp files under `RUNNER_TEMP`.
+Capture tests use a private system-drive temporary directory so ancestor
+permissions satisfy their checks.
 
 ## Go and SQLite
 
@@ -185,6 +179,22 @@ version in `tools/go.mod`. That config must match the kit golangci plugin in
 `.custom-gcl.yml`. Bump both together with
 `go -C tools get -tool go.kenn.io/kit/cmd/kennlint@<version>` and
 `go -C tools mod tidy`. Renovate skips `tools/go.mod` for this reason.
+
+## Windows lint
+
+The Linux `lint` job runs the linters twice: for Linux, and with
+`make lint-golangci-windows` for Windows, so `_windows.go` files need no Windows
+runner. Merge groups skip the Windows run.
+
+- The run needs a C compiler for Windows (`gcc-mingw-w64-x86-64-win32` on Debian
+  and Ubuntu). Without one, Go turns cgo off for the other system,
+  `go-sqlite3` then lacks names such as `sqlite3.Error`, and every package
+  above it fails to type check.
+- It is a complete second run instead of `custom-gcl platforms`. That command
+  passes one `CC` to every system, and it misses findings that differ only
+  because the standard library or a dependency does.
+- Linting macOS files that use cgo needs Apple's SDK, so the macOS jobs lint
+  those packages.
 
 ## NilAway
 
