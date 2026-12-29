@@ -1933,7 +1933,7 @@ func stubOpenCodeSpecRoutes(spec *openCodeProviderSpec) *openCodeRouteCounters {
 		return yield(testOpenCodeProviderMeta(path, false))
 	}
 	spec.streamSQLiteWatermark = func(
-		ctx context.Context, path string, yield func(OpenCodeSessionMeta) error,
+		ctx context.Context, path string, _ bool, yield func(OpenCodeSessionMeta) error,
 	) error {
 		c.watermarkStream++
 		return yield(testOpenCodeProviderMeta(path, true))

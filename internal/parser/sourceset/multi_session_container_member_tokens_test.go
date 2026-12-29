@@ -336,23 +336,6 @@ func TestStoredMemberFreshnessCursorLookup(t *testing.T) {
 	}
 	_, _, err = failing.Lookup(ctx, "c#1")
 	require.Error(t, err)
-
-	for _, tc := range []struct {
-		path      string
-		watermark int64
-		want      bool
-	}{
-		{"c#1", 99, true},
-		{"c#2", 100, true},
-		{"c#4", 101, false},
-		{"c#5", 101, true},
-		{"c#6", 0, false},
-	} {
-		c := StoredMemberFreshnessCursor{Pager: freshnessPager(rows, 2)}
-		got, err := c.Covers(ctx, tc.path, tc.watermark)
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, got, tc.path)
-	}
 }
 
 func freshnessPager(

@@ -2224,6 +2224,35 @@ func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 		"watermark must exclude project and child times")
 }
 
+func TestOpenCodeFinishedReplyWatermark(t *testing.T) {
+	t.Parallel()
+	dbPath, seeder, db := opencodefixture.NewDB(t)
+	defer db.Close()
+	const start = 1700000000000
+	seeder.AddProject("project", "/workspace/app")
+	seeder.AddSession("session", "project", "", "Title", start, start)
+	seeder.AddMessage("reply", "session", start, start+2, `{"role":"assistant","time":{"completed":1700000000001}}`)
+	seeder.AddMessage("broken", "session", start+3, start+3, `{`)
+
+	check := func(want int64) {
+		t.Helper()
+		var metas []OpenCodeSessionMeta
+		err := forEachOpenCodeSessionWatermarkMeta(t.Context(), dbPath, true, func(meta OpenCodeSessionMeta) error {
+			metas = append(metas, meta)
+			return nil
+		})
+		require.NoError(t, err)
+		require.Len(t, metas, 1)
+		assert.True(t, metas[0].WatermarkOnly)
+		assert.Equal(t, want, metas[0].ReplyMtime)
+	}
+	check((start + 2) * 1_000_000)
+	_, err := db.ExecContext(t.Context(), `DROP INDEX message_session_time_created_id_idx;
+		CREATE INDEX message_session_idx ON message(session_id)`)
+	require.NoError(t, err)
+	check(0)
+}
+
 func TestOpenCodeChildDigestMetadataWatermarkNS(t *testing.T) {
 	t.Parallel()
 	agg := openCodeChildAggregate{
