@@ -26,6 +26,7 @@ func TestGetSessionUsageSplitResponseTotal(t *testing.T) {
 		{name: "pre-dedup session", dataVersion: db.ClaudeSplitResponseDataVersion - 1, stored: 925},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := testDB(t)
 			ctx := t.Context()
 			coretest.InsertSession(t, d.DB, "claude:split", "proj", func(s *db.Session) {

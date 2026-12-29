@@ -29,8 +29,10 @@ func TestReplaceSessionIncrementalKeepsSplitResponseOutputOnce(t *testing.T) {
 		assert.Equal(t, want, total)
 	}
 	snapshot := func(ordinal, output int) db.Message {
-		return db.Message{SessionID: id, Ordinal: ordinal, Role: "assistant",
-			HasOutputTokens: true, OutputTokens: output, ClaudeMessageID: "msg-1"}
+		return db.Message{
+			SessionID: id, Ordinal: ordinal, Role: "assistant",
+			HasOutputTokens: true, OutputTokens: output, ClaudeMessageID: "msg-1",
+		}
 	}
 	write(nil, []db.Message{
 		snapshot(0, 10), {SessionID: id, Ordinal: 1, Role: "user", Content: "result"}, snapshot(2, 30),
