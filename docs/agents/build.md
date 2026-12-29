@@ -104,6 +104,13 @@ These profiles use Namespace's
 which disables workload access to Namespace features and APIs; GitHub fork
 approvals, token permissions, and secrets remain separate controls.
 
+Check out only the commits that a job reads. `fetch-depth: 0` downloads every
+branch and tag. Jobs that run the `cmd/agentsview` tests use `fetch-depth: 2`,
+because the API version test compares with `HEAD^1`. Other jobs keep the default
+of one commit. A new workflow that checks out the repository should also set
+`GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME`, as `ci.yml` does, so
+that a stalled download is retried.
+
 Use the local `go-cache-restore` and `go-cache-save` actions for Go caches and
 disable the built-in cache in `actions/setup-go`. Use `oven-sh/setup-bun` for
 Bun. Desktop jobs cache Rust dependencies through `Swatinem/rust-cache` with the
