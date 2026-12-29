@@ -2248,27 +2248,36 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using the configured
-GLM-OCR reader. Use Kennembed for `local = true` and vLLM otherwise. Data
-version 234 prevents older builds from modifying archives whose prompt-image
-text they cannot maintain. It caches normalized text by decoded image hash and
-processor identity, and tracks current occurrences in the same transaction as
-messages and tool results. The first enabled pass builds occurrences for
-existing archives. Extraction passes start requests for two minutes; each
-request stops after Docbank's timeout. Each image is read from a copy whose
-bytes match its hash, and its type is detected from those bytes. If Kennembed
-can't install, start, or load the model, end the pass without marking the image
-as attempted. If it disconnects during a read, delay that image before ending
-the pass. Log each cause once until a read succeeds. Retry other failed requests
-and missing or corrupt copies with backoff. Treat oversized or unsupported
-images, invalid input, and incomplete local answers as final. Keep another
-reader's text until a nonempty result replaces it.
+and offloaded tool-result images and prompt screenshots using GLM-OCR. With
+`local = true`, Kennembed runs the model on the same machine; otherwise the
+daemon calls the configured vLLM service. Data version 234 prevents older builds
+from modifying archives whose prompt-image text they cannot maintain. The daemon
+caches normalized text by decoded image hash and processor identity, and tracks
+current occurrences in the same transaction as messages and tool results. The
+first enabled pass builds occurrences for existing archives. Extraction passes
+start requests for two minutes; each request stops after Docbank's timeout. Each
+image is read from a copy whose bytes match its hash, and its type is detected
+from those bytes.
 
-A full archive rebuild preserves cache entries for retained images and
-rebuilds their occurrences. Removing the last occurrence removes its cached text
-during the next pass. Disabling image text and restarting removes cached text
-and mirror matches; re-enabling extracts it again. Usage-only archives do not
-store image text.
+Failures are handled by cause:
+
+- If Kennembed can't be installed or started, or can't load the model, the pass
+  ends without counting an attempt against the image.
+- If Kennembed disconnects during a read, that image retries with backoff and
+  the pass ends.
+- Other failed requests and missing or corrupt copies retry with backoff.
+- Oversized images, unsupported formats, invalid input, and local answers cut
+  off before the end are terminal.
+
+The daemon logs each reason the local reader is unavailable once, then again
+only after a read succeeds. When the reader changes, the previous reader's text
+stays until the new reader returns nonempty text for that image.
+
+A full archive rebuild preserves cache entries for retained images and rebuilds
+their occurrences. Removing the last occurrence removes its cached text during
+the next pass. Disabling image text and restarting removes cached text and
+mirror matches; re-enabling extracts it again. Usage-only archives do not store
+image text.
 
 Successful text is published to PostgreSQL and ClickHouse as session-owned
 `image_text` rows keyed by the message, tool call, or result event, image index,

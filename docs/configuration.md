@@ -3320,7 +3320,7 @@ are reused for one minute. No migration or resync is needed.
 
 ## Image text
 
-To search screenshots without running a GPU server, set:
+To search the text in screenshots without a GPU server, turn on the local reader:
 
 ```toml
 [image_text]
@@ -3328,13 +3328,14 @@ enabled = true
 local = true
 ```
 
-Restart the daemon. At the first unread image, AgentsView logs the download size
-and installs GLM-OCR (about 1.4 GB) and Kennembed if missing. On a CPU, each
-image can take tens of seconds. The local reader accepts PNG and JPEG images up
-to 20 MiB and 8,192 pixels per side.
+Restart the daemon. When it finds the first image to read, AgentsView logs the
+download size, then downloads the GLM-OCR model (about 1.4 GB) and Kennembed,
+the local server that runs it, if either is missing. On a CPU, each image can
+take tens of seconds. If the reader can't be installed or started, the daemon
+logs the reason and tries again every minute.
 
-To use your own vLLM service instead, omit `local`. This example shows the
-default endpoint:
+To use your own vLLM service instead, omit `local`, which can't be combined with
+`endpoint`. This example shows the default endpoint:
 
 ```toml
 [image_text]
@@ -3342,8 +3343,9 @@ enabled = true
 endpoint = "http://127.0.0.1:30004/glmocr/parse"
 ```
 
-Restart after switching readers. Previously indexed text stays searchable until
-the new reader finds text to replace it. Images removed by the `drop` storage
+Restart the daemon after changing these settings. If you switch readers, the new
+one reads every image it hasn't read yet, and the old text stays searchable
+until the new reader finds text to replace it. Images removed by the `drop` storage
 policy cannot be indexed. Disabling image text clears extracted text, and
 enabling it again extracts images from scratch. The endpoint must be an
 `http://` URL on a loopback host with an explicit port and the path
