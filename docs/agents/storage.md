@@ -85,9 +85,8 @@ memory counters, and `PRAGMA soft_heap_limit` or `hard_heap_limit` therefore do
 nothing in a process that imports it. Do not open SQLite from a package `init`;
 the setting must be applied before SQLite initializes.
 
-The startup worker snapshots freshness for digest-capable providers while it
-holds the archive write lock, before the daemon opens the archive; later passes
-query live state.
+A sole writer can snapshot freshness for digest-capable providers. The daemon
+queries live state during startup because watchers can write between files.
 
 A parser upgrade normally requires a full resync. A parser change that needs a
 full resync must build a fresh database, sync source files, copy orphaned
@@ -161,7 +160,7 @@ notifies open views after each committed batch.
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before
-handing a scoped upgrade to a worker, the daemon finishes any pending
+reparsing affected sessions in place, the daemon finishes any pending
 visible-text backfill on an active conversation export index. A full,
 authoritative sync pass deletes the key, even when individual sources failed to
 parse. Incremental passes, aborted passes, and passes with provider failures or
@@ -170,8 +169,9 @@ while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
-separately as `writes_paused`. A failed pass can reopen the writer and clear
-`writes_paused` while `upgrade_pending` remains true. Writes that reach a closed
+separately as `writes_paused`. During a scoped startup upgrade, the daemon
+keeps the writer open for live changes. Manual sync and the daily audit can
+retry once the first attempt finishes. Writes that reach a closed
 writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
@@ -1792,8 +1792,8 @@ Substring, terms, and regex searches scan until then. Word search uses
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
-finishes. After a worker completes the reparse, the daemon builds the index
-between syncs. Workers leave an incomplete tool index for the daemon to build.
+finishes. The daemon then builds the index between syncs.
+Workers leave an incomplete tool index for the daemon to build.
 
 The build yields the writer between batches. A batch holds at most 1,024 rows, 1
 MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes
