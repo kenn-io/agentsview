@@ -339,7 +339,7 @@ type DB struct {
 	usageRollupReaders   int
 	usageRollupIdle      chan struct{}
 	// Mu serializes writes. Hold it while you use Writer.
-	Mu        sync.Mutex
+	Mu        writerMutex
 	CompactMu sync.Mutex // serializes staged archive compactions
 	ConnMu    sync.RWMutex
 	readPause atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers

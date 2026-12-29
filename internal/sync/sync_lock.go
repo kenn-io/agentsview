@@ -232,6 +232,7 @@ func (l *engineSyncLock) registerOwner() {
 		frame, more := frames.Next()
 		fn := frame.Function
 		helper := strings.Contains(fn, ".(*engineSyncLock).") ||
+			strings.HasSuffix(fn, ".(*Engine).RunExclusive") ||
 			strings.HasSuffix(fn, ".(*Engine).lockSync") ||
 			strings.HasSuffix(fn, ".(*Engine).lockLiveSync") ||
 			strings.HasSuffix(fn, ".(*Engine).lockSyncWithProgress")

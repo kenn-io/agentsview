@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -201,7 +202,13 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 		run      func(*Engine, func() error) error
 		wantKind string
 	}{
-		{name: "blocking", run: (*Engine).RunExclusive, wantKind: "sync.(*Engine).RunExclusive"},
+		{name: "blocking", run: (*Engine).RunExclusive, wantKind: "sync.TestMaintenanceLockOwnersAppearInWaitingDiagnostics."},
+		{name: "startup", run: func(e *Engine, work func() error) error {
+			return e.RunStartupMaintenance(t.Context(), func() error {
+				e.NameExclusiveWork("project_identity_backfill")
+				return work()
+			})
+		}, wantKind: "project_identity_backfill"},
 		{name: "try lock", run: (*Engine).TryRunExclusive, wantKind: "sync.(*Engine).TryRunExclusive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,6 +236,11 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 			ownerID, err := strconv.ParseUint(records[0]["active_operation"], 10, 64)
 			require.NoError(t, err)
 			require.NotZero(t, ownerID, "every engine lock owner must register an operation")
+			if tc.name == "blocking" {
+				// The Go compiler numbers the closure that calls RunExclusive.
+				assert.True(t, strings.HasPrefix(records[0]["active_kind"], tc.wantKind), records[0]["active_kind"])
+				tc.wantKind = records[0]["active_kind"]
+			}
 			assert.Equal(t, map[string]string{
 				"operation": strconv.FormatUint(waiter.id, 10), "kind": "reconciliation", "agent": "all",
 				"roots": "0", "paths": "0", "lost_events": "false", "full": "false",
@@ -242,6 +254,30 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 			}, records[0])
 		})
 	}
+}
+
+func TestCodexRetryLogLockOwner(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	engine := withTestSources(bareEngine(&Engine{}), &sessionwrite.SourceSet{
+		ProviderFactories: map[parser.AgentType]parser.ProviderFactory{parser.AgentCodex: nil},
+	})
+	// Pause the job at its check for pending discovery, after it takes the lock.
+	engine.discovery.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- engine.SyncCodexRetryLogs(t.Context()) }()
+	t.Cleanup(func() {
+		engine.discovery.mu.Unlock()
+		require.NoError(t, <-done)
+	})
+	require.Eventually(t, func() bool {
+		return engine.operationDiagnostics.active.Load() != nil
+	}, 5*time.Second, time.Millisecond)
+	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
+	defer waiter.finish(t.Context(), nil)
+	waiter.writeLog(t.Context(), "heartbeat", nil)
+	records := operationLogRecords(t, logs.Take())
+	require.Len(t, records, 1)
+	assert.Equal(t, "codex_retry_logs", records[0]["active_kind"])
 }
 
 func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
@@ -276,7 +312,7 @@ func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 		require.NotEqual(t, "0", first)
 		require.NotEqual(t, "0", second)
 		assert.NotEqual(t, first, second, "the queued successor registers a new owner")
-		assert.Equal(t, "sync.(*Engine).RunExclusive", records[1]["active_kind"])
+		assert.True(t, strings.HasPrefix(records[1]["active_kind"], "sync.TestQueuedMaintenanceRegistersAsNewLockOwner."), records[1]["active_kind"])
 		assert.Equal(t, "0", records[2]["active_operation"], "release clears the successor's registration")
 		assert.Equal(t, "none", records[2]["active_kind"])
 	})
@@ -306,8 +342,8 @@ func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 		owners = append(owners, ownerRecord{record["active_operation"], record["active_kind"]})
 	}
 	assert.Equal(t, []ownerRecord{
-		{strconv.FormatUint(ownerID, 10), "sync.(*Engine).RunExclusive"},
-		{strconv.FormatUint(ownerID, 10), "sync.(*Engine).RunExclusive"},
+		{strconv.FormatUint(ownerID, 10), "sync.TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease"},
+		{strconv.FormatUint(ownerID, 10), "sync.TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease"},
 		{"0", "none"},
 	}, owners)
 }

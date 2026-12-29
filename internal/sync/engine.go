@@ -3477,16 +3477,28 @@ func (e *Engine) RunExclusive(work func() error) error {
 	return work()
 }
 
+// NameExclusiveWork names the current holder in waiting syncs' logs.
+// Call it inside RunExclusive work with a fixed operation name.
+func (e *Engine) NameExclusiveWork(name string) {
+	owner := *e.syncMu.owner.Load()
+	owner.kind = syncOperationKind(name)
+	e.syncMu.owner.Store(&owner)
+}
+
 // RunExclusiveCtx is RunExclusive for a caller that must stop waiting for the
 // lock when ctx ends, such as a push holding the daemon's push turn. It
 // returns ctx.Err() without running work if ctx ends before the lock is free.
-func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) (err error) {
+func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) error {
+	return e.runExclusiveCtx(ctx, "exclusive", work)
+}
+
+func (e *Engine) runExclusiveCtx(ctx context.Context, kind syncOperationKind, work func() error) (err error) {
 	if e.refuseWriteInForceParse("RunExclusiveCtx") {
 		return errors.New(
 			"RunExclusiveCtx refused on report-only parse-diff engine",
 		)
 	}
-	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive"})
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: kind})
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
 		op.finish(ctx, err)
 		return err

@@ -419,6 +419,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 	for _, spec := range deferredPartialIndexSpecs {
 		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+			db.Mu.setStep(spec.name)
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating index %s: %w", spec.name, err)
 			}
@@ -429,6 +430,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 	for _, spec := range deferredMigrationIndexSpecs {
 		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+			db.Mu.setStep(spec.name)
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating index %s: %w", spec.name, err)
 			}
@@ -457,6 +459,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	// 2. Transactional index widenings and predicate repairs.
 	for _, spec := range widenedArchiveIndexSpecs {
 		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+			db.Mu.setStep(spec.name)
 			return ensureIndexColumnsLocked(ctx, w, spec.name, spec.columns, spec.ddl)
 		}); err != nil {
 			return err
