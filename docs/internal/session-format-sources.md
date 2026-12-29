@@ -3742,17 +3742,21 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     When a turn fails or is interrupted, OpenCode
     [saves the reply last](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/processor.ts#L609-L610)
     with `time.completed` set, and can leave `session.time_updated` alone. The
-    watcher listing therefore also reads `message.time_updated` from each v1
-    session's newest message with `time.completed`, and keeps the session when
+    watcher listing therefore also reads `message.time_updated` from the newest
+    message with `time.completed` in each v1 session whose
+    `session.time_updated` is in the last 24 hours, and keeps the session when
     that time is above the stored composite. It skips unfinished messages
     because a queued prompt can be newer than the reply. The read needs
     composite support and a `message` index starting with
-    `(session_id, time_created)`. When the session row does not move, these
-    still wait for a complete check or a newer finished reply:
+    `(session_id, time_created)`. A turn that finishes more than 24 hours after
+    the session row's last update waits for a complete check or the session's
+    next prompt. When the session row does not move, these still wait for a
+    complete check or a newer finished reply:
 
     - Edits to parts alone, or to a message other than the newest finished one.
     - Child edits in `session_v2` sessions, or in databases without that index.
-    - A reply saved in the same millisecond as the newest archived child.
+    - A reply saved in the same millisecond as the newest archived child or
+      session row time.
 
     Discovery passes that list only timestamps do not read replies, so a reply
     finished while AgentsView was stopped waits for a complete check or the next
@@ -3788,11 +3792,11 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     Actively watched sessions also poll the per-session composite for edits.
     Per-event work is bounded by the changed batch plus one O(session-count)
     scan of the session table and the paged stored-member reads, and an indexed
-    walk back to each v1 session's newest finished reply, which reads every
-    message when none has finished. The scan is irreducible without a watermark
-    index, which OpenCode's schema does not have and which is not agentsview's
-    to add — but only the changed batch and one stored page are ever held in
-    memory.
+    walk back to the newest finished reply in each v1 session updated in the
+    last 24 hours, which reads every message when none has finished. The scan is
+    irreducible without a watermark index, which OpenCode's schema does not have
+    and which is not agentsview's to add — but only the changed batch and one
+    stored page are ever held in memory.
 
 - **Archive message identity:** Reverified 2026-09-05 against `message-v2.ts` at
   the pinned revision: hydrated messages expose the persisted message row ID
