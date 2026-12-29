@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,6 +55,32 @@ func TestOctopWatcherEventSyncsOnlyTheChangedThread(t *testing.T) {
 	assert.Zero(t, engine.SyncAll(t.Context(), nil).Synced, "an unchanged database syncs nothing")
 }
 
+func reconcileOctop(t *testing.T, engine *sync.Engine, path string) sync.SyncStats {
+	t.Helper()
+	stats, _, err := engine.ReconcileWatchRootsWithStats(
+		t.Context(), []string{filepath.Dir(path)}, true, nil,
+	)
+	require.NoError(t, err)
+	return stats
+}
+
+func TestOctopReconciliationReadsOnlyReplacedRows(t *testing.T) {
+	t.Parallel()
+	octopDB, engine, database := newOctopSync(t, "thr_a", "thr_b")
+
+	// Octop can replace a thread's rows without changing their number, order,
+	// or times.
+	octopDB.Run(t, `DELETE FROM thread_messages WHERE thread_id = 'thr_a'`)
+	octopDB.AddMessage(t, "thr_a", "m1", "human", `{"type":"human","data":{"content":"Rewritten"}}`, 1)
+	stats := reconcileOctop(t, engine, octopDB.Path)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped, "the unchanged thread is not parsed")
+	messages, err := database.GetAllMessages(t.Context(), "octop:thr_a")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "Rewritten", messages[0].Content)
+}
+
 func TestOctopFullSyncPicksUpRename(t *testing.T) {
 	t.Parallel()
 	octopDB, engine, database := newOctopSync(t, "thr_a", "thr_b")
@@ -91,6 +118,10 @@ func TestOctopKeepsArchiveAfterSourceDeletion(t *testing.T) {
 		{"full sync", func(t *testing.T, engine *sync.Engine, _ string) {
 			t.Helper()
 			engine.SyncAll(t.Context(), nil)
+		}},
+		{"reconciliation", func(t *testing.T, engine *sync.Engine, path string) {
+			t.Helper()
+			reconcileOctop(t, engine, path)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

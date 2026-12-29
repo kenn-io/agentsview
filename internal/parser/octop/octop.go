@@ -37,9 +37,10 @@ type thread struct {
 	title      string
 	createdAt  int64
 	lastActive int64
-	messages   int64
-	maxRowID   int64
-	maxSeq     int64
+	// publishedAt is when Octop last finished importing the history.
+	publishedAt int64
+	lastRowID   int64
+	lastSeq     int64
 	// lastMessageAt is the time of the newest message. Channel and scheduled
 	// deliveries can append messages without moving lastActive.
 	lastMessageAt int64
@@ -49,12 +50,12 @@ func (t thread) updatedAt() time.Time {
 	return time.Unix(max(t.lastActive, t.lastMessageAt), 0).UTC()
 }
 
-// token changes whenever the parsed session would. Octop only appends message
-// rows, or replaces them with new AUTOINCREMENT ids, so the row count and the
-// highest id and seq identify the transcript without reading its messages.
+// token changes whenever the parsed session would. Octop appends message rows,
+// replaces them all with new AUTOINCREMENT ids, or publishes an import, so the
+// newest row and the publish time identify the transcript.
 func (t thread) token() string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q|%d|%d|%d|%d|%d|%d",
-		t.title, t.createdAt, t.lastActive, t.messages, t.maxRowID, t.maxSeq, t.lastMessageAt))
+		t.title, t.createdAt, t.lastActive, t.publishedAt, t.lastRowID, t.lastSeq, t.lastMessageAt))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -84,19 +85,19 @@ func forEachThread(
 	}
 	query := `
 		SELECT t.thread_id, COALESCE(t.title, ''), t.created_at, t.last_active,
-		       COUNT(*), MAX(m.id), MAX(m.seq),
-		       (SELECT created_at FROM thread_messages
-		         WHERE thread_id = t.thread_id ORDER BY seq DESC LIMIT 1)
+		       p.updated_at, m.id, m.seq, m.created_at
 		  FROM threads t
 		  JOIN thread_history_projection p
 		    ON p.thread_id = t.thread_id AND p.status = 'ready'
-		  JOIN thread_messages m ON m.thread_id = t.thread_id`
+		  JOIN thread_messages m
+		    ON m.id = (SELECT id FROM thread_messages
+		                WHERE thread_id = t.thread_id ORDER BY seq DESC LIMIT 1)`
 	var args []any
 	if threadID != "" {
 		query += ` WHERE t.thread_id = ?`
 		args = append(args, threadID)
 	}
-	rows, err := conn.QueryContext(ctx, query+` GROUP BY t.thread_id ORDER BY t.thread_id`, args...)
+	rows, err := conn.QueryContext(ctx, query+` ORDER BY t.thread_id`, args...)
 	if err != nil {
 		return fmt.Errorf("listing Octop threads: %w", err)
 	}
@@ -104,7 +105,7 @@ func forEachThread(
 	for rows.Next() {
 		var t thread
 		if err := rows.Scan(&t.id, &t.title, &t.createdAt, &t.lastActive,
-			&t.messages, &t.maxRowID, &t.maxSeq, &t.lastMessageAt); err != nil {
+			&t.publishedAt, &t.lastRowID, &t.lastSeq, &t.lastMessageAt); err != nil {
 			return fmt.Errorf("scanning Octop thread: %w", err)
 		}
 		if !parser.IsValidSessionID(t.id) {

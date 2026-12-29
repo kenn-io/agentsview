@@ -7946,10 +7946,11 @@ schemas keep their existing ordering behavior.
   only appends rows, or replaces a thread's rows with new `AUTOINCREMENT`
   ids. The
   [one-time v2 history import](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/infra/history/retire_v2.py)
-  also moves `seq` while it inserts rows. A thread's row count and highest
-  `id` and `seq` therefore change with its transcript. Octop reads a thread
-  only when `thread_history_projection.status` is `ready`, because an import
-  writes its messages in separate transactions before setting that status. The
+  also moves `seq` while it inserts rows. A thread's newest row and its
+  projection `updated_at` therefore change with its transcript. Octop reads a
+  thread only when `thread_history_projection.status` is `ready`, because an
+  import writes its messages in separate transactions before setting that
+  status. The
   [history serializer](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/api/routers/chat/serialize.py)
   shows that a reply can carry reasoning in
   `additional_kwargs.reasoning_content`, in `thinking` or `reasoning` content
