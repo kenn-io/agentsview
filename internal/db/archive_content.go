@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
@@ -124,7 +125,7 @@ func (db *DB) sessionAndMessagesForStorage(
 	session Session, messages []Message,
 ) (Session, []Message) {
 	return ProjectSessionForStoragePolicy(
-		session, messages, db.ArchiveContent(),
+		session, db.ProjectToolPayloads(messages), db.ArchiveContent(),
 	)
 }
 
@@ -191,7 +192,7 @@ func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Mess
 	case config.ArchiveContentTranscripts:
 		return transcriptMessages(messages)
 	default:
-		return messages
+		return db.ProjectToolPayloads(messages)
 	}
 }
 
@@ -231,6 +232,32 @@ func (db *DB) subagentLinksForStorage(
 	}
 }
 
+// ToolPayloadCutoff returns zero when automatic expiry is disabled.
+func (db *DB) ToolPayloadCutoff(now time.Time) time.Time {
+	if db.ToolPayloadRetentionDays <= 0 {
+		return time.Time{}
+	}
+	return now.Add(-time.Duration(db.ToolPayloadRetentionDays) * 24 * time.Hour)
+}
+
+// ToolPayloadExpired uses the owning message, even for results arriving later.
+// A missing or invalid timestamp is insufficient evidence to discard content.
+func ToolPayloadExpired(timestamp string, cutoff time.Time) bool {
+	if cutoff.IsZero() {
+		return false
+	}
+	t, ok := ParseStoredTimestamp(timestamp)
+	return ok && t.Before(cutoff)
+}
+
+// ProjectToolPayloads applies the transcript projection to expired messages only.
+func (db *DB) ProjectToolPayloads(messages []Message) []Message {
+	if db.ToolPayloadRetentionDays <= 0 || db.ArchiveContent().OmitsToolContent() {
+		return messages
+	}
+	return projectToolPayloads(messages, db.ToolPayloadCutoff(time.Now()))
+}
+
 // transcriptMessages keeps every message row and tool call while dropping
 // the payloads that carry file contents and command output. Tool names,
 // categories, skill names, the target file path, result lengths, statuses,
@@ -239,11 +266,24 @@ func (db *DB) subagentLinksForStorage(
 // Providers such as Devin and Omnigent emit tool output as standalone
 // tool-role messages, so those rows lose their text as well.
 func transcriptMessages(messages []Message) []Message {
-	if messages == nil {
-		return nil
-	}
-	stored := slices.Clone(messages)
-	for i := range stored {
+	return projectToolPayloads(messages, time.Time{})
+}
+
+// A zero cutoff here means the transcripts policy applies to every message.
+func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
+	var stored []Message
+	for i, m := range messages {
+		if !cutoff.IsZero() {
+			if len(m.ToolCalls) == 0 && len(m.ToolResults) == 0 && !isToolOutputRow(m) {
+				continue
+			}
+			if !ToolPayloadExpired(m.Timestamp, cutoff) {
+				continue
+			}
+		}
+		if stored == nil {
+			stored = slices.Clone(messages)
+		}
 		if isToolOutputRow(stored[i]) {
 			stored[i].Content = ""
 			stored[i].DialogueText = nil
@@ -268,6 +308,9 @@ func transcriptMessages(messages []Message) []Message {
 		}
 		calls := slices.Clone(stored[i].ToolCalls)
 		for j := range calls {
+			if !cutoff.IsZero() {
+				calls[j].ResultContentLength = ResolveResultContentLength(calls[j].ResultContent, calls[j].ResultContentLength)
+			}
 			calls[j].InputJSON = ""
 			calls[j].ResultContent = ""
 			if len(calls[j].ResultEvents) == 0 {
@@ -275,11 +318,18 @@ func transcriptMessages(messages []Message) []Message {
 			}
 			events := slices.Clone(calls[j].ResultEvents)
 			for k := range events {
+				if !cutoff.IsZero() {
+					PrepareToolResultEvent(&events[k])
+					events[k].ContentLength = ResolveResultContentLength(events[k].Content, events[k].ContentLength)
+				}
 				events[k].Content = ""
 			}
 			calls[j].ResultEvents = events
 		}
 		stored[i].ToolCalls = calls
+	}
+	if stored == nil {
+		return messages
 	}
 	return stored
 }
@@ -716,18 +766,6 @@ func dropCopiedToolContentTx(
 		label string
 		sql   string
 	}{
-		{"tool payloads", `
-			UPDATE tool_calls SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL, input_json = NULL, result_content = NULL
-			WHERE session_id` + inCopied},
-		{"tool result coordinates", `DELETE FROM tool_call_occurrence_agent_state WHERE session_id` + inCopied},
-		{"tool result events", `
-			UPDATE tool_result_events SET content = ''
-			WHERE session_id` + inCopied},
-		{"tool-role message text", `
-			UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
-			WHERE (role = 'tool' OR source_subtype = '` +
-			parser.SourceSubtypeToolResult + `')
-			  AND session_id` + inCopied},
 		// RooCode and Kilo Legacy stored unpaired tool output as system-flagged
 		// user or system rows.
 		{"unmarked RooCode and Kilo Legacy tool output", `
@@ -770,9 +808,7 @@ func dropCopiedToolContentTx(
 			WHERE role = 'assistant' AND session_id` +
 			inUnmarked(`'`+string(parser.AgentAider)+`'`)},
 	}
-	// Tool call summaries inside assistant text need the copied inputs to
-	// regenerate, so they are rewritten before the inputs are dropped.
-	if err := redactCopiedToolUseRenderingsTx(ctx, tx, tempIDsTable); err != nil {
+	if err := dropStoredToolContentTx(ctx, tx, "session_id"+inCopied, time.Time{}); err != nil {
 		return err
 	}
 	for _, statement := range statements {
@@ -971,16 +1007,16 @@ func ScanStrings(rows *sql.Rows) ([]string, error) {
 	return values, rows.Err()
 }
 
-func redactCopiedToolUseRenderingsTx(
-	ctx context.Context, tx *sql.Tx, tempIDsTable string,
+func redactStoredToolUseRenderingsTx(
+	ctx context.Context, tx *sql.Tx, where string, args ...any,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
 		       COALESCE(tc.input_json, '')
 		  FROM messages m
 		  JOIN tool_calls tc ON tc.message_id = m.id
-		 WHERE m.session_id IN (SELECT id FROM `+tempIDsTable+`)
-		 ORDER BY m.id, tc.call_index`)
+		 WHERE `+where+`
+		 ORDER BY m.id, tc.call_index`, args...)
 	if err != nil {
 		return fmt.Errorf("listing copied tool renderings: %w", err)
 	}

@@ -121,6 +121,7 @@ func OpenDBWithOpener(
 		return nil, err
 	}
 	database.SetToolResultImages(cfg.ToolResultImages)
+	database.ToolPayloadRetentionDays = cfg.ToolPayloadRetentionDays
 	database.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsAndSecrets)
 	database.SetAssetsDir(filepath.Join(cfg.DataDir, "assets"))
 	if cfg.InstallationID != "" && cfg.LocalMachineName != "" {

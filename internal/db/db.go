@@ -356,6 +356,8 @@ type DB struct {
 	blockedResultFilter   func([]Message) []Message
 	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
+	// ToolPayloadRetentionDays is fixed at open. Zero disables automatic expiry.
+	ToolPayloadRetentionDays int
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// The immutable configuration snapshot is separate from archive rules.

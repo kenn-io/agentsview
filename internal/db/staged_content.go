@@ -11,6 +11,7 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -421,6 +422,7 @@ func (db *DB) replaceSessionContentStaged(
 		)
 	}
 
+	msgs = db.ProjectToolPayloads(msgs)
 	assetsDir := db.AssetsDir()
 	if db.ToolResultImages() == config.ToolResultImagesDrop {
 		assetsDir = ""
@@ -499,6 +501,13 @@ func (db *DB) replaceSessionContentStaged(
 		ctx, tx, sessionID, msgs, staged, blocked, write,
 	); err != nil {
 		return err
+	}
+	// Staging streams results straight from scratch, bypassing the ordinary
+	// message projection. Apply retention before fingerprinting or publishing.
+	if cutoff := db.ToolPayloadCutoff(time.Now()); !cutoff.IsZero() {
+		if _, err := ExpireToolPayloadsTx(ctx, tx, sessionID, cutoff); err != nil {
+			return err
+		}
 	}
 	contentUnchanged := false
 	if hadStoredContent {

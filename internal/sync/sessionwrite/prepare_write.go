@@ -171,6 +171,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	candidate.Messages = w.DB.ProjectToolPayloads(candidate.Messages)
 	// Drop already ran when the transcript was read. What reconciliation took
 	// from the archive keeps its images, so neither project nor write under Drop.
 	imagePolicy := w.ToolResultImages

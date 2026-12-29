@@ -41,7 +41,7 @@ const (
 
 var (
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
-	ApplyToolCallResultUpdateTxForTest                  = applyToolCallResultUpdateTx
+	ApplyToolCallResultUpdateTxForTest                  = (*DB).applyToolCallResultUpdateTx
 	BackfillPRLinksBatchForTest                         = (*DB).backfillPRLinksBatch
 	BackfillSessionTokenCoverageLockedForTest           = (*DB).backfillSessionTokenCoverageLocked
 	BackfillToolCallAgentStateTxForTest                 = backfillToolCallAgentStateTx

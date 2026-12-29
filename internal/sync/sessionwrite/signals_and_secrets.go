@@ -110,7 +110,7 @@ func (w *Writer) computeSignalsAndSecretsForStorage(
 		s, msgs = w.DB.ProjectSessionForStorage(s, msgs)
 	} else {
 		msgs, _ = w.DB.ProjectToolResultImagesWithPolicy(
-			msgs, imagePolicy,
+			w.DB.ProjectToolPayloads(msgs), imagePolicy,
 		)
 	}
 	return ComputeSignalsAndSecrets(s, msgs)
@@ -127,7 +127,7 @@ func (w *Writer) computeFullSignalsAndSecretsForStorage(
 		failures = nil
 	} else {
 		msgs, _ = w.DB.ProjectToolResultImagesWithPolicy(
-			msgs, imagePolicy,
+			w.DB.ProjectToolPayloads(msgs), imagePolicy,
 		)
 	}
 	return computeFullSignalsAndSecrets(s, msgs, failures)

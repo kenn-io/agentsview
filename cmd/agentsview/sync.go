@@ -1032,6 +1032,13 @@ func coordinateLocalSync(
 
 	cleanResyncTemp(appCfg.DBPath)
 
+	// Direct syncs can run without the daemon. Sweep unchanged sessions
+	// before the coordinator hands the archive to a replica push.
+	if !didResync && database.ToolPayloadRetentionDays > 0 {
+		if _, err := database.ExpireToolPayloads(ctx, time.Now()); err != nil {
+			return false, stats, fmt.Errorf("expiring tool payloads: %w", err)
+		}
+	}
 	engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(appCfg))
 	defer engine.Close()
 	attached, err := archivesource.NewManager(ctx, appCfg, database, engine, nil)

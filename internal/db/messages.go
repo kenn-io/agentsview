@@ -2005,7 +2005,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		transcriptChanged = transcriptChanged || changed
 	}
 	for _, link := range update.SubagentLinks {
-		changed, err := applyToolCallSubagentLinkTx(ctx,
+		changed, err := db.applyToolCallSubagentLinkTx(ctx,
 			tx, sessionID, link, update.BlockedResultCategories, policy, db.AssetsDir(),
 		)
 		if err != nil {
@@ -2015,7 +2015,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 	var insertedResultEvents map[ToolCallPosition][]ToolResultEvent
 	for _, resultUpdate := range update.ToolCallResultUpdates {
-		changed, inserted, err := applyToolCallResultUpdateTx(ctx,
+		changed, inserted, err := db.applyToolCallResultUpdateTx(ctx,
 			tx, sessionID, resultUpdate,
 			update.BlockedResultCategories, policy, db.AssetsDir(),
 		)
@@ -4049,7 +4049,7 @@ func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 		return fmt.Errorf("beginning subagent linkage tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	changed, err := applyToolCallSubagentLinkTx(ctx,
+	changed, err := db.applyToolCallSubagentLinkTx(ctx,
 		tx, sessionID, ToolCallSubagentLink{
 			ToolUseID:         toolUseID,
 			SubagentSessionID: subagentSessionID,
@@ -4122,19 +4122,19 @@ func soleToolResultEventTx(ctx context.Context,
 	return []ToolResultEvent{{Content: stored}}, nil
 }
 
-func applyToolCallSubagentLinkTx(ctx context.Context,
+func (db *DB) applyToolCallSubagentLinkTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, link ToolCallSubagentLink,
 	blockedResultCategories map[string]bool,
 	imagePolicy config.ToolResultImages, assetsDir string,
 ) (bool, error) {
-	var toolName, category, currentSubagent, currentResultContent string
+	var toolName, category, currentSubagent, currentResultContent, timestamp string
 	var currentResultContentLen, messageOrdinal, callIndex int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT tc.tool_name, tc.category,
 		        COALESCE(tc.subagent_session_id, ''),
 		        COALESCE(tc.result_content_length, 0),
 		        COALESCE(tc.result_content, ''),
-		        m.ordinal, COALESCE(tc.call_index, 0)
+		        m.ordinal, COALESCE(tc.call_index, 0), COALESCE(m.timestamp, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ? AND tc.tool_use_id = ?`,
@@ -4142,7 +4142,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 	).Scan(
 		&toolName, &category, &currentSubagent,
 		&currentResultContentLen, &currentResultContent,
-		&messageOrdinal, &callIndex,
+		&messageOrdinal, &callIndex, &timestamp,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
@@ -4176,7 +4176,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 				events[i].SubagentSessionID = currentSubagent
 			}
 		}
-		changed, _, err := applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
+		changed, _, err := db.applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
 			ToolUseID: link.ToolUseID,
 			Position:  ToolCallPosition{MessageOrdinal: messageOrdinal, CallIndex: callIndex},
 			Events:    events,
@@ -4195,7 +4195,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 	resultContentLen := ResolveResultContentLength(
 		resultContent, link.ResultContentLen,
 	)
-	if blockedResultCategories[category] {
+	if blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadCutoff(time.Now())) {
 		resultContent = ""
 	} else {
 		resultContent = ProjectToolResultImageContent(resultContent, imagePolicy, assetsDir)
@@ -4229,7 +4229,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 	return err == nil, err
 }
 
-func applyToolCallResultUpdateTx(ctx context.Context,
+func (db *DB) applyToolCallResultUpdateTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, update ToolCallResultUpdate,
 	blockedResultCategories map[string]bool,
 	imagePolicy config.ToolResultImages, assetsDir string,
@@ -4240,9 +4240,9 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 
 	position := update.Position
 	var toolCallID int64
-	var category string
+	var category, timestamp string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT tc.id, tc.category
+		`SELECT tc.id, tc.category, COALESCE(m.timestamp, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ? AND m.session_id = tc.session_id AND m.ordinal = ?
@@ -4250,7 +4250,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 		   AND COALESCE(tc.tool_use_id, '') = ?`,
 		sessionID, position.MessageOrdinal, position.CallIndex,
 		update.ToolUseID,
-	).Scan(&toolCallID, &category); err != nil {
+	).Scan(&toolCallID, &category, &timestamp); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil, nil
 		}
@@ -4301,7 +4301,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 		}
 	}
 
-	blocked := blockedResultCategories[category]
+	blocked := blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadCutoff(time.Now()))
 	// Blocked-category content is blanked below and never stored, so it
 	// must skip sanitization: sanitizing first (like the full-parse
 	// pairToolResultEventSummaries path avoids by blanking before its

@@ -58,10 +58,25 @@ func (w *Writer) writeStagedFullParse(
 		}
 	}
 	positions := StagedToolCallPositions(msgs)
+	if cutoff := w.DB.ToolPayloadCutoff(time.Now()); !cutoff.IsZero() {
+		expired := make(map[int]bool)
+		for _, m := range msgs {
+			if db.ToolPayloadExpired(m.Timestamp, cutoff) {
+				expired[m.Ordinal] = true
+			}
+		}
+		for key, pos := range positions {
+			if expired[pos.Ordinal] {
+				delete(positions, key)
+			}
+		}
+	}
 	if write != nil && write.CodexForkState != nil {
 		sourcePositions := make(map[string]db.StagedToolCallPosition, len(write.StagedToolKeys))
 		for final, source := range write.StagedToolKeys {
-			sourcePositions[source] = positions[final]
+			if pos, ok := positions[final]; ok {
+				sourcePositions[source] = pos
+			}
 		}
 		positions = sourcePositions
 	}
@@ -74,6 +89,13 @@ func (w *Writer) writeStagedFullParse(
 		closure = func(verdicts map[string]db.StagedToolVerdict) (
 			db.SessionSignalUpdate, []db.SecretFinding, error,
 		) {
+			if w.DB.ToolPayloadRetentionDays > 0 {
+				for key := range verdicts {
+					if _, ok := positions[key]; !ok {
+						delete(verdicts, key)
+					}
+				}
+			}
 			if write != nil && write.CodexForkState != nil {
 				finalVerdicts := make(map[string]db.StagedToolVerdict, len(verdicts))
 				for final, source := range write.StagedToolKeys {

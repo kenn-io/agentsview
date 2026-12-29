@@ -2,6 +2,7 @@ package rebuilddb
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 	"time"
@@ -114,30 +115,12 @@ func soleProjectedToolResultContent(contents []string) (string, bool) {
 func (store *Rebuild) rewriteStoredToolResultRows(
 	ctx context.Context, sessionID string, project storedToolResultProjection, stripPrompts bool,
 ) (bool, error) {
-	store.Mu.Lock()
-	defer store.Mu.Unlock()
+	return store.rewriteSessionToolContent(ctx, sessionID, func(tx *sql.Tx) (bool, error) {
+		return rewriteImagesTx(ctx, tx, sessionID, project, stripPrompts)
+	})
+}
 
-	tx, err := store.Writer().BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("beginning tool result strip: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	oldHashes, err := tx.QueryContext(ctx, `SELECT DISTINCT image_hash FROM image_text_occurrences WHERE session_id=?`, sessionID)
-	if err != nil {
-		return false, err
-	}
-	hashes, err := db.ScanStrings(oldHashes)
-	if err != nil {
-		return false, err
-	}
-	queueGenerationBefore, queueExistedBefore, err := db.ArtifactExportGenerationTx(
-		tx, sessionID,
-	)
-	if err != nil {
-		return false, err
-	}
-	var pendingRecallRevocations db.RecallEvidenceRevocationEvents
-
+func rewriteImagesTx(ctx context.Context, tx *sql.Tx, sessionID string, project storedToolResultProjection, stripPrompts bool) (bool, error) {
 	type storedToolResultKey struct {
 		messageOrdinal int
 		callIndex      int
@@ -319,15 +302,51 @@ func (store *Rebuild) rewriteStoredToolResultRows(
 		}
 	}
 	if len(prompts) > 0 {
-		active, err := db.ConversationExportActiveTx(db.ContextTransaction{Ctx: ctx, Tx: tx})
-		if err != nil {
+		if err := refreshStoredConversation(ctx, tx, sessionID); err != nil {
 			return false, err
 		}
-		if active {
-			if err := db.RefreshConversationMessagesFromArchiveTx(ctx, tx, "session_id = ?", sessionID); err != nil {
-				return false, err
-			}
-		}
+	}
+	return true, nil
+}
+
+func refreshStoredConversation(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	active, err := db.ConversationExportActiveTx(db.ContextTransaction{Ctx: ctx, Tx: tx})
+	if err != nil || !active {
+		return err
+	}
+	return db.RefreshConversationMessagesFromArchiveTx(ctx, tx, "session_id = ?", sessionID)
+}
+
+// Publish all consequences of a tool content change with the content itself.
+// Unchanged sessions keep their revision and derived state.
+func (store *Rebuild) rewriteSessionToolContent(ctx context.Context, sessionID string, apply func(*sql.Tx) (bool, error)) (bool, error) {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+
+	tx, err := store.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("beginning tool content maintenance: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	oldHashes, err := tx.QueryContext(ctx, `SELECT DISTINCT image_hash FROM image_text_occurrences WHERE session_id=?`, sessionID)
+	if err != nil {
+		return false, err
+	}
+	hashes, err := db.ScanStrings(oldHashes)
+	if err != nil {
+		return false, err
+	}
+	queueGenerationBefore, queueExistedBefore, err := db.ArtifactExportGenerationTx(
+		tx, sessionID,
+	)
+	if err != nil {
+		return false, err
+	}
+	var pendingRecallRevocations db.RecallEvidenceRevocationEvents
+
+	changed, err := apply(tx)
+	if err != nil || !changed {
+		return false, err
 	}
 	if err := db.BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 		return false, err
@@ -348,7 +367,7 @@ func (store *Rebuild) rewriteStoredToolResultRows(
 	}
 	// Re-scan the projected transcript inside the same transaction. Keeping
 	// old offsets would make --reveal point at the wrong bytes; clearing all
-	// findings would hide detections in text that image removal preserved.
+	// findings would hide detections in text that the projection preserved.
 	findings, leakCount, err := annotationdb.ScanStoredSecretFindingsTx(ctx, tx, sessionID)
 	if err != nil {
 		return false, err
@@ -373,7 +392,7 @@ func (store *Rebuild) rewriteStoredToolResultRows(
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("committing tool result strip: %w", err)
+		return false, fmt.Errorf("committing tool content maintenance: %w", err)
 	}
 	store.NotifyUsageSessions([]string{sessionID})
 	pendingRecallRevocations.Flush()
