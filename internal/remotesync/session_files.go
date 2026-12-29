@@ -170,7 +170,8 @@ func sessionEntry(agent parser.AgentType, root, rel string, dir bool) bool {
 			n == 5 && parts[3] == "messages" && strings.HasSuffix(name, ".json")
 	case parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter:
 		return dir || parser.IsCodexSessionFilename(name) ||
-			name == parser.CodexRunMetadataFilename && n >= 2 && strings.HasPrefix(parts[n-2], ".codex-run-v1-")
+			(name == parser.CodexRunMetadataFilename || name == parser.CodexSessionIndexFilename) &&
+				n >= 2 && strings.HasPrefix(parts[n-2], ".codex-run-v1-")
 	case parser.AgentVSCopilot:
 		return dir || strings.HasSuffix(name, "_VSGitHubCopilot_traces.jsonl") ||
 			parser.IsVisualStudioCopilotVS2026SessionPath(filepath.Join(root, rel))

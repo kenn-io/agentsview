@@ -2,6 +2,7 @@ package remotesync
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,4 +127,71 @@ func TestRemoteSessionCompanions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, "example-model", messages[1].Model)
+}
+
+func TestNestedCodexRunHomePreservesIndexAndMetadata(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	sessionsRoot := filepath.Join(root, ".codex", "sessions")
+	runHome := filepath.Join(sessionsRoot, "runs", "case", ".codex-run-v1-test")
+	const id = "0198c0de-0000-7000-8000-00000000c0fe"
+	rollout := filepath.Join(runHome, "sessions", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+id+".jsonl")
+	indexPath := filepath.Join(runHome, parser.CodexSessionIndexFilename)
+	metaPath := filepath.Join(runHome, parser.CodexRunMetadataFilename)
+	secretPath := filepath.Join(runHome, "auth.json")
+	outsideMeta := filepath.Join(sessionsRoot, "runs", parser.CodexRunMetadataFilename)
+
+	writeFile := func(path, content string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	writeFile(rollout, `{"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"id":"`+id+`","cwd":"/work/example","originator":"codex_cli_rs"}}`+"\n"+
+		`{"timestamp":"2026-12-01T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Check the patch"}]}}`+"\n")
+	writeFile(indexPath, `{"id":"`+id+`","thread_name":"Initial title"}`+"\n")
+	writeFile(metaPath, `{"label":"team/case"}`+"\n")
+	writeFile(secretPath, `{"token":"secret"}`+"\n")
+	writeFile(outsideMeta, `{"label":"ignore"}`+"\n")
+
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {sessionsRoot}}}
+	targets, err := ResolveTargets(ctx, cfg)
+	require.NoError(t, err)
+	manifest, err := ServeManifest(ctx, cfg, targets)
+	require.NoError(t, err)
+	var listed []string
+	for _, entry := range manifest.Files {
+		listed = append(listed, entry.Path)
+	}
+	assert.ElementsMatch(t, []string{rollout, indexPath, metaPath}, listed)
+	_, err = PlanArchive(ctx, cfg, ArchiveRequest{TargetSet: targets, DeltaFiles: []string{secretPath}})
+	assert.ErrorIs(t, err, ErrFileNotAllowed)
+	_, err = PlanArchive(ctx, cfg, ArchiveRequest{TargetSet: targets, DeltaFiles: []string{outsideMeta}})
+	assert.ErrorIs(t, err, ErrFileNotAllowed)
+
+	mirror := t.TempDir()
+	db := dbtest.OpenTestDB(t)
+	syncArchive := func(delta []string) {
+		plan, err := PlanArchive(ctx, cfg, ArchiveRequest{TargetSet: targets, DeltaFiles: delta})
+		require.NoError(t, err)
+		var buf bytes.Buffer
+		require.NoError(t, plan.Write(ctx, &buf))
+		_, err = ExtractTarStream(ctx, &buf, mirror)
+		require.NoError(t, err)
+		_, err = Importer{Host: "devbox", DB: db}.ImportExtracted(ctx, targets, mirror)
+		require.NoError(t, err)
+	}
+	syncArchive(nil)
+	session, err := db.GetSessionFull(ctx, "devbox~codex:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "team/case", session.Project)
+	assert.Equal(t, new("Initial title"), session.SessionName)
+
+	// Title-only rename via delta sync updates the imported session title.
+	writeFile(indexPath, `{"id":"`+id+`","thread_name":"Renamed title"}`+"\n")
+	syncArchive([]string{indexPath})
+	session, err = db.GetSessionFull(ctx, "devbox~codex:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new("Renamed title"), session.SessionName)
 }

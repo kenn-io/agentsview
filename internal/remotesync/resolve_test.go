@@ -789,10 +789,10 @@ func TestSelectAllowedFiles(t *testing.T) {
 			`\\server\share\.codex\sessions\2026\rollout-s.jsonl`,
 		}, true},
 		{"posix path colliding with drive root archive name", []string{
-			"/__drive_C/srv/.codex/sessions/secret.jsonl",
+			"/__drive_C/srv/.codex/sessions/rollout-example.jsonl",
 		}, false},
 		{"posix path colliding with unc root archive name", []string{
-			"/__unc/server/share/.codex/sessions/secret.jsonl",
+			"/__unc/server/share/.codex/sessions/rollout-example.jsonl",
 		}, false},
 		{"outside allowed dirs", []string{"/etc/passwd"}, false},
 		{"prefix sibling escape", []string{"/srv/.claude/projects-evil/x"}, false},
