@@ -333,7 +333,8 @@ async function withLongProviderPaths(page: Page) {
         session_providers: [
           {
             ...first,
-            dirs: [
+            scan_dirs_state: "env",
+            scan_dirs: [
               "/Users/someone/Library/Application Support/AnExtremelyLongApplicationDirectoryNameWithNoSeparatorsAtAll/sessions",
             ],
             homes_supported: true,
