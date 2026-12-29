@@ -245,6 +245,15 @@ func (fp *Processor) Process(
 	if fp.SourceSyncErr != nil {
 		return Result{Err: fp.SourceSyncErr}
 	}
+	if !fp.ForceParseRequested(file) && fp.Writer.ArchiveStore == nil {
+		changed, err := fp.Writer.DB.SettleUnaffectedSource(ctx, file.Agent, fp.Writer.EffectiveSourcePath(file.Path))
+		if err != nil {
+			log.Printf("checking parser upgrade for %s: %v", file.Path, err)
+		} else if changed {
+			ctx = context.WithValue(ctx, SourceFreshnessSnapshotKey{}, (*db.SourceFreshnessSnapshot)(nil))
+			ctx = context.WithValue(ctx, StorageGateSnapshotKey{}, (*db.SourceFreshnessSnapshot)(nil))
+		}
+	}
 	if res, ok := fp.ProcessProviderFile(ctx, file); ok {
 		return res
 	}

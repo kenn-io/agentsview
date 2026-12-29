@@ -125,7 +125,9 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   current.
 - To reparse only some sessions, add a SQL condition over stored rows to
   `DataVersionSessionScopes`. Add a regression test proving sessions outside
-  the condition cannot change.
+  the condition cannot change. Reserve an empty version immediately before
+  each new conditioned version so a failed write at the retry version can be
+  distinguished from a session waiting for its check.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
@@ -143,13 +145,16 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
 
-When a writable open applies a declared upgrade, one transaction stamps
-unaffected sessions with the new version. Provider-wide scopes delete their
+A writable open stamps sessions from unaffected agents and checks members of
+shared databases. For individual transcripts, sync checks the condition when it
+reaches each file and stamps unaffected sessions without reparsing them. The
+`scoped_upgrade_from` key in `stats` preserves the starting version across
+restarts until the pending pass finishes. Provider-wide scopes delete their
 providers' skip and failure cache entries. A session condition deletes skip
 entries for sources holding stale sessions and retries failed sources. Skipped
 files with no stored session remain skipped; use a provider-wide scope when a
 parser change can create a session from one. Rows already below the archive
-version are retry markers and also stay stale. Matching sessions whose sources
+version are retry markers and also stay stale. Unchecked sessions whose sources
 are gone keep their old parser version. Session conditions apply to local
 sources; attached archive targets and remote mirror imports continue to reparse
 affected providers in full.

@@ -373,7 +373,8 @@ type DB struct {
 	PRLinksBackfillPending     atomic.Bool
 	// scopedRepairOwed is set once a scoped upgrade clears its marker and
 	// stays set until the repair it started finishes.
-	scopedRepairOwed atomic.Bool
+	scopedRepairOwed  atomic.Bool
+	scopedUpgradeFrom atomic.Int64
 	// writerClosed is set while the writer pool is intentionally closed for a
 	// worker maintenance pass (CloseWriter). It lets write attempts report
 	// ErrWriterClosed instead of the generic read-only error.
@@ -5904,7 +5905,10 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
 			return err
 		}
-		return AdvanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage())
+		if err := AdvanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage()); err != nil {
+			return err
+		}
+		return db.loadScopedUpgradeFrom(ctx, tx)
 	})
 }
 
@@ -6511,6 +6515,9 @@ func (db *DB) ReopenWriter() error {
 		return fmt.Errorf("configuring reopened writer: %w", err)
 	}
 
+	if err := db.loadScopedUpgradeFrom(context.Background(), writer); err != nil {
+		log.Printf("warning: refreshing scoped upgrade version: %v", err)
+	}
 	db.ConnMu.Lock()
 	old := db.writer.Swap(writer)
 	db.writerClosed.Store(false)
