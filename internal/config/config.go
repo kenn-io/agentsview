@@ -1786,6 +1786,10 @@ func (l Loader) Default() (Config, error) {
 					dirs[i] = filepath.Join(configDir, "alma")
 				}
 			}
+			// The server without a desktop app keeps its data here instead.
+			if dataHome := l.env.Get("XDG_DATA_HOME"); filepath.IsAbs(dataHome) {
+				dirs[slices.Index(def.DefaultDirs, ".local/share/alma")] = filepath.Join(dataHome, "alma")
+			}
 		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
 		// data directory following the upstream XDG conventions.

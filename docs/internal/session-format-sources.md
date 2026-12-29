@@ -4239,7 +4239,9 @@ schemas keep their existing ordering behavior.
   [`recoveryMessage.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/shared/lib/recoveryMessage.ts)
   defines the prompts Alma injects after a restart, and
   [`electron-shim.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/headless/electron-shim.ts)
-  reads `ALMA_DATA_DIR`.
+  reads `ALMA_DATA_DIR` and otherwise puts the server's data in `alma/` inside
+  `XDG_DATA_HOME` or `~/.local/share`. Turns run on the published server image,
+  version 0.4.3196, matched this source on 2026-12-29.
 - **Usage and cost:** `usage_records` has one row per message, summed over the
   model calls of that turn. `aux_usage_records` holds spend without a message
   row of its own, such as subagents, titles, and stopped turns; see
@@ -4247,7 +4249,8 @@ schemas keep their existing ordering behavior.
   Input counts include cached and cache-write tokens. Models are stored as
   `providerId:modelId`, where the first part names a user's settings entry, so
   Agentsview drops it. Auxiliary rows carry a thread ID but no task ID, so
-  subagent spend counts toward the thread. Alma
+  subagent spend counts toward the thread. The server also wrote rows with
+  purpose `tool` and no thread ID, which Agentsview cannot place. Alma
   [deletes auxiliary rows after 90 days](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/services/activityRotator.ts);
   the archive keeps rows it already imported. Agentsview computes costs. It
   stores both kinds of row as session totals, so price tiers for a single

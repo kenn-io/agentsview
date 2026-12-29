@@ -3476,7 +3476,7 @@ func TestAuthFlagRetiredOnlyBySuccessfulAuthSave(t *testing.T) {
 	assert.True(t, cfg.AuthSettingsSaved)
 }
 
-func TestAlmaFollowsMovedConfigFolder(t *testing.T) {
+func TestAlmaFollowsMovedFolders(t *testing.T) {
 	configVar, position := "XDG_CONFIG_HOME", 1
 	switch runtime.GOOS {
 	case "windows":
@@ -3485,10 +3485,11 @@ func TestAlmaFollowsMovedConfigFolder(t *testing.T) {
 		t.Skip("macOS has no variable for this folder")
 	}
 	writeConfig(t, setupTestEnv(t), map[string]any{})
-	home, configHome := canonicalTempDir(t), canonicalTempDir(t)
+	home, configHome, dataHome := canonicalTempDir(t), canonicalTempDir(t), canonicalTempDir(t)
 	setTestHome(t, home)
 	t.Setenv("ALMA_DATA_DIR", "")
 	t.Setenv(configVar, configHome)
+	t.Setenv("XDG_DATA_HOME", dataHome)
 	cfg, err := LoadMinimal()
 	require.NoError(t, err)
 
@@ -3496,6 +3497,7 @@ func TestAlmaFollowsMovedConfigFolder(t *testing.T) {
 		filepath.Join(home, "Library", "Application Support", "alma"),
 		filepath.Join(home, ".config", "alma"),
 		filepath.Join(home, "AppData", "Roaming", "alma"),
+		filepath.Join(dataHome, "alma"),
 	}
 	want[position] = filepath.Join(configHome, "alma")
 	assert.Equal(t, want, cfg.ResolveDirs(parser.AgentAlma))

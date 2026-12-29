@@ -1118,6 +1118,7 @@ pass.
 - **macOS.** `~/Library/Application Support/alma/`
 - **Linux.** `~/.config/alma/`, or `alma/` inside `XDG_CONFIG_HOME`
 - **Windows.** `%APPDATA%\alma\`
+- **Alma server.** `~/.local/share/alma/`, or `alma/` inside `XDG_DATA_HOME`
 
 To use other folders, set `ALMA_DATA_DIR` or `agents.alma.dirs`. Each thread
 becomes one session, and each subagent task becomes a child session of its

@@ -1402,6 +1402,7 @@ var Registry = []AgentDef{
 			"Library/Application Support/alma",
 			".config/alma",
 			"AppData/Roaming/alma",
+			".local/share/alma", // the server without a desktop app
 		},
 		IDPrefix:  "alma:",
 		FileBased: false,
