@@ -132,12 +132,23 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Resolve linter version
+        id: linter
+        run: |
+          version="$(sed -n 's/^FASTGCL_VERSION := //p' Makefile)"
+          echo "version=${version:?Makefile sets no FASTGCL_VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Restore Go caches
         uses: $/.github/actions/go-cache-restore
         with:
-          group: lint
+          # Another linter version cannot use the old results or the old binary.
+          group: lint-${{ steps.linter.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
           owner: "true"
-          extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
+          # Every package merged since the last save is linted again.
+          hourly: "true"
+          extra-path: |
+            ${{ env.GOLANGCI_LINT_CACHE }}
+            ${{ github.workspace }}/custom-gcl
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
@@ -147,9 +158,13 @@ jobs:
           make sqlite-vec-header
           echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
+      # The cache key covers what the binary is built from, but the checkout is
+      # newer than a restored binary, and make would build it again.
       - name: Install lint tools
         id: lint_tools
-        run: kit-retry 3 5 make nilaway-golangci-build
+        run: |
+          if [ -x custom-gcl ]; then touch custom-gcl; fi
+          kit-retry 3 5 make nilaway-golangci-build
 
       - name: Fetch Go checkers
         run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-workflow-retries lint-config-check lint-sql lint-huma
@@ -180,7 +195,10 @@ jobs:
         run: make lint-huma
 
       - name: Save Go caches
+        continue-on-error: true
         uses: $/.github/actions/go-cache-save
+        with:
+          trim-modules: "true"
 
   frontend:
     env:
