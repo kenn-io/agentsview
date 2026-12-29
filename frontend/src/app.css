@@ -139,7 +139,6 @@
 
   /* Dark theme — mode-dependent app tokens and base-token retuning */
   :root.dark {
-    color-scheme: dark;
     --accent-teal: #2dd4bf; /* kit-ui-check-ignore: app token definition */
     --usage-series-teal: var(--accent-teal); /* kit-ui-check-ignore: app token definition */
     --usage-series-amber: var(--accent-amber); /* kit-ui-check-ignore: app token definition */
