@@ -2,12 +2,13 @@ package db
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 )
 
 func ContentSessionScope(ids []string) (string, []any, error) {
-	list, err := json.Marshal(ids)
+	list, err := json.Marshal(ids, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "", nil, err
 	}

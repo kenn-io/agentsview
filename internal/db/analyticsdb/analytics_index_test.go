@@ -12,6 +12,23 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
+func TestAnalyticsSummaryInvalidUTF8SessionID(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for id, model := range map[string]string{"good": "alpha", "bad\xff-id": "beta"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
+			s.StartedAt = new("2024-06-01T09:00:00Z")
+		})
+		coretest.InsertMessages(t, d.DB, db.Message{
+			SessionID: id, Role: "assistant", Content: "answer", Model: model,
+		})
+	}
+
+	summary := mustSummary(t, d, t.Context(), baseFilter())
+	assert.Equal(t, 2, summary.TotalSessions)
+	assert.Contains(t, summary.Models, "alpha")
+}
+
 func TestAnalyticsModelsForSessionIDs(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"indexed", "fallback"} {
