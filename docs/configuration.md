@@ -3320,15 +3320,33 @@ are reused for one minute. No migration or resync is needed.
 
 ## Image text
 
-Enable image text extraction when a local GLM-OCR service is available:
+To search the text in screenshots without a GPU server, turn on the local
+reader:
 
 ```toml
 [image_text]
 enabled = true
-# endpoint = "http://127.0.0.1:30004/glmocr/parse"
+local = true
 ```
 
-Restart the daemon after changing this setting. Images removed by the `drop`
+Restart the daemon. At the first unread PNG or JPEG, AgentsView downloads
+GLM-OCR (about 1.4 GB) and a separate copy of Kennembed so you can still search
+by meaning while it reads images. It logs the size before each download,
+including any GPU support files. Without a GPU, Kennembed uses one CPU core by
+default, and a screenshot can take five to seven minutes.
+
+To use your own vLLM service instead, omit `local`, which can't be combined with
+`endpoint`. This example shows the default endpoint:
+
+```toml
+[image_text]
+enabled = true
+endpoint = "http://127.0.0.1:30004/glmocr/parse"
+```
+
+Restart the daemon after changing these settings. If you switch readers, the new
+one reads every image it hasn't read yet, and the old text stays searchable
+until the new reader finds text to replace it. Images removed by the `drop`
 storage policy cannot be indexed. Disabling image text clears extracted text,
 and enabling it again extracts images from scratch. The endpoint must be an
 `http://` URL on a loopback host with an explicit port and the path

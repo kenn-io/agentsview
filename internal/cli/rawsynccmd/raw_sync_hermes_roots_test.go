@@ -29,7 +29,8 @@ func loadHermesRootConfig(t *testing.T, root string) config.Config {
 func loadHermesRootsConfig(t *testing.T, roots ...string) config.Config {
 	t.Helper()
 	dataDir := clitest.DataDir(t)
-	t.Setenv("HOME", t.TempDir())
+	// Other agents' variables would add this machine's real sessions.
+	clitest.IsolateCLISources(t, t.TempDir())
 	t.Setenv("HERMES_SESSIONS_DIR", "")
 	quoted := make([]string, 0, len(roots))
 	for _, root := range roots {

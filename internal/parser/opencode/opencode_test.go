@@ -2183,7 +2183,7 @@ func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
 	testkit.AssertEq(t, "metas len", len(metas), 0)
 }
 
-// TestListOpenCodeSessionWatermarkMeta pins the bounded changed-path listing:
+// TestListOpenCodeSessionWatermarkMeta pins the listing without reply checks:
 // on a composite-capable container it carries only the session-row watermark
 // (session.time_updated) with no digest, so
 // listing every session touches no message or part rows.
@@ -2222,6 +2222,39 @@ func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 	assert.Empty(t, m.ChildDigest, "watermark listing must not resolve the child digest")
 	assert.Equal(t, int64(1700000060000)*1_000_000, m.FileMtime,
 		"watermark must exclude project and child times")
+}
+
+func TestOpenCodeFinishedReplyWatermark(t *testing.T) {
+	t.Parallel()
+	dbPath, seeder, db := opencodefixture.NewDB(t)
+	defer db.Close()
+	start := time.Now().UnixMilli()
+	seeder.AddProject("project", "/workspace/app")
+	seeder.AddSession("session", "project", "", "Title", start, start)
+	seeder.AddMessage("reply", "session", start, start+2, fmt.Sprintf(`{"role":"assistant","time":{"completed":%d}}`, start+1))
+	seeder.AddMessage("queued", "session", start+3, start+3, `{"role":"user"}`)
+	seeder.AddMessage("broken", "session", start+4, start+4, `{`)
+
+	idle := start - (25 * time.Hour).Milliseconds()
+	seeder.AddSession("idle", "project", "", "Idle", idle, idle)
+	seeder.AddMessage("idle-reply", "idle", idle, start, fmt.Sprintf(`{"role":"assistant","time":{"completed":%d}}`, start))
+
+	check := func(want int64) {
+		t.Helper()
+		replies := make(map[string]int64)
+		err := forEachOpenCodeSessionWatermarkMeta(t.Context(), dbPath, true, func(meta OpenCodeSessionMeta) error {
+			assert.True(t, meta.WatermarkOnly)
+			replies[meta.SessionID] = meta.ReplyMtime
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int64{"session": want, "idle": 0}, replies)
+	}
+	check((start + 2) * 1_000_000)
+	_, err := db.ExecContext(t.Context(), `DROP INDEX message_session_time_created_id_idx;
+		CREATE INDEX message_session_idx ON message(session_id)`)
+	require.NoError(t, err)
+	check(0)
 }
 
 func TestOpenCodeChildDigestMetadataWatermarkNS(t *testing.T) {

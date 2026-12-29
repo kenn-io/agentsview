@@ -12,16 +12,17 @@ import (
 type Op string
 
 const (
-	OpTargets        Op = "targets"
-	OpManifest       Op = "manifest"
-	OpArchive        Op = "archive"
-	OpOriginMetadata Op = "origin-metadata"
+	OpTargets             Op = "targets"
+	OpManifest            Op = "manifest"
+	OpArchive             Op = "archive"
+	OpOriginMetadata      Op = "origin-metadata"
+	OpDirectoryIdentities Op = "directory-identities"
 )
 
 // ParseOp validates a command-line operation name.
 func ParseOp(name string) (Op, error) {
 	switch op := Op(name); op {
-	case OpTargets, OpManifest, OpArchive, OpOriginMetadata:
+	case OpTargets, OpManifest, OpArchive, OpOriginMetadata, OpDirectoryIdentities:
 		return op, nil
 	default:
 		return "", fmt.Errorf("unknown remote-sync operation %q", name)
@@ -33,6 +34,7 @@ type serveRequest struct {
 	Targets         *remotesync.TargetSet             `json:"targets,omitempty"`
 	Archive         *remotesync.ArchiveRequest        `json:"request,omitempty"`
 	OriginMetadata  *remotesync.OriginMetadataRequest `json:"origin_metadata,omitempty"`
+	Directories     []string                          `json:"directories,omitempty"`
 }
 
 // ErrorCode classifies a serve failure. The codes carry the meaning of the
@@ -65,4 +67,6 @@ const ServeExitCode = 2
 type ProbeResult struct {
 	Version         string `json:"version"`
 	ProtocolVersion int    `json:"protocol_version"`
+	// DirectoryIdentities is absent from binaries without that operation.
+	DirectoryIdentities bool `json:"directory_identities,omitempty"`
 }

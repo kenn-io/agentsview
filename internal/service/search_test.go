@@ -120,6 +120,18 @@ func TestDirectBackend_Search_MasksAroundHighlights(t *testing.T) {
 	}
 }
 
+func TestDirectBackend_SearchPhraseQuotes(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"fts", "hybrid"} {
+		store := &fakeContentStore{}
+		_, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
+			Pattern: "«login page»", Mode: mode,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, `"login page"`, store.lastFilter.Pattern)
+	}
+}
+
 func TestDirectBackend_SearchContent_MasksSessionName(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)

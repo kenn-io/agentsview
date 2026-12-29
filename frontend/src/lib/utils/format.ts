@@ -132,6 +132,9 @@ export interface HighlightSegment {
  */
 export function searchTerms(raw: string): string[] {
   const query = raw.trim();
+  const phrase = /^(?:[“„]([^“”„]*)[”“]|«([^«»]*)»)$/.exec(query);
+  const text = (phrase?.[1] ?? phrase?.[2])?.trim();
+  if (text) return [text];
   if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
   let current = "";

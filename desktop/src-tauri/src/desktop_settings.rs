@@ -39,6 +39,17 @@ fn read<T: DeserializeOwned>(dir: &Path, name: &str) -> io::Result<Option<T>> {
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }
 
+fn saved_theme(dir: &Path) -> Option<String> {
+    let mut preferences = read::<Preferences>(dir, PREFERENCES).ok()??;
+    preferences
+        .remove("theme")
+        .filter(|mode| matches!(mode.as_str(), "dark" | "light" | "system"))
+}
+
+pub(super) fn startup_theme(handle: &AppHandle) -> Option<String> {
+    saved_theme(&config_dir(handle).ok()?)
+}
+
 fn write(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     tighten_desktop_log_dir_permissions(dir)?;
@@ -96,6 +107,23 @@ mod tests {
         RemoteSelection {
             server_url: server_url.into(),
             token: token.into(),
+        }
+    }
+
+    #[test]
+    fn saved_theme_accepts_only_known_modes() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(saved_theme(dir.path()), None);
+        for (contents, expected) in [
+            (r#"{"theme":"dark"}"#, Some("dark")),
+            (r#"{"theme":"light"}"#, Some("light")),
+            (r#"{"theme":"system"}"#, Some("system")),
+            (r#"{"theme":"unknown"}"#, None),
+            ("{}", None),
+            ("not json", None),
+        ] {
+            fs::write(dir.path().join(PREFERENCES), contents).unwrap();
+            assert_eq!(saved_theme(dir.path()).as_deref(), expected, "{contents}");
         }
     }
 

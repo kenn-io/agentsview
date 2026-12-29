@@ -41,6 +41,9 @@ func setupDaemonImageText(cfg config.Config, database *archivedb.DB) (*imagetext
 		}
 		return nil, nil
 	}
+	if cfg.ImageText.Local {
+		return &imagetext.Manager{DB: database.DB, Client: imagetext.NewLocalReader()}, nil
+	}
 	policy, err := cfg.ImageText.Policy()
 	if err != nil {
 		return nil, err

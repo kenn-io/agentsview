@@ -117,6 +117,26 @@ func TestImageTextMirrorRows(t *testing.T) {
 	snapshot, err := d.LoadSessionMirrorSnapshot(ctx, "image")
 	require.NoError(t, err)
 	require.Equal(t, rows, snapshot.ImageText)
+
+	next, err := ocr.NewIdentity("second", "model", "revision")
+	require.NoError(t, err)
+	pending, err := d.PendingImageText(ctx, next.Fingerprint, time.Now(), 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{hash}, pending)
+	for _, failure := range []bool{true, false} {
+		require.NoError(t, d.SaveImageText(ctx, hash, next, "", failure))
+		kept, err := d.SessionImageTextRows(ctx, "image")
+		require.NoError(t, err)
+		require.Equal(t, rows, kept)
+	}
+	require.NoError(t, d.SaveImageText(ctx, hash, next, "replacement", false))
+	replaced, err := d.SessionImageTextRows(ctx, "image")
+	require.NoError(t, err)
+	require.Len(t, replaced, len(rows))
+	for _, row := range replaced {
+		require.Equal(t, next.Fingerprint, row.Processor)
+		require.Equal(t, "replacement", row.Text)
+	}
 }
 
 func TestMirrorImageTextDataVersion(t *testing.T) {

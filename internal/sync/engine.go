@@ -1702,9 +1702,9 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 				Path:      path,
 				EventKind: eventKind,
 				WatchRoot: watchRoot,
-				// Shared-container providers merge the bounded session-row
-				// listing against the paged stored freshness below and emit
-				// only members whose watermark advanced, instead of a
+				// Shared-container providers merge a bounded listing of
+				// session and finished-reply times against the paged stored
+				// freshness below and emit only members that advanced, not a
 				// whole-container child digest scan.
 				AllowWatermarkOnlySources: true,
 			}
