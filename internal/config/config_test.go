@@ -3476,6 +3476,40 @@ func TestAuthFlagRetiredOnlyBySuccessfulAuthSave(t *testing.T) {
 	assert.True(t, cfg.AuthSettingsSaved)
 }
 
+func TestAlmaRootResolution(t *testing.T) {
+	setup := func(t *testing.T, vars map[string]string) (home string, cfg Config) {
+		t.Helper()
+		writeConfig(t, setupTestEnv(t), map[string]any{})
+		home = canonicalTempDir(t)
+		setTestHome(t, home)
+		t.Setenv("ALMA_DATA_DIR", vars["ALMA_DATA_DIR"])
+		t.Setenv("XDG_CONFIG_HOME", vars["XDG_CONFIG_HOME"])
+		cfg, err := LoadMinimal()
+		require.NoError(t, err)
+		return home, cfg
+	}
+	macOS := filepath.Join("Library", "Application Support", "alma")
+	windows := filepath.Join("AppData", "Roaming", "alma")
+	configHome := canonicalTempDir(t)
+
+	t.Run("default", func(t *testing.T) {
+		home, cfg := setup(t, nil)
+		assert.Equal(t, []string{
+			filepath.Join(home, macOS), filepath.Join(home, ".config", "alma"), filepath.Join(home, windows),
+		}, cfg.ResolveDirs(parser.AgentAlma))
+	})
+	t.Run("XDG_CONFIG_HOME moves the Linux folder", func(t *testing.T) {
+		home, cfg := setup(t, map[string]string{"XDG_CONFIG_HOME": configHome})
+		assert.Equal(t, []string{
+			filepath.Join(home, macOS), filepath.Join(configHome, "alma"), filepath.Join(home, windows),
+		}, cfg.ResolveDirs(parser.AgentAlma))
+	})
+	t.Run("ALMA_DATA_DIR replaces every default", func(t *testing.T) {
+		_, cfg := setup(t, map[string]string{"XDG_CONFIG_HOME": configHome, "ALMA_DATA_DIR": configHome})
+		assert.Equal(t, []string{configHome}, cfg.ResolveDirs(parser.AgentAlma))
+	})
+}
+
 func TestMusePersonalRootResolution(t *testing.T) {
 	for _, mode := range []string{"default", "env", "config"} {
 		t.Run(mode, func(t *testing.T) {

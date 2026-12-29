@@ -454,8 +454,8 @@ for 15 minutes.
 ## Unsupported agents
 
 Over HTTP or SSH, remote sync skips Goose, Forge, Charm Crush, Warp, Piebald,
-Devin, ZCode, Freebuff Desktop, Omnigent, Trae, Augure Desktop, and Cursor IDE.
-Their sessions and costs don't reach the collector.
+Devin, ZCode, Freebuff Desktop, Omnigent, Trae, Augure Desktop, Cursor IDE, and
+Alma. Their sessions and costs don't reach the collector.
 
 When the remote has folders for any of these agents, the sync names them:
 

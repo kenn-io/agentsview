@@ -1774,6 +1774,14 @@ func (l Loader) Default() (Config, error) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
 			}
 		}
+		// Alma's Linux folder follows XDG_CONFIG_HOME, as Electron's does.
+		if def.Type == parser.AgentAlma && root == "" {
+			if configHome := l.env.Get("XDG_CONFIG_HOME"); filepath.IsAbs(configHome) {
+				if i := slices.Index(dirs, filepath.Join(home, ".config", "alma")); i >= 0 {
+					dirs[i] = filepath.Join(configHome, "alma")
+				}
+			}
+		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
 		// data directory following the upstream XDG conventions.
 		if def.Type == parser.AgentCrush && root == "" {

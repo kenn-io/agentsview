@@ -10160,10 +10160,10 @@ func (e *Engine) providerSessionSourceMtime(
 			return 0
 		}
 	}
-	if def.Type == parser.AgentCursorIDE && fingerprint.Hash != "" {
+	if (def.Type == parser.AgentCursorIDE || def.Type == parser.AgentAlma) && fingerprint.Hash != "" {
 		// SourceMtime is an equality-only change token (see the Codebuff
 		// branch): folding the member content digest in lets the watcher's
-		// polling fallback see an edit that leaves lastUpdatedAt untouched.
+		// polling fallback see an edit that leaves the update time untouched.
 		h := fnv.New64a()
 		_, _ = fmt.Fprintf(h, "%d|%s", fingerprint.MTimeNS, fingerprint.Hash)
 		return int64(h.Sum64())
@@ -10192,6 +10192,9 @@ func providerSourceMtimeNeedsFingerprint(agent parser.AgentType) bool {
 		// because Windsurf's database shares the state.vscdb name; this
 		// entry makes cursor-ide's session-watcher token independent of
 		// that coincidence.
+		return true
+	case parser.AgentAlma:
+		// A "chat_threads.db#<thread>" path cannot be stat'ed either.
 		return true
 	default:
 		// RooCode is deliberately absent: its fingerprint content-hashes
