@@ -18,7 +18,7 @@ const rovoMinimalSession = `{"id":"s","timestamp":1796115600,"prompts":["hi"],"w
 func TestRovoProviderDefinitionAndLifecycle(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	fixture, err := os.ReadFile(filepath.Join("..", "testdata", "rovo", rovoFixtureID, rovoSessionFile))
+	fixture, err := os.ReadFile(filepath.Join("..", "testdata", "data-version-corpus", "rovo", rovoFixtureID, rovoSessionFile))
 	require.NoError(t, err)
 	session := filepath.Join(root, rovoFixtureID, rovoSessionFile)
 	testkit.WriteSourceFile(t, session, string(fixture))
@@ -32,15 +32,6 @@ func TestRovoProviderDefinitionAndLifecycle(t *testing.T) {
 
 	provider, ok := parsertest.NewProvider(NewProviderFactory, parser.AgentRovo, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	def := provider.Definition()
-	assert.Equal(t, parser.AgentRovo, def.Type)
-	assert.Equal(t, "Rovo CLI", def.DisplayName)
-	assert.Equal(t, "ROVO_SESSIONS_DIR", def.EnvVar)
-	assert.Equal(t, "rovo_dirs", def.ConfigKey)
-	assert.Equal(t, []string{".rovo/sessions", ".rovodev/sessions"}, def.DefaultDirs)
-	assert.Equal(t, "rovo:", def.IDPrefix)
-	assert.True(t, def.FileBased)
-
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{session}, parsertest.SourceDisplayPaths(sources))

@@ -12,7 +12,7 @@ var fuzzRovo = fuzztest.Target{
 	Agent:      parser.AgentRovo,
 	Path:       rovoFixtureID + "/" + rovoSessionFile,
 	Seeds: []fuzztest.Seed{
-		{File: "rovo/" + rovoFixtureID + "/" + rovoSessionFile, Want: "Add a retry limit to fetchWithRetry"},
+		{File: "data-version-corpus/rovo/" + rovoFixtureID + "/" + rovoSessionFile, Want: "Add a retry limit to fetchWithRetry"},
 	},
 }
 

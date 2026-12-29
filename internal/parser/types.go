@@ -1369,10 +1369,7 @@ var Registry = []AgentDef{
 		FileBased:         true,
 	},
 	{
-		// Rovo CLI keeps sessions in ~/.rovo/sessions. The Rovo Dev CLI it
-		// replaces used ~/.rovodev/sessions, and Rovo CLI copies those
-		// sessions into its own root under the same IDs, so the provider
-		// reads both and keeps the first root that holds an ID.
+		// The second root is the older Rovo Dev CLI's.
 		Type:        AgentRovo,
 		DisplayName: "Rovo CLI",
 		EnvVar:      "ROVO_SESSIONS_DIR",

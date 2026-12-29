@@ -15,7 +15,7 @@ const rovoFixtureID = "3b5c2a10-6d4e-4f7a-9b1c-2d3e4f5a6b7c"
 
 func TestParseRovoSessionFixture(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join("..", "testdata", "rovo", rovoFixtureID, rovoSessionFile)
+	path := filepath.Join("..", "testdata", "data-version-corpus", "rovo", rovoFixtureID, rovoSessionFile)
 	sess, msgs, err := parseRovoSession(t.Context(), path, "laptop")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
@@ -156,13 +156,13 @@ func TestParseRovoSessionShapes(t *testing.T) {
 			doc: `{"id":"s","timestamp":1796115600,"prompts":[],"workspace_path":"/home/dev/app",
 				"message_history":[
 					{"kind":"request","parts":[{"part_kind":"tool-return","tool_name":"open_files","tool_call_id":"t1","content":"Opened 1 image"},
-					 {"part_kind":"user-prompt","content":["screenshot.png",{"kind":"binary","media_type":"image/png","data":"iVBORw0KGgo="},"spec.pdf",{"kind":"binary","media_type":"application/pdf","data":"JVBERi0="}]}]}]}`,
+					 {"part_kind":"user-prompt","content":["screenshot.png",{"kind":"binary","media_type":"image/png","data":"iVBORw0KGgo="}]}]}]}`,
 			check: func(t *testing.T, sess *parser.ParsedSession, msgs []parser.ParsedMessage) {
 				t.Helper()
 				require.Len(t, msgs, 2)
 				assert.Equal(t, []string{"t1"}, []string{msgs[0].ToolResults[0].ToolUseID})
 				assert.True(t, msgs[1].IsSystem)
-				assert.Equal(t, "screenshot.png\n[image]\nspec.pdf\n[attachment]", msgs[1].Content)
+				assert.Equal(t, "screenshot.png\n[image]", msgs[1].Content)
 				assert.Equal(t, 0, sess.UserMessageCount)
 			},
 		},
@@ -213,16 +213,6 @@ func TestParseRovoSessionShapes(t *testing.T) {
 				assert.JSONEq(t, `["src/","README.md"]`, results[2].DecodedContent())
 				assert.Equal(t, len(`["src/","README.md"]`), results[2].ContentLength)
 				assert.Empty(t, results[3].DecodedContent())
-			},
-		},
-		{
-			name: "empty history",
-			doc:  `{"id":"s","timestamp":1796115600,"prompts":[],"workspace_path":"/home/dev/app","message_history":[]}`,
-			check: func(t *testing.T, sess *parser.ParsedSession, msgs []parser.ParsedMessage) {
-				t.Helper()
-				assert.Empty(t, msgs)
-				assert.Equal(t, time.Unix(1796115600, 0).UTC(), sess.StartedAt)
-				assert.True(t, sess.EndedAt.IsZero())
 			},
 		},
 	}

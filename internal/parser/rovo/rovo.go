@@ -259,7 +259,7 @@ func rovoMessageTimestamp(message gjson.Result) time.Time {
 }
 
 // rovoUserPromptText flattens user-prompt content. A list holds text items
-// and binary attachments; each attachment becomes a marker.
+// and images a tool returned; each image becomes a marker.
 func rovoUserPromptText(content gjson.Result) string {
 	if content.Type == gjson.String {
 		return content.Str
@@ -271,12 +271,8 @@ func rovoUserPromptText(content gjson.Result) string {
 			if item.Str != "" {
 				lines = append(lines, item.Str)
 			}
-		case item.Get("kind").Str == "binary":
-			if strings.HasPrefix(item.Get("media_type").Str, "image/") {
-				lines = append(lines, "[image]")
-			} else {
-				lines = append(lines, "[attachment]")
-			}
+		case strings.HasPrefix(item.Get("media_type").Str, "image/"):
+			lines = append(lines, "[image]")
 		}
 		return true
 	})
