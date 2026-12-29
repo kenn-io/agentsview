@@ -74,6 +74,21 @@ func insertDistinctImage(t *testing.T, d *db.DB, id string, ordinal int) string 
 	return db.RetainedToolResultImages(content)[0].SHA256
 }
 
+func TestImageTextBackfillNewestFirst(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "older", "demo")
+	insertDistinctImage(t, d, "older", 0)
+	coretest.InsertSession(t, d, "newer", "demo")
+	newest := insertDistinctImage(t, d, "newer", 0)
+
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	pending, err := d.PendingImageText(ctx, "test", time.Now(), 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{newest}, pending)
+}
+
 func TestImageTextBackfillResume(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -96,14 +111,14 @@ func TestImageTextBackfillResume(t *testing.T) {
 		WHEN NEW.session_id='03' BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.BackfillImageTextOccurrences(ctx), "backfill interrupted")
-	checkImages(images[3:]...)
+	checkImages(images[:2]...)
 
 	coretest.InsertSession(t, d, "06", "demo")
-	images = append(images, insertDistinctImage(t, d, "06", 0), insertDistinctImage(t, d, "04", 1))
-	checkImages(images[3:]...)
+	images = append(images, insertDistinctImage(t, d, "06", 0), insertDistinctImage(t, d, "02", 1))
+	checkImages(images[0], images[1], images[5], images[6])
 	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER fail_image_backfill;
 		CREATE TRIGGER reject_rescan BEFORE INSERT ON image_text_occurrences
-		WHEN NEW.session_id IN ('04','05') BEGIN SELECT RAISE(ABORT,'rescanned session'); END`)
+		WHEN NEW.session_id IN ('01','02') BEGIN SELECT RAISE(ABORT,'rescanned session'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
 	checkImages(images...)

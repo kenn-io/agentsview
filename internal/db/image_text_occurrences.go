@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
-	"math"
 )
 
 const ImageTextBackfillKey = "image_text_occurrences_backfill_v2"
@@ -42,13 +41,11 @@ func backfillImageTextSession(ctx context.Context, tx *sql.Tx) (bool, error) {
 	if state < 2 {
 		// Older releases wrote 1 after indexing tool results but not prompts.
 		// Negative values record the last session and enable indexing during sync.
-		before := int64(math.MaxInt64)
-		if state < 0 {
-			before = -state
-		}
+		// PendingImageText reads the last inserted occurrences first.
+		after := max(-state, 0)
 		var rowID int64
 		var id string
-		err := q.QueryRow(`SELECT rowid,id FROM sessions WHERE rowid < ? ORDER BY rowid DESC LIMIT 1`, before).Scan(&rowID, &id)
+		err := q.QueryRow(`SELECT rowid,id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT 1`, after).Scan(&rowID, &id)
 		if err == nil {
 			if _, err := q.Exec(`INSERT OR REPLACE INTO stats(key,value) VALUES (?,?)`, ImageTextBackfillKey, -rowID); err != nil {
 				return false, err
