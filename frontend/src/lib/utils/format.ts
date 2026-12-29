@@ -132,9 +132,11 @@ export interface HighlightSegment {
  */
 export function searchTerms(raw: string): string[] {
   const trimmed = raw.trim();
-  // Mirror lexical.StraightQuotes: leave guillemets inside quoted text alone.
+  // Mirror lexical.StraightQuotes: preserve punctuation inside quoted text.
   const query = trimmed
-    .replace(/[“”„]/g, '"')
+    .replace(/"[^"]*"?|[“”„](?:[^"“”„]*[“”„])?/g, (part) =>
+      part.startsWith('"') ? part : part.replace(/[“”„]/g, '"'),
+    )
     .replace(/"[^"]*"?|«[^«»"]*»/g, (part) =>
       part.startsWith('"') ? part : `"${part.slice(1, -1)}"`,
     );
