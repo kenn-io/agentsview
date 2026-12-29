@@ -2,10 +2,12 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,15 +24,81 @@ type RemoteConfig struct {
 	env environ.Env
 
 	URL                string   `toml:"url"`
-	Token              string   `toml:"token" json:"-"`
-	TokenFile          string   `toml:"token_file"`
-	TokenEnv           string   `toml:"token_env"`
-	CredentialProvider []string `toml:"credential_provider"`
-	Certificate        string   `toml:"certificate"`
-	AllowInsecure      bool     `toml:"allow_insecure"`
-	AllowInsecureHTTP  bool     `toml:"allow_insecure_http"`
+	Token              string   `toml:"token,omitempty" json:"-"`
+	TokenFile          string   `toml:"token_file,omitempty"`
+	TokenEnv           string   `toml:"token_env,omitempty"`
+	CredentialProvider []string `toml:"credential_provider,omitempty"`
+	Certificate        string   `toml:"certificate,omitempty"`
+	AllowInsecure      bool     `toml:"allow_insecure,omitempty"`
+	AllowInsecureHTTP  bool     `toml:"allow_insecure_http,omitempty"`
 	URLOrigin          string   `toml:"-"`
 	TokenOrigin        string   `toml:"-"`
+}
+
+func decodeSavedRemote(data []byte, readErr error) (RemoteConfig, error) {
+	if os.IsNotExist(readErr) {
+		return RemoteConfig{}, nil
+	}
+	if readErr != nil {
+		return RemoteConfig{}, fmt.Errorf("loading remote config: %w", readErr)
+	}
+	var file struct {
+		Remote RemoteConfig `toml:"remote"`
+	}
+	meta, err := toml.Decode(string(data), &file)
+	if err != nil {
+		return RemoteConfig{}, fmt.Errorf("loading remote config: %w", err)
+	}
+	// A misspelled key such as token_fil would otherwise send requests
+	// without the intended credential.
+	for _, key := range meta.Undecoded() {
+		if strings.EqualFold(key[0], "remote") {
+			return RemoteConfig{}, fmt.Errorf("%s: unknown config key; a value written here has no effect", key.String())
+		}
+	}
+	file.Remote.URL = strings.TrimSpace(file.Remote.URL)
+	file.Remote.TokenFile = strings.TrimSpace(file.Remote.TokenFile)
+	return file.Remote, nil
+}
+
+// SavedRemote returns the settings as saved, before environment overrides
+// and path expansion. It never opens a token file or runs a helper.
+func (c *Config) SavedRemote(ctx context.Context) (RemoteConfig, error) {
+	if err := ctx.Err(); err != nil {
+		return RemoteConfig{}, err
+	}
+	remote, err := decodeSavedRemote(readSharedFile(c.configPath()))
+	if err != nil {
+		return RemoteConfig{}, err
+	}
+	return remote, remote.Validate()
+}
+
+// ReplaceRemote writes a validated client target, or removes it for nil.
+// Replacing the whole table prevents a new server inheriting old credentials.
+func (c *Config) ReplaceRemote(ctx context.Context, remote *RemoteConfig) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if remote != nil {
+		if err := c.migrateJSONToTOML(); err != nil {
+			return err
+		}
+	}
+	private := remote != nil && remote.Token != ""
+	return c.withConfigLock(func() error {
+		return c.editConfigFile(private, func(doc map[string]any) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if remote != nil {
+				setConfigKey(doc, "remote", *remote)
+			} else {
+				maps.DeleteFunc(doc, func(key string, _ any) bool { return strings.EqualFold(key, "remote") })
+			}
+			return nil
+		})
+	})
 }
 
 // LoadRemote reads only remote settings and does not open the credential file.
@@ -44,30 +112,11 @@ func (l Loader) LoadRemote() (RemoteConfig, error) {
 		return RemoteConfig{}, err
 	}
 	cfg := Config{env: l.env, DataDir: dataDir}
-	var file struct {
-		Remote RemoteConfig `toml:"remote"`
+	remote, err := decodeSavedRemote(readSharedFile(cfg.configPath()))
+	if err != nil {
+		return RemoteConfig{}, err
 	}
-	data, err := readSharedFile(cfg.configPath())
-	if err != nil && !os.IsNotExist(err) {
-		return RemoteConfig{}, fmt.Errorf("loading remote config: %w", err)
-	}
-	if err == nil {
-		meta, err := toml.Decode(string(data), &file)
-		if err != nil {
-			return RemoteConfig{}, fmt.Errorf("loading remote config: %w", err)
-		}
-		// A misspelled key such as token_fil would otherwise send requests
-		// without the intended credential.
-		for _, key := range meta.Undecoded() {
-			if key[0] == "remote" {
-				return RemoteConfig{}, fmt.Errorf("%s: unknown config key; a value written here has no effect", key.String())
-			}
-		}
-	}
-	remote := file.Remote
 	remote.env = l.env
-	remote.URL = strings.TrimSpace(remote.URL)
-	remote.TokenFile = strings.TrimSpace(remote.TokenFile)
 	if remote.URL != "" {
 		remote.URLOrigin = "[remote]"
 	}

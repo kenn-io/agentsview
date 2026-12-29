@@ -46,6 +46,31 @@ for `certificate`, `allow_insecure` and the
   operations such as session export, source sync, raw sync, database
   maintenance and daemon startup keep their own targets.
 
+### `agentsview remote`
+
+Manage the saved server without editing TOML or connecting to the server.
+
+```sh
+printf '%s\n' '{"version":1,"url":"https://hub.example.com/archive","token_env":"HUB_TOKEN"}' |
+  agentsview remote configure --json
+agentsview remote show --json
+agentsview remote remove
+```
+
+- `remote configure [--json]` reads one JSON object from stdin, up to 16 KiB
+  including whitespace. Supply `version` (the number `1`), `url` and any
+  [optional settings](/docs/remote-access/#configure-a-remote-client).
+  It replaces the entire `[remote]` table. Omitted settings are cleared.
+  Unknown fields, nulls, blank values and other invalid input exit with
+  code 2 and leave the file unchanged.
+- `remote show [--json]` reports the saved settings before environment
+  overrides. It never reads a token file, resolves a token variable or
+  runs a helper. Both commands return the same redacted status with
+  `--json`. Check `configured` for a saved server and `token_set` for
+  an inline token.
+- `remote remove` deletes only `[remote]`. It succeeds if the table is
+  already absent. Environment overrides still apply to subsequent reads.
+
 ## Recover from CLI errors
 
 When a command fails, it writes `fatal: <message>` followed by
@@ -85,7 +110,7 @@ report can still be present with exit 3.
 | --- | --- |
 | 0 | Success. An empty result can still succeed. |
 | 1 | General error, authentication or policy rejection, a server conflict, or an existing command-specific failure. |
-| 2 | Session not found for `session usage` / `token-use`; `source raw backfill` uses 2 for incomplete/failed runs, and `replica pg raw-parity` uses 2 when parity fails after printing the report. |
+| 2 | Invalid input to `remote configure`, a missing session for `session usage` / `token-use`, an incomplete or failed `source raw backfill`, or a failed `replica pg raw-parity` check after printing the report. |
 | 3 | `session usage` / `token-use` found no usage figures, or `serve --check-data-version` found a newer database format. |
 | 4 | Export cursor reset or conversation reconciliation required. |
 | 5 | An exported conversation revision changed. |

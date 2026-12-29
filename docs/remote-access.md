@@ -91,9 +91,17 @@ When `require_auth` is disabled, normal local loopback use remains ungated.
 
 ## Configure a remote client
 
-On the machine running the CLI or MCP, add a `[remote]` table to
-`~/.agentsview/config.toml`. For example, put the server's bearer token in
-a private file named `hub-token` beside the config file.
+On the machine running the CLI or MCP, put the server's bearer token in a
+private file named `hub-token` beside `~/.agentsview/config.toml`. Save the
+server and check the result with these commands.
+
+```sh
+printf '%s\n' '{"version":1,"url":"https://hub.example.com/archive","token_file":"hub-token"}' |
+  agentsview remote configure
+agentsview remote show
+```
+
+This writes the following table. You can also add it by hand.
 
 ```toml
 [remote]
@@ -107,6 +115,30 @@ start `agentsview mcp` with no server flags. Both use the saved URL for
 to read the workstation archive. The client reports connection or credential
 failures without switching archives. This setting does not change `serve`,
 raw sync, or the collector's `[[remote_hosts]]`.
+
+`agentsview remote configure` reads one JSON object from stdin, up to
+16 KiB including whitespace. The required fields are `version` (the number
+`1`) and `url` (a string). You can also supply one [credential source](#choose-credentials),
+a `certificate` string with PEM newlines escaped as `\n`, and a boolean
+`allow_insecure`. Omit unused fields. Unknown or duplicate fields, nulls,
+blank values and invalid settings exit with code 2 without changing the
+file. A successful write atomically replaces all of `[remote]`, so changing
+servers clears any credentials and certificates you leave out.
+
+`agentsview remote configure --json` and `agentsview remote show --json`
+print the same status. It reports the saved URL, `allow_insecure`, and
+any token file path, variable name or provider command and arguments.
+Keep secrets out of provider arguments. The `token_set` and `certificate_set`
+flags indicate whether an inline token and a certificate are present.
+Neither command looks up credentials, runs a helper or applies environment
+overrides.
+
+Run `agentsview remote remove` to delete just this table. It also succeeds
+when there is no saved server. In that case `remote show --json` reports
+`"configured":false`. Unset `AGENTSVIEW_REMOTE_URL` as well if it selects
+a server in your environment.
+
+### Server URL and trust
 
 Use an HTTP or HTTPS base URL with an optional mount path. Omit user
 information, query strings and fragments. Use HTTPS outside loopback
@@ -129,7 +161,7 @@ Set at most one credential source in `[remote]`.
 | --- | --- |
 | `token_file` | A private file owned by the user. Use mode `0600` on Unix and keep it in a directory others cannot modify. Relative paths start at the config directory. |
 | `token_env` | The name of an environment variable, for example `"HUB_TOKEN"`. Use letters, digits and underscores, starting with a letter or underscore. The variable must have a nonempty value when used. |
-| `token` | A literal bearer token. Protect `config.toml` as a secret if you use this option. |
+| `token` | A literal bearer token. Protect `config.toml` as a secret. Saving an inline token with `remote configure` makes the file private to your user (mode `0600` on Unix). |
 | `credential_provider` | A trusted local program and its arguments, as described below. |
 
 `AGENTSVIEW_REMOTE_URL` replaces the saved URL **and keeps the saved

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +14,58 @@ import (
 	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/testutil"
 )
+
+func TestRemoteEditPreservesConfig(t *testing.T) {
+	t.Parallel()
+	for name, old := range map[string]string{
+		"inline table": "remote = { url = 'https://old.example', token = 'old-token' }",
+		"dotted keys":  "remote.url = 'https://old.example'\nremote.token = 'old-token'",
+		"mixed case":   "[Remote]\nurl = 'https://old.example'\ntoken = 'old-token'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{DataDir: t.TempDir()}
+			path := cfg.configPath()
+			const other = "[server]\nlabel = 'sample' # custom setting\n"
+			require.NoError(t, os.WriteFile(path, []byte(old+"\n"+other), 0o600))
+			require.NoError(t, os.Chmod(path, 0o640))
+			target := RemoteConfig{URL: "https://new.example", TokenFile: "new-token"}
+			require.NoError(t, cfg.ReplaceRemote(t.Context(), &target))
+			got, err := cfg.SavedRemote(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+			}
+			target.TokenFile, target.Token = "", "inline-token"
+			require.NoError(t, cfg.ReplaceRemote(t.Context(), &target))
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			}
+			require.NoError(t, cfg.ReplaceRemote(t.Context(), nil))
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, other, strings.TrimLeft(string(data), "\n"))
+		})
+	}
+}
+
+func TestRemoteEditRefusesBrokenConfig(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	const broken = "[remote_hosts\nhost = 'peer'\n"
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(broken), 0o600))
+	for _, target := range []*RemoteConfig{nil, {URL: "https://hub.example"}} {
+		require.ErrorIs(t, cfg.ReplaceRemote(t.Context(), target), ErrConfigEdit)
+		data, err := os.ReadFile(cfg.configPath())
+		require.NoError(t, err)
+		assert.Equal(t, broken, string(data))
+	}
+}
 
 func TestRemoteConfigLayering(t *testing.T) {
 	t.Parallel()
