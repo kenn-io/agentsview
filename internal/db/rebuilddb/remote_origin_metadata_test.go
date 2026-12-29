@@ -416,3 +416,39 @@ func TestApplyRemoteOriginMetadataRespectsOverridesUpdatesSyncMarkerAndMatchesAi
 	assert.True(t, ok)
 	assert.Equal(t, "main-repo", storedProj)
 }
+
+func TestApplyRemoteOriginMetadataPathProof(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, storedRepository, root, repository string
+		want                                     bool
+	}{
+		{"checkout around the folder", "", "/work/wt", "/work/widgets", true},
+		{"same repository again", "/work/widgets", "/work/wt", "/work/widgets", true},
+		{"another repository", "/work/gadgets", "/work/wt", "/work/widgets", false},
+		{"checkout elsewhere", "", "/work/other", "/work/widgets", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := testDB(t)
+			session := db.Session{ID: "devbox~s", Project: "wt", Machine: "devbox", Agent: "claude", Cwd: "/work/wt/cmd"}
+			require.NoError(t, projectdb.New(database.DB).UpsertSessionWithProjectIdentity(ctx, session, export.ProjectIdentityObservation{
+				SessionID: session.ID, Project: "wt", Machine: "devbox", RootPath: "/work/wt/cmd",
+				RepositoryPath: tt.storedRepository, PathExact: true,
+			}, "wt"))
+			_, err := database.ApplyRemoteOriginMetadata(ctx, "devbox", RemoteOriginMetadataSnapshot{
+				Available: true,
+				Sessions: []db.RemoteOriginSessionIdentity{{
+					SessionID: "s", Project: "widgets", RootPath: tt.root, RepositoryPath: tt.repository,
+					WorktreeRootPath: tt.root, WorktreeRelationship: export.WorktreeLinked,
+				}},
+			}, false)
+			require.NoError(t, err)
+			var exact bool
+			require.NoError(t, database.Reader().QueryRow(ctx,
+				`SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, session.ID).Scan(&exact))
+			assert.Equal(t, tt.want, exact)
+		})
+	}
+}
