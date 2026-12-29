@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -97,7 +98,9 @@ func TestReconcileProviderRootsDoesNotExpandAcrossProviders(t *testing.T) {
 		aiderIDs = append(aiderIDs, id)
 		aiderPaths = append(aiderPaths, path)
 	}
-	claudeIDs := writeClaudeCorpus(t, claudeDir, 100)
+	// One more Claude source than Aider sources, so rehydrating them breaks the
+	// bound below.
+	claudeIDs := writeClaudeCorpus(t, claudeDir, aiderCount+1)
 
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -117,7 +120,7 @@ func TestReconcileProviderRootsDoesNotExpandAcrossProviders(t *testing.T) {
 	require.NoError(t, os.Remove(aiderPaths[2]))
 
 	rec := &lstatRecorder{}
-	engine.lstat = rec.stat
+	engine.files.Lstat = rec.stat
 
 	require.NoError(t, engine.ReconcileProviderRoots(
 		t.Context(), parser.AgentAider, []string{aiderRoot}))
@@ -125,7 +128,7 @@ func TestReconcileProviderRootsDoesNotExpandAcrossProviders(t *testing.T) {
 	// Deletion within scope is preserved.
 	deleted, err := database.GetSessionFull(t.Context(), aiderIDs[2])
 	require.NoError(t, err)
-	assertSourceMissingState(t, deleted)
+	syncfixture.AssertSourceMissingState(t, deleted)
 
 	// Surviving Aider sources stay active.
 	for i, id := range aiderIDs {

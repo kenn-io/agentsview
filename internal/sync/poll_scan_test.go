@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -22,7 +23,7 @@ import (
 
 type pollScanFixture struct {
 	engine     *Engine
-	database   *db.DB
+	database   *archivedb.DB
 	reconciled atomic.Int32 // Reconciled provider groups.
 }
 
@@ -180,9 +181,9 @@ func TestPollProviderRootsGroupedKeepsSnapshotsOnlyAfterArchiveWork(t *testing.T
 		f.poll(t, group)
 
 		writeClaudePollSession(t, path, "first", "second")
-		f.engine.sourceSyncErr = archiveDown
+		f.engine.files.SourceSyncErr = archiveDown
 		require.ErrorIs(t, f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false), archiveDown)
-		f.engine.sourceSyncErr = nil
+		f.engine.files.SourceSyncErr = nil
 		f.poll(t, group)
 
 		assert.Equal(t, 2, f.session(t, "retried").UserMessageCount,
@@ -194,9 +195,9 @@ func TestPollProviderRootsGroupedKeepsSnapshotsOnlyAfterArchiveWork(t *testing.T
 		writeClaudePollSession(t, filepath.Join(root, "project", "reconciled.jsonl"), "first")
 		f := newPollScanFixture(t, map[parser.AgentType][]string{parser.AgentClaude: {root}})
 		group := ProviderRootsGroup{Agent: parser.AgentClaude, Roots: []string{root}}
-		f.engine.sourceSyncErr = archiveDown
+		f.engine.files.SourceSyncErr = archiveDown
 		require.ErrorIs(t, f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false), archiveDown)
-		f.engine.sourceSyncErr = nil
+		f.engine.files.SourceSyncErr = nil
 
 		f.poll(t, group)
 		assert.EqualValues(t, 2, f.reconciled.Load(), "a failed first pass leaves nothing to compare against")
@@ -301,7 +302,7 @@ func TestPollProviderRootsGroupedReleasesSnapshots(t *testing.T) {
 	assert.EqualValues(t, 3, f.reconciled.Load())
 	assert.Equal(t, synced, f.engine.LastSync(), "an authoritative pass records the snapshot it reconciled")
 
-	f.engine.subagentLinkPending = true
+	f.engine.writer.SubagentLinkPending = true
 	f.poll(t, group)
 	assert.EqualValues(t, 4, f.reconciled.Load(), "pending subagent linking needs a reconciliation epilogue")
 }

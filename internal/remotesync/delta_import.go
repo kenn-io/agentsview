@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 type JournalOutcome string
@@ -64,7 +66,7 @@ type PreparedDeltaImport struct {
 	DisarmedJournal MirrorChangeJournal
 	Stats           SyncStats
 
-	database            *db.DB
+	database            *archivedb.DB
 	layout              importLayout
 	config              syncpkg.EngineConfig
 	plan                syncpkg.ChangedPathPlan
@@ -76,7 +78,7 @@ type PreparedDeltaImport struct {
 	forceFullParse      bool
 	requiredDataVersion int
 	progress            syncpkg.ProgressFunc
-	save                func(*db.DB, *syncpkg.Engine, remotePathMap) error
+	save                func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error
 	apply               func(context.Context, string, []string, map[string]int64) error
 
 	antigravityTitleStates map[string]antigravity.AntigravityTitleState
@@ -376,7 +378,7 @@ func (pending *PreparedDeltaImport) Execute(
 }
 
 func (pending *PreparedDeltaImport) persistImportDataVersion(
-	ctx context.Context, database *db.DB,
+	ctx context.Context, database *archivedb.DB,
 ) error {
 	if pending.requiredDataVersion == 0 {
 		return nil
@@ -390,7 +392,7 @@ func (pending *PreparedDeltaImport) persistImportDataVersion(
 }
 
 func (pending *PreparedDeltaImport) persistSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 ) error {
 	if pending.save != nil {
@@ -431,7 +433,7 @@ func (pending *PreparedDeltaImport) persistSkipCache(ctx context.Context,
 }
 
 func (pending *PreparedDeltaImport) persistRetrySafeSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 ) error {
 	remoteCache := remoteRetrySafeEngineSkipCache(engine, pending.layout.paths)
@@ -451,7 +453,7 @@ type plannedRemoteSkipCacheScope struct {
 
 func loadPlannedRemoteSkipCache(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	layout importLayout,
 	plan syncpkg.ChangedPathPlan,
@@ -688,7 +690,7 @@ func journalPhysicalPaths(
 
 func remoteCacheFamily(key string) (string, parser.AgentType) {
 	base, _, _ := strings.Cut(key, "?source_hash=")
-	path, suffix := syncpkg.SplitProviderSkipCachePath(base)
+	path, suffix := sourcefile.SplitProviderSkipCachePath(base)
 	if suffix == "" {
 		return path, ""
 	}

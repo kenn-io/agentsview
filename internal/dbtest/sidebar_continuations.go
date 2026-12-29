@@ -5,10 +5,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
-func SeedSidebarContinuations(t *testing.T, d *db.DB) {
+func SeedSidebarContinuations(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	seed := func(id, project, parent, date string, users int) {
 		SeedSession(t, d, id, project, func(s *db.Session) {
@@ -44,7 +46,7 @@ func SeedSidebarContinuations(t *testing.T, d *db.DB) {
 }
 
 func AssertSidebarContinuations(t *testing.T, store interface {
-	GetSidebarSessionIndex(context.Context, db.SessionFilter) (db.SidebarSessionIndex, error)
+	GetSidebarSessionIndex(context.Context, db.SessionFilter) (listingdb.SidebarSessionIndex, error)
 },
 ) {
 	t.Helper()

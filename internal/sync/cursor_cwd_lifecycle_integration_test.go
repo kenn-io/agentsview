@@ -1,9 +1,7 @@
 package sync_test
 
 import (
-	"context"
 	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,107 +13,10 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
-
-type unavailableCursorFactory struct {
-	base       parser.ProviderFactory
-	state      parser.SourceCwdState
-	resolution parser.SourceCwdResolution
-}
-
-func (f unavailableCursorFactory) Definition() parser.AgentDef {
-	return f.base.Definition()
-}
-
-func (f unavailableCursorFactory) Capabilities() parser.Capabilities {
-	return f.base.Capabilities()
-}
-
-func (f unavailableCursorFactory) NewProvider(
-	cfg parser.ProviderConfig,
-) parser.Provider {
-	return &unavailableCursorProvider{
-		Provider:   f.base.NewProvider(cfg),
-		state:      f.state,
-		resolution: f.resolution,
-	}
-}
-
-type unavailableCursorProvider struct {
-	parser.Provider
-	state      parser.SourceCwdState
-	resolution parser.SourceCwdResolution
-}
-
-func cursorSourceWithState(
-	source parser.SourceRef, state parser.SourceCwdState,
-) parser.SourceRef {
-	source.CwdResolution = parser.SourceCwdResolution{
-		State: state,
-	}
-	return source
-}
-
-func (p *unavailableCursorProvider) sourceWithCwd(
-	source parser.SourceRef,
-) parser.SourceRef {
-	if p.resolution.State != parser.SourceCwdUnspecified {
-		source.CwdResolution = p.resolution
-		return source
-	}
-	return cursorSourceWithState(source, p.state)
-}
-
-func (p *unavailableCursorProvider) Discover(
-	ctx context.Context,
-) ([]parser.SourceRef, error) {
-	sources, err := p.Provider.Discover(ctx)
-	for i := range sources {
-		sources[i] = p.sourceWithCwd(sources[i])
-	}
-	return sources, err
-}
-
-func (p *unavailableCursorProvider) DiscoverEach(
-	ctx context.Context, yield func(parser.SourceRef) error,
-) error {
-	discoverer, ok := p.Provider.(parser.StreamingDiscoverer)
-	if !ok {
-		return errors.New("cursor test provider lacks streaming discovery")
-	}
-	return discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
-		return yield(p.sourceWithCwd(source))
-	})
-}
-
-func (p *unavailableCursorProvider) FindSource(
-	ctx context.Context, req parser.FindSourceRequest,
-) (parser.SourceRef, bool, error) {
-	source, found, err := p.Provider.FindSource(ctx, req)
-	if found {
-		source = p.sourceWithCwd(source)
-	}
-	return source, found, err
-}
-
-func cursorProviderFactoryForTest(
-	t *testing.T, states ...parser.SourceCwdState,
-) parser.ProviderFactory {
-	t.Helper()
-	state := parser.SourceCwdUnavailable
-	if len(states) > 0 {
-		state = states[0]
-	}
-	for _, factory := range providers.Factories() {
-		if factory.Definition().Type == parser.AgentCursor {
-			return unavailableCursorFactory{base: factory, state: state}
-		}
-	}
-	require.FailNow(t, "Cursor provider factory is not registered")
-	return nil
-}
 
 func TestSyncEngineCursorUnavailableChangedTranscriptPreservesCwd(t *testing.T) {
 	t.Parallel()
@@ -134,7 +35,7 @@ func TestSyncEngineCursorUnavailableChangedTranscriptPreservesCwd(t *testing.T) 
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			cursorProviderFactoryForTest(t),
+			syncenv.CursorProviderFactoryForTest(t),
 		},
 	})
 	t.Cleanup(func() { e.Close() })
@@ -160,7 +61,7 @@ func TestSyncEngineCursorUnavailableChangedTranscriptPreservesCwd(t *testing.T) 
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{workspace},
 		ProviderFactories: []parser.ProviderFactory{
-			cursorProviderFactoryForTest(t),
+			syncenv.CursorProviderFactoryForTest(t),
 		},
 	})
 	t.Cleanup(func() { filtered.Close() })
@@ -180,9 +81,9 @@ func TestSyncEngineCursorUnavailableChangedTranscriptPreservesCwd(t *testing.T) 
 func TestResyncCursorUnavailablePreservesArchiveCwd(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "12121212-3434-4567-8899-aaaaaaaaaaaa"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
@@ -203,7 +104,7 @@ func TestResyncCursorUnavailablePreservesArchiveCwd(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			cursorProviderFactoryForTest(t),
+			syncenv.CursorProviderFactoryForTest(t),
 		},
 	})
 	t.Cleanup(func() { rebuild.Close() })
@@ -220,10 +121,10 @@ func TestResyncCursorUnavailablePreservesArchiveCwd(t *testing.T) {
 func TestResyncCursorFilteredCwdSurvivesOrphanCopy(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	oldWorkspace := filepath.Join(workspaceRoot, "Code", "old")
 	newWorkspace := filepath.Join(workspaceRoot, "Code", "new")
-	projectDir := encodeCursorProjectDir(oldWorkspace)
+	projectDir := syncenv.EncodeCursorProjectDir(oldWorkspace)
 	sessionID := "23232323-4545-4676-8999-bbbbbbbbbbbb"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(oldWorkspace, 0o755))
@@ -245,9 +146,9 @@ func TestResyncCursorFilteredCwdSurvivesOrphanCopy(t *testing.T) {
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{oldWorkspace},
 		ProviderFactories: []parser.ProviderFactory{
-			unavailableCursorFactory{
-				base: cursorProviderFactoryForTest(t),
-				resolution: parser.SourceCwdResolution{
+			syncenv.UnavailableCursorFactory{
+				Base: syncenv.CursorProviderFactoryForTest(t),
+				Resolution: parser.SourceCwdResolution{
 					State: parser.SourceCwdResolved, Path: newWorkspace,
 				},
 			},
@@ -265,72 +166,13 @@ func TestResyncCursorFilteredCwdSurvivesOrphanCopy(t *testing.T) {
 	assert.Equal(t, newWorkspace, stored.Cwd)
 }
 
-func TestParseDiffCursorCwdDoesNotWriteOnParseError(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
-	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
-	sessionID := "56565656-7878-4901-8222-bbbbbbbbbbbb"
-	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
-	require.NoError(t, os.MkdirAll(workspace, 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(
-		`{"role":"user","message":{"content":"parse diff"}}`+"\n",
-	), 0o644))
-
-	d := dbtest.OpenTestDB(t)
-	initial := sync.NewEngine(t.Context(), d, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
-		Machine:   "local",
-	})
-	initial.SyncAll(t.Context(), nil)
-	initial.Close()
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(),
-			"UPDATE sessions SET local_modified_at = 'before' WHERE id = ?",
-			"cursor:"+sessionID,
-		)
-		return err
-	}))
-	before, err := d.GetSessionFull(t.Context(), "cursor:"+sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, before)
-	require.NotNil(t, before.LocalModifiedAt)
-
-	require.NoError(t, os.Truncate(path, 10<<20+1))
-	diff := sync.NewDiffEngine(t.Context(), d, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
-		Machine:   "local",
-		ProviderFactories: []parser.ProviderFactory{
-			unavailableCursorFactory{
-				base: cursorProviderFactoryForTest(t),
-				resolution: parser.SourceCwdResolution{
-					State: parser.SourceCwdResolved, Path: filepath.Join(workspaceRoot, "Code", "new"),
-				},
-			},
-		},
-	})
-	t.Cleanup(func() { diff.Close() })
-	_, err = diff.ParseDiff(t.Context(), sync.ParseDiffOptions{
-		Agents: []parser.AgentType{parser.AgentCursor},
-	})
-	require.NoError(t, err)
-
-	after, err := d.GetSessionFull(t.Context(), "cursor:"+sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, after)
-	assert.Equal(t, workspace, after.Cwd)
-	assert.Equal(t, *before.LocalModifiedAt, *after.LocalModifiedAt)
-}
-
 func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	oldWorkspace := filepath.Join(workspaceRoot, "Code", "old")
 	workspace := filepath.Join(workspaceRoot, "Code", "new")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "abababab-cdcd-4efe-8111-121212121212"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -352,7 +194,7 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 	}))
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
 
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	filtered := sync.NewEngine(t.Context(), d, sync.EngineConfig{
 		AgentDirs:          map[parser.AgentType][]string{parser.AgentCursor: {root}},
 		Machine:            "local",
@@ -373,9 +215,7 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 	// Removing the workspace changes only its metadata; a partial poll must
 	// still notify clients without scanning unrelated parent links.
 	require.NoError(t, os.RemoveAll(workspace))
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 	stats, _, err = filtered.ReconcileWatchRootsWithStats(
 		t.Context(), []string{root}, false, nil,
 	)
@@ -383,7 +223,7 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 	assert.Zero(t, stats.Synced)
 	assert.NotZero(t, stats.CwdUpdated)
 	assert.Zero(t, filtered.LastReconciliationResult().Metrics.GlobalLinkPasses)
-	assert.Equal(t, []string{"sessions"}, emitter.got())
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 	stored, err = d.GetSession(t.Context(), fullID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
@@ -393,9 +233,9 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 func TestSyncEngineCursorOversizedTranscriptReconcilesWorkspace(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "eeeeeeee-ffff-4000-8111-222222222222"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -446,9 +286,9 @@ func TestSyncEngineCursorOversizedTranscriptReconcilesWorkspace(t *testing.T) {
 func TestSyncEngineCursorNoneSingleSessionClearsFilteredCwd(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "ffffffff-0000-4111-8222-333333333333"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -491,9 +331,9 @@ func TestSyncEngineCursorNoneSingleSessionClearsFilteredCwd(t *testing.T) {
 func TestSyncEngineCursorRemoteClearsStoredCwd(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "11111111-2222-4333-8444-555555555555"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
@@ -519,7 +359,7 @@ func TestSyncEngineCursorRemoteClearsStoredCwd(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			cursorProviderFactoryForTest(t, parser.SourceCwdRemote),
+			syncenv.CursorProviderFactoryForTest(t, parser.SourceCwdRemote),
 		},
 	})
 	t.Cleanup(func() { remote.Close() })
@@ -536,9 +376,9 @@ func TestSyncEngineCursorRemoteClearsStoredCwd(t *testing.T) {
 func TestSyncEngineCursorSourceMissingRevivalPreservesCwd(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "22222222-3333-4444-8555-666666666666"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
@@ -586,9 +426,9 @@ func TestSyncEngineCursorSourceMissingRevivalPreservesCwd(t *testing.T) {
 func TestSyncEngineCursorUnchangedTranscriptFollowsWorkspaceLifecycle(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -647,9 +487,9 @@ func TestSyncEngineCursorUnchangedTranscriptFollowsWorkspaceLifecycle(t *testing
 func TestSyncEngineCursorCompleteNoneAndAmbiguousClearStoredCwd(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

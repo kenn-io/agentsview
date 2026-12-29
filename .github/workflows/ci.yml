@@ -25,7 +25,8 @@ on:
   # lint, and e2e suite. The expensive desktop/tauri bundle builds are gated
   # to main separately in desktop-artifacts.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # github.ref names the pull request, so one never cancels the run of another.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -310,8 +311,10 @@ jobs:
 
       - name: Install shells for installer tests
         run: |
-          kit-retry 3 5 sudo apt-get update
-          kit-retry 3 5 sudo apt-get install -y --no-install-recommends zsh fish
+          # apt has no time limit of its own, so a stalled mirror would use up the
+          # whole job. Stop each attempt and try again.
+          kit-retry 3 5 sudo timeout 60 apt-get update
+          kit-retry 3 5 sudo timeout 60 apt-get install -y --no-install-recommends zsh fish
 
       - name: Run shell script tests
         run: |
@@ -477,7 +480,7 @@ jobs:
         run: |
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
           # shellcheck disable=SC2086 # TESTPOOL holds several arguments.
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-pool.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/sync ./internal/server
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-pool.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/cli/... ./internal/db ./internal/sync ./internal/server
         env:
           CGO_ENABLED: "1"
 
@@ -485,7 +488,7 @@ jobs:
         if: ${{ !cancelled() && matrix.testSet == 'linux' }}
         shell: bash
         run: |
-          packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(db|server|sync))$')"
+          packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(cli(/.*)?|db|server|sync))$')"
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/linux-other.json --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
         env:
@@ -520,7 +523,7 @@ jobs:
           $packages = @(go list -tags fts5 ./...)
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The pooled steps and the other Windows job run these packages.
-          $packages = $packages -notmatch '/(cmd/(agentsview|perfsim)|internal/(archivesource|artifact|capture|db|parser|rawarchive|rawwatch|remotesync|server|sync))$'
+          $packages = $packages -notmatch '/(cmd/(agentsview|perfsim)|internal/(archivesource|artifact|capture|cli(/.*)?|db|parser|rawarchive|rawwatch|remotesync|server|sync))$'
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/windows-other.json --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
@@ -566,7 +569,7 @@ jobs:
         run: |
           $binaries = Join-Path $env:RUNNER_TEMP 'test-binaries'
           New-Item -ItemType Directory -Force $binaries | Out-Null
-          go test -tags "fts5" -c -o "$binaries/" ./cmd/agentsview ./cmd/perfsim ./internal/archivesource ./internal/artifact ./internal/capture ./internal/db ./internal/rawarchive ./internal/rawwatch ./internal/remotesync
+          go test -tags "fts5" -c -o "$binaries/" ./cmd/agentsview ./cmd/perfsim ./internal/archivesource ./internal/artifact ./internal/capture ./internal/cli/... ./internal/db ./internal/rawarchive ./internal/rawwatch ./internal/remotesync
         env:
           CGO_ENABLED: "1"
           CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
@@ -649,7 +652,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           # shellcheck disable=SC2086 # TESTPOOL holds several arguments.
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/cli/... ./internal/db ./internal/db/git ./internal/db/coretest ./internal/db/*db ./internal/archivedb ./internal/managedcaddy ./internal/rawcapture ./internal/requestsign ./internal/volumeid
         env:
           CGO_ENABLED: "1"
 
@@ -733,7 +736,7 @@ jobs:
             name: windows-latest, CLI, Database, and raw archive
             testSet: windows-pool
             timeout: 40
-            pool: ./cmd/agentsview ./internal/db ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
+            pool: ./cmd/agentsview ./internal/cli/... ./internal/db ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
           - os: windows-latest
             name: windows-latest, Sync, Server, and other packages
             testSet: windows-other
@@ -799,7 +802,7 @@ jobs:
         include:
           - name: CLI and Server
             suite: race-cli-server
-            pool: ./cmd/agentsview ./internal/server
+            pool: ./cmd/agentsview ./internal/cli/... ./internal/server
           - name: Database and Sync
             suite: race-db-sync
             pool: ./internal/db ./internal/sync
@@ -841,7 +844,7 @@ jobs:
         if: matrix.testSet == 'other'
         shell: bash
         run: |
-          packages="$(go list ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(db|server|sync))$')"
+          packages="$(go list ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(cli(/.*)?|db|server|sync))$')"
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "$packages" -- -p 4 -tags "fts5" -race -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
@@ -877,7 +880,7 @@ jobs:
         if: matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/race-test-binaries"
-          go test -p 4 -tags "fts5" -race -c -o "$RUNNER_TEMP/race-test-binaries/" ./cmd/agentsview ./internal/db ./internal/server ./internal/sync
+          go test -p 4 -tags "fts5" -race -c -o "$RUNNER_TEMP/race-test-binaries/" ./cmd/agentsview ./internal/cli/... ./internal/db ./internal/server ./internal/sync
         env:
           CGO_ENABLED: "1"
 

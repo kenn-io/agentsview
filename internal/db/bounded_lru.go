@@ -2,10 +2,10 @@ package db
 
 import "github.com/hashicorp/golang-lru/v2/simplelru"
 
-// boundedLRU requires its caller to hold a lock.
-type boundedLRU[K comparable, V any] struct {
+// BoundedLRU requires its caller to hold a lock.
+type BoundedLRU[K comparable, V any] struct {
 	entries *simplelru.LRU[K, lruEntry[V]]
-	bytes   int64
+	Bytes   int64
 }
 
 type lruEntry[V any] struct {
@@ -13,19 +13,19 @@ type lruEntry[V any] struct {
 	bytes int64
 }
 
-func (l *boundedLRU[K, V]) reset() {
+func (l *BoundedLRU[K, V]) Reset() {
 	l.entries = nil
-	l.bytes = 0
+	l.Bytes = 0
 }
 
-func (l *boundedLRU[K, V]) Len() int {
+func (l *BoundedLRU[K, V]) Len() int {
 	if l.entries == nil {
 		return 0
 	}
 	return l.entries.Len()
 }
 
-func (l *boundedLRU[K, V]) get(key K) (V, bool) {
+func (l *BoundedLRU[K, V]) Get(key K) (V, bool) {
 	var zero V
 	if l.entries == nil {
 		return zero, false
@@ -34,7 +34,7 @@ func (l *boundedLRU[K, V]) get(key K) (V, bool) {
 	return entry.value, ok
 }
 
-func (l *boundedLRU[K, V]) peek(key K) (V, bool) {
+func (l *BoundedLRU[K, V]) Peek(key K) (V, bool) {
 	var zero V
 	if l.entries == nil {
 		return zero, false
@@ -43,24 +43,24 @@ func (l *boundedLRU[K, V]) peek(key K) (V, bool) {
 	return entry.value, ok
 }
 
-func (l *boundedLRU[K, V]) keys() []K {
+func (l *BoundedLRU[K, V]) Keys() []K {
 	if l.entries == nil {
 		return nil
 	}
 	return l.entries.Keys()
 }
 
-func (l *boundedLRU[K, V]) remove(key K) {
+func (l *BoundedLRU[K, V]) Remove(key K) {
 	if l.entries == nil {
 		return
 	}
 	if entry, ok := l.entries.Peek(key); ok {
 		l.entries.Remove(key)
-		l.bytes -= entry.bytes
+		l.Bytes -= entry.bytes
 	}
 }
 
-func (l *boundedLRU[K, V]) add(key K, value V, size int64) {
+func (l *BoundedLRU[K, V]) Add(key K, value V, size int64) {
 	if l.entries == nil {
 		entries, err := simplelru.NewLRU[K, lruEntry[V]](int(^uint(0)>>1), nil)
 		if err != nil {
@@ -69,18 +69,18 @@ func (l *boundedLRU[K, V]) add(key K, value V, size int64) {
 		l.entries = entries
 	}
 	if old, ok := l.entries.Peek(key); ok {
-		l.bytes -= old.bytes
+		l.Bytes -= old.bytes
 	}
 	l.entries.Add(key, lruEntry[V]{value: value, bytes: size})
-	l.bytes += size
+	l.Bytes += size
 }
 
-func (l *boundedLRU[K, V]) trim(limit int64) {
-	for l.bytes > limit {
+func (l *BoundedLRU[K, V]) Trim(limit int64) {
+	for l.Bytes > limit {
 		_, entry, ok := l.entries.RemoveOldest()
 		if !ok {
 			return
 		}
-		l.bytes -= entry.bytes
+		l.Bytes -= entry.bytes
 	}
 }

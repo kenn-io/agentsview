@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -7,18 +7,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestUpdateSessionSignals(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "sig-1", "proj", func(s *Session) {
+	coretest.InsertSession(t, d, "sig-1", "proj", func(s *db.Session) {
 		s.MessageCount = 5
 	})
 
-	update := SessionSignalUpdate{
+	update := db.SessionSignalUpdate{
 		ToolFailureSignalCount: 3,
 		ToolRetryCount:         2,
 		EditChurnCount:         1,
@@ -32,8 +34,8 @@ func TestUpdateSessionSignals(t *testing.T) {
 		ContextPressureMax:     new(0.85),
 		HealthScore:            new(72),
 		HealthGrade:            new("B"),
-		QualitySignals: QualitySignals{
-			Version:                     CurrentQualitySignalVersion,
+		QualitySignals: db.QualitySignals{
+			Version:                     db.CurrentQualitySignalVersion,
 			ShortPromptCount:            2,
 			UnstructuredStart:           true,
 			MissingSuccessCriteriaCount: 1,
@@ -59,7 +61,7 @@ func TestUpdateSessionSignals(t *testing.T) {
 	assert.Equal(t, "assistant", got.EndedWithRole, "EndedWithRole")
 	assert.Equal(t, 0, got.FinalFailureStreak, "FinalFailureStreak")
 	assert.Equal(t, 2, got.CompactionCount, "CompactionCount")
-	assert.Equal(t, CurrentQualitySignalVersion, got.QualitySignalVersion,
+	assert.Equal(t, db.CurrentQualitySignalVersion, got.QualitySignalVersion,
 		"QualitySignalVersion")
 	assert.Equal(t, 2, got.ShortPromptCount, "ShortPromptCount")
 	assert.True(t, got.UnstructuredStart, "UnstructuredStart")
@@ -82,7 +84,7 @@ func TestUpdateSessionSignals(t *testing.T) {
 	// Update again with pending since set and nullable fields
 	// cleared.
 	pending := "2024-06-01T00:00:00Z"
-	update2 := SessionSignalUpdate{
+	update2 := db.SessionSignalUpdate{
 		Outcome:             "unknown",
 		OutcomeConfidence:   "low",
 		SignalsPendingSince: &pending,
@@ -118,12 +120,12 @@ func TestUpdateSessionSignals(t *testing.T) {
 // PG-backed deployments.
 func TestUpdateSessionSignalsBumpsLocalModifiedAt(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "lm-1", "proj")
+	coretest.InsertSession(t, d, "lm-1", "proj")
 
-	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "lm-1")
+	_, err := d.Writer().Exec(ctx, "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "lm-1")
 	require.NoError(t, err)
 
 	// Snapshot local_modified_at after the initial upsert.
@@ -135,7 +137,7 @@ func TestUpdateSessionSignalsBumpsLocalModifiedAt(t *testing.T) {
 		before = *beforeRow.LocalModifiedAt
 	}
 
-	require.NoError(t, d.UpdateSessionSignals(ctx, "lm-1", SessionSignalUpdate{
+	require.NoError(t, d.UpdateSessionSignals(ctx, "lm-1", db.SessionSignalUpdate{
 		ToolFailureSignalCount: 1,
 		Outcome:                "completed",
 		OutcomeConfidence:      "high",
@@ -154,14 +156,14 @@ func TestUpdateSessionSignalsBumpsLocalModifiedAt(t *testing.T) {
 
 func TestPendingSignalSessions(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	cutoff := "2024-06-01T12:00:00Z"
 
 	// Session with pending_since before cutoff -- should match.
-	insertSession(t, d, "ps-old", "proj")
-	old := SessionSignalUpdate{
+	coretest.InsertSession(t, d, "ps-old", "proj")
+	old := db.SessionSignalUpdate{
 		Outcome:             "unknown",
 		OutcomeConfidence:   "low",
 		SignalsPendingSince: new("2024-06-01T10:00:00Z"),
@@ -170,8 +172,8 @@ func TestPendingSignalSessions(t *testing.T) {
 		"UpdateSessionSignals ps-old")
 
 	// Session with pending_since after cutoff -- should NOT match.
-	insertSession(t, d, "ps-new", "proj")
-	newer := SessionSignalUpdate{
+	coretest.InsertSession(t, d, "ps-new", "proj")
+	newer := db.SessionSignalUpdate{
 		Outcome:             "unknown",
 		OutcomeConfidence:   "low",
 		SignalsPendingSince: new("2024-06-01T14:00:00Z"),
@@ -180,7 +182,7 @@ func TestPendingSignalSessions(t *testing.T) {
 		"UpdateSessionSignals ps-new")
 
 	// Session with no pending_since -- should NOT match.
-	insertSession(t, d, "ps-none", "proj")
+	coretest.InsertSession(t, d, "ps-none", "proj")
 
 	ids, err := d.PendingSignalSessions(ctx, cutoff)
 	require.NoError(t, err, "PendingSignalSessions")
@@ -196,12 +198,12 @@ func TestPendingSignalSessions(t *testing.T) {
 // startup retries.
 func TestBackfillSignalsMarkerOnlyOnSuccess(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "ok-1", "p")
-	insertSession(t, d, "ok-2", "p")
-	insertSession(t, d, "fail-1", "p")
+	coretest.InsertSession(t, d, "ok-1", "p")
+	coretest.InsertSession(t, d, "ok-2", "p")
+	coretest.InsertSession(t, d, "fail-1", "p")
 
 	// One session fails -- marker must NOT be set.
 	failOnce := true
@@ -210,9 +212,9 @@ func TestBackfillSignalsMarkerOnlyOnSuccess(t *testing.T) {
 			failOnce = false
 			return errors.New("simulated failure")
 		}
-		return d.UpdateSessionSignals(ctx, id, SessionSignalUpdate{
-			QualitySignals: QualitySignals{
-				Version: CurrentQualitySignalVersion,
+		return d.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+			QualitySignals: db.QualitySignals{
+				Version: db.CurrentQualitySignalVersion,
 			},
 		})
 	}
@@ -265,14 +267,14 @@ func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
 	ctx := t.Context()
 	tests := []struct {
 		name  string
-		write func(t *testing.T, d *DB, id string)
+		write func(t *testing.T, d *db.DB, id string)
 	}{
 		{
 			name: "InsertMessages",
-			write: func(t *testing.T, d *DB, id string) {
+			write: func(t *testing.T, d *db.DB, id string) {
 				t.Helper()
 
-				require.NoError(t, d.InsertMessages(ctx, []Message{
+				require.NoError(t, d.InsertMessages(ctx, []db.Message{
 					{
 						SessionID: id, Ordinal: 1, Role: "user",
 						Content: "appended",
@@ -282,15 +284,15 @@ func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
 		},
 		{
 			name: "WriteSessionIncremental",
-			write: func(t *testing.T, d *DB, id string) {
+			write: func(t *testing.T, d *db.DB, id string) {
 				t.Helper()
 
 				_, werr := d.WriteSessionIncremental(ctx, id,
-					[]Message{{
+					[]db.Message{{
 						SessionID: id, Ordinal: 1,
 						Role: "user", Content: "appended",
 					}},
-					IncrementalSessionUpdate{
+					db.IncrementalSessionUpdate{
 						MsgCount: 2, UserMsgCount: 2, NextOrdinal: 2,
 					},
 				)
@@ -299,11 +301,11 @@ func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
 		},
 		{
 			name: "ReplaceSessionMessages",
-			write: func(t *testing.T, d *DB, id string) {
+			write: func(t *testing.T, d *db.DB, id string) {
 				t.Helper()
 
 				require.NoError(t, d.ReplaceSessionMessages(ctx, id,
-					[]Message{{
+					[]db.Message{{
 						SessionID: id, Ordinal: 0,
 						Role: "user", Content: "rewritten",
 					}},
@@ -313,13 +315,13 @@ func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			const id = "sess"
-			insertSession(t, d, id, "p")
-			insertMessages(t, d, userMsg(id, 0, "hello"))
-			require.NoError(t, d.UpdateSessionSignals(ctx, id, SessionSignalUpdate{
-				QualitySignals: QualitySignals{
-					Version: CurrentQualitySignalVersion,
+			coretest.InsertSession(t, d, id, "p")
+			coretest.InsertMessages(t, d, coretest.UserMsg(id, 0, "hello"))
+			require.NoError(t, d.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+				QualitySignals: db.QualitySignals{
+					Version: db.CurrentQualitySignalVersion,
 				},
 			}), "seed current signal version")
 
@@ -342,23 +344,23 @@ func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
 // version instead of walking the whole archive.
 func TestBackfillSignalsSkipsCurrentVersionsWithoutMarker(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "current-1", "p")
-	insertSession(t, d, "current-2", "p")
-	insertSession(t, d, "stale", "p")
+	coretest.InsertSession(t, d, "current-1", "p")
+	coretest.InsertSession(t, d, "current-2", "p")
+	coretest.InsertSession(t, d, "stale", "p")
 
 	for _, id := range []string{"current-1", "current-2"} {
-		require.NoError(t, d.UpdateSessionSignals(ctx, id, SessionSignalUpdate{
-			QualitySignals: QualitySignals{
-				Version: CurrentQualitySignalVersion,
+		require.NoError(t, d.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+			QualitySignals: db.QualitySignals{
+				Version: db.CurrentQualitySignalVersion,
 			},
 		}), "UpdateSessionSignals %s", id)
 	}
-	require.NoError(t, d.UpdateSessionSignals(ctx, "stale", SessionSignalUpdate{
-		QualitySignals: QualitySignals{
-			Version: CurrentQualitySignalVersion - 1,
+	require.NoError(t, d.UpdateSessionSignals(ctx, "stale", db.SessionSignalUpdate{
+		QualitySignals: db.QualitySignals{
+			Version: db.CurrentQualitySignalVersion - 1,
 		},
 	}), "UpdateSessionSignals stale")
 
@@ -367,9 +369,9 @@ func TestBackfillSignalsSkipsCurrentVersionsWithoutMarker(t *testing.T) {
 		ctx,
 		func(_ context.Context, id string) error {
 			calls = append(calls, id)
-			return d.UpdateSessionSignals(ctx, id, SessionSignalUpdate{
-				QualitySignals: QualitySignals{
-					Version: CurrentQualitySignalVersion,
+			return d.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+				QualitySignals: db.QualitySignals{
+					Version: db.CurrentQualitySignalVersion,
 				},
 			})
 		},
@@ -380,25 +382,25 @@ func TestBackfillSignalsSkipsCurrentVersionsWithoutMarker(t *testing.T) {
 
 func TestBackfillSignalsRecomputesStaleQualityVersions(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "stale", "p")
-	insertSession(t, d, "current", "p")
-	insertSession(t, d, "empty", "p", func(s *Session) {
+	coretest.InsertSession(t, d, "stale", "p")
+	coretest.InsertSession(t, d, "current", "p")
+	coretest.InsertSession(t, d, "empty", "p", func(s *db.Session) {
 		s.MessageCount = 0
 	})
 
-	if err := d.UpdateSessionSignals(ctx, "stale", SessionSignalUpdate{
-		QualitySignals: QualitySignals{
-			Version: CurrentQualitySignalVersion - 1,
+	if err := d.UpdateSessionSignals(ctx, "stale", db.SessionSignalUpdate{
+		QualitySignals: db.QualitySignals{
+			Version: db.CurrentQualitySignalVersion - 1,
 		},
 	}); err != nil {
 		require.NoError(t, err, "UpdateSessionSignals stale")
 	}
-	if err := d.UpdateSessionSignals(ctx, "current", SessionSignalUpdate{
-		QualitySignals: QualitySignals{
-			Version: CurrentQualitySignalVersion,
+	if err := d.UpdateSessionSignals(ctx, "current", db.SessionSignalUpdate{
+		QualitySignals: db.QualitySignals{
+			Version: db.CurrentQualitySignalVersion,
 		},
 	}); err != nil {
 		require.NoError(t, err, "UpdateSessionSignals current")

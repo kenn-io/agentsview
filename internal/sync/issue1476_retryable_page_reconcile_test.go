@@ -16,7 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type issue1476WatchProvider struct {
@@ -195,7 +198,7 @@ func TestSyncWatchBatchThenRunDeferredPathExecutesPlannedRoot(t *testing.T) {
 	engine := newIssue1476WatchEngine(t, root, provider)
 
 	workCalled := false
-	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{path}, ReconcileRoots: []string{root},
 	}, nil, func() error {
 		workCalled = true
@@ -206,12 +209,12 @@ func TestSyncWatchBatchThenRunDeferredPathExecutesPlannedRoot(t *testing.T) {
 		"deferred processing must not run post-sync acknowledgement work")
 	assert.Positive(t, discoverCalls.Load(),
 		"producer-marked defer-only paths must allow one planned root phase")
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{path}, retry.WatchRetryBatch().Paths)
 	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots,
 		"a successful root must not be retried solely because the path is deferred")
-	stored, dbErr := engine.db.GetSession(t.Context(), "root-session")
+	stored, dbErr := engine.writer.DB.GetSession(t.Context(), "root-session")
 	require.NoError(t, dbErr)
 	require.NotNil(t, stored, "root reconciliation must discover, parse, and write the root session")
 }
@@ -240,14 +243,14 @@ func TestSyncWatchBatchThenRunComposesDeferredPathAndRootFailure(t *testing.T) {
 	}
 	engine := newIssue1476WatchEngine(t, root, provider)
 
-	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{path}, ReconcileRoots: []string{root}, LostEvents: true,
 	}, nil, nil)
 	require.Error(t, err)
 	require.ErrorIs(t, err, rootCause)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		Paths: []string{path}, ReconcileRoots: []string{root}, LostEvents: true,
 	}, retry.WatchRetryBatch())
 }
@@ -274,7 +277,7 @@ func TestSyncWatchBatchThenRunMixedDeferredErrorsSuppressRoots(t *testing.T) {
 	}
 	engine := newIssue1476WatchEngine(t, root, pathProvider, classificationProvider)
 
-	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{path}, ReconcileRoots: []string{root},
 	}, nil, nil)
 	require.Error(t, err)
@@ -283,9 +286,9 @@ func TestSyncWatchBatchThenRunMixedDeferredErrorsSuppressRoots(t *testing.T) {
 	require.ErrorAs(t, err, &deferOnly)
 	assert.False(t, deferOnly.ReconciliationRetryDeferOnly())
 	assert.Zero(t, discoverCalls.Load(), "mixed path errors must suppress roots")
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{Paths: []string{path}, ReconcileRoots: []string{root}}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{Paths: []string{path}, ReconcileRoots: []string{root}}, retry.WatchRetryBatch())
 }
 
 func TestSyncWatchBatchThenRunDeferredCancellationSuppressesRoots(t *testing.T) {
@@ -308,7 +311,7 @@ func TestSyncWatchBatchThenRunDeferredCancellationSuppressesRoots(t *testing.T) 
 	}
 	engine := newIssue1476WatchEngine(t, root, provider, cancellationProvider)
 
-	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{path}, ReconcileRoots: []string{root},
 	}, nil, nil)
 	require.Error(t, err)
@@ -317,9 +320,9 @@ func TestSyncWatchBatchThenRunDeferredCancellationSuppressesRoots(t *testing.T) 
 	require.ErrorAs(t, err, &deferOnly)
 	assert.False(t, deferOnly.ReconciliationRetryDeferOnly())
 	assert.Zero(t, discoverCalls.Load(), "deferred cancellation must suppress roots")
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{Paths: []string{path}, ReconcileRoots: []string{root}}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{Paths: []string{path}, ReconcileRoots: []string{root}}, retry.WatchRetryBatch())
 }
 
 func TestSyncWatchBatchThenRunDeferredHardFailureSuppressesRoots(t *testing.T) {
@@ -342,7 +345,7 @@ func TestSyncWatchBatchThenRunDeferredHardFailureSuppressesRoots(t *testing.T) {
 	}
 	engine := newIssue1476WatchEngine(t, root, provider)
 
-	_, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{
+	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{path}, ReconcileRoots: []string{root},
 	}, nil, nil)
 	require.Error(t, err)
@@ -350,31 +353,9 @@ func TestSyncWatchBatchThenRunDeferredHardFailureSuppressesRoots(t *testing.T) {
 	require.ErrorAs(t, err, &deferOnly)
 	assert.False(t, deferOnly.ReconciliationRetryDeferOnly())
 	assert.Zero(t, discoverCalls.Load(), "deferred plus hard failure must suppress roots")
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{Paths: []string{path}, ReconcileRoots: []string{root}}, retry.WatchRetryBatch())
-}
-
-func TestIssue1476SourceProofWithheldCoversDeferredAndHardFailures(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		job  processResult
-		hard bool
-	}{
-		{name: "hard failure", hard: true},
-		{name: "provider failure", job: processResult{providerFailureCount: 1}},
-		{name: "deferred count", job: processResult{deferredCount: 1}},
-		{name: "retry session", job: processResult{
-			retrySessionIDs: map[string]bool{"forked-child": true},
-		}},
-		{name: "legacy retry", job: processResult{needsRetry: true}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.True(t, tc.job.sourceProofWithheld(tc.hard))
-		})
-	}
-	assert.False(t, (&processResult{}).sourceProofWithheld(false))
-	t.Log("proof gate: hard failure, deferred count, retry session IDs, and legacy retry all withhold")
+	assert.Equal(t, filewatch.WatchBatch{Paths: []string{path}, ReconcileRoots: []string{root}}, retry.WatchRetryBatch())
 }
 
 func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
@@ -451,7 +432,7 @@ func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
 			}
 			discoveryErr := errors.New("discovery failed")
 			failed := &partialFailureStreamingProvider{
-				directStreamingProvider: &directStreamingProvider{
+				StreamingProvider: &syncfixture.StreamingProvider{
 					Def:  parser.AgentDef{Type: failedAgent, FileBased: true},
 					Caps: parser.Capabilities{Source: parser.SourceCapabilities{StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}},
 				},
@@ -465,9 +446,9 @@ func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
 				},
 			})
 			t.Cleanup(engine.Close)
-			stats, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{root, failedRoot}}, nil, nil)
+			stats, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{ReconcileRoots: []string{root, failedRoot}}, nil, nil)
 			require.ErrorIs(t, err, discoveryErr)
-			var retry interface{ WatchRetryBatch() WatchBatch }
+			var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 			require.ErrorAs(t, err, &retry)
 			batch := retry.WatchRetryBatch()
 			assert.Empty(t, batch.Paths)
@@ -531,14 +512,14 @@ func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 			})
 			t.Cleanup(engine.Close)
 
-			backend := newFakeWatchBackend()
-			calls := make(chan WatchBatch, 2)
+			backend := testutil.NewWatchBackend[filewatch.BackendEvent](filewatch.RecursiveWatchResult{Watched: 1})
+			calls := make(chan filewatch.WatchBatch, 2)
 			startedAt := make(chan time.Time, 2)
 			statsCh := make(chan SyncStats, 1)
 			const retryFloor = 20 * time.Millisecond
-			watcher, err := newWatcherWithBackend(
+			watcher, err := filewatch.NewWatcherWithBackendOptions(
 				0, retryFloor,
-				func(ctx context.Context, batch WatchBatch) error {
+				func(ctx context.Context, batch filewatch.WatchBatch) error {
 					calls <- batch
 					startedAt <- time.Now()
 					stats, err := engine.SyncWatchBatchThenRun(ctx, batch, nil, nil)
@@ -547,17 +528,18 @@ func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 					}
 					return err
 				},
-				backend, defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+				backend, filewatch.DefaultMaxEntries, filewatch.DefaultMaxPathBytes,
+				filewatch.WatcherOptions{},
 			)
 			require.NoError(t, err)
 			watcher.Start()
 			t.Cleanup(watcher.Stop)
 
-			backend.sendBackendEvent(t, backendEvent{
-				Path: root, Root: root, Op: backendOpReconcileRootChange,
+			backend.SendEvent(t, filewatch.BackendEvent{
+				Path: root, Root: root, Op: filewatch.BackendOpReconcileRootChange,
 			})
-			first := receiveWatchBatch(t, calls)
-			second := receiveWatchBatch(t, calls)
+			first := testutil.RequireReceiveWithin(t, calls, 5*time.Second)
+			second := testutil.RequireReceiveWithin(t, calls, 5*time.Second)
 			stats := <-statsCh
 			firstStarted := <-startedAt
 			secondStarted := <-startedAt
@@ -596,9 +578,9 @@ func TestIssue1476ChangedPathRetryBatchRetainsDeferredPath(t *testing.T) {
 	t.Cleanup(engine.Close)
 
 	_, err := engine.SyncWatchBatchThenRun(
-		t.Context(), WatchBatch{Paths: []string{path}}, nil, nil,
+		t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, nil,
 	)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	var deferOnly interface{ ReconciliationRetryDeferOnly() bool }
 	require.ErrorAs(t, err, &deferOnly)
@@ -618,7 +600,7 @@ func TestIssue1476WatchBatchKeepsExactDeferredPath(t *testing.T) {
 	err := watchBatchReconciliationError(
 		cause, []string{`C:\sessions\changed.jsonl`}, []string{`C:\sessions`}, false, false, 0,
 	)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{deferredPath}, retry.WatchRetryBatch().Paths)
 	assert.Equal(t, []string{`C:\sessions\hard-failure`}, retry.WatchRetryBatch().ReconcileRoots)
@@ -635,9 +617,9 @@ func TestIssue1476FullOriginKeepsTypedRetryScope(t *testing.T) {
 	err := watchBatchReconciliationError(
 		cause, []string{`C:\\sessions\\changed.jsonl`}, nil, true, true, 0,
 	)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		Paths: []string{deferredPath}, LostEvents: true,
 	}, retry.WatchRetryBatch())
 }
@@ -681,9 +663,9 @@ func TestReconcileFailedFileAndLaterVanishedSourceRetriesFailedFile(t *testing.T
 		fixture.engine.reconciliationSpoolFactory = factory
 		return &removeOnSecondPageSpool{reconciliationSpoolStore: spool, path: vanished, provider: fixture.provider}, nil
 	}
-	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}}, nil, nil)
+	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{ReconcileRoots: []string{fixture.root}}, nil, nil)
 	require.Error(t, err)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
 	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
@@ -712,16 +694,16 @@ func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
 	require.NoError(t, fixture.database.SetSessionDataVersion(
 		t.Context(), "session-000", db.CurrentDataVersion()-1,
 	))
-	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}, LostEvents: true}, nil, nil)
+	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{ReconcileRoots: []string{fixture.root}, LostEvents: true}, nil, nil)
 	require.Error(t, err)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
 	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
 	missingSession, err := fixture.database.GetSessionFull(t.Context(), "session-001")
 	require.NoError(t, err)
 	require.NotNil(t, missingSession)
-	assertSourceMissingState(t, missingSession)
+	syncfixture.AssertSourceMissingState(t, missingSession)
 	failedSession, err := fixture.database.GetSessionFull(t.Context(), "session-000")
 	require.NoError(t, err)
 	require.NotNil(t, failedSession)
@@ -748,7 +730,7 @@ func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
 	session, err := fixture.database.GetSessionFull(t.Context(), "session-000")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
+	syncfixture.AssertSourceMissingState(t, session)
 	messages, err := fixture.database.GetAllMessages(t.Context(), "session-000")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)

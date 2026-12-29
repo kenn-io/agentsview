@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -39,7 +40,7 @@ func classifySearchErr(t *testing.T, err error) string {
 // actual backend whenever TEST_PG_URL is available.
 func TestSearchContentSemanticErrorParity(t *testing.T) {
 	t.Parallel()
-	sqlite, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.db"))
+	sqlite, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.db")))
 	require.NoError(t, err, "open sqlite")
 	t.Cleanup(func() { sqlite.Close() })
 

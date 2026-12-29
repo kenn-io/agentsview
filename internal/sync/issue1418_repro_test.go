@@ -11,14 +11,15 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestIssue1418WorkspaceAppearsWithoutTranscriptChange(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaceRoot := cursorWorkspaceTempDir(t)
+	workspaceRoot := syncenv.CursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
-	projectDir := encodeCursorProjectDir(workspace)
+	projectDir := syncenv.EncodeCursorProjectDir(workspace)
 	sessionID := "dddddddd-eeee-4fff-8000-111111111111"
 	path := filepath.Join(root, projectDir, "agent-transcripts", sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

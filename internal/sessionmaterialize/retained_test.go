@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
@@ -34,11 +35,11 @@ func captureAndSeedRetainedFixture(t *testing.T, root, data string, roots []rawa
 	return seed
 }
 
-func seedRetainedFixture(t *testing.T, root, data string, roots []rawarchive.RootSpec) (string, *db.DB, func() error) {
+func seedRetainedFixture(t *testing.T, root, data string, roots []rawarchive.RootSpec) (string, *archivedb.DB, func() error) {
 	t.Helper()
 	ctx := t.Context()
 	seed := captureAndSeedRetainedFixture(t, root, data, roots)
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
@@ -65,7 +66,7 @@ func TestMaterializeRetainedCodexLineage(t *testing.T) {
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
 	require.NoError(t, os.MkdirAll(data, 0o700))
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	dbtest.WriteTestFile(t, filepath.Join(data, "telemetry-install-id"), []byte(device))
@@ -172,7 +173,7 @@ func TestMaterializeClaudeConfiguredBeforeRetained(t *testing.T) {
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
 	require.NoError(t, os.MkdirAll(data, 0o700))
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	dbtest.WriteTestFile(t, filepath.Join(data, "telemetry-install-id"), []byte(device))
@@ -212,7 +213,7 @@ func TestMaterializeRetainedCodexForkParentAcrossRoots(t *testing.T) {
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
 	require.NoError(t, os.MkdirAll(data, 0o700))
-	initial, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	initial, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = initial.Close() })
 	require.NoError(t, initial.Close())
@@ -245,7 +246,7 @@ func TestMaterializeRetainedCodexForkParentAcrossRoots(t *testing.T) {
 	owners, err := receiver.ArchiveSessionOwners(ctx, foreign.ID)
 	require.NoError(t, err)
 	require.Len(t, owners, 1)
-	database, err = db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	// A later independent capture adds an unrelated same-rollout copy without
@@ -352,7 +353,7 @@ func TestMaterializeRetainedCodexRootRankAndMissingAncestor(t *testing.T) {
 			root := t.TempDir()
 			data := filepath.Join(root, "data")
 			require.NoError(t, os.MkdirAll(data, 0o700))
-			initial, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+			initial, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = initial.Close() })
 			require.NoError(t, initial.Close())

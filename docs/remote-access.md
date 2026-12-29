@@ -222,8 +222,22 @@ When the remote has a local AgentsView archive, HTTP and SSH remote sync also
 fetch originating-machine session project identity snapshots (Git remote,
 worktree relationship, and repository project label) incrementally by revision
 and apply them to imported sessions without probing the collector's local
-filesystem. Remotes without an archive or running an older AgentsView continue
-syncing transcripts with unresolved project identity as before.
+filesystem. Remotes running an older AgentsView continue syncing
+transcripts with unresolved project identity as before.
+
+An SSH remote does not need an archive for this. The collector asks it for the
+Git repositories of session directories, so sessions in a linked worktree are
+filed under its repository. This includes sessions imported before. A project
+name or a different Git remote that the agent recorded itself is kept.
+
+The directory must still exist when it is looked up. A session whose worktree
+was deleted before then keeps its folder name. One that was looked up in time
+keeps its repository, unless the remote gains an AgentsView archive later that
+reports something else. Run a sync with `--full` after turning an existing
+directory into a repository.
+
+If AgentsView is installed on the remote's `PATH`, it must be new enough to
+support the lookup. With an older one, sessions sync without it.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or
@@ -340,8 +354,9 @@ removed, the install still succeeds. If another collector's cleanup removes a
 binary right after a sync picked it, that sync installs it again and carries on.
 
 Each sync runs a short `agentsview remote-sync serve` process per step: target
-resolution, manifest, and archive. Each process reads its own configuration
-read-only, writes only temporary SQLite snapshots that it removes before
+resolution, saved project identities, manifest, archive, and, when sessions have
+no known repository, a Git lookup of their working directories. Each process
+reads its own configuration read-only, writes only temporary SQLite snapshots that it removes before
 exiting, and then ends. Nothing stays running on the remote. AgentsView
 compresses responses with zstd and turns off ssh compression so the stream is
 not compressed twice.

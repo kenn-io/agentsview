@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // errPushExistingSessionBatch reports that a chunk's pipelined write of
@@ -483,13 +484,13 @@ func (s *Sync) prepareExistingSessionBatch(
 			scan: func(rows pgRows) error {
 				for rows.Next() {
 					var sessionID string
-					total, err := db.ScanSessionUsageTotal(func(dest ...any) error {
+					total, err := usagedb.ScanSessionUsageTotal(func(dest ...any) error {
 						return rows.Scan(append([]any{&sessionID}, dest...)...)
 					})
 					if err != nil {
 						return fmt.Errorf("scanning pg session total: %w", err)
 					}
-					fp, err := db.SessionUsageTotalFingerprint(total)
+					fp, err := usagedb.SessionUsageTotalFingerprint(total)
 					if err != nil {
 						return fmt.Errorf("fingerprinting pg session total %s: %w", sessionID, err)
 					}

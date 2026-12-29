@@ -5,75 +5,28 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
-type cwdFilterCase struct {
-	name     string
-	prefixes []string
-	cwd      string
-	want     bool
-}
-
-func TestCwdPrefixFilterAllows(t *testing.T) {
-	t.Parallel()
-	tests := []cwdFilterCase{
-		{"empty filter allows anything", nil, "/anywhere", true},
-		{"empty filter allows empty cwd", nil, "", true},
-		{"exact match", []string{"/a/b"}, "/a/b", true},
-		{"child path", []string{"/a/b"}, "/a/b/c/d", true},
-		{"sibling with shared prefix", []string{"/a/b"}, "/a/bc", false},
-		{"outside prefix", []string{"/a/b"}, "/x", false},
-		{"empty cwd rejected when filter set", []string{"/a/b"}, "", false},
-		{"second prefix matches", []string{"/a/b", "/x/y"}, "/x/y/z", true},
-		{"trailing separator normalized", []string{"/a/b/"}, "/a/b/c", true},
-		{"prefix longer than cwd", []string{"/a/b/c"}, "/a/b", false},
-		{"blank entries ignored", []string{"  ", ""}, "/anywhere", true},
-		{"root prefix allows any cwd", []string{"/"}, "/anywhere", true},
-		{"dot-dot escaping the prefix rejected", []string{"/a/b"}, "/a/b/../c", false},
-		{"dot-dot staying inside allowed", []string{"/a/b"}, "/a/b/c/../d", true},
-		{"dot-dot in prefix cleaned", []string{"/a/b/../c"}, "/a/c/d", true},
-	}
-	if runtime.GOOS == "windows" {
-		tests = append(tests,
-			cwdFilterCase{"backslash boundary", []string{`C:\work`}, `C:\work\repo`, true},
-			cwdFilterCase{"case insensitive", []string{`C:\Work`}, `c:\work\repo`, true},
-			cwdFilterCase{"drive sibling", []string{`C:\Work`}, `c:\workspace`, false},
-			cwdFilterCase{"mixed separators normalized", []string{`C:/work`}, `C:\work\repo`, true},
-		)
-	} else {
-		tests = append(tests, cwdFilterCase{"case sensitive", []string{"/a/B"}, "/a/b/c", false})
-		// On POSIX a backslash is an ordinary filename character:
-		// "b\evil" is a sibling of "b" under /a, not a child of /a/b.
-		tests = append(tests, cwdFilterCase{
-			"backslash is not a separator", []string{"/a/b"}, `/a/b\evil`, false,
-		})
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			f := newCwdPrefixFilter(tt.prefixes)
-			assert.Equal(t, tt.want, f.allows(tt.cwd))
-		})
-	}
-}
-
-// exclusionGateJob builds a syncJob whose parse supersedes the
-// archived "stale" row (via excludedSessionIDs) with a replacement
+// exclusionGateJob builds a FileResult whose parse supersedes the
+// archived "stale" row (via ExcludedSessionIDs) with a replacement
 // session recorded at the given cwd.
-func exclusionGateJob(cwd string) syncJob {
-	return syncJob{
-		path:               "/src/session.jsonl",
-		excludedSessionIDs: []string{"stale"},
-		results: []parser.ParseResult{
+func exclusionGateJob(cwd string) FileResult {
+	return FileResult{
+		Path:               "/src/session.jsonl",
+		ExcludedSessionIDs: []string{"stale"},
+		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
 				ID:      "replacement",
 				Agent:   parser.AgentClaude,
@@ -102,11 +55,11 @@ func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
 			IncludeCwdPrefixes: []string{"/allowed"},
 		})
 
-		results := make(chan syncJob, 1)
+		results := make(chan FileResult, 1)
 		results <- exclusionGateJob("/outside/repo")
 		close(results)
 		stats := e.collectAndBatch(
-			ctx, results, 1, 1, nil, syncWriteDefault,
+			ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
 		)
 
 		gotStale, err := database.GetSession(ctx, "stale")
@@ -133,11 +86,11 @@ func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
 			IncludeCwdPrefixes: []string{"/allowed"},
 		})
 
-		results := make(chan syncJob, 1)
+		results := make(chan FileResult, 1)
 		results <- exclusionGateJob("/allowed/repo")
 		close(results)
 		stats := e.collectAndBatch(
-			ctx, results, 1, 1, nil, syncWriteDefault,
+			ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
 		)
 
 		gotStale, err := database.GetSession(ctx, "stale")
@@ -160,11 +113,11 @@ func TestCollectAndBatchKeepsAllowedSourceSiblingCurrent(t *testing.T) {
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{"/allowed"},
 	})
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		agent: parser.AgentCowork,
-		path:  "/src/shared.jsonl",
-		results: []parser.ParseResult{
+		Path:  "/src/shared.jsonl",
+		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
 				ID: "cowork:allowed", Agent: parser.AgentCowork,
 				Machine: "local", Project: "proj", Cwd: "/allowed/repo",
@@ -180,7 +133,7 @@ func TestCollectAndBatchKeepsAllowedSourceSiblingCurrent(t *testing.T) {
 	close(results)
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	assert.Equal(t, 1, stats.Synced)
@@ -212,12 +165,12 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 	})
 
 	syncSource := func() SyncStats {
-		results := make(chan syncJob, 1)
-		results <- syncJob{
+		results := make(chan FileResult, 1)
+		results <- FileResult{
 			agent:   parser.AgentClaude,
-			path:    path,
+			Path:    path,
 			machine: "local",
-			results: []parser.ParseResult{
+			Results: []parser.ParseResult{
 				{Session: parser.ParsedSession{
 					ID: "replacement-allowed", Agent: parser.AgentClaude,
 					Machine: "local", Project: "proj", Cwd: "/allowed/new",
@@ -229,16 +182,16 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 					File: parser.FileInfo{Path: path},
 				}},
 			},
-			sourceMissingMembers: []sourceMissingMember{{
-				sessionID: "stale-allowed",
-				filePath:  path,
-				machine:   "local",
-				agent:     parser.AgentClaude,
+			SourceMissingMembers: []sessionwrite.SourceMissingMember{{
+				SessionID: "stale-allowed",
+				FilePath:  path,
+				Machine:   "local",
+				Agent:     parser.AgentClaude,
 			}},
 		}
 		close(results)
 		return engine.collectAndBatch(
-			ctx, results, 1, 1, nil, syncWriteDefault,
+			ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
 		)
 	}
 
@@ -256,7 +209,7 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 	require.Zero(t, second.Failed)
 	stale, err := database.GetSessionFull(ctx, "stale-allowed")
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
@@ -290,15 +243,15 @@ func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 	})
 	t.Cleanup(engine.Close)
 	ctx, cancel := context.WithCancel(t.Context())
-	results := make(chan syncJob, 2)
-	results <- syncJob{
-		agent: parser.AgentClaude, path: path, machine: "local",
-		sourceMissingMembers: []sourceMissingMember{
-			{sessionID: allowedID, machine: "local", filePath: path, agent: parser.AgentClaude},
-			{sessionID: rejectedID, machine: "local", filePath: path, agent: parser.AgentClaude},
+	results := make(chan FileResult, 2)
+	results <- FileResult{
+		agent: parser.AgentClaude, Path: path, machine: "local",
+		SourceMissingMembers: []sessionwrite.SourceMissingMember{
+			{SessionID: allowedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
+			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 		},
 	}
-	results <- syncJob{err: context.Canceled}
+	results <- FileResult{Err: context.Canceled}
 	close(results)
 
 	stats := engine.collectAndBatch(
@@ -308,7 +261,7 @@ func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 				cancel()
 			}
 		},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 	)
 
 	assert.True(t, stats.Aborted)
@@ -368,18 +321,18 @@ func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 		IncludeCwdPrefixes: []string{"/workspace/work"},
 	})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 1)
-	results <- syncJob{
-		agent: parser.AgentClaude, path: path, machine: "local",
-		sourceMissingMembers: []sourceMissingMember{
-			{sessionID: failingID, machine: "local", filePath: path, agent: parser.AgentClaude},
-			{sessionID: rejectedID, machine: "local", filePath: path, agent: parser.AgentClaude},
+	results := make(chan FileResult, 1)
+	results <- FileResult{
+		agent: parser.AgentClaude, Path: path, machine: "local",
+		SourceMissingMembers: []sessionwrite.SourceMissingMember{
+			{SessionID: failingID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
+			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 		},
 	}
 	close(results)
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	assert.Equal(t, 1, stats.Failed)
@@ -399,7 +352,7 @@ func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 }
 
 func seedPartialSourceMissingFailure(
-	t *testing.T, database *db.DB, parentID, path string,
+	t *testing.T, database *archivedb.DB, parentID, path string,
 ) (string, string) {
 	t.Helper()
 
@@ -435,13 +388,11 @@ func seedPartialSourceMissingFailure(
 func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	path := fx.writeClaudeSession(t, "project", "partial-batch.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	firstID, failingID := seedPartialSourceMissingFailure(
 		t, fx.db, fx.sessionIDFor(t, path), path,
@@ -452,11 +403,11 @@ func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
 	assert.Equal(t, 1, stats.Failed)
 	assert.Equal(t, 1, stats.Tombstoned,
 		"a committed tombstone must remain visible in failed-pass statistics")
-	assert.Equal(t, []string{"sessions"}, emitter.got(),
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 		"a failed pass must notify clients about its committed tombstone")
 	first, err := fx.db.GetSessionFull(t.Context(), firstID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, first)
+	syncfixture.AssertSourceMissingState(t, first)
 	failing, err := fx.db.GetSession(t.Context(), failingID)
 	require.NoError(t, err)
 	assert.NotNil(t, failing, "the member that failed to tombstone must remain active")
@@ -465,13 +416,11 @@ func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
 func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	path := fx.writeClaudeSession(t, "project", "partial-coordinated.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	firstID, failingID := seedPartialSourceMissingFailure(
 		t, fx.db, fx.sessionIDFor(t, path), path,
@@ -485,11 +434,11 @@ func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
 	assert.Equal(t, 1, stats.Failed)
 	assert.Equal(t, 1, stats.Tombstoned,
 		"a committed tombstone must survive coordinated completion")
-	assert.Equal(t, []string{"sync"}, emitter.got(),
+	assert.Equal(t, []string{"sync"}, emitter.Scopes(),
 		"coordinated completion must notify clients about its committed tombstone")
 	first, err := fx.db.GetSessionFull(t.Context(), firstID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, first)
+	syncfixture.AssertSourceMissingState(t, first)
 	failing, err := fx.db.GetSession(t.Context(), failingID)
 	require.NoError(t, err)
 	assert.NotNil(t, failing, "the member that failed to tombstone must remain active")
@@ -498,13 +447,11 @@ func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
 func TestSyncSingleSessionEmitsPartialSourceMissingTombstones(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	path := fx.writeClaudeSession(t, "project", "partial-single.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	firstID, failingID := seedPartialSourceMissingFailure(
 		t, fx.db, fx.sessionIDFor(t, path), path,
@@ -513,11 +460,11 @@ func TestSyncSingleSessionEmitsPartialSourceMissingTombstones(t *testing.T) {
 	err := fx.engine.SyncSingleSession(fx.sessionIDFor(t, path))
 
 	require.ErrorContains(t, err, "injected later-member tombstone failure")
-	assert.Equal(t, []string{"sessions"}, emitter.got(),
+	assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 		"a failed single-session sync must notify clients about its committed tombstone")
 	first, err := fx.db.GetSessionFull(t.Context(), firstID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, first)
+	syncfixture.AssertSourceMissingState(t, first)
 	failing, err := fx.db.GetSession(t.Context(), failingID)
 	require.NoError(t, err)
 	assert.NotNil(t, failing, "the member that failed to tombstone must remain active")
@@ -789,7 +736,7 @@ func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnFinalizationFailu
 	lookupCalls := 0
 	fx.engine.sourceAttributionLookupOverride = func(
 		_ context.Context, requested []db.SessionSourcePath,
-	) ([]db.SessionSourceAttribution, error) {
+	) ([]sourcedb.SessionSourceAttribution, error) {
 		lookupCalls++
 		assert.Equal(t, []db.SessionSourcePath{{
 			Agent: "claude", FilePath: path,

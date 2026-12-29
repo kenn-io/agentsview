@@ -32,7 +32,7 @@ The dashboard header gives you quick access to common controls:
   navigate, press Enter to select, and press Escape to close.
 - **Search bar.** Opens the command palette (`Cmd+K`).
 - **Sync button.** Runs a manual sync of your session files.
-- **Theme toggle.** Switches between light and dark mode.
+- **Theme button.** Cycles through light, dark, and matching your device.
 - **More actions → Import conversations.** Opens the
   [Chat Import](/docs/chat-import/) dialog.
 - **Shortcuts button (`?`).** Shows all keyboard shortcuts.
@@ -435,12 +435,12 @@ directory, AgentsView does not find it. Names take precedence in this order:
 2. A non-blank database title.
 3. A file-side name, with a sidecar title ahead of an in-chat rename.
 
-Renames appear at the next sync pass: a watched change in any agent root, a
-manual `agentsview source sync`, or startup. For these two roots, blank database
-titles or read errors preserve the archived name. A missing database, schema, or
-session row falls back to non-empty file-side names, while an empty file-side
-name preserves the archived title. Other Qoder roots use file-side names and
-clear the archived title when empty.
+Renames appear at the next sync pass: a watched change to session data in any
+agent root, a manual `agentsview source sync`, or startup. For these two roots,
+blank database titles or read errors preserve the archived name. A missing
+database, schema, or session row falls back to non-empty file-side names, while
+an empty file-side name preserves the archived title. Other Qoder roots use
+file-side names and clear the archived title when empty.
 
 When a session has a native resume target, the sidebar also shows a direct
 native session link so supported agents can reopen their own session instead of
@@ -1681,8 +1681,9 @@ ______________________________________________________________________
 Open **Settings > Appearance > Theme** to choose **Match device**, **Light**, or
 **Dark**. **Match device** follows the light or dark setting reported by your
 browser or desktop app and switches live when that setting changes. You can also
-click the theme toggle in the header to switch directly between light and dark
-mode. Your choice persists across sessions.
+click the theme button in the header to cycle through **Light**, **Dark**, and
+**Match device**; its icon shows the current choice. Your choice persists across
+sessions.
 
 ![Light theme](/docs/assets/generated/screenshots/theme-light.png)
 

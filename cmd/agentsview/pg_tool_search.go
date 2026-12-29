@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/postgres"
 )
@@ -28,7 +29,7 @@ func newPGToolSearchIndexCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			applyClassifierConfig(cfg)
+			cli.ApplyClassifierConfig(cfg)
 			database, err := postgres.Open(cmd.Context(), pg.URL, pg.Schema, pg.AllowInsecure)
 			if err != nil {
 				return errors.New("opening PostgreSQL connection failed")

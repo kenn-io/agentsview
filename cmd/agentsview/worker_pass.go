@@ -15,8 +15,10 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -70,7 +72,7 @@ func workerRetryableResult(result workerResult, err error) bool {
 		(err == nil || result.Failed > 0 || result.Deferred > 0)
 }
 
-func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *db.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
+func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *archivedb.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
 	if !workerRetryableResult(result, err) || !engine.QueueWorkerRetries(stats, result.OnlyFileFailures) {
 		return false
 	}
@@ -90,7 +92,7 @@ var launchSyncWorker = launchSyncWorkerProcess
 // closeWriterForHandoff indirects db.CloseWriter so tests can reproduce the
 // close-failure posture (writer closed, error returned) without pinning
 // internal pool state.
-var closeWriterForHandoff = (*db.DB).CloseWriter
+var closeWriterForHandoff = (*archivedb.DB).CloseWriter
 
 // closeWriterForPass closes the writer ahead of a worker handoff. A failed
 // close abandons the pass: the error is returned, the caller keeps the
@@ -101,7 +103,7 @@ var closeWriterForHandoff = (*db.DB).CloseWriter
 // reopening cannot admit a second writer because ownership was never handed
 // off and the surviving connection belongs to this process.
 func closeWriterForPass(
-	recoveryCtx context.Context, database *db.DB, what string,
+	recoveryCtx context.Context, database *archivedb.DB, what string,
 ) error {
 	err := closeWriterForHandoff(database)
 	if err == nil {
@@ -132,8 +134,8 @@ func runWorkerWritePass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
@@ -145,8 +147,8 @@ func runWorkerWritePassExclusive(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
@@ -191,8 +193,8 @@ func runWorkerSyncPass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
 ) (stats sync.SyncStats, ran bool, err error) {
@@ -210,8 +212,8 @@ func runForegroundWorkerSyncPass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	onLine func(workerLine),
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
@@ -225,8 +227,8 @@ func runWorkerSyncPassExclusive(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
@@ -296,8 +298,8 @@ func workerWritePassLocked(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
@@ -412,7 +414,7 @@ func restoreArchiveAccess(
 // daemon restarts, so the loop keeps trying and logs each failure loudly. It
 // returns an error only when ctx is cancelled, since the writer stays closed.
 func reacquireWriteOwnerLock(
-	ctx context.Context, lock *writeOwnerLock, mode string,
+	ctx context.Context, lock *runtimestate.WriteOwnerLock, mode string,
 ) error {
 	policy := backoff.NewExponentialBackOff()
 	policy.InitialInterval = reacquireBackoffInitial
@@ -451,11 +453,11 @@ func launchSyncWorkerProcess(
 	}
 
 	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...) //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
-	// Config forwarding mirrors startServeBackgroundProcess: the child inherits
+	// Config forwarding mirrors StartServeBackgroundProcess: the child inherits
 	// the parent environment (per-agent dir overrides, AGENTSVIEW_* vars), plus
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards
 	// the parent's serve config flags so CLI overrides also reach the child.
-	cmd.Env = append(os.Environ(), syncWorkerChildEnvVar+"=1")
+	cmd.Env = append(os.Environ(), daemonctl.SyncWorkerChildEnvVar+"=1")
 	privacy, err := json.Marshal(syncWorkerPrivacy{cfg.ArchiveContent, cfg.SyncIncludeCwdPrefixes, cfg.ResultContentBlockedCategories, cfg.ToolResultImages, cfg.NoTrailerScan})
 	if err != nil {
 		return workerResult{}, fmt.Errorf("%w: encoding running privacy policy: %w", errWorkerSpawn, err)

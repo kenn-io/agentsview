@@ -8,12 +8,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-func newSessionParityStore(t *testing.T, seed func(*testing.T, *db.DB)) (*db.DB, *Store) {
+func newSessionParityStore(t *testing.T, seed func(*testing.T, *archivedb.DB)) (*archivedb.DB, *Store) {
 	t.Helper()
 	ctx := t.Context()
 	local, target := seedFixture(t)

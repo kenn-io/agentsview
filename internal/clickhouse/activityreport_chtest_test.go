@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -86,7 +87,7 @@ func TestStoreActivityReportAndRecentEdits(t *testing.T) {
 	assert.Equal(t, 2, report.Totals.Sessions,
 		"alpha root and its subagent child on 2026-01-10")
 
-	edits, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
+	edits, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, edits.Files, 1)
 	assert.Equal(t, "alpha", edits.Files[0].Project)
@@ -443,7 +444,7 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	_, err = syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
-	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Project: "project"})
+	res, err := store.RecentFileActivity(t.Context(), analyticsdb.RecentFileActivityParams{Project: "project"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, "/project/sub/a.go", res.Files[0].FilePath)
@@ -455,4 +456,55 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"two"}`}).Fingerprint(), calls[1].CallFingerprint)
 	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[2].CallFingerprint)
 	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
+}
+
+func TestRecentFileActivityPagePaths(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	var messages []db.Message
+	for i, edit := range []struct{ path, ts string }{
+		{"../a.go", "2026-06-24T10:00:00Z"},
+		{"/proj/a.go", "2026-06-24T12:00:00Z"},
+		{"../b.go", "2026-06-24T11:00:00.31Z"},
+		{"../c.go", "2026-06-24T11:00:00.310Z"},
+		{"../e.go", ""},
+	} {
+		call := db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: edit.path}
+		messages = append(messages, fixtureMessage("edits", i, "assistant", "", edit.ts, call))
+	}
+	sess := fixtureSession("edits", "proj", "test", "2026-06-24T10:00:00Z", len(messages))
+	sess.Cwd = "/proj/sub"
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: messages, DataVersion: db.CurrentDataVersion(), ReplaceMessages: true}})
+	require.NoError(t, err)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	var paths []string
+	offset, hasMore, err := analyticsdb.ResolveActivityPaths(ctx, analyticsdb.RecentFileActivityParams{Limit: 1}, db.ClickHouseQueryDialect(), store.queryContext, func(_, _, recorded, _, _ string) error {
+		paths = append(paths, recorded)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, hasMore)
+	assert.Zero(t, offset)
+	assert.ElementsMatch(t, []string{"../a.go", "/proj/a.go"}, paths)
+
+	p := analyticsdb.RecentFileActivityParams{Project: "proj", Limit: 200, Search: "../"}
+	all, err := store.RecentFileActivity(ctx, p)
+	require.NoError(t, err)
+	require.Len(t, all.Files, 4)
+	assert.Equal(t, "/proj/a.go", all.Files[0].FilePath)
+	assert.Len(t, all.Files[0].Calls, 2)
+	assert.Equal(t, "/proj/e.go", all.Files[3].FilePath)
+
+	p.Limit = 2
+	var files []analyticsdb.FileActivity
+	for p.Offset = 0; p.Offset < len(all.Files); p.Offset += p.Limit {
+		page, err := store.RecentFileActivity(ctx, p)
+		require.NoError(t, err)
+		assert.Equal(t, p.Offset+p.Limit < len(all.Files), page.HasMore)
+		files = append(files, page.Files...)
+	}
+	assert.Equal(t, all.Files, files)
 }

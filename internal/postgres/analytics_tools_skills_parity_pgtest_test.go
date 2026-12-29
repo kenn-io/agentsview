@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -169,14 +171,14 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		tools, err := remote.GetAnalyticsTools(t.Context(), f)
 		require.NoError(t, err)
 		assert.Equal(t, 10, tools.TotalCalls)
-		assert.Equal(t, []db.ToolUsageAnalysis{
+		assert.Equal(t, []analyticsdb.ToolUsageAnalysis{
 			{ToolName: "Read", Category: "Read", CallCount: 6, SessionCount: 4, Pct: 60, MissingCalls: 6},
 			{ToolName: "Bash", Category: "Bash", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 			{ToolName: "Edit", Category: "Edit", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 			{ToolName: "Grep", Category: "Grep", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 10, MissingCalls: 1},
 		}, tools.ByTool)
-		assert.Equal(t, []db.ToolTrendEntry{
+		assert.Equal(t, []analyticsdb.ToolTrendEntry{
 			{Date: "2024-03-04", ByCat: map[string]int{"Read": 4, "Bash": 1, "Other": 1, "Grep": 1}},
 			{Date: "2024-03-11", ByCat: map[string]int{"Read": 2}},
 			{Date: "2024-03-25", ByCat: map[string]int{"Edit": 1}},
@@ -185,29 +187,29 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		skills, err := remote.GetAnalyticsSkills(t.Context(), f, "month")
 		require.NoError(t, err)
 		assert.Equal(t, 7, skills.TotalSkillCalls)
-		assert.Equal(t, []db.SkillUsage{
+		assert.Equal(t, []analyticsdb.SkillUsage{
 			{
 				SkillName: "review-code", CallCount: 5, SessionCount: 3,
-				AgentBreakdown: []db.SkillAgentBreakdown{
+				AgentBreakdown: []analyticsdb.SkillAgentBreakdown{
 					{Agent: "claude", Count: 4}, {Agent: "codex", Count: 1},
 				},
-				ProjectBreakdown: []db.SkillProjectBreakdown{
+				ProjectBreakdown: []analyticsdb.SkillProjectBreakdown{
 					{Project: "alpha", Count: 4}, {Project: "beta", Count: 1},
 				},
 				LastUsedAt: "2024-03-11T13:00:00Z", Pct: 71.4,
 			},
 			{
 				SkillName: "write-tests", CallCount: 2, SessionCount: 2,
-				AgentBreakdown: []db.SkillAgentBreakdown{
+				AgentBreakdown: []analyticsdb.SkillAgentBreakdown{
 					{Agent: "claude", Count: 1}, {Agent: "codex", Count: 1},
 				},
-				ProjectBreakdown: []db.SkillProjectBreakdown{
+				ProjectBreakdown: []analyticsdb.SkillProjectBreakdown{
 					{Project: "alpha", Count: 1}, {Project: "beta", Count: 1},
 				},
 				LastUsedAt: "2024-04-01T03:30:00Z", Pct: 28.6,
 			},
 		}, skills.BySkill)
-		assert.Equal(t, []db.SkillTrendEntry{
+		assert.Equal(t, []analyticsdb.SkillTrendEntry{
 			{Date: "2024-03-01", BySkill: map[string]int{"review-code": 5, "write-tests": 2}},
 		}, skills.Trend)
 	})
@@ -252,7 +254,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		f.Hour = &hour3
 		tools, err = remote.GetAnalyticsTools(t.Context(), f)
 		require.NoError(t, err)
-		assert.Equal(t, []db.ToolUsageAnalysis{
+		assert.Equal(t, []analyticsdb.ToolUsageAnalysis{
 			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 100, MissingCalls: 1},
 		}, tools.ByTool, "07:30Z is 03:30 EDT after the spring-forward jump")
 	})
@@ -317,7 +319,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
 			assert.Equal(t, 4, got.TotalCalls)
-			assert.Equal(t, []db.ToolTrendEntry{
+			assert.Equal(t, []analyticsdb.ToolTrendEntry{
 				{Date: "2024-10-28", ByCat: map[string]int{"Read": tc.firstWeek}},
 				{Date: "2024-11-04", ByCat: map[string]int{"Read": tc.secondWeek}},
 			}, got.Trend)
@@ -325,7 +327,7 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 	})
 }
 
-func seedToolsSkillsParityFixture(t *testing.T, local *db.DB) {
+func seedToolsSkillsParityFixture(t *testing.T, local *archivedb.DB) {
 	t.Helper()
 	type call struct{ tool, category, skill string }
 	type msg struct {
@@ -471,7 +473,7 @@ func TestToolEffectivenessSQLitePGParity(t *testing.T) {
 	call := func(id string, ordinal int, ts, tool, model, input, result string) db.Message {
 		return db.Message{SessionID: id, Ordinal: ordinal, Timestamp: ts, Role: "assistant", Model: model, HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: id, ToolName: tool, Category: tool, InputJSON: input, ResultContent: result}}}
 	}
-	data, err := os.ReadFile("../db/testdata/tool_effectiveness.json")
+	data, err := os.ReadFile("../db/coretest/testdata/tool_effectiveness.json")
 	require.NoError(t, err)
 	var cases []db.SessionBatchWrite
 	require.NoError(t, json.Unmarshal(data, &cases))

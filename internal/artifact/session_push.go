@@ -12,8 +12,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -143,7 +145,7 @@ func (s *sessionPushCapture) Create(_ context.Context, ref Ref, identity Identit
 
 // EncodeSessionPush reads exactly id from one SQLite snapshot. It never syncs
 // sources, resolves partial IDs, or traverses parent/subagent references.
-func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent string) ([]byte, string, error) {
+func EncodeSessionPush(ctx context.Context, database *archivedb.DB, id, expectedAgent string) ([]byte, string, error) {
 	if id == "" {
 		return nil, "", errors.New("push requires an exact archive session ID")
 	}
@@ -176,11 +178,11 @@ func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent s
 	return payload, session.Agent, err
 }
 
-func encodeSessionPushData(ctx context.Context, origin string, session db.Session, data db.ArtifactExportData) ([]byte, error) {
+func encodeSessionPushData(ctx context.Context, origin string, session db.Session, data artifactdb.ArtifactExportData) ([]byte, error) {
 	// Revisions are local bookkeeping, not part of this immutable content key.
 	session.TranscriptRevision = nil
 	sink := &sessionPushCapture{}
-	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, db.ArtifactExportData{
+	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, artifactdb.ArtifactExportData{
 		Messages: canonicalMessages(data.Messages), UsageEvents: data.UsageEvents, PlanUsage: data.PlanUsage, CodexCloudAccount: data.CodexCloudAccount,
 	}, productionArtifactLimits(), true)
 	if err != nil {

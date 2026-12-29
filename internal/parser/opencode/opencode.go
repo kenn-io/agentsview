@@ -731,7 +731,7 @@ func openCodeStorageFingerprintFromSnapshot(
 }
 
 func openOpenCodeDB(dbPath string) (*sql.DB, error) {
-	db, err := parser.OpenSQLite(dbPath, parser.SqliteReadOptions{BusyTimeoutMS: 3000})
+	db, err := parser.OpenSQLite(dbPath, parser.SqliteReadOptions{BusyTimeoutMS: 3000, ReadOnlySharedMemory: true})
 	if err != nil {
 		return nil, fmt.Errorf(
 			"opening opencode db %s: %w", dbPath, err,
@@ -1219,17 +1219,20 @@ func loadOpenCodeMessages(ctx context.Context,
 	return msgs, rows.Err()
 }
 
+// The decoder and fingerprint builder each sort parts per message.
+// Sorting the whole session here can spill its text to a temporary file.
+const openCodePartsQuery = `
+	SELECT p.id, p.message_id,
+	       COALESCE(p.data, '{}'),
+	       p.time_created
+	FROM part p
+	WHERE p.session_id = ?
+`
+
 func loadOpenCodeParts(ctx context.Context,
 	db *sql.DB, sessionID string,
 ) (map[string][]openCodePartRow, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT p.id, p.message_id,
-		       COALESCE(p.data, '{}'),
-		       p.time_created
-		FROM part p
-		WHERE p.session_id = ?
-		ORDER BY p.time_created
-	`, sessionID)
+	rows, err := db.QueryContext(ctx, openCodePartsQuery, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -1552,7 +1555,7 @@ func finishOpenCodeSessionContext(
 // dashboard can attribute cost. OpenCode's token field names
 // use a nested `cache.{read,write}` shape; this maps them onto
 // the agentsview-native `cache_{read,creation}_input_tokens`
-// keys that internal/db/usage.go expects.
+// keys that internal/db/usagedb/usage.go expects.
 //
 // Coverage semantics match the claude parser contract: a field
 // that is present at zero is preserved as "known zero" and

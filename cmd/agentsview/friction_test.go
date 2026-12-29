@@ -14,9 +14,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -43,14 +46,14 @@ func readFrictionGolden(t *testing.T, name string) []byte {
 
 // seedGoldenDigest stores the renderer's golden summary and Markdown as the
 // digest for their date.
-func seedGoldenDigest(t *testing.T, dataDir string) *db.DB {
+func seedGoldenDigest(t *testing.T, dataDir string) *archivedb.DB {
 	t.Helper()
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	snapJSON, err := review.EncodeSnapshot(review.Snapshot{Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion})
 	require.NoError(t, err)
 	md := readFrictionGolden(t, "friction-log.md")
 	sum := sha256.Sum256(md)
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2026-09-16", Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 17, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 3,
 		SnapshotJSON: snapJSON, SummaryJSON: readFrictionGolden(t, "summary.json"),
@@ -61,7 +64,7 @@ func seedGoldenDigest(t *testing.T, dataDir string) *db.DB {
 
 // localServerProxy serves the real API over httptest while presenting the
 // Host/Origin the server was configured for.
-func localServerProxy(t *testing.T, d *db.DB, dataDir string, opts ...server.Option) *httptest.Server {
+func localServerProxy(t *testing.T, d *archivedb.DB, dataDir string, opts ...server.Option) *httptest.Server {
 	t.Helper()
 	h := server.New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, d, nil, opts...).Handler()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +96,7 @@ func TestNewFrictionCommand_RegistersSubcommands(t *testing.T) {
 func TestFrictionDigestJSONMatchesGolden(t *testing.T) {
 	golden := readFrictionGolden(t, "summary.json")
 	goldenMD := readFrictionGolden(t, "friction-log.md")
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	ts := localServerProxy(t, seedGoldenDigest(t, dataDir), dataDir)
 	args := []string{"friction", "digest", "--server", ts.URL, "--date", "2026-09-16"}
@@ -119,7 +122,7 @@ func TestFrictionDigestJSONMatchesGolden(t *testing.T) {
 }
 
 func TestFrictionDigestErrors(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	ts := localServerProxy(t, dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db")), dataDir)
 	tests := []struct {
@@ -143,7 +146,7 @@ func TestFrictionDigestErrors(t *testing.T) {
 }
 
 func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	require.NoError(t, dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db")).Close())
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
@@ -181,7 +184,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 	assert.Empty(t, stdout)
 }
 
-func seedPendingFrictionSession(t *testing.T, d *db.DB) {
+func seedPendingFrictionSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	ended := "2026-09-14T10:00:00Z"
 	dbtest.SeedSession(t, d, "claude:pending", "proj", func(s *db.Session) { s.EndedAt = &ended })
@@ -195,7 +198,7 @@ func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 	const note = "2026-09-14: incomplete preview, leaves out 1 session(s) waiting for review\n"
 
 	t.Run("local", func(t *testing.T) {
-		dataDir := testDataDir(t)
+		dataDir := clitest.DataDir(t)
 		t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 		seedPendingFrictionSession(t, d)
@@ -215,7 +218,7 @@ func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 		assert.Equal(t, note, stderr)
 	})
 	t.Run("server", func(t *testing.T) {
-		dataDir := testDataDir(t)
+		dataDir := clitest.DataDir(t)
 		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 		seedPendingFrictionSession(t, d)
 		fixed := time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC)
@@ -244,7 +247,7 @@ func TestFrictionRunDryRunRejectsServerWithoutPendingCount(t *testing.T) {
 }
 
 func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	require.NoError(t, dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db")).Close())
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
@@ -254,7 +257,7 @@ func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
 }
 
 func TestFrictionRunThroughDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	fixed := time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC)
 	runner := &review.Runner{Store: d, Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
@@ -296,7 +299,7 @@ func TestFrictionFindingsRetryColumn(t *testing.T) {
 }
 
 func TestFrictionFindingsAndPatterns(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSession(t, d, "claude:s1", "proj")
@@ -306,12 +309,12 @@ func TestFrictionFindingsAndPatterns(t *testing.T) {
 			Title: "[friction/error] Bash: boom", Fingerprint: "fl1:x", Seq: 0, RulesVersion: friction.RulesVersion,
 		}}},
 	}))
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: time.Now().UTC(),
 		Revision: 1, SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"), Markdown: []byte("x"),
 		MarkdownSHA256: "s", RunID: "r",
-	}, []db.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: "session"}},
-		[]db.FrictionPatternUpdate{{Fingerprint: "fl1:x", Kind: "error", Title: "[friction/error] Bash: boom", Date: "2026-09-14", SubjectID: "claude:s1", Ordinal: new(3), Occurrences: 1}}))
+	}, []frictiondb.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: "session"}},
+		[]frictiondb.FrictionPatternUpdate{{Fingerprint: "fl1:x", Kind: "error", Title: "[friction/error] Bash: boom", Date: "2026-09-14", SubjectID: "claude:s1", Ordinal: new(3), Occurrences: 1}}))
 	ts := localServerProxy(t, d, dataDir)
 
 	tests := []struct {
@@ -367,9 +370,9 @@ func TestRunFrictionReviewHTTPReportsServerError(t *testing.T) {
 			reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
 
 			require.EqualError(t, err, tc.wantErr)
-			diagnostic, ok := errors.AsType[*cliDiagnosticError](err)
+			diagnostic, ok := errors.AsType[*cli.DiagnosticError](err)
 			require.True(t, ok)
-			assert.Equal(t, tc.hint, diagnostic.hint)
+			assert.Equal(t, tc.hint, diagnostic.Hint)
 			var days []string
 			for _, r := range reports {
 				assert.True(t, r.Written)

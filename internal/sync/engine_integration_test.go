@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,9 +19,18 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/friction"
@@ -33,265 +41,42 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/ocr"
-
-	_ "github.com/mattn/go-sqlite3"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-type testEnv struct {
-	claudeDir         string
-	codexDir          string
-	cursorDir         string
-	geminiDir         string
-	opencodeDir       string
-	kiloDir           string
-	mimocodeDir       string
-	forgeDir          string
-	piebaldDir        string
-	warpDir           string
-	iflowDir          string
-	ampDir            string
-	piDir             string
-	ompDir            string
-	kiroDir           string
-	shelleyDir        string
-	traeDir           string
-	windsurfDir       string
-	antigravityCLIDir string
-	db                *db.DB
-	engine            *sync.Engine
-}
-
-type testEnvOpts struct {
-	claudeDirs   []string
-	codexDirs    []string
-	cursorDirs   []string
-	opencodeDirs []string
-	kiloDirs     []string
-	kiroDirs     []string
-	emitter      sync.Emitter
-}
-
-type TestEnvOption func(*testEnvOpts)
-
-func WithClaudeDirs(dirs []string) TestEnvOption {
-	return func(o *testEnvOpts) {
-		o.claudeDirs = dirs
+func WithClaudeDirs(dirs []string) syncenv.Option {
+	return func(o *syncenv.TestEnvOpts) {
+		o.ClaudeDirs = dirs
 	}
 }
 
-func WithCodexDirs(dirs []string) TestEnvOption {
-	return func(o *testEnvOpts) {
-		o.codexDirs = dirs
+func WithCodexDirs(dirs []string) syncenv.Option {
+	return func(o *syncenv.TestEnvOpts) {
+		o.CodexDirs = dirs
 	}
 }
 
-func WithCursorDirs(dirs []string) TestEnvOption {
-	return func(o *testEnvOpts) {
-		o.cursorDirs = dirs
+func WithCursorDirs(dirs []string) syncenv.Option {
+	return func(o *syncenv.TestEnvOpts) {
+		o.CursorDirs = dirs
 	}
 }
 
-func WithOpenCodeDirs(dirs []string) TestEnvOption {
-	return func(o *testEnvOpts) {
-		o.opencodeDirs = dirs
+func WithOpenCodeDirs(dirs []string) syncenv.Option {
+	return func(o *syncenv.TestEnvOpts) {
+		o.OpencodeDirs = dirs
 	}
 }
 
-func WithEmitter(em sync.Emitter) TestEnvOption {
-	return func(o *testEnvOpts) {
-		o.emitter = em
-	}
-}
-
-func setupTestEnv(t *testing.T, opts ...TestEnvOption) *testEnv {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
-	options := testEnvOpts{}
-	for _, opt := range opts {
-		opt(&options)
-	}
-
-	env := &testEnv{
-		geminiDir:         t.TempDir(),
-		mimocodeDir:       t.TempDir(),
-		forgeDir:          t.TempDir(),
-		piebaldDir:        t.TempDir(),
-		warpDir:           t.TempDir(),
-		iflowDir:          t.TempDir(),
-		ampDir:            t.TempDir(),
-		piDir:             t.TempDir(),
-		ompDir:            t.TempDir(),
-		shelleyDir:        t.TempDir(),
-		antigravityCLIDir: t.TempDir(),
-		db:                dbtest.OpenTestDB(t),
-	}
-
-	claudeDirs := options.claudeDirs
-	if len(claudeDirs) == 0 {
-		env.claudeDir = t.TempDir()
-		claudeDirs = []string{env.claudeDir}
-	} else {
-		env.claudeDir = claudeDirs[0]
-	}
-
-	codexDirs := options.codexDirs
-	if len(codexDirs) == 0 {
-		env.codexDir = t.TempDir()
-		codexDirs = []string{env.codexDir}
-	} else {
-		env.codexDir = codexDirs[0]
-	}
-
-	cursorDirs := options.cursorDirs
-	if len(cursorDirs) == 0 {
-		env.cursorDir = t.TempDir()
-		cursorDirs = []string{env.cursorDir}
-	} else {
-		env.cursorDir = cursorDirs[0]
-	}
-
-	opencodeDirs := options.opencodeDirs
-	if len(opencodeDirs) == 0 {
-		env.opencodeDir = t.TempDir()
-		opencodeDirs = []string{env.opencodeDir}
-	} else {
-		env.opencodeDir = opencodeDirs[0]
-	}
-
-	kiloDirs := options.kiloDirs
-	if len(kiloDirs) == 0 {
-		env.kiloDir = t.TempDir()
-		kiloDirs = []string{env.kiloDir}
-	} else {
-		env.kiloDir = kiloDirs[0]
-	}
-
-	kiroDirs := options.kiroDirs
-	if len(kiroDirs) == 0 {
-		env.kiroDir = t.TempDir()
-		kiroDirs = []string{env.kiroDir}
-	} else {
-		env.kiroDir = kiroDirs[0]
-	}
-
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude:         claudeDirs,
-			parser.AgentCodex:          codexDirs,
-			parser.AgentCursor:         cursorDirs,
-			parser.AgentGemini:         {env.geminiDir},
-			parser.AgentOpenCode:       opencodeDirs,
-			parser.AgentKilo:           kiloDirs,
-			parser.AgentMiMoCode:       {env.mimocodeDir},
-			parser.AgentForge:          {env.forgeDir},
-			parser.AgentPiebald:        {env.piebaldDir},
-			parser.AgentWarp:           {env.warpDir},
-			parser.AgentIflow:          {env.iflowDir},
-			parser.AgentAmp:            {env.ampDir},
-			parser.AgentPi:             {env.piDir},
-			parser.AgentOMP:            {env.ompDir},
-			parser.AgentKiro:           kiroDirs,
-			parser.AgentShelley:        {env.shelleyDir},
-			parser.AgentAntigravityCLI: {env.antigravityCLIDir},
-		},
-		Machine: "local",
-		Emitter: options.emitter,
-	})
-	return env
-}
-
-func setupFocusedTestEnv(t *testing.T, agents ...parser.AgentType) *testEnv {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-
-	env := &testEnv{db: dbtest.OpenTestDB(t)}
-	agentDirs := make(map[parser.AgentType][]string, len(agents))
-	for _, agent := range agents {
-		dir := t.TempDir()
-		assignFocusedAgentDir(t, env, agent, dir)
-		agentDirs[agent] = []string{dir}
-	}
-
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-		AgentDirs: agentDirs,
-		Machine:   "local",
-	})
-	return env
-}
-
-func setupSingleAgentTestEnv(t *testing.T, agent parser.AgentType) *testEnv {
-	t.Helper()
-	return setupFocusedTestEnv(t, agent)
-}
-
-func setupSingleAgentTestEnvWithDirs(
-	t *testing.T, agent parser.AgentType, dirs []string,
-) *testEnv {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-	require.NotEmpty(t, dirs, "focused fixture dirs")
-
-	env := &testEnv{db: dbtest.OpenTestDB(t)}
-	assignFocusedAgentDir(t, env, agent, dirs[0])
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			agent: dirs,
-		},
-		Machine: "local",
-	})
-	return env
-}
-
-func assignFocusedAgentDir(
-	t *testing.T, env *testEnv, agent parser.AgentType, dir string,
-) {
-	t.Helper()
-	switch agent {
-	case parser.AgentClaude:
-		env.claudeDir = dir
-	case parser.AgentCodex:
-		env.codexDir = dir
-	case parser.AgentOpenCode:
-		env.opencodeDir = dir
-	case parser.AgentGemini:
-		env.geminiDir = dir
-	case parser.AgentKilo:
-		env.kiloDir = dir
-	case parser.AgentMiMoCode:
-		env.mimocodeDir = dir
-	case parser.AgentPiebald:
-		env.piebaldDir = dir
-	case parser.AgentForge:
-		env.forgeDir = dir
-	case parser.AgentWarp:
-		env.warpDir = dir
-	case parser.AgentPi:
-		env.piDir = dir
-	case parser.AgentOMP:
-		env.ompDir = dir
-	case parser.AgentKiro:
-		env.kiroDir = dir
-	case parser.AgentShelley:
-		env.shelleyDir = dir
-	case parser.AgentTrae:
-		env.traeDir = dir
-	case parser.AgentWindsurf:
-		env.windsurfDir = dir
-	case parser.AgentAntigravityCLI:
-		env.antigravityCLIDir = dir
-	default:
-		require.FailNowf(t, "test failed", "unsupported focused test fixture for %s", agent)
+func WithEmitter(em sync.Emitter) syncenv.Option {
+	return func(o *syncenv.TestEnvOpts) {
+		o.Emitter = em
 	}
 }
 
@@ -364,7 +149,7 @@ func TestGrokSummaryCountsSurviveSync(t *testing.T) {
 	require.Len(t, nameSearch.Results, 1)
 	assert.Equal(t, "grok:sess-1", nameSearch.Results[0].SessionID)
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-07-08", To: "2026-07-08", Agent: "grok",
 	})
 	require.NoError(t, err)
@@ -399,7 +184,7 @@ func TestGrokSummaryCountsSurviveSync(t *testing.T) {
 
 	exported, err := database.ExportSessionSummaries(
 		t.Context(),
-		db.SessionExportOptions{
+		exportdb.SessionExportOptions{
 			Filter: db.SessionFilter{Agent: "grok"},
 			Limit:  10,
 			Format: "json",
@@ -584,7 +369,7 @@ func newOpenCodeFamilySQLiteTestEngine(
 	t *testing.T,
 	agent parser.AgentType,
 	root string,
-	database *db.DB,
+	database *archivedb.DB,
 ) *sync.Engine {
 	t.Helper()
 	return sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -597,24 +382,24 @@ func newOpenCodeFamilySQLiteTestEngine(
 
 func seedOpenCodeSQLiteTextSession(
 	t *testing.T,
-	oc *openCodeTestDB,
+	oc *syncenv.OpenCodeTestDB,
 	projectID, sessionID string,
 	timeCreated, timeUpdated int64,
 	userContent, assistantContent string,
 ) {
 	t.Helper()
-	oc.addSession(t, sessionID, projectID, timeCreated, timeUpdated)
+	oc.AddSession(t, sessionID, projectID, timeCreated, timeUpdated)
 	userMessageID := sessionID + "-msg-user"
 	assistantMessageID := sessionID + "-msg-assistant"
-	oc.addMessage(t, userMessageID, sessionID, "user", timeCreated)
-	oc.addMessage(
+	oc.AddMessage(t, userMessageID, sessionID, "user", timeCreated)
+	oc.AddMessage(
 		t, assistantMessageID, sessionID, "assistant", timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, userMessageID+"-part", sessionID, userMessageID,
 		userContent, timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, assistantMessageID+"-part", sessionID,
 		assistantMessageID, assistantContent, timeCreated+1,
 	)
@@ -622,7 +407,7 @@ func seedOpenCodeSQLiteTextSession(
 
 func openCodeLocalModifiedSnapshot(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionIDs ...string,
 ) map[string]string {
 	t.Helper()
@@ -641,7 +426,7 @@ func openCodeLocalModifiedSnapshot(
 
 func openCodeStoredSession(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionID string,
 ) *db.Session {
 	t.Helper()
@@ -664,39 +449,39 @@ func setFileMtime(t *testing.T, path string, mtimeNS int64) {
 // it. The same paths sync fine once the context is live again.
 func TestSyncPathsContextCancelledAbortsWithoutWriting(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-cancelled-sync"
-	sessionPath := storage.addSession(
+	sessionPath := storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/oc-app", "Cancelled Sync",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"cancelled sync reply", 1704067201000,
 	)
 
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	env.engine.SyncPathsContext(cancelled, []string{sessionPath})
+	env.Engine.SyncPathsContext(cancelled, []string{sessionPath})
 
-	sess, err := env.db.GetSessionFull(
+	sess, err := env.DB.GetSessionFull(
 		t.Context(), "opencode:"+sessionID,
 	)
 	require.NoError(t, err, "GetSessionFull after cancelled sync")
 	assert.Nil(t, sess,
 		"a cancelled watcher sync must not write the session")
 
-	env.engine.SyncPathsContext(
+	env.Engine.SyncPathsContext(
 		t.Context(), []string{sessionPath},
 	)
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "cancelled sync reply",
+		t, env.DB, "opencode:"+sessionID, "cancelled sync reply",
 	)
 }
 
@@ -710,10 +495,10 @@ func TestSyncEngineOpenCodeFamilySQLiteDropsUnchangedContainerSessions(
 			engine := newOpenCodeFamilySQLiteTestEngine(
 				t, tt.agent, root, database,
 			)
-			oc := createOpenCodeLikeDB(
+			oc := syncenv.CreateOpenCodeLikeDB(
 				t, filepath.Join(root, tt.dbName), tt.name,
 			)
-			oc.addProject(t, "proj", "/home/user/code/opencode-app")
+			oc.AddProject(t, "proj", "/home/user/code/opencode-app")
 			seedOpenCodeSQLiteTextSession(
 				t, oc, "proj", "stable-one",
 				1779012000000, 1779012030000,
@@ -763,26 +548,26 @@ func TestSyncEngineOpenCodeFamilySQLiteDropsUnchangedContainerSessions(
 // that lands only in the WAL must still be re-parsed and re-emitted.
 func TestSyncEngineOpenCodeSQLiteWALOnlyChangeStillReemits(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.mustExec(t, "enable WAL", "PRAGMA journal_mode=WAL")
-	oc.addProject(t, "proj", "/home/user/code/opencode-app")
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.MustExec(t, "enable WAL", "PRAGMA journal_mode=WAL")
+	oc.AddProject(t, "proj", "/home/user/code/opencode-app")
 	seedOpenCodeSQLiteTextSession(
 		t, oc, "proj", "wal-session",
 		1779012000000, 1779012030000,
 		"original prompt", "original answer",
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the session")
 
-	dbPath := filepath.Join(env.opencodeDir, "opencode.db")
+	dbPath := filepath.Join(env.OpencodeDir, "opencode.db")
 	before, err := os.Stat(dbPath)
 	require.NoError(t, err, "stat opencode.db")
 
-	oc.updateSessionTime(t, "wal-session", 1779015630000)
-	oc.replaceTextContent(
+	oc.UpdateSessionTime(t, "wal-session", 1779015630000)
+	oc.ReplaceTextContent(
 		t, "wal-session",
 		"changed prompt", "changed answer",
 		1779015600000,
@@ -796,12 +581,12 @@ func TestSyncEngineOpenCodeSQLiteWALOnlyChangeStillReemits(t *testing.T) {
 	require.Equal(t, before.ModTime(), after.ModTime(),
 		"main DB file mtime must stay untouched by a WAL-mode commit")
 
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "second sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced,
 		"a WAL-only container change must still be re-emitted")
 	assertMessageContent(
-		t, env.db, "opencode:wal-session",
+		t, env.DB, "opencode:wal-session",
 		"changed prompt", "changed answer",
 	)
 }
@@ -828,9 +613,9 @@ func TestSyncEngineOpenCodeSQLiteCwdFilteredContainerStaysUntrusted(
 		Machine:            "local",
 		IncludeCwdPrefixes: []string{"/home/user/code/keep-app"},
 	})
-	oc := createOpenCodeDB(t, root)
-	oc.addProject(t, "proj-keep", "/home/user/code/keep-app")
-	oc.addProject(t, "proj-drop", "/home/user/code/drop-app")
+	oc := syncenv.CreateOpenCodeDB(t, root)
+	oc.AddProject(t, "proj-keep", "/home/user/code/keep-app")
+	oc.AddProject(t, "proj-drop", "/home/user/code/drop-app")
 	seedOpenCodeSQLiteTextSession(
 		t, oc, "proj-keep", "keep-session",
 		1779012000000, 1779012030000,
@@ -877,9 +662,9 @@ func TestSyncEngineOpenCodeSQLiteCwdFilteredContainerStaysUntrusted(
 func TestSyncEngineOpenCodeSQLiteCutoffPassMustNotTrustContainer(
 	t *testing.T,
 ) {
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj", "/home/user/code/opencode-app")
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj", "/home/user/code/opencode-app")
 	seedOpenCodeSQLiteTextSession(
 		t, oc, "proj", "filtered-session",
 		1779012000000, 1779012030000,
@@ -888,17 +673,17 @@ func TestSyncEngineOpenCodeSQLiteCutoffPassMustNotTrustContainer(
 
 	future := time.Now().Add(24 * time.Hour)
 	scans := opencode.OpenCodeContainerChildScans()
-	stats := env.engine.SyncAllSince(t.Context(), future, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), future, nil)
 	require.False(t, stats.Aborted, "cutoff sync aborted: %+v", stats)
 	assert.Equal(t, 0, stats.Synced, "future cutoff filters every source")
 	assert.Equal(t, int64(1), opencode.OpenCodeContainerChildScans()-scans)
 
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "full sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced,
 		"a cutoff-filtered pass must not mark the container verified")
 	assertMessageContent(
-		t, env.db, "opencode:filtered-session",
+		t, env.DB, "opencode:filtered-session",
 		"first prompt", "first answer",
 	)
 }
@@ -914,24 +699,24 @@ func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-storage-gated"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/oc-app", "Storage Gated",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"gated storage reply", 1704067201000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the session")
 
@@ -942,14 +727,14 @@ func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 		_ = os.Chmod(partPath, 0o644)
 	})
 
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "gated sync aborted: %+v", stats)
 	assert.Equal(t, 0, stats.Failed,
 		"gated pass must not re-read message or part files")
 	assert.Equal(t, 1, stats.Skipped,
 		"verified-unchanged session must skip before parse")
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "gated storage reply",
+		t, env.DB, "opencode:"+sessionID, "gated storage reply",
 	)
 }
 
@@ -961,45 +746,45 @@ func TestSyncEngineOpenCodeStorageAppendedMessageReemitsSession(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-storage-append"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/oc-app", "Storage Append",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"first storage reply", 1704067201000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the session")
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "second sync aborted: %+v", stats)
 	assert.Equal(t, 0, stats.Synced, "verification pass drops the unchanged session")
 
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-b1", "assistant",
 		1704067202000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-b1", "part-b1",
 		"second storage reply", 1704067202000,
 	)
 
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "append sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced,
 		"appended message must re-emit the session")
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"first storage reply", "second storage reply",
 	)
 }
@@ -1015,56 +800,56 @@ func TestSyncEngineOpenCodeStorageWatcherEventDoesNotRewriteUnchanged(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-storage-watch-unchanged"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/oc-app", "Storage Watch",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"steady storage reply", 1704067201000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the session")
 	fullID := "opencode:" + sessionID
 	// Fix the initial watermark so a rewrite differs even within one millisecond.
-	require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
 			"UPDATE sessions SET local_modified_at = ? WHERE id = ?",
 			"2000-01-01T00:00:00.000Z", fullID,
 		)
 		return err
 	}))
-	before := openCodeLocalModifiedSnapshot(t, env.db, fullID)
+	before := openCodeLocalModifiedSnapshot(t, env.DB, fullID)
 
-	env.engine.SyncPaths([]string{partPath})
+	env.Engine.SyncPaths([]string{partPath})
 
-	after := openCodeLocalModifiedSnapshot(t, env.db, fullID)
+	after := openCodeLocalModifiedSnapshot(t, env.DB, fullID)
 	assert.Equal(t, before[fullID], after[fullID],
 		"an event on an unchanged session must not rewrite it")
 	assertMessageContent(
-		t, env.db, fullID, "steady storage reply",
+		t, env.DB, fullID, "steady storage reply",
 	)
 
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"updated storage reply", 1704067203000,
 	)
-	env.engine.SyncPaths([]string{partPath})
+	env.Engine.SyncPaths([]string{partPath})
 
 	assertMessageContent(
-		t, env.db, fullID, "updated storage reply",
+		t, env.DB, fullID, "updated storage reply",
 	)
-	final := openCodeLocalModifiedSnapshot(t, env.db, fullID)
+	final := openCodeLocalModifiedSnapshot(t, env.DB, fullID)
 	assert.NotEqual(t, after[fullID], final[fullID],
 		"a real content change must rewrite the session")
 }
@@ -1226,37 +1011,37 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 // an unchanged session fresh without parsing the storage tree a second time.
 func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-storage-cold-start"
-	sessionPath := storage.addSession(
+	sessionPath := storage.AddSession(
 		t, "global", sessionID,
 		"/workspace/oc-app", "Storage Cold Start",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"steady storage reply", 1704067201000,
 	)
 
-	first := env.engine.SyncAll(t.Context(), nil)
+	first := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, first.Aborted, "first sync aborted: %+v", first)
 	require.Equal(t, 1, first.Synced, "first sync writes the session")
 
 	innerFactory, ok := providers.FactoryByType(parser.AgentOpenCode)
 	require.True(t, ok, "OpenCode provider factory registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
-		Roots:   []string{env.opencodeDir},
+		Roots:   []string{env.OpencodeDir},
 		Machine: "local",
 	})
 	counting := &openCodeStorageParseCountingProvider{Provider: inner}
-	restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentOpenCode: {env.opencodeDir},
+			parser.AgentOpenCode: {env.OpencodeDir},
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
@@ -1271,7 +1056,7 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	assert.Zero(t, counting.parseCalls.Load(),
 		"unchanged restart must stop after fingerprinting")
 
-	stored, err := env.db.GetSessionFull(t.Context(), "opencode:"+sessionID)
+	stored, err := env.DB.GetSessionFull(t.Context(), "opencode:"+sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.NotNil(t, stored.FileSize, "stored file_size")
@@ -1291,27 +1076,27 @@ func TestSyncEngineOpenCodeStorageStatIdenticalEventStillReemits(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-storage-stat-twin"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/oc-app", "Storage Stat Twin",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"stat twin reply AAAA", 1704067201000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the session")
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "second sync aborted: %+v", stats)
 	assert.Equal(t, 0, stats.Synced, "verification pass drops the unchanged session")
 
@@ -1319,7 +1104,7 @@ func TestSyncEngineOpenCodeStorageStatIdenticalEventStillReemits(
 	require.NoError(t, err, "stat part before rewrite")
 	// Same-length replacement text keeps the part file size stable, and the
 	// mtime is restored below, so only the event says anything changed.
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"stat twin reply BBBB", 1704067201000,
 	)
@@ -1329,10 +1114,10 @@ func TestSyncEngineOpenCodeStorageStatIdenticalEventStillReemits(
 		"fixture must keep the part size stable for this test")
 	setFileMtime(t, partPath, beforeInfo.ModTime().UnixNano())
 
-	env.engine.SyncPaths([]string{partPath})
+	env.Engine.SyncPaths([]string{partPath})
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "stat twin reply BBBB",
+		t, env.DB, "opencode:"+sessionID, "stat twin reply BBBB",
 	)
 }
 
@@ -1340,54 +1125,54 @@ func TestSyncEngineOpenCodeStorageSameMtimeContentChangeUsesFingerprint(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	sessionPath := storage.addSession(
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	sessionPath := storage.AddSession(
 		t, "proj", "same-mtime-hash",
 		"/home/user/code/opencode-app", "Hash Guard",
 		1779012000000, 1779012030000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, "same-mtime-hash", "msg-user", "user",
 		1779012000000, nil,
 	)
-	userPartPath := storage.addTextPart(
+	userPartPath := storage.AddTextPart(
 		t, "same-mtime-hash", "msg-user", "part-user",
 		"original prompt", 1779012000000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, "same-mtime-hash", "msg-assistant", "assistant",
 		1779012000001, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, "same-mtime-hash", "msg-assistant", "part-assistant",
 		"original answer", 1779012000001,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the storage session")
 	sessionID := "opencode:same-mtime-hash"
-	require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", sessionID)
 		return err
 	}))
 	assertMessageContent(
-		t, env.db, sessionID, "original prompt", "original answer",
+		t, env.DB, sessionID, "original prompt", "original answer",
 	)
-	before := openCodeStoredSession(t, env.db, sessionID)
+	before := openCodeStoredSession(t, env.DB, sessionID)
 	require.NotNil(t, before.FileMtime, "file_mtime before rewrite")
 	require.NotNil(t, before.FileHash, "file_hash before rewrite")
 	require.NotNil(t, before.LocalModifiedAt,
 		"local_modified_at before rewrite")
 
-	storage.addSession(
+	storage.AddSession(
 		t, "proj", "same-mtime-hash",
 		"/home/user/code/opencode-app",
 		"Hash Guard with same-mtime metadata padding",
 		1779012000000, 1779012030000,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, "same-mtime-hash", "msg-user", "part-user",
 		"changed prompt with different fingerprint",
 		1779012000000,
@@ -1395,15 +1180,15 @@ func TestSyncEngineOpenCodeStorageSameMtimeContentChangeUsesFingerprint(
 	setFileMtime(t, sessionPath, *before.FileMtime)
 	setFileMtime(t, userPartPath, *before.FileMtime)
 
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "second sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced,
 		"same-mtime storage fingerprint changes must be rewritten")
 	assertMessageContent(
-		t, env.db, sessionID,
+		t, env.DB, sessionID,
 		"changed prompt with different fingerprint", "original answer",
 	)
-	after := openCodeStoredSession(t, env.db, sessionID)
+	after := openCodeStoredSession(t, env.DB, sessionID)
 	require.NotNil(t, after.FileMtime, "file_mtime after rewrite")
 	require.NotNil(t, after.FileHash, "file_hash after rewrite")
 	require.NotNil(t, after.LocalModifiedAt,
@@ -1418,31 +1203,31 @@ func TestSyncEngineOpenCodeStorageSameMtimeContentChangeUsesFingerprint(
 
 func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	storage.addSession(
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	storage.AddSession(
 		t, "proj", "overflow-same-stat",
 		"/home/user/code/opencode-app", "Overflow Guard",
 		1779012000000, 1779012030000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, "overflow-same-stat", "msg-user", "user",
 		1779012000000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, "overflow-same-stat", "msg-user", "part-user",
 		"original prompt", 1779012000000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.Equal(t, 1, stats.Synced)
 	const sessionID = "opencode:overflow-same-stat"
-	assertMessageContent(t, env.db, sessionID, "original prompt")
+	assertMessageContent(t, env.DB, sessionID, "original prompt")
 	partInfo, err := os.Stat(partPath)
 	require.NoError(t, err)
 
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, "overflow-same-stat", "msg-user", "part-user",
 		"modified prompt", 1779012000000,
 	)
@@ -1452,13 +1237,13 @@ func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	require.Equal(t, partInfo.Size(), rewrittenInfo.Size())
 	require.Equal(t, partInfo.ModTime(), rewrittenInfo.ModTime())
 
-	err = env.engine.ReconcileWatchRootsAfterLostEvents(t.Context(), nil, true)
+	err = env.Engine.ReconcileWatchRootsAfterLostEvents(t.Context(), nil, true)
 	require.NoError(t, err)
-	result := env.engine.LastReconciliationResult()
+	result := env.Engine.LastReconciliationResult()
 	assert.True(t, result.Complete)
 	assert.Equal(t, 1, result.Metrics.MaxRehydratedSources,
 		"overflow recovery must reparse event-sensitive storage sessions")
-	assertMessageContent(t, env.db, sessionID, "modified prompt")
+	assertMessageContent(t, env.DB, sessionID, "modified prompt")
 }
 
 // TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage covers the
@@ -1469,31 +1254,31 @@ func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 // drop, must make that same scoped reconciliation re-read the session.
 func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	storage.addSession(
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	storage.AddSession(
 		t, "proj", "drop-same-stat",
 		"/home/user/code/opencode-app", "Drop Guard",
 		1779012000000, 1779012030000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, "drop-same-stat", "msg-user", "user",
 		1779012000000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, "drop-same-stat", "msg-user", "part-user",
 		"original prompt", 1779012000000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.Equal(t, 1, stats.Synced)
 	const sessionID = "opencode:drop-same-stat"
-	assertMessageContent(t, env.db, sessionID, "original prompt")
+	assertMessageContent(t, env.DB, sessionID, "original prompt")
 	partInfo, err := os.Stat(partPath)
 	require.NoError(t, err)
 
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, "drop-same-stat", "msg-user", "part-user",
 		"modified prompt", 1779012000000,
 	)
@@ -1503,28 +1288,28 @@ func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T
 	require.Equal(t, partInfo.Size(), rewrittenInfo.Size())
 	require.Equal(t, partInfo.ModTime(), rewrittenInfo.ModTime())
 
-	roots := []string{env.opencodeDir}
-	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
-	assertMessageContent(t, env.db, sessionID, "original prompt")
+	roots := []string{env.OpencodeDir}
+	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), roots, false))
+	assertMessageContent(t, env.DB, sessionID, "original prompt")
 
-	env.engine.InvalidateEventDependentTrust()
-	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
-	assert.True(t, env.engine.LastReconciliationResult().Complete)
-	assertMessageContent(t, env.db, sessionID, "modified prompt")
+	env.Engine.InvalidateEventDependentTrust()
+	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), roots, false))
+	assert.True(t, env.Engine.LastReconciliationResult().Complete)
+	assertMessageContent(t, env.DB, sessionID, "modified prompt")
 }
 
 func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	ks := createKiroSQLiteDB(t, env.kiroDir)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	ks := syncenv.CreateKiroSQLiteDB(t, env.KiroDir)
 
 	const (
 		createdAt = int64(1779012000000)
 		updatedAt = int64(1779012030000)
 	)
-	standardPayload := readKiroSQLiteFixture(t, "standard_payload.json")
-	overlapPayload := readKiroSQLiteFixture(t, "overlap_payload.json")
-	malformedPayload := readKiroSQLiteFixture(t, "malformed_payload.txt")
+	standardPayload := syncenv.ReadKiroSQLiteFixture(t, "standard_payload.json")
+	overlapPayload := syncenv.ReadKiroSQLiteFixture(t, "overlap_payload.json")
+	malformedPayload := syncenv.ReadKiroSQLiteFixture(t, "malformed_payload.txt")
 
 	for _, id := range []string{
 		"full-sync-session",
@@ -1532,29 +1317,29 @@ func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 		"virtual-path-session",
 		"malformed-session",
 	} {
-		ks.addSession(
+		ks.AddSession(
 			t, "/home/user/code/kiro-app", id,
 			standardPayload, createdAt, updatedAt,
 		)
 	}
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 4, Synced: 4, Skipped: 0,
 	})
-	assertSessionProject(t, env.db, "kiro:full-sync-session", "kiro_app")
-	assertSessionMessageCount(t, env.db, "kiro:full-sync-session", 4)
-	source := env.engine.FindSourceFile(t.Context(), "kiro:full-sync-session")
-	want := filepath.Join(env.kiroDir, "data.sqlite3") + "#full-sync-session"
+	assertSessionProject(t, env.DB, "kiro:full-sync-session", "kiro_app")
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:full-sync-session", 4)
+	source := env.Engine.FindSourceFile(t.Context(), "kiro:full-sync-session")
+	want := filepath.Join(env.KiroDir, "data.sqlite3") + "#full-sync-session"
 	require.Equal(t, want, source)
-	got, wantMtime := env.engine.SourceMtime(t.Context(), "kiro:full-sync-session"), updatedAt*1_000_000
+	got, wantMtime := env.Engine.SourceMtime(t.Context(), "kiro:full-sync-session"), updatedAt*1_000_000
 	require.Equal(t, wantMtime, got)
-	assertMessageContent(t, env.db, "kiro:physical-path-session",
+	assertMessageContent(t, env.DB, "kiro:physical-path-session",
 		"Build the Kiro parser",
 		"I can do that.",
 		"Read the source first",
 		"[Bash: execute_bash]",
 	)
-	assertMessageContent(t, env.db, "kiro:virtual-path-session",
+	assertMessageContent(t, env.DB, "kiro:virtual-path-session",
 		"Build the Kiro parser",
 		"I can do that.",
 		"Read the source first",
@@ -1564,74 +1349,74 @@ func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 	// A second full sync with the Kiro DB unchanged must not rewrite the row
 	// (Synced stays 0). After the initial fan-out, unchanged Kiro SQLite
 	// sources are accounted as the single provider DB path.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 0, Skipped: 0,
 	})
 
-	ks.updateSession(t, "full-sync-session", overlapPayload, 1779015610000)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	ks.UpdateSession(t, "full-sync-session", overlapPayload, 1779015610000)
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1, Skipped: 0,
 	})
-	assertSessionMessageCount(t, env.db, "kiro:full-sync-session", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:full-sync-session", 2)
 
-	ks.updateSession(t, "physical-path-session", overlapPayload, 1779015620000)
-	env.engine.SyncPaths([]string{ks.path})
+	ks.UpdateSession(t, "physical-path-session", overlapPayload, 1779015620000)
+	env.Engine.SyncPaths([]string{ks.Path})
 
-	assertSessionMessageCount(t, env.db, "kiro:physical-path-session", 2)
-	assertMessageContent(t, env.db, "kiro:physical-path-session",
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:physical-path-session", 2)
+	assertMessageContent(t, env.DB, "kiro:physical-path-session",
 		"Current store should win",
 		"Using the SQLite version.",
 	)
 
-	ks.updateSession(t, "virtual-path-session", overlapPayload, 1779015630000)
-	env.engine.SyncPaths([]string{
-		kiro.KiroSQLiteVirtualPath(ks.path, "virtual-path-session"),
+	ks.UpdateSession(t, "virtual-path-session", overlapPayload, 1779015630000)
+	env.Engine.SyncPaths([]string{
+		kiro.KiroSQLiteVirtualPath(ks.Path, "virtual-path-session"),
 	})
 
-	assertSessionMessageCount(t, env.db, "kiro:virtual-path-session", 2)
-	assertMessageContent(t, env.db, "kiro:virtual-path-session",
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:virtual-path-session", 2)
+	assertMessageContent(t, env.DB, "kiro:virtual-path-session",
 		"Current store should win",
 		"Using the SQLite version.",
 	)
 
-	ks.updateSession(t, "malformed-session", malformedPayload, 1779015640000)
+	ks.UpdateSession(t, "malformed-session", malformedPayload, 1779015640000)
 	// Kiro is provider-authoritative: the database is rediscovered and
 	// re-parsed (TotalSessions counts the source), but the malformed payload
 	// yields no parseable session, so the source is reported failed and the
 	// previously archived session is preserved.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 0, Skipped: 0, Failed: 1,
 	})
-	assertSessionMessageCount(t, env.db, "kiro:malformed-session", 4)
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:malformed-session", 4)
 }
 
 func TestSyncEngineKiroSQLiteCurrentStoreShadowsLegacy(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	ks := createKiroSQLiteDB(t, env.kiroDir)
-	ks.addSession(
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	ks := syncenv.CreateKiroSQLiteDB(t, env.KiroDir)
+	ks.AddSession(
 		t, "/home/user/code/current-kiro", "overlap-session",
-		readKiroSQLiteFixture(t, "overlap_payload.json"),
+		syncenv.ReadKiroSQLiteFixture(t, "overlap_payload.json"),
 		1779015600000, 1779015610000,
 	)
 	writeLegacyKiroSession(
-		t, env.kiroDir, "overlap-session",
+		t, env.KiroDir, "overlap-session",
 		"legacy should not win",
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1, Skipped: 0,
 	})
-	assertSessionProject(t, env.db, "kiro:overlap-session", "current_kiro")
+	assertSessionProject(t, env.DB, "kiro:overlap-session", "current_kiro")
 
 	// Kiro is provider-authoritative: the current-store database is
 	// rediscovered and re-parsed on every full sync, but an unchanged row is
 	// dropped from the write batch (Synced stays 0) instead of being rewritten
 	// and recounted. The legacy file stays shadowed throughout.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 0, Skipped: 0,
 	})
-	sess, err := env.db.GetSessionFull(
+	sess, err := env.DB.GetSessionFull(
 		t.Context(), "kiro:overlap-session",
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -1639,9 +1424,9 @@ func TestSyncEngineKiroSQLiteCurrentStoreShadowsLegacy(t *testing.T) {
 	require.NotNil(t, sess.FilePath, "expected sqlite-backed session")
 	require.Contains(t, *sess.FilePath, "data.sqlite3#overlap-session", "expected sqlite-backed session, got %+v", sess)
 
-	legacyPath := filepath.Join(env.kiroDir, "overlap-session.jsonl")
-	env.engine.SyncPaths([]string{legacyPath})
-	sess, err = env.db.GetSessionFull(
+	legacyPath := filepath.Join(env.KiroDir, "overlap-session.jsonl")
+	env.Engine.SyncPaths([]string{legacyPath})
+	sess, err = env.DB.GetSessionFull(
 		t.Context(), "kiro:overlap-session",
 	)
 	require.NoError(t, err, "GetSessionFull after legacy event")
@@ -1652,30 +1437,30 @@ func TestSyncEngineKiroSQLiteCurrentStoreShadowsLegacy(t *testing.T) {
 
 func TestSyncEngineKiroFullParseReplacesMessages(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
 	rawID := "sess_0123456789abcdef"
-	path := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
+	path := filepath.Join(env.KiroDir, "workspace", rawID, "messages.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join([]string{
 		`{"payload":{"type":"user","content":"first"}}`,
 		`{"payload":{"type":"assistant","content":"second"}}`,
 	}, "\n")+"\n"), 0o644))
-	env.engine.SyncPaths([]string{path})
-	assertSessionMessageCount(t, env.db, "kiro:"+rawID, 2)
+	env.Engine.SyncPaths([]string{path})
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:"+rawID, 2)
 	require.NoError(t, os.WriteFile(path, []byte(
 		`{"payload":{"type":"user","content":"rewritten"}}`+"\n",
 	), 0o644))
 	future := time.Now().Add(time.Minute)
 	require.NoError(t, os.Chtimes(path, future, future))
-	env.engine.SyncPaths([]string{path})
-	assertSessionMessageCount(t, env.db, "kiro:"+rawID, 1)
+	env.Engine.SyncPaths([]string{path})
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:"+rawID, 1)
 }
 
 func TestSyncEngineKiroSameStatMetadataRewriteIsDetected(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
 	rawID := "sess_0123456789abcdef"
-	path := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
+	path := filepath.Join(env.KiroDir, "workspace", rawID, "messages.jsonl")
 	sidecar := filepath.Join(filepath.Dir(path), "session.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(
@@ -1686,9 +1471,9 @@ func TestSyncEngineKiroSameStatMetadataRewriteIsDetected(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, stamp, stamp))
 	require.NoError(t, os.Chtimes(sidecar, stamp, stamp))
 
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, initial.Aborted)
-	before, err := env.db.GetSessionFull(t.Context(), "kiro:"+rawID)
+	before, err := env.DB.GetSessionFull(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, before.SessionName)
@@ -1696,9 +1481,9 @@ func TestSyncEngineKiroSameStatMetadataRewriteIsDetected(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(sidecar, []byte(`{"title":"B"}`), 0o644))
 	require.NoError(t, os.Chtimes(sidecar, stamp, stamp))
-	updated := env.engine.SyncAll(t.Context(), nil)
+	updated := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, updated.Aborted)
-	after, err := env.db.GetSessionFull(t.Context(), "kiro:"+rawID)
+	after, err := env.DB.GetSessionFull(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	require.NotNil(t, after.SessionName)
@@ -1707,40 +1492,40 @@ func TestSyncEngineKiroSameStatMetadataRewriteIsDetected(t *testing.T) {
 
 func TestSyncEngineKiroEmptyCurrentRewritePreservesArchive(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
 	rawID := "sess_0123456789abcdef"
-	path := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
+	path := filepath.Join(env.KiroDir, "workspace", rawID, "messages.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(
 		`{"payload":{"type":"user","content":"keep this"}}`+"\n",
 	), 0o644))
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	require.NoError(t, os.WriteFile(path, []byte(
 		`{"payload":{"type":"session_metadata","content":"not a message"}}`+"\n",
 	), 0o644))
 	future := time.Now().Add(time.Minute)
 	require.NoError(t, os.Chtimes(path, future, future))
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	active, err := env.db.GetSession(t.Context(), "kiro:"+rawID)
+	active, err := env.DB.GetSession(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	assert.NotNil(t, active, "an empty current rewrite must preserve the archive")
-	assertMessageContent(t, env.db, "kiro:"+rawID, "keep this")
+	assertMessageContent(t, env.DB, "kiro:"+rawID, "keep this")
 }
 
 func TestSyncRootsSinceKiroLegacyShadowedBySQLiteOutsideScope(t *testing.T) {
 	t.Parallel()
 	legacyRoot := t.TempDir()
 	sqliteRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentKiro, []string{legacyRoot, sqliteRoot},
 	)
 
-	ks := createKiroSQLiteDB(t, sqliteRoot)
-	ks.addSession(
+	ks := syncenv.CreateKiroSQLiteDB(t, sqliteRoot)
+	ks.AddSession(
 		t, "/home/user/code/current-kiro", "overlap-session",
-		readKiroSQLiteFixture(t, "overlap_payload.json"),
+		syncenv.ReadKiroSQLiteFixture(t, "overlap_payload.json"),
 		1779015600000, 1779015610000,
 	)
 	writeLegacyKiroSession(
@@ -1748,7 +1533,7 @@ func TestSyncRootsSinceKiroLegacyShadowedBySQLiteOutsideScope(t *testing.T) {
 		"legacy should not be imported",
 	)
 
-	stats := env.engine.SyncRootsSince(
+	stats := env.Engine.SyncRootsSince(
 		t.Context(), []string{legacyRoot}, time.Time{}, nil,
 	)
 	assert.Equal(t, 0, stats.TotalSessions, "total sessions")
@@ -1760,41 +1545,41 @@ func TestSyncEngineKiroPartialSQLitePreservesShadowedAndMarksRemovedSourceMissin
 	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentKiro, []string{winnerRoot, partialRoot},
 	)
-	winner := createKiroSQLiteDB(t, winnerRoot)
-	partial := createKiroSQLiteDB(t, partialRoot)
-	fixture := readKiroSQLiteFixture(t, "overlap_payload.json")
-	winner.addSession(t, "/home/user/code/winner", "shadowed", fixture, 1779015600000, 1779015610000)
-	partial.addSession(t, "/home/user/code/partial", "shadowed", fixture, 1779015600000, 1779015610000)
-	partial.addSession(t, "/home/user/code/partial", "removed", fixture, 1779015600000, 1779015610000)
+	winner := syncenv.CreateKiroSQLiteDB(t, winnerRoot)
+	partial := syncenv.CreateKiroSQLiteDB(t, partialRoot)
+	fixture := syncenv.ReadKiroSQLiteFixture(t, "overlap_payload.json")
+	winner.AddSession(t, "/home/user/code/winner", "shadowed", fixture, 1779015600000, 1779015610000)
+	partial.AddSession(t, "/home/user/code/partial", "shadowed", fixture, 1779015600000, 1779015610000)
+	partial.AddSession(t, "/home/user/code/partial", "removed", fixture, 1779015600000, 1779015610000)
 
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	activeShadowed, err := env.db.GetSession(t.Context(), "kiro:shadowed")
+	activeShadowed, err := env.DB.GetSession(t.Context(), "kiro:shadowed")
 	require.NoError(t, err)
 	require.NotNil(t, activeShadowed)
-	activeRemoved, err := env.db.GetSession(t.Context(), "kiro:removed")
+	activeRemoved, err := env.DB.GetSession(t.Context(), "kiro:removed")
 	require.NoError(t, err)
 	require.NotNil(t, activeRemoved)
 
-	_, err = partial.db.ExecContext(t.Context(),
+	_, err = partial.DB.ExecContext(t.Context(),
 		`DELETE FROM conversations_v2 WHERE conversation_id = ?`, "removed",
 	)
 	require.NoError(t, err)
-	env.engine.SyncPaths([]string{partial.path})
+	env.Engine.SyncPaths([]string{partial.Path})
 
-	activeRemoved, err = env.db.GetSession(t.Context(), "kiro:removed")
+	activeRemoved, err = env.DB.GetSession(t.Context(), "kiro:removed")
 	require.NoError(t, err)
 	assert.NotNil(t, activeRemoved,
 		"a removed member must remain browsable")
-	archivedRemoved, err := env.db.GetSessionFull(
+	archivedRemoved, err := env.DB.GetSessionFull(
 		t.Context(), "kiro:removed",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedRemoved)
-	activeShadowed, err = env.db.GetSession(t.Context(), "kiro:shadowed")
+	syncfixture.AssertSourceMissingState(t, archivedRemoved)
+	activeShadowed, err = env.DB.GetSession(t.Context(), "kiro:shadowed")
 	require.NoError(t, err)
 	assert.NotNil(t, activeShadowed)
 }
@@ -1805,14 +1590,14 @@ func TestSyncRootsSinceKiroPreservesOutOfScopeWinnerAfterSQLiteRemoval(
 	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentKiro, []string{winnerRoot, partialRoot},
 	)
 	rawID := "sess_0123456789abcdef"
-	partial := createKiroSQLiteDB(t, partialRoot)
-	partial.addSession(
+	partial := syncenv.CreateKiroSQLiteDB(t, partialRoot)
+	partial.AddSession(
 		t, "/home/user/code/partial", rawID,
-		readKiroSQLiteFixture(t, "overlap_payload.json"),
+		syncenv.ReadKiroSQLiteFixture(t, "overlap_payload.json"),
 		1779015600000, 1779015610000,
 	)
 	current := filepath.Join(winnerRoot, "workspace", rawID, "messages.jsonl")
@@ -1823,21 +1608,21 @@ func TestSyncRootsSinceKiroPreservesOutOfScopeWinnerAfterSQLiteRemoval(
 		0o644,
 	))
 
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	active, err := env.db.GetSession(t.Context(), "kiro:"+rawID)
+	active, err := env.DB.GetSession(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	require.NotNil(t, active)
 
-	_, err = partial.db.ExecContext(t.Context(),
+	_, err = partial.DB.ExecContext(t.Context(),
 		`DELETE FROM conversations_v2 WHERE conversation_id = ?`, rawID,
 	)
 	require.NoError(t, err)
-	env.engine.SyncRootsSince(
+	env.Engine.SyncRootsSince(
 		t.Context(), []string{partialRoot}, time.Time{}, nil,
 	)
 
-	active, err = env.db.GetSession(t.Context(), "kiro:"+rawID)
+	active, err = env.DB.GetSession(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	assert.NotNil(t, active,
 		"an out-of-scope current winner must preserve a removed DB member")
@@ -1849,7 +1634,7 @@ func TestSyncRootsSinceKiroArbitratesAcrossConfiguredRootsBeforeProcessing(
 	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentKiro, []string{winnerRoot, partialRoot},
 	)
 	rawID := "sess_0123456789abcdef"
@@ -1864,15 +1649,15 @@ func TestSyncRootsSinceKiroArbitratesAcrossConfiguredRootsBeforeProcessing(
 		), 0o644))
 	}
 
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, initial.Aborted)
-	assertMessageContent(t, env.db, "kiro:"+rawID, "configured winner")
+	assertMessageContent(t, env.DB, "kiro:"+rawID, "configured winner")
 
-	stats := env.engine.SyncRootsSince(
+	stats := env.Engine.SyncRootsSince(
 		t.Context(), []string{partialRoot}, time.Time{}, nil,
 	)
 	require.False(t, stats.Aborted)
-	assertMessageContent(t, env.db, "kiro:"+rawID, "configured winner")
+	assertMessageContent(t, env.DB, "kiro:"+rawID, "configured winner")
 }
 
 func TestSyncRootsSinceKiroMarksRemovedAllShadowedMemberSourceMissing(
@@ -1881,40 +1666,40 @@ func TestSyncRootsSinceKiroMarksRemovedAllShadowedMemberSourceMissing(
 	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentKiro, []string{winnerRoot, partialRoot},
 	)
-	winner := createKiroSQLiteDB(t, winnerRoot)
-	partial := createKiroSQLiteDB(t, partialRoot)
-	fixture := readKiroSQLiteFixture(t, "overlap_payload.json")
-	winner.addSession(t, "/home/user/code/winner", "shadowed", fixture, 1779015600000, 1779015610000)
-	partial.addSession(t, "/home/user/code/partial", "shadowed", fixture, 1779015600000, 1779015610000)
-	partial.addSession(t, "/home/user/code/partial", "removed", fixture, 1779015600000, 1779015610000)
+	winner := syncenv.CreateKiroSQLiteDB(t, winnerRoot)
+	partial := syncenv.CreateKiroSQLiteDB(t, partialRoot)
+	fixture := syncenv.ReadKiroSQLiteFixture(t, "overlap_payload.json")
+	winner.AddSession(t, "/home/user/code/winner", "shadowed", fixture, 1779015600000, 1779015610000)
+	partial.AddSession(t, "/home/user/code/partial", "shadowed", fixture, 1779015600000, 1779015610000)
+	partial.AddSession(t, "/home/user/code/partial", "removed", fixture, 1779015600000, 1779015610000)
 
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	removed, err := env.db.GetSession(t.Context(), "kiro:removed")
+	removed, err := env.DB.GetSession(t.Context(), "kiro:removed")
 	require.NoError(t, err)
 	require.NotNil(t, removed)
 
-	_, err = partial.db.ExecContext(t.Context(),
+	_, err = partial.DB.ExecContext(t.Context(),
 		`DELETE FROM conversations_v2 WHERE conversation_id = ?`, "removed",
 	)
 	require.NoError(t, err)
-	stats := env.engine.SyncRootsSince(
+	stats := env.Engine.SyncRootsSince(
 		t.Context(), []string{partialRoot}, time.Time{}, nil,
 	)
 	require.False(t, stats.Aborted)
 
-	active, err := env.db.GetSession(t.Context(), "kiro:removed")
+	active, err := env.DB.GetSession(t.Context(), "kiro:removed")
 	require.NoError(t, err)
 	assert.NotNil(t, active,
 		"a removed member must remain browsable even when all remaining DB rows are shadowed")
-	archived, err := env.db.GetSessionFull(
+	archived, err := env.DB.GetSessionFull(
 		t.Context(), "kiro:removed",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func TestSyncRootsSinceKiroOverlappingRootsKeepInScopeWinner(t *testing.T) {
@@ -1922,7 +1707,7 @@ func TestSyncRootsSinceKiroOverlappingRootsKeepInScopeWinner(t *testing.T) {
 	parent := t.TempDir()
 	child := filepath.Join(parent, "nest")
 	require.NoError(t, os.MkdirAll(child, 0o755))
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentKiro, []string{parent, child},
 	)
 	rawID := "sess_0123456789abcdef"
@@ -1932,12 +1717,12 @@ func TestSyncRootsSinceKiroOverlappingRootsKeepInScopeWinner(t *testing.T) {
 		`{"payload":{"type":"user","content":"scoped"}}`+"\n",
 	), 0o644))
 
-	stats := env.engine.SyncRootsSince(
+	stats := env.Engine.SyncRootsSince(
 		t.Context(), []string{child}, time.Time{}, nil,
 	)
 	require.False(t, stats.Aborted)
 
-	active, err := env.db.GetSession(t.Context(), "kiro:"+rawID)
+	active, err := env.DB.GetSession(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	assert.NotNil(t, active,
 		"a physically in-scope winner attributed to an overlapping ancestor root must stay admitted")
@@ -1947,47 +1732,47 @@ func TestReconcileWatchRootsKiroDiscoveryFailureDoesNotAbortOtherAgents(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupFocusedTestEnv(t, parser.AgentKiro, parser.AgentClaude)
+	env := syncenv.SetupFocused(t, parser.AgentKiro, parser.AgentClaude)
 	rawID := "sess_0123456789abcdef"
-	kiroPath := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
+	kiroPath := filepath.Join(env.KiroDir, "workspace", rawID, "messages.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(kiroPath), 0o755))
 	require.NoError(t, os.WriteFile(kiroPath, []byte(
 		`{"payload":{"type":"user","content":"keep"}}`+"\n",
 	), 0o644))
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello").
+		AddClaudeUser(syncenv.TsEarly, "Hello").
 		String()
-	claudePath := env.writeClaudeSession(
+	claudePath := env.WriteClaudeSession(
 		t, "claude-project", "claude-session.jsonl", content,
 	)
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	kiroBefore, err := env.db.GetSession(t.Context(), "kiro:"+rawID)
+	kiroBefore, err := env.DB.GetSession(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	require.NotNil(t, kiroBefore)
-	claudeBefore, err := env.db.GetSession(t.Context(), "claude-session")
+	claudeBefore, err := env.DB.GetSession(t.Context(), "claude-session")
 	require.NoError(t, err)
 	require.NotNil(t, claudeBefore)
 
 	require.NoError(t, os.Remove(claudePath))
 	require.NoError(t, os.WriteFile(
-		filepath.Join(env.kiroDir, "broken.jsonl"), []byte("{}\n"), 0o644,
+		filepath.Join(env.KiroDir, "broken.jsonl"), []byte("{}\n"), 0o644,
 	))
 	require.NoError(t, os.WriteFile(
-		filepath.Join(env.kiroDir, "broken.json"), []byte("{"), 0o644,
+		filepath.Join(env.KiroDir, "broken.json"), []byte("{"), 0o644,
 	))
 
-	err = env.engine.ReconcileWatchRoots(t.Context(), nil, true)
+	err = env.Engine.ReconcileWatchRoots(t.Context(), nil, true)
 	require.Error(t, err, "the failed Kiro scope must stay queued for retry")
 
-	claudeMissing, err := env.db.GetSession(t.Context(), "claude-session")
+	claudeMissing, err := env.DB.GetSession(t.Context(), "claude-session")
 	require.NoError(t, err)
 	assert.NotNil(t, claudeMissing,
 		"a missing Claude source must remain browsable")
-	claudeArchived, err := env.db.GetSessionFull(t.Context(), "claude-session")
+	claudeArchived, err := env.DB.GetSessionFull(t.Context(), "claude-session")
 	require.NoError(t, err)
-	assertSourceMissingState(t, claudeArchived)
-	kiroKept, err := env.db.GetSession(t.Context(), "kiro:"+rawID)
+	syncfixture.AssertSourceMissingState(t, claudeArchived)
+	kiroKept, err := env.DB.GetSession(t.Context(), "kiro:"+rawID)
 	require.NoError(t, err)
 	assert.NotNil(t, kiroKept,
 		"Kiro sessions must be preserved when Kiro discovery fails")
@@ -1995,191 +1780,74 @@ func TestReconcileWatchRootsKiroDiscoveryFailureDoesNotAbortOtherAgents(
 
 func TestSyncEngineKiroLegacyOnlySyncPath(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
 	writeLegacyKiroSession(
-		t, env.kiroDir, "legacy-only-session",
+		t, env.KiroDir, "legacy-only-session",
 		"legacy-only should sync",
 	)
 
-	legacyPath := filepath.Join(env.kiroDir, "legacy-only-session.jsonl")
-	env.engine.SyncPaths([]string{legacyPath})
+	legacyPath := filepath.Join(env.KiroDir, "legacy-only-session.jsonl")
+	env.Engine.SyncPaths([]string{legacyPath})
 	assertSessionProject(
-		t, env.db, "kiro:legacy-only-session", "legacy_kiro",
+		t, env.DB, "kiro:legacy-only-session", "legacy_kiro",
 	)
-	assertSessionMessageCount(t, env.db, "kiro:legacy-only-session", 2)
-}
-
-type fakeEmitter struct {
-	mu     gosync.Mutex
-	scopes []string
-}
-
-func (f *fakeEmitter) Emit(scope string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.scopes = append(f.scopes, scope)
-}
-
-func (f *fakeEmitter) got() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.scopes))
-	copy(out, f.scopes)
-	return out
-}
-
-// writeSession creates a JSONL session file under baseDir at
-// the given relative path, creating parent directories as
-// needed. Returns the full file path.
-func (e *testEnv) writeSession(
-	t *testing.T, baseDir, relPath, content string,
-) string {
-	t.Helper()
-	path := filepath.Join(baseDir, relPath)
-	dbtest.WriteTestFile(t, path, []byte(content))
-	return path
-}
-
-// writeClaudeSession creates a JSONL session file under the
-// Claude projects directory.
-func (e *testEnv) writeClaudeSession(
-	t *testing.T, projName, filename, content string,
-) string {
-	t.Helper()
-	return e.writeSession(
-		t, e.claudeDir,
-		filepath.Join(projName, filename), content,
-	)
-}
-
-// writeClaudeSessionForProject creates a JSONL session file under the
-// Claude projects directory using a standard un-sanitized directory path.
-func (e *testEnv) writeClaudeSessionForProject(
-	t *testing.T, dirPath, filename, content string,
-) string {
-	t.Helper()
-	projName := strings.NewReplacer("/", "-", "\\", "-", ":", "-").
-		Replace(dirPath)
-	return e.writeClaudeSession(t, projName, filename, content)
-}
-
-// writeCodexSession creates a JSONL session file under the
-// Codex date-based directory.
-func (e *testEnv) writeCodexSession(
-	t *testing.T, dayPath, filename, content string,
-) string {
-	t.Helper()
-	return e.writeSession(
-		t, e.codexDir,
-		filepath.Join(dayPath, filename), content,
-	)
-}
-
-// writeGeminiSession creates a JSON session file under the
-// Gemini directory at the given relative path.
-func (e *testEnv) writeGeminiSession(
-	t *testing.T, relPath, content string,
-) string {
-	t.Helper()
-	return e.writeSession(t, e.geminiDir, relPath, content)
-}
-
-// writeAmpThread creates an Amp thread JSON file under the
-// configured Amp threads directory.
-func (e *testEnv) writeAmpThread(
-	t *testing.T, filename, content string,
-) string {
-	t.Helper()
-	return e.writeSession(t, e.ampDir, filename, content)
-}
-
-// writeCursorSession creates a Cursor transcript file under
-// the given cursorDir at <project>/agent-transcripts/<file>.
-func (e *testEnv) writeCursorSession(
-	t *testing.T, cursorDir, project, filename,
-	content string,
-) string {
-	t.Helper()
-	return e.writeSession(
-		t, cursorDir,
-		filepath.Join(
-			project, "agent-transcripts", filename,
-		),
-		content,
-	)
-}
-
-// writeNestedCursorSession creates a Cursor transcript file under
-// the nested layout <project>/agent-transcripts/<session>/<session><ext>.
-func (e *testEnv) writeNestedCursorSession(
-	t *testing.T, cursorDir, project, sessionID, ext,
-	content string,
-) string {
-	t.Helper()
-	return e.writeSession(
-		t, cursorDir,
-		filepath.Join(
-			project, "agent-transcripts", sessionID,
-			sessionID+ext,
-		),
-		content,
-	)
+	syncenv.AssertSessionMessageCount(t, env.DB, "kiro:legacy-only-session", 2)
 }
 
 func TestSyncEngineIntegration(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello", "/Users/alice/code/my-app").
-		AddClaudeAssistant(tsEarlyS5, "Hi there!").
+		AddClaudeUser(syncenv.TsEarly, "Hello", "/Users/alice/code/my-app").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Hi there!").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/alice/code/my-app",
 		"test-session.jsonl", content,
 	)
 
 	// First sync should parse
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
 
 	// Verify session was stored
-	assertSessionProject(t, env.db, "test-session", "my_app")
-	assertSessionMessageCount(t, env.db, "test-session", 2)
+	assertSessionProject(t, env.DB, "test-session", "my_app")
+	syncenv.AssertSessionMessageCount(t, env.DB, "test-session", 2)
 
 	// Verify messages
 	assertMessageRoles(
-		t, env.db, "test-session", "user", "assistant",
+		t, env.DB, "test-session", "user", "assistant",
 	)
 
 	// Second sync should skip (unchanged files)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 0 + 1, Synced: 0, Skipped: 1})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 0 + 1, Synced: 0, Skipped: 1})
 
 	// FindSourceFile
-	src := env.engine.FindSourceFile(t.Context(), "test-session")
+	src := env.Engine.FindSourceFile(t.Context(), "test-session")
 	assert.NotEmpty(t, src, "FindSourceFile returned empty")
 }
 
 func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello").
-		AddClaudeAssistant(tsEarlyS5, "Hi there!").
+		AddClaudeUser(syncenv.TsEarly, "Hello").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Hi there!").
 		String()
-	deletedRoot := filepath.Join(env.claudeDir, "deleted-project")
-	env.writeSession(t, deletedRoot, "deleted-root-session.jsonl", content)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	stored, err := env.db.GetSession(t.Context(), "deleted-root-session")
+	deletedRoot := filepath.Join(env.ClaudeDir, "deleted-project")
+	env.WriteSession(t, deletedRoot, "deleted-root-session.jsonl", content)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	stored, err := env.DB.GetSession(t.Context(), "deleted-root-session")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 
 	require.NoError(t, os.RemoveAll(deletedRoot))
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.claudeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
 
-	gone, err := env.db.GetSession(t.Context(), "deleted-root-session")
+	gone, err := env.DB.GetSession(t.Context(), "deleted-root-session")
 	require.NoError(t, err)
 	assert.NotNil(t, gone,
 		"authoritative watch-root reconciliation must tombstone stored descendants")
@@ -2187,33 +1855,35 @@ func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
 
 func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing.T) {
 	t.Parallel()
-	for _, total := range []int{3, 300} {
+	// The larger case has a missing source on the second reconciliation page.
+	for _, total := range []int{3, sync.PageSizeForTest + 1} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
 			t.Parallel()
-			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			env := syncenv.SetupAgent(t, parser.AgentClaude)
 			paths := make([]string, 0, total)
 			for i := range total {
 				content := testjsonl.NewSessionBuilder().
-					AddClaudeUser(tsEarly, fmt.Sprintf("session %d", i)).
+					AddClaudeUser(syncenv.TsEarly, fmt.Sprintf("session %d", i)).
 					String()
-				paths = append(paths, env.writeClaudeSession(
+				paths = append(paths, env.WriteClaudeSession(
 					t, "full-project", fmt.Sprintf("full-%03d.jsonl", i), content,
 				))
 			}
-			require.Equal(t, total, env.engine.SyncAll(t.Context(), nil).Synced)
+			require.Equal(t, total, env.Engine.SyncAll(t.Context(), nil).Synced)
 			for _, path := range paths[1:] {
 				require.NoError(t, os.Remove(path))
 			}
 
-			require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), nil, true))
+			require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), nil, true))
 
-			kept, err := env.db.GetSession(t.Context(), "full-000")
+			kept, err := env.DB.GetSession(t.Context(), "full-000")
 			require.NoError(t, err)
 			require.NotNil(t, kept, "the one retained local source must stay active")
 			for i := 1; i < total; i++ {
-				gone, err := env.db.GetSession(t.Context(), fmt.Sprintf("full-%03d", i))
+				gone, err := env.DB.GetSessionFull(t.Context(), fmt.Sprintf("full-%03d", i))
 				require.NoError(t, err)
-				assert.NotNil(t, gone, "full reconciliation keeps missing source %d browsable", i)
+				require.NotNil(t, gone, "full reconciliation keeps missing source %d browsable", i)
+				assert.NotNil(t, gone.SourceMissingAt, "missing source %d must be marked", i)
 			}
 		})
 	}
@@ -2223,51 +1893,51 @@ func TestReconcileWatchRootsFullExcludesAndPreservesRemoteRoots(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := "s3://example-bucket/machine/raw/claude"
-	env := setupTestEnv(t, WithClaudeDirs([]string{localRoot, remoteRoot}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{localRoot, remoteRoot}))
 	localContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "local session").
+		AddClaudeUser(syncenv.TsEarly, "local session").
 		String()
-	env.writeClaudeSession(t, "local-project", "local-session.jsonl", localContent)
+	env.WriteClaudeSession(t, "local-project", "local-session.jsonl", localContent)
 	remotePath := remoteRoot + "/project/remote-session.jsonl"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID: "remote-session", Agent: string(parser.AgentClaude),
 		Project: "remote-project", Machine: "remote", FilePath: &remotePath,
 	}))
 
-	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), nil, true))
+	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), nil, true))
 
-	local, err := env.db.GetSession(t.Context(), "local-session")
+	local, err := env.DB.GetSession(t.Context(), "local-session")
 	require.NoError(t, err)
 	require.NotNil(t, local, "local discovery must still run")
-	remote, err := env.db.GetSession(t.Context(), "remote-session")
+	remote, err := env.DB.GetSession(t.Context(), "remote-session")
 	require.NoError(t, err)
 	require.NotNil(t, remote, "local watcher recovery must preserve remote ownership")
 	assert.Equal(t, 1,
-		env.engine.LastReconciliationResult().Metrics.ExcludedRemoteRoots)
+		env.Engine.LastReconciliationResult().Metrics.ExcludedRemoteRoots)
 }
 
 func TestReconcileWatchRootsPreservesSameIDReplacementAtNewPath(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	initial := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "old").String()
-	oldPath := env.writeClaudeSession(t, "old-project", "moved-session.jsonl", initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	initial := testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "old").String()
+	oldPath := env.WriteClaudeSession(t, "old-project", "moved-session.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	require.NoError(t, os.Remove(oldPath))
 	replacement := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "replacement").
-		AddClaudeAssistant(tsEarlyS5, "still active").
+		AddClaudeUser(syncenv.TsEarly, "replacement").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "still active").
 		String()
-	newPath := env.writeClaudeSession(t, "new-project", "moved-session.jsonl", replacement)
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.claudeDir}, false,
+	newPath := env.WriteClaudeSession(t, "new-project", "moved-session.jsonl", replacement)
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.ClaudeDir}, false,
 	))
 
-	active, err := env.db.GetSession(t.Context(), "moved-session")
+	active, err := env.DB.GetSession(t.Context(), "moved-session")
 	require.NoError(t, err)
 	require.NotNil(t, active)
-	assert.Equal(t, newPath, env.db.GetSessionFilePath(t.Context(), "moved-session"))
-	assertSessionMessageCount(t, env.db, "moved-session", 2)
+	assert.Equal(t, newPath, env.DB.GetSessionFilePath(t.Context(), "moved-session"))
+	syncenv.AssertSessionMessageCount(t, env.DB, "moved-session", 2)
 }
 
 func TestReconcileWatchRootsClaudeDiscoversSymlinkedProjectAndSubagent(t *testing.T) {
@@ -2283,9 +1953,9 @@ func TestReconcileWatchRootsClaudeDiscoversSymlinkedProjectAndSubagent(t *testin
 		"agent-linked.jsonl",
 	)
 	mainContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "main through symlink").String()
+		AddClaudeUser(syncenv.TsEarly, "main through symlink").String()
 	subagentContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "subagent through symlink").String()
+		AddClaudeUser(syncenv.TsEarly, "subagent through symlink").String()
 	require.NoError(t, os.MkdirAll(filepath.Dir(
 		filepath.Join(targetProject, "session-main.jsonl")), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -2326,30 +1996,30 @@ func TestReconcileWatchRootsPreservesPersistentClaudeDuplicatePreference(t *test
 	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
-	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "duplicate").String()
-	livePath := env.writeSession(
+	env := syncenv.Setup(t, WithClaudeDirs([]string{liveDir, archiveDir}))
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "duplicate").String()
+	livePath := env.WriteSession(
 		t, liveDir, filepath.Join("live-project", "persistent-duplicate.jsonl"), content,
 	)
-	archivePath := env.writeSession(
+	archivePath := env.WriteSession(
 		t, archiveDir, filepath.Join("archive-project", "persistent-duplicate.jsonl"), content,
 	)
 	older := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	newer := older.Add(time.Second)
 	require.NoError(t, os.Chtimes(livePath, older, older))
 	require.NoError(t, os.Chtimes(archivePath, newer, newer))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	assert.Equal(t, archivePath, env.db.GetSessionFilePath(t.Context(), "persistent-duplicate"))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	assert.Equal(t, archivePath, env.DB.GetSessionFilePath(t.Context(), "persistent-duplicate"))
 
 	require.NoError(t, os.Remove(archivePath))
-	require.NoError(t, env.engine.ReconcileWatchRoots(
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
 		t.Context(), []string{archiveDir}, false,
 	))
 
-	active, err := env.db.GetSession(t.Context(), "persistent-duplicate")
+	active, err := env.DB.GetSession(t.Context(), "persistent-duplicate")
 	require.NoError(t, err)
 	require.NotNil(t, active)
-	assert.Equal(t, livePath, env.engine.FindSourceFile(t.Context(), "persistent-duplicate"),
+	assert.Equal(t, livePath, env.Engine.FindSourceFile(t.Context(), "persistent-duplicate"),
 		"the surviving duplicate remains the resolvable preferred source")
 }
 
@@ -2357,11 +2027,11 @@ func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t 
 	t.Parallel()
 	for _, tc := range []struct {
 		name       string
-		invalidate func(*testing.T, *testEnv, string, time.Time)
+		invalidate func(*testing.T, *syncenv.Env, string, time.Time)
 	}{
 		{
 			name: "hash mismatch",
-			invalidate: func(t *testing.T, _ *testEnv, path string, mtime time.Time) {
+			invalidate: func(t *testing.T, _ *syncenv.Env, path string, mtime time.Time) {
 				t.Helper()
 
 				raw, err := os.ReadFile(path)
@@ -2374,10 +2044,10 @@ func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t 
 		},
 		{
 			name: "stale data version",
-			invalidate: func(t *testing.T, env *testEnv, _ string, _ time.Time) {
+			invalidate: func(t *testing.T, env *syncenv.Env, _ string, _ time.Time) {
 				t.Helper()
 
-				require.NoError(t, env.db.SetSessionDataVersion(t.Context(), "exact-current", 0))
+				require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), "exact-current", 0))
 			},
 		},
 	} {
@@ -2385,55 +2055,55 @@ func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t 
 			t.Parallel()
 			liveDir := t.TempDir()
 			archiveDir := t.TempDir()
-			env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
-			content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "duplicate").String()
-			livePath := env.writeSession(
+			env := syncenv.Setup(t, WithClaudeDirs([]string{liveDir, archiveDir}))
+			content := testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "duplicate").String()
+			livePath := env.WriteSession(
 				t, liveDir, filepath.Join("live", "exact-current.jsonl"), content,
 			)
-			archivePath := env.writeSession(
+			archivePath := env.WriteSession(
 				t, archiveDir, filepath.Join("archive", "exact-current.jsonl"), content,
 			)
 			base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 			require.NoError(t, os.Chtimes(livePath, base, base))
 			archiveMtime := base.Add(time.Second)
 			require.NoError(t, os.Chtimes(archivePath, archiveMtime, archiveMtime))
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-			assert.Equal(t, archivePath, env.db.GetSessionFilePath(t.Context(), "exact-current"))
+			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+			assert.Equal(t, archivePath, env.DB.GetSessionFilePath(t.Context(), "exact-current"))
 
 			tc.invalidate(t, env, archivePath, archiveMtime)
 			newLiveMtime := archiveMtime.Add(time.Second)
 			require.NoError(t, os.Chtimes(livePath, newLiveMtime, newLiveMtime))
-			require.NoError(t, env.engine.ReconcileWatchRoots(
+			require.NoError(t, env.Engine.ReconcileWatchRoots(
 				t.Context(), []string{liveDir, archiveDir}, false,
 			))
 
-			assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "exact-current"))
+			assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "exact-current"))
 		})
 	}
 }
 
 func TestReconcileWatchRootsPreservesCodexLiveDuplicatePreference(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 	uuid := "b7c8d9e0-7890-4123-8abc-456789012345"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/workspace/project", "user").
-		AddCodexMessage(tsEarlyS1, "user", "prefer the live transcript").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/workspace/project", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "prefer the live transcript").
 		String()
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t, filepath.Join("2026", "07", "14"),
 		"rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content,
 	)
-	env.writeSession(
-		t, env.codexDir,
+	env.WriteSession(
+		t, env.CodexDir,
 		"rollout-2026-07-14T13-00-00-"+uuid+".jsonl", content,
 	)
 
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.codexDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.CodexDir}, false,
 	))
 
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
 }
 
 func TestOpenClawChangedPathKeepsPreferredLegacyDuplicate(t *testing.T) {
@@ -2520,7 +2190,7 @@ func TestReconcileWatchRootsOpenClawUsesCanonicalArchiveOrdering(t *testing.T) {
 func TestOpenClawSQLiteSyncConsumesMemberHashWarmCache(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "warm-cache")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "warm-cache")
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
@@ -2549,7 +2219,7 @@ func TestOpenClawSQLiteSyncConsumesMemberHashWarmCache(t *testing.T) {
 func TestOpenClawSQLiteSyncConsumesMemberHashFreshEngine(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "fresh-engine")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "fresh-engine")
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
@@ -2582,7 +2252,7 @@ func TestOpenClawSQLiteSyncKeepsValidSourcesWhenSiblingDatabaseIsUnreadable(
 	badDB := filepath.Join(root, "aaa", "agent", "openclaw-agent.sqlite")
 	require.NoError(t, os.MkdirAll(filepath.Dir(badDB), 0o755))
 	require.NoError(t, os.WriteFile(badDB, []byte("not sqlite"), 0o600))
-	createOpenClawSyncSQLiteFixture(t, root, "sqlite-valid")
+	syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "sqlite-valid")
 	legacyPath := filepath.Join(root, "other", "sessions", "legacy-valid.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyPath), 0o755))
 	legacy := strings.Join([]string{
@@ -2608,7 +2278,7 @@ func TestOpenClawSQLiteSyncKeepsValidSourcesWhenSiblingDatabaseIsUnreadable(
 func TestOpenClawSQLiteSyncStoresSessionProject(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	createOpenClawSyncSQLiteFixture(t, root, "stored-project")
+	syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "stored-project")
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
@@ -2630,7 +2300,7 @@ func TestOpenClawSQLiteChangedPathRetainsArchivedMessagesWhenStaleJSONLRemains(
 ) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "deleted")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "deleted")
 	legacyPath := filepath.Join(root, "main", "sessions", "deleted.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyPath), 0o755))
 	require.NoError(t, os.WriteFile(legacyPath, []byte(strings.Join([]string{
@@ -2653,14 +2323,14 @@ func TestOpenClawSQLiteChangedPathRetainsArchivedMessagesWhenStaleJSONLRemains(
 	session, err := database.GetSessionFull(t.Context(), "openclaw:main:deleted")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
+	syncfixture.AssertSourceMissingState(t, session)
 	assertMessageContent(t, database, "openclaw:main:deleted", "hello", "old response")
 }
 
 func TestOpenClawSQLiteChangedJSONLEventRetainsSQLiteArchive(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "jsonl-event")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "jsonl-event")
 	legacyPath := filepath.Join(root, "main", "sessions", "jsonl-event.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyPath), 0o755))
 	require.NoError(t, os.WriteFile(legacyPath, []byte(strings.Join([]string{
@@ -2695,7 +2365,7 @@ func TestOpenClawSQLiteFullSyncRetainsSQLiteArchiveOnLookupError(
 ) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "jsonl-error")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "jsonl-error")
 	legacyPath := filepath.Join(root, "main", "sessions", "jsonl-error.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyPath), 0o755))
 	require.NoError(t, os.WriteFile(legacyPath, []byte(strings.Join([]string{
@@ -2746,7 +2416,7 @@ func TestReconcileWatchRootsOpenClawRetainsArchivedMessagesWhenStaleJSONLRemains
 ) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "watch-delete")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "watch-delete")
 	legacyPath := filepath.Join(root, "main", "sessions", "watch-delete.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyPath), 0o755))
 	require.NoError(t, os.WriteFile(legacyPath, []byte(strings.Join([]string{
@@ -2769,15 +2439,15 @@ func TestReconcileWatchRootsOpenClawRetainsArchivedMessagesWhenStaleJSONLRemains
 	session, err := database.GetSessionFull(t.Context(), "openclaw:main:watch-delete")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
+	syncfixture.AssertSourceMissingState(t, session)
 	assertMessageContent(t, database, "openclaw:main:watch-delete", "hello", "old response")
 }
 
 func TestOpenClawSQLiteChangedPathTombstonesOnlyDeletedMember(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "keep")
-	addOpenClawSyncSQLiteSession(t, dbPath, "drop")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "keep")
+	syncenv.AddOpenClawSyncSQLiteSession(t, dbPath, "drop")
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
@@ -2793,7 +2463,7 @@ func TestOpenClawSQLiteChangedPathTombstonesOnlyDeletedMember(t *testing.T) {
 	dropped, err := database.GetSessionFull(t.Context(), "openclaw:main:drop")
 	require.NoError(t, err)
 	require.NotNil(t, dropped)
-	assertSourceMissingState(t, dropped)
+	syncfixture.AssertSourceMissingState(t, dropped)
 	assertMessageContent(t, database, "openclaw:main:keep", "hello", "old response")
 }
 
@@ -2802,8 +2472,8 @@ func TestOpenClawSQLiteChangedPathReplacesValidSiblingBesideMalformedMember(
 ) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "good")
-	addOpenClawSyncSQLiteSession(t, dbPath, "bad")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "good")
+	syncenv.AddOpenClawSyncSQLiteSession(t, dbPath, "bad")
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenClaw: {root}},
@@ -2832,7 +2502,7 @@ func TestOpenClawSQLiteFullSyncRetainsArchivedMessagesWhenStaleJSONLRemains(
 ) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "fallback")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "fallback")
 	legacyPath := filepath.Join(root, "main", "sessions", "fallback.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyPath), 0o755))
 	legacy := strings.Join([]string{
@@ -2875,7 +2545,7 @@ func TestOpenClawSQLiteRemoteFullSyncRetainsArchivedMessagesWhenStaleJSONLRemain
 ) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath := createOpenClawSyncSQLiteFixture(t, root, "remote-retain")
+	dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "remote-retain")
 	legacyPath := filepath.Join(root, "main", "sessions", "remote-retain.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyPath), 0o755))
 	legacy := strings.Join([]string{
@@ -2941,10 +2611,10 @@ func TestOpenClawSQLiteRemoteFullSyncRetainsArchivedMessagesWhenStaleJSONLRemain
 
 func TestOpenClawSQLiteChangedPathArbitratesConfiguredRoots(t *testing.T) {
 	firstRoot := t.TempDir()
-	firstDB := createOpenClawSyncSQLiteFixture(t, firstRoot, "duplicate")
+	firstDB := syncenv.CreateOpenClawSyncSQLiteFixture(t, firstRoot, "duplicate")
 	secondRoot := t.TempDir()
-	secondDB := createOpenClawSyncSQLiteFixture(t, secondRoot, "duplicate")
-	addOpenClawSyncSQLiteSession(t, secondDB, "later-only")
+	secondDB := syncenv.CreateOpenClawSyncSQLiteFixture(t, secondRoot, "duplicate")
+	syncenv.AddOpenClawSyncSQLiteSession(t, secondDB, "later-only")
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -2994,40 +2664,6 @@ func TestOpenClawSQLiteChangedPathArbitratesConfiguredRoots(t *testing.T) {
 	assert.Nil(t, session.SourceMissingAt)
 }
 
-func createOpenClawSyncSQLiteFixture(
-	t *testing.T, root, sessionID string,
-) string {
-	t.Helper()
-	dbPath := filepath.Join(root, "main", "agent", "openclaw-agent.sqlite")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	database, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = database.ExecContext(t.Context(), `
-		CREATE TABLE transcript_events (
-			session_id TEXT NOT NULL,
-			seq INTEGER NOT NULL,
-			event_json TEXT NOT NULL,
-			created_at INTEGER NOT NULL,
-			PRIMARY KEY (session_id, seq)
-		) STRICT;
-	`)
-	require.NoError(t, err)
-	events := []string{
-		`{"type":"session","version":3,"id":"` + sessionID + `","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
-		`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"hello","timestamp":"2026-09-22T10:00:01Z"}}`,
-		`{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"old response"}],"timestamp":"2026-09-22T10:00:02Z"}}`,
-	}
-	for seq, event := range events {
-		_, err = database.ExecContext(t.Context(),
-			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, ?, ?, ?)`,
-			sessionID, seq, event, 1_700_000_000_000+seq,
-		)
-		require.NoError(t, err)
-	}
-	require.NoError(t, database.Close())
-	return dbPath
-}
-
 func updateOpenClawSyncSQLiteFixture(t *testing.T, dbPath, content string) {
 	t.Helper()
 	database, err := sql.Open("sqlite3", dbPath)
@@ -3039,25 +2675,6 @@ func updateOpenClawSyncSQLiteFixture(t *testing.T, dbPath, content string) {
 		WHERE event_json LIKE '%old response%'
 	`, content)
 	require.NoError(t, err)
-}
-
-func addOpenClawSyncSQLiteSession(t *testing.T, dbPath, sessionID string) {
-	t.Helper()
-	database, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	events := []string{
-		`{"type":"session","version":3,"id":"` + sessionID + `","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
-		`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":"hello","timestamp":"2026-09-22T10:00:01Z"}}`,
-		`{"type":"message","id":"m2","timestamp":"2026-09-22T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"old response"}],"timestamp":"2026-09-22T10:00:02Z"}}`,
-	}
-	for seq, event := range events {
-		_, err = database.ExecContext(t.Context(),
-			`INSERT INTO transcript_events(session_id, seq, event_json, created_at) VALUES (?, ?, ?, ?)`,
-			sessionID, seq, event, 1_700_000_000_000+seq,
-		)
-		require.NoError(t, err)
-	}
-	require.NoError(t, database.Close())
 }
 
 func deleteOpenClawSyncSQLiteSession(t *testing.T, dbPath, sessionID string) {
@@ -3073,85 +2690,85 @@ func deleteOpenClawSyncSQLiteSession(t *testing.T, dbPath, sessionID string) {
 
 func TestReconcileWatchRootsOpenCodeHybridPrefersCanonicalStorageSource(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
 	const sessionID = "hybrid-reconcile"
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	storagePath := storage.addSession(
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	storagePath := storage.AddSession(
 		t, "global", sessionID, "/workspace/storage", "Storage source",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(t, sessionID, "storage-message", "assistant", 1704067201000, nil)
-	storage.addTextPart(
+	storage.AddMessage(t, sessionID, "storage-message", "assistant", 1704067201000, nil)
+	storage.AddTextPart(
 		t, sessionID, "storage-message", "storage-part",
 		"canonical storage content", 1704067201000,
 	)
 
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "project", "/workspace/sqlite")
-	sqlite.addSession(t, sessionID, "project", 1704067200000, 1704067209000)
-	sqlite.addMessage(t, "sqlite-message", sessionID, "assistant", 1704067201000)
-	sqlite.addTextPart(
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "project", "/workspace/sqlite")
+	sqlite.AddSession(t, sessionID, "project", 1704067200000, 1704067209000)
+	sqlite.AddMessage(t, "sqlite-message", sessionID, "assistant", 1704067201000)
+	sqlite.AddTextPart(
 		t, "sqlite-part", sessionID, "sqlite-message",
 		"noncanonical sqlite content", 1704067201000,
 	)
 
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.opencodeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.OpencodeDir}, false,
 	))
 
-	assert.Equal(t, storagePath, env.db.GetSessionFilePath(t.Context(), "opencode:"+sessionID))
-	assertMessageContent(t, env.db, "opencode:"+sessionID, "canonical storage content")
+	assert.Equal(t, storagePath, env.DB.GetSessionFilePath(t.Context(), "opencode:"+sessionID))
+	assertMessageContent(t, env.DB, "opencode:"+sessionID, "canonical storage content")
 }
 
 func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
 	const priorID = "sqlite-prior"
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "project", "/workspace/sqlite")
-	sqlite.addSession(t, priorID, "project", 1704067200000, 1704067209000)
-	sqlite.addMessage(t, "prior-message", priorID, "assistant", 1704067201000)
-	sqlite.addTextPart(
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "project", "/workspace/sqlite")
+	sqlite.AddSession(t, priorID, "project", 1704067200000, 1704067209000)
+	sqlite.AddMessage(t, "prior-message", priorID, "assistant", 1704067201000)
+	sqlite.AddTextPart(
 		t, "prior-part", priorID, "prior-message", "prior sqlite content",
 		1704067201000,
 	)
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.opencodeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.OpencodeDir}, false,
 	))
-	assertMessageContent(t, env.db, "opencode:"+priorID, "prior sqlite content")
+	assertMessageContent(t, env.DB, "opencode:"+priorID, "prior sqlite content")
 
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const storageID = "storage-partial"
-	storagePath := storage.addSession(
+	storagePath := storage.AddSession(
 		t, "global", storageID, "/workspace/storage", "Storage partial",
 		1704067210000, 1704067215000,
 	)
-	storage.addMessage(t, storageID, "storage-message", "assistant", 1704067211000, nil)
-	storage.addTextPart(
+	storage.AddMessage(t, storageID, "storage-message", "assistant", 1704067211000, nil)
+	storage.AddTextPart(
 		t, storageID, "storage-message", "storage-part", "partial storage content",
 		1704067211000,
 	)
-	require.NoError(t, sqlite.db.Close())
-	require.NoError(t, os.WriteFile(sqlite.path, []byte("not sqlite"), 0o600))
+	require.NoError(t, sqlite.DB.Close())
+	require.NoError(t, os.WriteFile(sqlite.Path, []byte("not sqlite"), 0o600))
 
-	err := env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.opencodeDir}, false,
+	err := env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.OpencodeDir}, false,
 	)
 
 	require.Error(t, err)
 	var incomplete parser.DiscoveryIncompleteError
 	require.ErrorAs(t, err, &incomplete)
 	assert.Equal(t, parser.AgentOpenCode, incomplete.Provider)
-	result := env.engine.LastReconciliationResult()
+	result := env.Engine.LastReconciliationResult()
 	assert.False(t, result.Complete)
 	assert.True(t, result.Aborted)
 	assert.Positive(t, result.ProviderFailures)
-	assert.Equal(t, storagePath, env.db.GetSessionFilePath(t.Context(), "opencode:"+storageID),
+	assert.Equal(t, storagePath, env.DB.GetSessionFilePath(t.Context(), "opencode:"+storageID),
 		"storage candidates yielded before the SQLite failure must still commit")
-	assertMessageContent(t, env.db, "opencode:"+storageID, "partial storage content")
-	prior, getErr := env.db.GetSessionFull(t.Context(), "opencode:"+priorID)
+	assertMessageContent(t, env.DB, "opencode:"+storageID, "partial storage content")
+	prior, getErr := env.DB.GetSessionFull(t.Context(), "opencode:"+priorID)
 	require.NoError(t, getErr)
 	require.NotNil(t, prior)
 	assert.Nil(t, prior.DeletionCause,
@@ -3161,34 +2778,34 @@ func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 		ReconciliationRetryRoots() []string
 	}
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, []string{env.opencodeDir}, retry.ReconciliationRetryRoots())
+	assert.Equal(t, []string{env.OpencodeDir}, retry.ReconciliationRetryRoots())
 
-	require.NoError(t, os.Remove(sqlite.path))
-	restored := createOpenCodeDB(t, env.opencodeDir)
-	restored.addProject(t, "project", "/workspace/sqlite")
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.opencodeDir}, false,
+	require.NoError(t, os.Remove(sqlite.Path))
+	restored := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	restored.AddProject(t, "project", "/workspace/sqlite")
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.OpencodeDir}, false,
 	))
-	prior, getErr = env.db.GetSessionFull(t.Context(), "opencode:"+priorID)
+	prior, getErr = env.DB.GetSessionFull(t.Context(), "opencode:"+priorID)
 	require.NoError(t, getErr)
-	assertSourceMissingState(t, prior)
+	syncfixture.AssertSourceMissingState(t, prior)
 }
 
 func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 	const rows = 40
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	shadowPath := storage.addSession(
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	shadowPath := storage.AddSession(
 		t, "global", "hybrid-0000", "/workspace/storage", "Storage shadow",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(t, "hybrid-0000", "storage-message", "assistant", 1704067201000, nil)
-	storage.addTextPart(
+	storage.AddMessage(t, "hybrid-0000", "storage-message", "assistant", 1704067201000, nil)
+	storage.AddTextPart(
 		t, "hybrid-0000", "storage-message", "storage-part",
 		"canonical storage content", 1704067201000,
 	)
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "project", "/workspace/sqlite")
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "project", "/workspace/sqlite")
 	for i := range rows {
 		sessionID := fmt.Sprintf("hybrid-%04d", i)
 		messageID := fmt.Sprintf("message-%04d", i)
@@ -3197,30 +2814,30 @@ func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 		if i == 0 {
 			updated = time.Now().Add(time.Hour).UnixMilli()
 		}
-		sqlite.addSession(t, sessionID, "project", 1704067200000, updated)
-		sqlite.addMessage(t, messageID, sessionID, "assistant", 1704067201000)
-		sqlite.addTextPart(t, partID, sessionID, messageID,
+		sqlite.AddSession(t, sessionID, "project", 1704067200000, updated)
+		sqlite.AddMessage(t, messageID, sessionID, "assistant", 1704067201000)
+		sqlite.AddTextPart(t, partID, sessionID, messageID,
 			"sqlite content "+sessionID, 1704067201000)
 	}
 
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.opencodeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.OpencodeDir}, false,
 	))
-	first := env.engine.LastReconciliationResult()
+	first := env.Engine.LastReconciliationResult()
 	assert.True(t, first.Complete)
 	assert.Equal(t, rows-1, first.Metrics.OpenCodeSQLiteParses,
 		"the storage-shadowed row must not be parsed from SQLite")
-	assert.Equal(t, shadowPath, env.db.GetSessionFilePath(t.Context(), "opencode:hybrid-0000"))
-	assertMessageContent(t, env.db, "opencode:hybrid-0000", "canonical storage content")
+	assert.Equal(t, shadowPath, env.DB.GetSessionFilePath(t.Context(), "opencode:hybrid-0000"))
+	assertMessageContent(t, env.DB, "opencode:hybrid-0000", "canonical storage content")
 
 	scans := opencode.OpenCodeContainerChildScans()
 	lookups := opencode.OpenCodeSessionChildLookups()
-	require.NoError(t, env.engine.ReconcileWatchRoots(
-		t.Context(), []string{env.opencodeDir}, false,
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
+		t.Context(), []string{env.OpencodeDir}, false,
 	))
 	assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
 	assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookups)
-	idle := env.engine.LastReconciliationResult()
+	idle := env.Engine.LastReconciliationResult()
 	assert.True(t, idle.Complete)
 	assert.Zero(t, idle.Metrics.OpenCodeSQLiteParses,
 		"an unchanged trusted shared container must gate every row before parse")
@@ -3231,19 +2848,19 @@ func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
 	t.Parallel()
 	requested := t.TempDir()
 	unrelated := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{requested, unrelated}))
-	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "scoped").String()
-	env.writeSession(t, requested, filepath.Join("project", "requested.jsonl"), content)
-	env.writeSession(t, unrelated, filepath.Join("project", "unrelated.jsonl"), content)
+	env := syncenv.Setup(t, WithClaudeDirs([]string{requested, unrelated}))
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "scoped").String()
+	env.WriteSession(t, requested, filepath.Join("project", "requested.jsonl"), content)
+	env.WriteSession(t, unrelated, filepath.Join("project", "unrelated.jsonl"), content)
 
-	require.NoError(t, env.engine.ReconcileWatchRoots(
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
 		t.Context(), []string{requested}, false,
 	))
 
-	requestedSession, err := env.db.GetSession(t.Context(), "requested")
+	requestedSession, err := env.DB.GetSession(t.Context(), "requested")
 	require.NoError(t, err)
 	assert.NotNil(t, requestedSession)
-	unrelatedSession, err := env.db.GetSession(t.Context(), "unrelated")
+	unrelatedSession, err := env.DB.GetSession(t.Context(), "unrelated")
 	require.NoError(t, err)
 	assert.Nil(t, unrelatedSession)
 }
@@ -3260,21 +2877,21 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 	} {
 		t.Run(fmt.Sprintf("sessions-%d", tc.count), func(t *testing.T) {
 			t.Parallel()
-			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			env := syncenv.SetupAgent(t, parser.AgentClaude)
 			content := testjsonl.NewSessionBuilder().
-				AddClaudeUser(tsEarly, "bounded reconciliation").
+				AddClaudeUser(syncenv.TsEarly, "bounded reconciliation").
 				String()
 			for i := range tc.count {
-				env.writeClaudeSession(
+				env.WriteClaudeSession(
 					t, "project", fmt.Sprintf("bounded-%04d.jsonl", i), content,
 				)
 			}
 
-			require.NoError(t, env.engine.ReconcileWatchRoots(
-				t.Context(), []string{env.claudeDir}, false,
+			require.NoError(t, env.Engine.ReconcileWatchRoots(
+				t.Context(), []string{env.ClaudeDir}, false,
 			))
 
-			result := env.engine.LastReconciliationResult()
+			result := env.Engine.LastReconciliationResult()
 			assert.True(t, result.Complete)
 			assert.False(t, result.Aborted)
 			assert.Equal(t, tc.wantMaxPage, result.Metrics.MaxSpoolPageRows)
@@ -3288,7 +2905,7 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 			assert.Positive(t, result.Metrics.MaxPendingWrites)
 			assert.Equal(t, 1, result.Metrics.GlobalLinkPasses,
 				"global subagent linking must run once after every reconciliation page")
-			stored, err := env.db.GetSession(t.Context(), "bounded-0000")
+			stored, err := env.DB.GetSession(t.Context(), "bounded-0000")
 			require.NoError(t, err)
 			assert.NotNil(t, stored)
 		})
@@ -3316,18 +2933,18 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 		{name: "large", coldFiles: 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			env := syncenv.SetupAgent(t, parser.AgentClaude)
 			changed := testjsonl.NewSessionBuilder().
-				AddClaudeUser(tsEarly, "changed session").
+				AddClaudeUser(syncenv.TsEarly, "changed session").
 				String()
-			changedPath := env.writeClaudeSession(
+			changedPath := env.WriteClaudeSession(
 				t, "active", "changed-session.jsonl", changed,
 			)
 			cold := testjsonl.NewSessionBuilder().
-				AddClaudeUser(tsEarly, "cold session").
+				AddClaudeUser(syncenv.TsEarly, "cold session").
 				String()
 			for i := range tc.coldFiles {
-				env.writeClaudeSession(
+				env.WriteClaudeSession(
 					t,
 					fmt.Sprintf("cold-%03d", i),
 					fmt.Sprintf("cold-%03d.jsonl", i),
@@ -3335,11 +2952,11 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 				)
 			}
 
-			env.engine.SyncPathsContext(t.Context(), []string{changedPath})
-			stored, err := env.db.GetSession(t.Context(), "changed-session")
+			env.Engine.SyncPathsContext(t.Context(), []string{changedPath})
+			stored, err := env.DB.GetSession(t.Context(), "changed-session")
 			require.NoError(t, err)
 			require.NotNil(t, stored)
-			coldStored, err := env.db.GetSession(t.Context(), "cold-000")
+			coldStored, err := env.DB.GetSession(t.Context(), "cold-000")
 			require.NoError(t, err)
 			assert.Nil(t, coldStored,
 				"changed-path sync must not classify an unchanged cold archive")
@@ -3347,19 +2964,19 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			appendFile, err := os.OpenFile(changedPath, os.O_APPEND|os.O_WRONLY, 0)
 			require.NoError(t, err)
 			_, err = appendFile.WriteString(testjsonl.NewSessionBuilder().
-				AddClaudeAssistant(tsEarlyS5, "appended answer").
+				AddClaudeAssistant(syncenv.TsEarlyS5, "appended answer").
 				String())
 			require.NoError(t, err)
 			require.NoError(t, appendFile.Close())
-			env.engine.SyncPathsContext(t.Context(), []string{changedPath})
-			appendStats := env.engine.LastSyncStats()
+			env.Engine.SyncPathsContext(t.Context(), []string{changedPath})
+			appendStats := env.Engine.LastSyncStats()
 			assert.Equal(t, 1, appendStats.TotalSessions)
 			assert.Equal(t, 1, appendStats.Synced)
-			assertSessionMessageCount(t, env.db, "changed-session", 2)
+			syncenv.AssertSessionMessageCount(t, env.DB, "changed-session", 2)
 
 			replacement := testjsonl.NewSessionBuilder().
-				AddClaudeUser(tsEarly, "atomic replacement").
-				AddClaudeAssistant(tsEarlyS5, "replacement answer").
+				AddClaudeUser(syncenv.TsEarly, "atomic replacement").
+				AddClaudeAssistant(syncenv.TsEarlyS5, "replacement answer").
 				String()
 			temp, err := os.CreateTemp(filepath.Dir(changedPath), ".replacement-*")
 			require.NoError(t, err)
@@ -3367,27 +2984,27 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			require.NoError(t, err)
 			require.NoError(t, temp.Close())
 			require.NoError(t, os.Rename(temp.Name(), changedPath))
-			env.engine.SyncPathsContext(t.Context(), []string{changedPath})
-			replacementStats := env.engine.LastSyncStats()
+			env.Engine.SyncPathsContext(t.Context(), []string{changedPath})
+			replacementStats := env.Engine.LastSyncStats()
 			assert.Equal(t, 1, replacementStats.TotalSessions)
 			assert.Equal(t, 1, replacementStats.Synced)
 			assertMessageContent(
-				t, env.db, "changed-session", "atomic replacement", "replacement answer",
+				t, env.DB, "changed-session", "atomic replacement", "replacement answer",
 			)
 
 			moveContent := testjsonl.NewSessionBuilder().
-				AddClaudeUser(tsEarly, "directory rename").
+				AddClaudeUser(syncenv.TsEarly, "directory rename").
 				String()
-			oldDir := filepath.Join(env.claudeDir, "rename-source")
-			oldPath := env.writeSession(t, oldDir, "directory-move.jsonl", moveContent)
-			env.engine.SyncPathsContext(t.Context(), []string{oldPath})
-			newDir := filepath.Join(env.claudeDir, "rename-destination")
+			oldDir := filepath.Join(env.ClaudeDir, "rename-source")
+			oldPath := env.WriteSession(t, oldDir, "directory-move.jsonl", moveContent)
+			env.Engine.SyncPathsContext(t.Context(), []string{oldPath})
+			newDir := filepath.Join(env.ClaudeDir, "rename-destination")
 			require.NoError(t, os.Rename(oldDir, newDir))
 
-			require.NoError(t, env.engine.ReconcileWatchRoots(
-				t.Context(), []string{env.claudeDir}, false,
+			require.NoError(t, env.Engine.ReconcileWatchRoots(
+				t.Context(), []string{env.ClaudeDir}, false,
 			))
-			result := env.engine.LastReconciliationResult()
+			result := env.Engine.LastReconciliationResult()
 			assert.True(t, result.Complete)
 			assert.False(t, result.Aborted)
 			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
@@ -3399,13 +3016,13 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			assert.LessOrEqual(t, result.Metrics.MaxPendingWrites, 100)
 			assert.Equal(t, 1, result.Metrics.GlobalLinkPasses)
 			assert.Equal(t, filepath.Join(newDir, "directory-move.jsonl"),
-				env.db.GetSessionFilePath(t.Context(), "directory-move"),
+				env.DB.GetSessionFilePath(t.Context(), "directory-move"),
 			)
-			oldRenamePrefix, err := env.db.HasActiveSessionSourceBelow(t.Context(),
+			oldRenamePrefix, err := env.DB.HasActiveSessionSourceBelow(t.Context(),
 				string(parser.AgentClaude), oldDir,
 			)
 			require.NoError(t, err)
-			newRenamePrefix, err := env.db.HasActiveSessionSourceBelow(t.Context(),
+			newRenamePrefix, err := env.DB.HasActiveSessionSourceBelow(t.Context(),
 				string(parser.AgentClaude), newDir,
 			)
 			require.NoError(t, err)
@@ -3415,15 +3032,15 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 				"one reconciliation must activate destination ownership after a directory rename")
 
 			require.NoError(t, os.Remove(changedPath))
-			require.NoError(t, env.engine.ReconcileWatchRoots(
-				t.Context(), []string{env.claudeDir}, false,
+			require.NoError(t, env.Engine.ReconcileWatchRoots(
+				t.Context(), []string{env.ClaudeDir}, false,
 			))
-			deletedSession, err := env.db.GetSession(t.Context(), "changed-session")
+			deletedSession, err := env.DB.GetSession(t.Context(), "changed-session")
 			require.NoError(t, err)
 			require.NotNil(t, deletedSession)
-			full, err := env.db.GetSessionFull(t.Context(), "changed-session")
+			full, err := env.DB.GetSessionFull(t.Context(), "changed-session")
 			require.NoError(t, err)
-			assertSourceMissingState(t, full)
+			syncfixture.AssertSourceMissingState(t, full)
 			deleted := full.SourceMissingAt != nil
 			assert.True(t, deleted,
 				"authoritative reconciliation must tombstone the deleted source")
@@ -3461,33 +3078,33 @@ func TestReconcileWatchRootsKiroPreservesOnlySQLiteSourcesWithHashPaths(t *testi
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "kiro#archive")
 	require.NoError(t, os.Mkdir(root, 0o700))
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentKiro, []string{root})
-	ks := createKiroSQLiteDB(t, root)
-	ks.addSession(
+	env := syncenv.SetupAgentDirs(t, parser.AgentKiro, []string{root})
+	ks := syncenv.CreateKiroSQLiteDB(t, root)
+	ks.AddSession(
 		t, "/home/user/code/kiro-app", "sqlite-session",
-		readKiroSQLiteFixture(t, "standard_payload.json"),
+		syncenv.ReadKiroSQLiteFixture(t, "standard_payload.json"),
 		1779012000000, 1779012030000,
 	)
-	ks.close(t)
+	ks.Close(t)
 	const legacyID = "legacy#session"
 	writeLegacyKiroSession(t, root, legacyID, "legacy should be tombstoned")
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.Equal(t, 2, stats.Synced)
-	require.NoError(t, os.Remove(ks.path))
+	require.NoError(t, os.Remove(ks.Path))
 	require.NoError(t, os.Remove(filepath.Join(root, legacyID+".jsonl")))
 	require.NoError(t, os.Remove(filepath.Join(root, legacyID+".json")))
 
-	require.NoError(t, env.engine.ReconcileWatchRoots(
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
 		t.Context(), []string{root}, false,
 	))
 
-	sqliteSession, err := env.db.GetSession(t.Context(), "kiro:sqlite-session")
+	sqliteSession, err := env.DB.GetSession(t.Context(), "kiro:sqlite-session")
 	require.NoError(t, err)
 	assert.NotNil(t, sqliteSession,
 		"a vanished Kiro SQLite store must preserve its archived members")
-	legacySession, err := env.db.GetSession(t.Context(), "kiro:"+legacyID)
+	legacySession, err := env.DB.GetSession(t.Context(), "kiro:"+legacyID)
 	require.NoError(t, err)
 	assert.NotNil(t, legacySession,
 		"an ordinary Kiro JSONL source must tombstone even when its root and filename contain #")
@@ -3496,14 +3113,14 @@ func TestReconcileWatchRootsKiroPreservesOnlySQLiteSourcesWithHashPaths(t *testi
 func TestReconcileWatchRootsKiroSQLiteBasenameJSONLRemainsLegacy(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentKiro, []string{root})
-	ks := createKiroSQLiteDB(t, root)
-	ks.addSession(
+	env := syncenv.SetupAgentDirs(t, parser.AgentKiro, []string{root})
+	ks := syncenv.CreateKiroSQLiteDB(t, root)
+	ks.AddSession(
 		t, "/home/user/code/kiro-app", "sqlite-session",
-		readKiroSQLiteFixture(t, "standard_payload.json"),
+		syncenv.ReadKiroSQLiteFixture(t, "standard_payload.json"),
 		1779012000000, 1779012030000,
 	)
-	ks.close(t)
+	ks.Close(t)
 	legacyIDs := []string{
 		"data.sqlite3#legacy",
 		"data.sqlite3-copy#legacy",
@@ -3515,30 +3132,30 @@ func TestReconcileWatchRootsKiroSQLiteBasenameJSONLRemainsLegacy(t *testing.T) {
 		writeLegacyKiroSession(t, root, id, "legacy basename collision")
 	}
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.Equal(t, 6, stats.Synced)
 	for _, id := range legacyIDs {
-		stored, err := env.db.GetSession(t.Context(), "kiro:"+id)
+		stored, err := env.DB.GetSession(t.Context(), "kiro:"+id)
 		require.NoError(t, err)
 		require.NotNil(t, stored, "legacy source %s must sync as JSONL", id)
 	}
 
-	require.NoError(t, os.Remove(ks.path))
+	require.NoError(t, os.Remove(ks.Path))
 	for _, id := range legacyIDs {
 		require.NoError(t, os.Remove(filepath.Join(root, id+".jsonl")))
 		require.NoError(t, os.Remove(filepath.Join(root, id+".json")))
 	}
-	require.NoError(t, env.engine.ReconcileWatchRoots(
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
 		t.Context(), []string{root}, false,
 	))
 
-	sqliteSession, err := env.db.GetSession(t.Context(), "kiro:sqlite-session")
+	sqliteSession, err := env.DB.GetSession(t.Context(), "kiro:sqlite-session")
 	require.NoError(t, err)
 	assert.NotNil(t, sqliteSession,
 		"the real Kiro SQLite member must survive a vanished container")
 	for _, id := range legacyIDs {
-		stored, err := env.db.GetSession(t.Context(), "kiro:"+id)
+		stored, err := env.DB.GetSession(t.Context(), "kiro:"+id)
 		require.NoError(t, err)
 		assert.NotNil(t, stored, "deleted legacy source %s remains browsable", id)
 	}
@@ -3546,15 +3163,15 @@ func TestReconcileWatchRootsKiroSQLiteBasenameJSONLRemainsLegacy(t *testing.T) {
 
 func TestOrdinarySyncPreservesPersistentArchiveAfterSourceDeletion(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "archived").String()
-	path := env.writeClaudeSession(t, "archive-project", "persistent-archive.jsonl", content)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "archived").String()
+	path := env.WriteClaudeSession(t, "archive-project", "persistent-archive.jsonl", content)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, os.Remove(path))
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	active, err := env.db.GetSession(t.Context(), "persistent-archive")
+	active, err := env.DB.GetSession(t.Context(), "persistent-archive")
 	require.NoError(t, err)
 	assert.NotNil(t, active,
 		"ordinary sync preserves the archive; only watcher reconciliation tombstones")
@@ -3562,20 +3179,20 @@ func TestOrdinarySyncPreservesPersistentArchiveAfterSourceDeletion(t *testing.T)
 
 func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "archived").String()
-	path := env.writeClaudeSession(t, "archive-project", "watcher-delete.jsonl", content)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "archived").String()
+	path := env.WriteClaudeSession(t, "archive-project", "watcher-delete.jsonl", content)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, os.Remove(path))
 
-	env.engine.SyncPathsContext(t.Context(), []string{path})
+	env.Engine.SyncPathsContext(t.Context(), []string{path})
 
-	active, err := env.db.GetSession(t.Context(), "watcher-delete")
+	active, err := env.DB.GetSession(t.Context(), "watcher-delete")
 	require.NoError(t, err)
 	assert.NotNil(t, active, "watcher deletion must preserve the missing source")
-	archived, err := env.db.GetSessionFull(t.Context(), "watcher-delete")
+	archived, err := env.DB.GetSessionFull(t.Context(), "watcher-delete")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
@@ -3587,7 +3204,7 @@ func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
 
 func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
@@ -3595,29 +3212,29 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	writeLinkedWorktree(t, mainRepo, worktree, "feature")
 
 	mainContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Main repo", mainRepo).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Main repo", mainRepo).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 	worktreeContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree", worktree).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Worktree", worktree).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/me/code/agentsview",
 		"main-repo.jsonl", mainContent,
 	)
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/me/code/agentsview-worktree-tool-call-arguments",
 		"worktree-repo.jsonl", worktreeContent,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2 + 0, Synced: 2, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2 + 0, Synced: 2, Skipped: 0})
 
-	assertSessionProject(t, env.db, "main-repo", "agentsview")
-	assertSessionProject(t, env.db, "worktree-repo", "agentsview")
+	assertSessionProject(t, env.DB, "main-repo", "agentsview")
+	assertSessionProject(t, env.DB, "worktree-repo", "agentsview")
 
-	projects, err := env.db.GetProjects(t.Context(), false, false)
+	projects, err := env.DB.GetProjects(t.Context(), false, false)
 	require.NoError(t, err, "GetProjects")
 	require.Len(t, projects, 1, "len(projects) = %d, want 1", len(projects))
 	require.Equal(t, "agentsview", projects[0].Name, "project name = %q, want %q", projects[0].Name, "agentsview")
@@ -3626,36 +3243,36 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 
 func TestSyncEngineWorktreeProjectWhenPathMissing(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	mainContent := testjsonl.NewSessionBuilder().
 		AddRaw(`{"type":"user","timestamp":"2024-01-01T10:00:00Z","cwd":"/workspace/agentsview","gitBranch":"main","message":{"content":"hello"}}`).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
 	worktreeContent := testjsonl.NewSessionBuilder().
 		AddRaw(`{"type":"user","timestamp":"2024-01-01T10:00:00Z","cwd":"/workspace/agentsview-worktree-tool-call-arguments","gitBranch":"worktree-tool-call-arguments","message":{"content":"hello"}}`).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/me/code/agentsview",
 		"offline-main.jsonl", mainContent,
 	)
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/Users/me/code/agentsview-worktree-tool-call-arguments",
 		"offline-worktree.jsonl", worktreeContent,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2 + 0, Synced: 2, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2 + 0, Synced: 2, Skipped: 0})
 
-	assertSessionProject(t, env.db, "offline-main", "agentsview")
-	assertSessionProject(t, env.db, "offline-worktree", "agentsview")
+	assertSessionProject(t, env.DB, "offline-main", "agentsview")
+	assertSessionProject(t, env.DB, "offline-worktree", "agentsview")
 }
 
 func TestRemoteGitHubWorktreeProjectWhenPathMissing(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	sessionCwd := filepath.Join(
 		t.TempDir(), "missing", "worktrees", "github.com", "example-org",
 		"sample-service", "fix-123", "cmd", "server",
@@ -3664,29 +3281,29 @@ func TestRemoteGitHubWorktreeProjectWhenPathMissing(t *testing.T) {
 
 	content := testjsonl.NewSessionBuilder().
 		AddRaw(fmt.Sprintf(`{"type":"user","timestamp":"2024-01-01T10:00:00Z","cwd":%q,"gitBranch":"fix-123","message":{"content":"hello"}}`, sessionCwd)).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, "/remote/sessions/sample-service",
 		"remote-github-worktree.jsonl", content,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
 
-	assertSessionProject(t, env.db, "remote-github-worktree", "sample_service")
+	assertSessionProject(t, env.DB, "remote-github-worktree", "sample_service")
 }
 
 func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
-	assert.Equal(t, "local", env.engine.Machine())
+	assert.Equal(t, "local", env.Engine.Machine())
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
-	_, err := env.db.CreateWorktreeProjectMapping(
+	_, err := env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -3698,26 +3315,26 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped", sessionCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped", sessionCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree.jsonl", content,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
 	assertSessionProject(
-		t, env.db, "mapped-worktree", "canonical_app",
+		t, env.DB, "mapped-worktree", "canonical_app",
 	)
 
-	observations, err := env.db.ListProjectIdentityObservations(
+	observations, err := env.DB.ListProjectIdentityObservations(
 		t.Context(), []string{"canonical_app"},
 	)
 	require.NoError(t, err, "ListProjectIdentityObservations")
@@ -3725,7 +3342,7 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, "canonical_app", observations[0].Project)
 	assert.Equal(t, sessionCwd, observations[0].RootPath)
 
-	snapshots, err := env.db.ListSessionProjectIdentitySnapshots(
+	snapshots, err := env.DB.ListSessionProjectIdentitySnapshots(
 		t.Context(),
 	)
 	require.NoError(t, err, "ListSessionProjectIdentitySnapshots")
@@ -3737,7 +3354,7 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 
 func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	root := t.TempDir()
 	cwd := filepath.Join(root, "scratch-notes")
 	billing := filepath.Join(root, "billing-service")
@@ -3745,17 +3362,17 @@ func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) 
 	writeLinkedWorktree(t, filepath.Join(root, "alpha"), filepath.Join(root, "alpha-feat"), "feat")
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "take notes", cwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "take notes", cwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	env.writeClaudeSessionForProject(t, cwd, "notes.jsonl", content)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
-	assertSessionProject(t, env.db, "notes", "scratch_notes")
+	env.WriteClaudeSessionForProject(t, cwd, "notes.jsonl", content)
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.DB, "notes", "scratch_notes")
 
 	require.NoError(t, os.RemoveAll(billing))
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
-	assertSessionProject(t, env.db, "notes", "scratch_notes")
+	assertSessionProject(t, env.DB, "notes", "scratch_notes")
 }
 
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
@@ -3773,7 +3390,7 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 
 func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
 	t.Helper()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 	ctx := t.Context()
 
 	root := t.TempDir()
@@ -3804,23 +3421,23 @@ func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
 
 	const sessionUUID = "019faa49-a61a-7282-8376-12dd025a5f0c"
 	initial := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, sessionUUID, worktreeRoot, "user").
-		AddCodexMessage(tsEarlyS1, "user", "upload the asset").
+		AddCodexMeta(syncenv.TsEarly, sessionUUID, worktreeRoot, "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "upload the asset").
 		String()
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "07", "28"),
 		"rollout-2026-07-28T14-53-01-"+sessionUUID+".jsonl",
 		initial,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	sessionID := "codex:" + sessionUUID
-	assertSessionProject(t, env.db, sessionID, "asset_library")
-	initialSnapshots, err := env.db.ListSessionProjectIdentitySnapshots(ctx)
+	assertSessionProject(t, env.DB, sessionID, "asset_library")
+	initialSnapshots, err := env.DB.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err)
 	require.Len(t, initialSnapshots, 1)
 	assert.Equal(t, "asset_library", initialSnapshots[0].Project)
@@ -3831,37 +3448,37 @@ func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
 	require.NoDirExists(t, worktreeRoot)
 
 	updated := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, sessionUUID, worktreeRoot, "user").
-		AddCodexMessage(tsEarlyS1, "user", "upload the asset").
-		AddCodexMessage(tsEarlyS5, "assistant", "uploaded").
+		AddCodexMeta(syncenv.TsEarly, sessionUUID, worktreeRoot, "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "upload the asset").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "uploaded").
 		String()
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "07", "28"),
 		"rollout-2026-07-28T14-53-01-"+sessionUUID+".jsonl",
 		updated,
 	)
 
-	require.NoError(t, env.engine.SyncSingleSession(sessionID))
-	assertSessionProject(t, env.db, sessionID, "asset_library")
+	require.NoError(t, env.Engine.SyncSingleSession(sessionID))
+	assertSessionProject(t, env.DB, sessionID, "asset_library")
 
-	snapshots, err := env.db.ListSessionProjectIdentitySnapshots(ctx)
+	snapshots, err := env.DB.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
 	assert.Equal(t, remote, snapshots[0].GitRemote)
 
 	// A previous rebuild may have replaced the project with the folder name.
-	require.NoError(t, env.db.Update(ctx, func(tx *sql.Tx) error {
+	require.NoError(t, env.DB.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", "asset_library_docs_assets_upload", sessionID)
 		return err
 	}))
 
-	stats := env.engine.ResyncAll(ctx, nil)
+	stats := env.Engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
-	assertSessionProject(t, env.db, sessionID, "asset_library")
+	assertSessionProject(t, env.DB, sessionID, "asset_library")
 
-	snapshots, err = env.db.ListSessionProjectIdentitySnapshots(ctx)
+	snapshots, err = env.DB.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
@@ -3879,12 +3496,12 @@ func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 		sourceProject     = "feature_login"
 	)
 	ctx := t.Context()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
-	_, err := env.db.CreateWorktreeProjectMapping(
+	_, err := env.DB.CreateWorktreeProjectMapping(
 		ctx,
 		db.WorktreeProjectMapping{
 			Machine: "local", PathPrefix: worktreePrefix,
@@ -3894,17 +3511,17 @@ func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Upgrade mapped worktree", sessionCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Upgrade mapped worktree", sessionCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, sessionCwd, liveSessionID+".jsonl", content,
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
-	require.NoError(t, env.db.UpsertSessionWithProjectIdentity(ctx,
+	require.NoError(t, env.DB.UpsertSessionWithProjectIdentity(ctx,
 		db.Session{
 			ID: orphanSessionID, Project: targetProject,
 			Machine: "local", Agent: "claude", Cwd: "/archived/worktree",
@@ -3916,8 +3533,8 @@ func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 		targetProject,
 	))
 
-	dbPath := env.db.Path()
-	require.NoError(t, env.db.CloseConnections(ctx), "CloseConnections")
+	dbPath := env.DB.Path()
+	require.NoError(t, env.DB.CloseConnections(ctx), "CloseConnections")
 	raw, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err, "open legacy archive")
 	require.Less(t, legacyDataVersion, db.CurrentDataVersion(),
@@ -3931,9 +3548,9 @@ func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 	)
 	require.NoError(t, err, "simulate legacy mapped snapshots")
 	require.NoError(t, raw.Close(), "close legacy archive")
-	require.NoError(t, env.db.Reopen(), "Reopen")
+	require.NoError(t, env.DB.Reopen(), "Reopen")
 
-	before, err := env.db.ListSessionProjectIdentitySnapshots(ctx)
+	before, err := env.DB.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err, "list legacy snapshots")
 	require.Len(t, before, 2)
 	for _, snapshot := range before {
@@ -3941,14 +3558,14 @@ func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 			"fixture must represent target-labelled legacy evidence")
 	}
 
-	stats := env.engine.ResyncAll(ctx, nil)
+	stats := env.Engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
 	require.Equal(t, 1, stats.Synced)
 	require.Equal(t, 1, stats.OrphanedCopied)
-	assertSessionProject(t, env.db, liveSessionID, targetProject)
-	assertSessionProject(t, env.db, orphanSessionID, targetProject)
+	assertSessionProject(t, env.DB, liveSessionID, targetProject)
+	assertSessionProject(t, env.DB, orphanSessionID, targetProject)
 
-	after, err := env.db.ListSessionProjectIdentitySnapshots(ctx)
+	after, err := env.DB.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err, "list upgraded snapshots")
 	require.Len(t, after, 1,
 		"unreconstructable orphan evidence must be discarded")
@@ -3959,12 +3576,12 @@ func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 
 func TestSyncSingleSessionAppliesWorktreeProjectMapping(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
-	_, err := env.db.CreateWorktreeProjectMapping(
+	_, err := env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -3976,22 +3593,22 @@ func TestSyncSingleSessionAppliesWorktreeProjectMapping(t *testing.T) {
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped single", sessionCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped single", sessionCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree-single.jsonl", content,
 	)
 
-	err = env.engine.SyncSingleSession(
+	err = env.Engine.SyncSingleSession(
 		"mapped-worktree-single",
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	assertSessionProject(
-		t, env.db, "mapped-worktree-single", "canonical_app",
+		t, env.DB, "mapped-worktree-single", "canonical_app",
 	)
 }
 
@@ -3999,27 +3616,27 @@ func TestSyncSingleSessionSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped after initial sync", sessionCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped after initial sync", sessionCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree-single-skip.jsonl", content,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	before, err := env.db.GetSession(
+	before, err := env.DB.GetSession(
 		t.Context(), "mapped-worktree-single-skip",
 	)
 	require.NoError(t, err, "GetSession before mapping")
@@ -4027,7 +3644,7 @@ func TestSyncSingleSessionSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	require.NotEqual(t, "canonical_app", before.Project, "project before mapping = %q, want stale project", before.Project)
 	require.Nil(t, before.LocalModifiedAt, "local_modified_at before mapping = %v, want nil", before.LocalModifiedAt)
 
-	_, err = env.db.CreateWorktreeProjectMapping(
+	_, err = env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -4038,12 +3655,12 @@ func TestSyncSingleSessionSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	)
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
-	err = env.engine.SyncSingleSession(
+	err = env.Engine.SyncSingleSession(
 		"mapped-worktree-single-skip",
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
-	after, err := env.db.GetSession(
+	after, err := env.DB.GetSession(
 		t.Context(), "mapped-worktree-single-skip",
 	)
 	require.NoError(t, err, "GetSession after skipped sync")
@@ -4055,33 +3672,33 @@ func TestSyncAllSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped during normal skip", sessionCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped during normal skip", sessionCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree-syncall-skip.jsonl", content,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	before, err := env.db.GetSession(
+	before, err := env.DB.GetSession(
 		t.Context(), "mapped-worktree-syncall-skip",
 	)
 	require.NoError(t, err, "GetSession before mapping")
 	require.NotNil(t, before, "session missing before mapping")
 	require.NotEqual(t, "canonical_app", before.Project, "project before mapping = %q, want stale project", before.Project)
-	_, err = env.db.CreateWorktreeProjectMapping(
+	_, err = env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -4092,13 +3709,13 @@ func TestSyncAllSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	)
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        0,
 		Skipped:       1,
 	})
 
-	after, err := env.db.GetSession(
+	after, err := env.DB.GetSession(
 		t.Context(), "mapped-worktree-syncall-skip",
 	)
 	require.NoError(t, err, "GetSession after skipped sync")
@@ -4110,38 +3727,38 @@ func TestSyncPathsSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped during path skip", sessionCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped during path skip", sessionCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	path := env.writeClaudeSessionForProject(
+	path := env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree-syncpaths-skip.jsonl", content,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	before, err := env.db.GetSession(
+	before, err := env.DB.GetSession(
 		t.Context(), "mapped-worktree-syncpaths-skip",
 	)
 	require.NoError(t, err, "GetSession before mapping")
 	require.NotNil(t, before, "session missing before mapping")
 	require.NotEqual(t, "canonical_app", before.Project, "project before mapping = %q, want stale project", before.Project)
-	beforeFull, err := env.db.GetSessionFull(
+	beforeFull, err := env.DB.GetSessionFull(
 		t.Context(), "mapped-worktree-syncpaths-skip",
 	)
 	require.NoError(t, err, "GetSessionFull before mapping")
 
-	_, err = env.db.CreateWorktreeProjectMapping(
+	_, err = env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -4152,9 +3769,9 @@ func TestSyncPathsSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	)
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	after, err := env.db.GetSessionFull(
+	after, err := env.DB.GetSessionFull(
 		t.Context(),
 		"mapped-worktree-syncpaths-skip",
 	)
@@ -4170,7 +3787,7 @@ func TestSyncPathsSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 
 func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 	t.Parallel()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	ctx := t.Context()
@@ -4178,7 +3795,7 @@ func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 		ID: "session", Machine: "archive.example", Agent: "claude",
 		Project: "branch", Cwd: "/worktrees/service/branch",
 	}))
-	draft := db.WorktreeReclassificationDraft{
+	draft := projectdb.WorktreeReclassificationDraft{
 		Machine: "archive.example", PathPrefix: "/worktrees/service",
 		Project: "service", Enabled: true,
 	}
@@ -4227,32 +3844,32 @@ func TestSyncSingleSessionIncrementalAppliesWorktreeProjectMapping(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
 	initial := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped after append", sessionCwd).
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped after append", sessionCwd).
 		String()
 
-	path := env.writeClaudeSessionForProject(
+	path := env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree-single-incremental.jsonl", initial,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	before, err := env.db.GetSession(
+	before, err := env.DB.GetSession(
 		t.Context(), "mapped-worktree-single-incremental",
 	)
 	require.NoError(t, err, "GetSession before mapping")
 	require.NotNil(t, before, "session missing before mapping")
 	require.NotEqual(t, "canonical_app", before.Project, "project before mapping = %q, want stale project", before.Project)
-	_, err = env.db.CreateWorktreeProjectMapping(
+	_, err = env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -4264,20 +3881,20 @@ func TestSyncSingleSessionIncrementalAppliesWorktreeProjectMapping(
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
 	appended := initial + testjsonl.NewSessionBuilder().
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(appended), 0o644), "WriteFile")
 
-	err = env.engine.SyncSingleSession(
+	err = env.Engine.SyncSingleSession(
 		"mapped-worktree-single-incremental",
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
-	assertSessionMessageCount(
-		t, env.db, "mapped-worktree-single-incremental", 2,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "mapped-worktree-single-incremental", 2,
 	)
 	assertSessionProject(
-		t, env.db, "mapped-worktree-single-incremental", "canonical_app",
+		t, env.DB, "mapped-worktree-single-incremental", "canonical_app",
 	)
 }
 
@@ -4285,32 +3902,32 @@ func TestSyncAllIncrementalAppliesWorktreeProjectMapping(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
 	initial := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped during normal append", sessionCwd).
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped during normal append", sessionCwd).
 		String()
 
-	path := env.writeClaudeSessionForProject(
+	path := env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree-syncall-incremental.jsonl", initial,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	before, err := env.db.GetSession(
+	before, err := env.DB.GetSession(
 		t.Context(), "mapped-worktree-syncall-incremental",
 	)
 	require.NoError(t, err, "GetSession before mapping")
 	require.NotNil(t, before, "session missing before mapping")
 	require.NotEqual(t, "canonical_app", before.Project, "project before mapping = %q, want stale project", before.Project)
-	_, err = env.db.CreateWorktreeProjectMapping(
+	_, err = env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -4322,21 +3939,21 @@ func TestSyncAllIncrementalAppliesWorktreeProjectMapping(
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
 	appended := initial + testjsonl.NewSessionBuilder().
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(appended), 0o644), "WriteFile")
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	assertSessionMessageCount(
-		t, env.db, "mapped-worktree-syncall-incremental", 2,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "mapped-worktree-syncall-incremental", 2,
 	)
 	assertSessionProject(
-		t, env.db, "mapped-worktree-syncall-incremental", "canonical_app",
+		t, env.DB, "mapped-worktree-syncall-incremental", "canonical_app",
 	)
 }
 
@@ -4344,12 +3961,12 @@ func TestResyncAllAppliesWorktreeProjectMappingDuringBulkWrites(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	root := t.TempDir()
 	worktreePrefix := filepath.Join(root, "my-app.worktrees")
 	sessionCwd := filepath.Join(worktreePrefix, "feature-login")
-	_, err := env.db.CreateWorktreeProjectMapping(
+	_, err := env.DB.CreateWorktreeProjectMapping(
 		t.Context(),
 		db.WorktreeProjectMapping{
 			Machine:    "local",
@@ -4361,21 +3978,21 @@ func TestResyncAllAppliesWorktreeProjectMappingDuringBulkWrites(
 	require.NoError(t, err, "CreateWorktreeProjectMapping")
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Worktree mapped by resync", sessionCwd).
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "Worktree mapped by resync", sessionCwd).
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
 
-	env.writeClaudeSessionForProject(
+	env.WriteClaudeSessionForProject(
 		t, sessionCwd,
 		"mapped-worktree-resync.jsonl", content,
 	)
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %+v", stats)
 	require.Equal(t, 1, stats.Synced, "ResyncAll synced = %d, want 1: %+v", stats.Synced, stats)
 
 	assertSessionProject(
-		t, env.db, "mapped-worktree-resync", "canonical_app",
+		t, env.DB, "mapped-worktree-resync", "canonical_app",
 	)
 }
 
@@ -4383,22 +4000,22 @@ func TestResyncAllWithOptionsIngestsContributors(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
+	env := syncenv.SetupAgentDirs(t, parser.AgentClaude, []string{localRoot})
 
 	localPath := filepath.Join(localRoot, "project-local", "local-session.jsonl")
 	remotePath := filepath.Join(remoteRoot, "project-remote", "remote-session.jsonl")
 	dbtest.WriteTestFile(t, localPath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "local rebuild message").String()))
+		AddClaudeUser(syncenv.TsZero, "local rebuild message").String()))
 	dbtest.WriteTestFile(t, remotePath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarlyS1, "remote rebuild message").String()))
+		AddClaudeUser(syncenv.TsEarlyS1, "remote rebuild message").String()))
 	olderPath := filepath.Join(localRoot, "archived", "older-active.jsonl")
 	dbtest.WriteTestFile(t, olderPath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "older active archive message").String()))
-	require.Equal(t, 2, env.engine.SyncAll(t.Context(), nil).Synced)
+		AddClaudeUser(syncenv.TsEarly, "older active archive message").String()))
+	require.Equal(t, 2, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, os.Remove(olderPath))
 	observedBeforeSwap := false
 
-	stats, err := env.engine.ResyncAllWithOptions(
+	stats, err := env.Engine.ResyncAllWithOptions(
 		t.Context(), nil, sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "remote-host",
 			Config: sync.EngineConfig{
@@ -4408,21 +4025,21 @@ func TestResyncAllWithOptionsIngestsContributors(t *testing.T) {
 				PathRewriter: func(path string) string { return "remote:" + path },
 				Ephemeral:    true,
 			},
-			AfterSync: func(_ *sync.Engine, tempDB *db.DB) error {
+			AfterSync: func(_ *sync.Engine, tempDB *archivedb.DB) error {
 				observedBeforeSwap = true
-				assert.NotEqual(t, env.db.Path(), tempDB.Path())
-				assert.Equal(t, env.db.Path()+"-resync", tempDB.Path())
+				assert.NotEqual(t, env.DB.Path(), tempDB.Path())
+				assert.Equal(t, env.DB.Path()+"-resync", tempDB.Path())
 
-				older, getErr := env.db.GetSession(t.Context(), "older-active")
+				older, getErr := env.DB.GetSession(t.Context(), "older-active")
 				require.NoError(t, getErr)
 				require.NotNil(t, older, "active archive lost old row before swap")
-				assertMessageContent(t, env.db, "older-active", "older active archive message")
-				page, searchErr := env.db.Search(t.Context(), db.SearchFilter{
+				assertMessageContent(t, env.DB, "older-active", "older active archive message")
+				page, searchErr := env.DB.Search(t.Context(), db.SearchFilter{
 					Query: "older active archive message", Limit: 5,
 				})
 				require.NoError(t, searchErr)
 				require.Len(t, page.Results, 1, "active search changed before swap")
-				remote, getErr := env.db.GetSession(t.Context(), "remote~remote-session")
+				remote, getErr := env.DB.GetSession(t.Context(), "remote~remote-session")
 				require.NoError(t, getErr)
 				assert.Nil(t, remote, "contributor row reached active DB before swap")
 
@@ -4442,26 +4059,26 @@ func TestResyncAllWithOptionsIngestsContributors(t *testing.T) {
 	assert.Equal(t, 2, stats.Synced)
 	assert.Equal(t, 1, stats.OrphanedCopied)
 
-	local, err := env.db.GetSession(t.Context(), "local-session")
+	local, err := env.DB.GetSession(t.Context(), "local-session")
 	require.NoError(t, err)
 	require.NotNil(t, local)
 	assert.Equal(t, "local", local.Machine)
-	remote, err := env.db.GetSession(t.Context(), "remote~remote-session")
+	remote, err := env.DB.GetSession(t.Context(), "remote~remote-session")
 	require.NoError(t, err)
 	require.NotNil(t, remote)
 	assert.Equal(t, "remote-host", remote.Machine)
-	assert.Equal(t, "remote:"+remotePath, env.db.GetSessionFilePath(t.Context(), remote.ID))
-	older, err := env.db.GetSession(t.Context(), "older-active")
+	assert.Equal(t, "remote:"+remotePath, env.DB.GetSessionFilePath(t.Context(), remote.ID))
+	older, err := env.DB.GetSession(t.Context(), "older-active")
 	require.NoError(t, err)
 	require.NotNil(t, older)
 
 	for _, query := range []string{"local rebuild message", "remote rebuild message"} {
-		page, searchErr := env.db.Search(t.Context(), db.SearchFilter{Query: query, Limit: 5})
+		page, searchErr := env.DB.Search(t.Context(), db.SearchFilter{Query: query, Limit: 5})
 		require.NoError(t, searchErr)
 		assert.Len(t, page.Results, 1, query)
 	}
 	require.Len(t, stats.RebuildPhases, 2)
-	require.Len(t, env.engine.LastSyncStats().RebuildPhases, 2)
+	require.Len(t, env.Engine.LastSyncStats().RebuildPhases, 2)
 	assert.Equal(t, "local", stats.RebuildPhases[0].Contributor)
 	assert.EqualValues(t, 1, stats.RebuildPhases[0].BatchedWrites)
 	assert.Equal(t, "remote-host", stats.RebuildPhases[1].Contributor)
@@ -4472,24 +4089,24 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
+	env := syncenv.SetupAgentDirs(t, parser.AgentClaude, []string{localRoot})
 	oldPath := filepath.Join(localRoot, "old-project", "old-session.jsonl")
 	dbtest.WriteTestFile(t, oldPath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "durable old archive message").String()))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+		AddClaudeUser(syncenv.TsZero, "durable old archive message").String()))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, os.Remove(oldPath))
 	newPath := filepath.Join(localRoot, "new-project", "new-session.jsonl")
 	dbtest.WriteTestFile(t, newPath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarlyS1, "partial replacement message").String()))
+		AddClaudeUser(syncenv.TsEarlyS1, "partial replacement message").String()))
 	remotePath := filepath.Join(remoteRoot, "remote-project", "remote-session.jsonl")
 	dbtest.WriteTestFile(t, remotePath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarlyS5, "partial remote message").String()))
+		AddClaudeUser(syncenv.TsEarlyS5, "partial remote message").String()))
 
 	afterSyncErr := errors.New("after sync failed")
 	afterFailureErr := errors.New("after failure failed")
-	var failureDB *db.DB
+	var failureDB *archivedb.DB
 	var failureWriterClosed bool
-	stats, err := env.engine.ResyncAllWithOptions(t.Context(), nil,
+	stats, err := env.Engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "broken-remote",
 			Config: sync.EngineConfig{
@@ -4498,8 +4115,8 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 				IDPrefix:  "broken~",
 				Ephemeral: true,
 			},
-			AfterSync: func(*sync.Engine, *db.DB) error { return afterSyncErr },
-			AfterFailure: func(_ *sync.Engine, activeDB *db.DB) error {
+			AfterSync: func(*sync.Engine, *archivedb.DB) error { return afterSyncErr },
+			AfterFailure: func(_ *sync.Engine, activeDB *archivedb.DB) error {
 				failureDB = activeDB
 				failureWriterClosed = activeDB.WriterClosed()
 				if persistErr := activeDB.ReplaceRemoteSkippedFiles(t.Context(),
@@ -4519,39 +4136,39 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 	require.ErrorIs(t, err, afterFailureErr)
 	assert.Contains(t, stats.Warnings,
 		`resync contributor "broken-remote" failed: after sync failed`)
-	assert.Same(t, env.db, failureDB)
+	assert.Same(t, env.DB, failureDB)
 	assert.False(t, failureWriterClosed,
 		"AfterFailure must receive a writable active archive")
-	retryState, loadErr := env.db.LoadRemoteSkippedFiles(t.Context(), "broken-remote")
+	retryState, loadErr := env.DB.LoadRemoteSkippedFiles(t.Context(), "broken-remote")
 	require.NoError(t, loadErr)
 	assert.Equal(t, map[string]int64{"retry.jsonl": 42}, retryState)
 
-	oldSession, getErr := env.db.GetSession(t.Context(), "old-session")
+	oldSession, getErr := env.DB.GetSession(t.Context(), "old-session")
 	require.NoError(t, getErr)
 	require.NotNil(t, oldSession)
-	newSession, getErr := env.db.GetSession(t.Context(), "new-session")
+	newSession, getErr := env.DB.GetSession(t.Context(), "new-session")
 	require.NoError(t, getErr)
 	assert.Nil(t, newSession)
-	page, searchErr := env.db.Search(t.Context(), db.SearchFilter{
+	page, searchErr := env.DB.Search(t.Context(), db.SearchFilter{
 		Query: "durable old archive message", Limit: 5,
 	})
 	require.NoError(t, searchErr)
 	require.Len(t, page.Results, 1)
-	assert.NoFileExists(t, env.db.Path()+"-resync")
-	assert.NoFileExists(t, env.db.Path()+"-resync-wal")
-	assert.NoFileExists(t, env.db.Path()+"-resync-shm")
+	assert.NoFileExists(t, env.DB.Path()+"-resync")
+	assert.NoFileExists(t, env.DB.Path()+"-resync-wal")
+	assert.NoFileExists(t, env.DB.Path()+"-resync-shm")
 }
 
 func TestResyncEmptyContributorDoesNotAbortNonEmptyLocalRebuild(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
 	emptyRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
+	env := syncenv.SetupAgentDirs(t, parser.AgentClaude, []string{localRoot})
 	dbtest.WriteTestFile(t, filepath.Join(localRoot, "project", "local.jsonl"),
 		[]byte(testjsonl.NewSessionBuilder().
-			AddClaudeUser(tsZero, "nonempty local rebuild").String()))
+			AddClaudeUser(syncenv.TsZero, "nonempty local rebuild").String()))
 
-	stats, err := env.engine.ResyncAllWithOptions(t.Context(), nil,
+	stats, err := env.Engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "empty",
 			Config: sync.EngineConfig{
@@ -4566,27 +4183,27 @@ func TestResyncEmptyContributorDoesNotAbortNonEmptyLocalRebuild(t *testing.T) {
 	assert.Equal(t, 1, stats.Synced)
 	assert.EqualValues(t, 1, stats.RebuildPhases[0].BatchedWrites)
 	assert.Zero(t, stats.RebuildPhases[1].BatchedWrites)
-	assertSessionMessageCount(t, env.db, "local", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "local", 1)
 }
 
 func TestResyncAllExcludesExistingClaudeUsageProbe(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	const sessionID = "usage-probe"
 	usageCmd := "<command-name>/usage</command-name>\n" +
 		"            <command-message>usage</command-message>\n" +
 		"            <command-args></command-args>"
-	content := testjsonl.ClaudeUserJSON(usageCmd, tsEarly)
-	path := env.writeClaudeSession(
+	content := testjsonl.ClaudeUserJSON(usageCmd, syncenv.TsEarly)
+	path := env.WriteClaudeSession(
 		t, "ClaudeProbe", sessionID+".jsonl", content,
 	)
 
 	size := int64(len(content))
 	mtime := time.Now().Add(-time.Hour).UnixNano()
 	firstMessage := "/usage"
-	startedAt := tsEarly
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	startedAt := syncenv.TsEarly
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               sessionID,
 		Project:          "ClaudeProbe",
 		Machine:          "local",
@@ -4600,25 +4217,25 @@ func TestResyncAllExcludesExistingClaudeUsageProbe(t *testing.T) {
 		FileSize:         &size,
 		FileMtime:        &mtime,
 	}), "seed stale /usage probe row")
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(),
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(),
 		sessionID, db.CurrentDataVersion()-1,
 	), "seed stale data_version")
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %+v", stats)
 	assert.Equal(t, 0, stats.OrphanedCopied,
 		"usage probe must not be copied back as an orphan")
 
-	got, err := env.db.GetSession(t.Context(), sessionID)
+	got, err := env.DB.GetSession(t.Context(), sessionID)
 	require.NoError(t, err, "GetSession after ResyncAll")
 	assert.Nil(t, got, "stale /usage probe row must be excluded")
-	assert.False(t, env.db.IsSessionExcluded(t.Context(), sessionID),
+	assert.False(t, env.DB.IsSessionExcluded(t.Context(), sessionID),
 		"parser exclusions must not become permanent user deletions")
 }
 
 func TestResyncAllTombstonesOmittedStaleClaudeFork(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	original := strings.Join([]string{
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"orig-resync","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"orig-resync","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
@@ -4627,14 +4244,14 @@ func TestResyncAllTombstonesOmittedStaleClaudeFork(t *testing.T) {
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"fork-resync","sessionKind":"bg","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"fork-resync","sessionKind":"bg","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
 	}, "\n") + "\n"
-	env.writeClaudeSession(t, "project", "orig-resync.jsonl", original)
-	forkPath := env.writeClaudeSession(
+	env.WriteClaudeSession(t, "project", "orig-resync.jsonl", original)
+	forkPath := env.WriteClaudeSession(
 		t, "project", "fork-resync.jsonl", pureReplay,
 	)
 
 	parentID := "fork-resync"
 	staleID := parentID + "-11111111-2222-4333-8444-555555555555"
-	result, err := env.db.WriteSessionBatch([]db.SessionBatchWrite{{
+	result, err := env.DB.WriteSessionBatch([]db.SessionBatchWrite{{
 		Session: db.Session{
 			ID:               staleID,
 			Project:          "project",
@@ -4653,20 +4270,20 @@ func TestResyncAllTombstonesOmittedStaleClaudeFork(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
-	require.NoError(t, env.db.BaselineActiveSessionSourceOwnerships(
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
+	require.NoError(t, env.DB.BaselineActiveSessionSourceOwnerships(
 		t.Context(), []db.SessionSourceOwnership{{
 			ID: staleID, Machine: "local", Agent: "claude", FilePath: forkPath,
 		}},
 	))
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %+v", stats)
 
-	stale, err := env.db.GetSessionFull(t.Context(), staleID)
+	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
-	messages, err := env.db.GetAllMessages(t.Context(), staleID)
+	syncfixture.AssertSourceMissingState(t, stale)
+	messages, err := env.DB.GetAllMessages(t.Context(), staleID)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "archived fork message", messages[0].Content)
@@ -4676,9 +4293,9 @@ func TestResyncContributorTombstonesOmittedStaleClaudeFork(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
+	env := syncenv.SetupAgentDirs(t, parser.AgentClaude, []string{localRoot})
 	dbtest.WriteTestFile(t, filepath.Join(localRoot, "local", "local.jsonl"),
-		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(tsZero, "local").String()))
+		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsZero, "local").String()))
 	pureReplay := strings.Join([]string{
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"fork-remote","sessionKind":"bg","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"fork-remote","sessionKind":"bg","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
@@ -4689,7 +4306,7 @@ func TestResyncContributorTombstonesOmittedStaleClaudeFork(t *testing.T) {
 
 	parentID := "remote~fork-remote"
 	staleID := parentID + "-11111111-2222-4333-8444-555555555555"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               staleID,
 		Project:          "remote",
 		Machine:          "remote",
@@ -4698,14 +4315,14 @@ func TestResyncContributorTombstonesOmittedStaleClaudeFork(t *testing.T) {
 		RelationshipType: "fork",
 		FilePath:         &storedPath,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
-	require.NoError(t, env.db.BaselineActiveSessionSourceOwnerships(
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
+	require.NoError(t, env.DB.BaselineActiveSessionSourceOwnerships(
 		t.Context(), []db.SessionSourceOwnership{{
 			ID: staleID, Machine: "remote", Agent: "claude", FilePath: storedPath,
 		}},
 	))
 
-	stats, err := env.engine.ResyncAllWithOptions(t.Context(), nil,
+	stats, err := env.Engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "remote",
 			Config: sync.EngineConfig{
@@ -4717,39 +4334,39 @@ func TestResyncContributorTombstonesOmittedStaleClaudeFork(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, stats.Aborted, "resync aborted: %+v", stats)
 
-	stale, err := env.db.GetSessionFull(t.Context(), staleID)
+	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestResyncContributorExclusionIsNotRestoredAsOrphan(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
+	env := syncenv.SetupAgentDirs(t, parser.AgentClaude, []string{localRoot})
 	dbtest.WriteTestFile(t, filepath.Join(localRoot, "local", "local.jsonl"),
-		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(tsZero, "local").String()))
+		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsZero, "local").String()))
 
 	const rawID = "remote-usage-probe"
 	const storedID = "remote~remote-usage-probe"
 	usageCmd := "<command-name>/usage</command-name>\n" +
 		"<command-message>usage</command-message>\n<command-args></command-args>"
-	content := testjsonl.ClaudeUserJSON(usageCmd, tsEarly)
+	content := testjsonl.ClaudeUserJSON(usageCmd, syncenv.TsEarly)
 	path := filepath.Join(remoteRoot, "remote", rawID+".jsonl")
 	dbtest.WriteTestFile(t, path, []byte(content))
 	storedPath := "remote:" + path
 	size := int64(len(content))
 	mtime := time.Now().Add(-time.Hour).UnixNano()
 	firstMessage := "/usage"
-	startedAt := tsEarly
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	startedAt := syncenv.TsEarly
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID: storedID, Project: "remote", Machine: "remote", Agent: string(parser.AgentClaude),
 		FirstMessage: &firstMessage, StartedAt: &startedAt, EndedAt: &startedAt,
 		MessageCount: 1, UserMessageCount: 1, FilePath: &storedPath,
 		FileSize: &size, FileMtime: &mtime,
 	}))
 
-	stats, err := env.engine.ResyncAllWithOptions(t.Context(), nil,
+	stats, err := env.Engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "remote",
 			Config: sync.EngineConfig{
@@ -4761,7 +4378,7 @@ func TestResyncContributorExclusionIsNotRestoredAsOrphan(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, stats.Aborted, "resync aborted: %+v", stats)
 	assert.Zero(t, stats.OrphanedCopied)
-	got, getErr := env.db.GetSession(t.Context(), storedID)
+	got, getErr := env.DB.GetSession(t.Context(), storedID)
 	require.NoError(t, getErr)
 	assert.Nil(t, got)
 }
@@ -4770,43 +4387,43 @@ func TestResyncContributorPreservesPinnedAndTrashedRemoteState(t *testing.T) {
 	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
+	env := syncenv.SetupAgentDirs(t, parser.AgentClaude, []string{localRoot})
 	dbtest.WriteTestFile(t, filepath.Join(localRoot, "local", "local.jsonl"),
-		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(tsZero, "local").String()))
+		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsZero, "local").String()))
 	remotePath := filepath.Join(remoteRoot, "remote", "remote-trash.jsonl")
 	dbtest.WriteTestFile(t, remotePath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "preserved remote prompt").
-		AddClaudeAssistant(tsEarlyS1, "preserved remote reply").String()))
+		AddClaudeUser(syncenv.TsEarly, "preserved remote prompt").
+		AddClaudeAssistant(syncenv.TsEarlyS1, "preserved remote reply").String()))
 	remoteConfig := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {remoteRoot}},
 		Machine:   "remote", IDPrefix: "remote~", Ephemeral: true,
 		PathRewriter: func(path string) string { return "remote:" + path },
 	}
-	remoteEngine := sync.NewEngine(t.Context(), env.db, remoteConfig)
+	remoteEngine := sync.NewEngine(t.Context(), env.DB, remoteConfig)
 	require.Equal(t, 1, remoteEngine.SyncAll(t.Context(), nil).Synced)
 	remoteEngine.Close()
-	msgs := fetchMessages(t, env.db, "remote~remote-trash")
+	msgs := syncenv.FetchMessages(t, env.DB, "remote~remote-trash")
 	require.Len(t, msgs, 2)
 	note := "keep this remote message"
-	_, err := env.db.PinMessage(t.Context(), "remote~remote-trash", msgs[1].ID, &note)
+	_, err := env.DB.PinMessage(t.Context(), "remote~remote-trash", msgs[1].ID, &note)
 	require.NoError(t, err)
-	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "remote~remote-trash"))
+	require.NoError(t, env.DB.SoftDeleteSession(t.Context(), "remote~remote-trash"))
 
-	stats, err := env.engine.ResyncAllWithOptions(t.Context(), nil,
+	stats, err := env.Engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "remote", Config: remoteConfig,
 		}}})
 	require.NoError(t, err)
 	require.False(t, stats.Aborted, "resync aborted: %+v", stats)
-	full, err := env.db.GetSessionFull(t.Context(), "remote~remote-trash")
+	full, err := env.DB.GetSessionFull(t.Context(), "remote~remote-trash")
 	require.NoError(t, err)
 	require.NotNil(t, full)
 	assert.NotNil(t, full.DeletedAt)
-	preservedMessages := fetchMessages(t, env.db, "remote~remote-trash")
+	preservedMessages := syncenv.FetchMessages(t, env.DB, "remote~remote-trash")
 	require.Len(t, preservedMessages, 2)
 	assert.Equal(t, "preserved remote prompt", preservedMessages[0].Content)
 	assert.Equal(t, "preserved remote reply", preservedMessages[1].Content)
-	pins, err := env.db.ListPinnedMessages(t.Context(), "remote~remote-trash", "")
+	pins, err := env.DB.ListPinnedMessages(t.Context(), "remote~remote-trash", "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	require.NotNil(t, pins[0].Note)
@@ -5167,30 +4784,30 @@ func TestResyncContributorPreservesAnnotationsOrphansAndOtherHosts(t *testing.T)
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	otherRoot := t.TempDir()
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
+	env := syncenv.SetupAgentDirs(t, parser.AgentClaude, []string{localRoot})
 	dbtest.WriteTestFile(t, filepath.Join(localRoot, "local", "local.jsonl"),
-		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(tsZero, "local").String()))
+		[]byte(testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsZero, "local").String()))
 	remoteCurrent := filepath.Join(remoteRoot, "remote", "annotated.jsonl")
 	remoteOrphan := filepath.Join(remoteRoot, "remote", "remote-orphan.jsonl")
 	dbtest.WriteTestFile(t, remoteCurrent, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "annotated remote").String()))
+		AddClaudeUser(syncenv.TsEarly, "annotated remote").String()))
 	dbtest.WriteTestFile(t, remoteOrphan, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarlyS1, "remote orphan").String()))
+		AddClaudeUser(syncenv.TsEarlyS1, "remote orphan").String()))
 	remoteConfig := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {remoteRoot}},
 		Machine:   "remote", IDPrefix: "remote~", Ephemeral: true,
 	}
-	remoteEngine := sync.NewEngine(t.Context(), env.db, remoteConfig)
+	remoteEngine := sync.NewEngine(t.Context(), env.DB, remoteConfig)
 	require.Equal(t, 2, remoteEngine.SyncAll(t.Context(), nil).Synced)
 	remoteEngine.Close()
 	annotation := "user annotation survives"
-	require.NoError(t, env.db.RenameSession(t.Context(), "remote~annotated", &annotation))
+	require.NoError(t, env.DB.RenameSession(t.Context(), "remote~annotated", &annotation))
 	require.NoError(t, os.Remove(remoteOrphan))
 
 	otherPath := filepath.Join(otherRoot, "other", "other-host.jsonl")
 	dbtest.WriteTestFile(t, otherPath, []byte(testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarlyS5, "other host archive").String()))
-	otherEngine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AddClaudeUser(syncenv.TsEarlyS5, "other host archive").String()))
+	otherEngine := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {otherRoot}},
 		Machine:   "other", IDPrefix: "other~", Ephemeral: true,
 	})
@@ -5198,20 +4815,20 @@ func TestResyncContributorPreservesAnnotationsOrphansAndOtherHosts(t *testing.T)
 	otherEngine.Close()
 	require.NoError(t, os.Remove(otherPath))
 
-	stats, err := env.engine.ResyncAllWithOptions(t.Context(), nil,
+	stats, err := env.Engine.ResyncAllWithOptions(t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "remote", Config: remoteConfig,
 		}}})
 	require.NoError(t, err)
 	require.False(t, stats.Aborted, "resync aborted: %+v", stats)
 	assert.Equal(t, 2, stats.OrphanedCopied)
-	annotated, err := env.db.GetSession(t.Context(), "remote~annotated")
+	annotated, err := env.DB.GetSession(t.Context(), "remote~annotated")
 	require.NoError(t, err)
 	require.NotNil(t, annotated)
 	require.NotNil(t, annotated.DisplayName)
 	assert.Equal(t, annotation, *annotated.DisplayName)
 	for _, id := range []string{"remote~remote-orphan", "other~other-host"} {
-		session, getErr := env.db.GetSession(t.Context(), id)
+		session, getErr := env.DB.GetSession(t.Context(), id)
 		require.NoError(t, getErr)
 		assert.NotNil(t, session, id)
 	}
@@ -5219,41 +4836,41 @@ func TestResyncContributorPreservesAnnotationsOrphansAndOtherHosts(t *testing.T)
 
 func TestSyncEngineCodex(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, "test-uuid", "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Add tests").
-		AddCodexMessage(tsEarlyS5, "assistant", "Adding test coverage.").
+		AddCodexMeta(syncenv.TsEarly, "test-uuid", "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Add tests").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "Adding test coverage.").
 		String()
 
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-test-uuid.jsonl", content,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
 
-	assertSessionProject(t, env.db, "codex:test-uuid", "api")
-	assertSessionState(t, env.db, "codex:test-uuid", func(sess *db.Session) {
+	assertSessionProject(t, env.DB, "codex:test-uuid", "api")
+	syncenv.AssertSessionState(t, env.DB, "codex:test-uuid", func(sess *db.Session) {
 		assert.Equal(t, "codex", sess.Agent, "agent = %q", sess.Agent)
 	})
 }
 
 func TestSyncEngineCodexSubagentLineage(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 	const (
 		parentID = "01900000-0000-7000-8000-000000000001"
 		childID  = "01900000-0000-7000-8000-000000000002"
 	)
 
 	parentContent := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(parentID, "/tmp/project", "user", tsEarly),
-		testjsonl.CodexMsgJSON("user", "delegate the task", tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON(parentID, "/tmp/project", "user", syncenv.TsEarly),
+		testjsonl.CodexMsgJSON("user", "delegate the task", syncenv.TsEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
 			"spawn_agent", "call_spawn",
-			map[string]any{"task_name": "identity_lifecycle"}, tsEarlyS5,
+			map[string]any{"task_name": "identity_lifecycle"}, syncenv.TsEarlyS5,
 		),
 	)
 	childContent := testjsonl.JoinJSONL(
@@ -5266,27 +4883,27 @@ func TestSyncEngineCodexSubagentLineage(t *testing.T) {
 		),
 	)
 
-	parentPath := env.writeCodexSession(
+	parentPath := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-parent.jsonl", parentContent,
 	)
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-child.jsonl", childContent,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2, Synced: 2,
 	})
 
-	assertSessionState(t, env.db, "codex:"+childID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "codex:"+childID, func(sess *db.Session) {
 		require.NotNil(t, sess.ParentSessionID)
 		assert.Equal(t, "codex:"+parentID, *sess.ParentSessionID)
 		assert.Equal(t, "subagent", sess.RelationshipType)
 	})
 
 	var linkedID sql.NullString
-	err := env.db.Reader().QueryRow(t.Context(), `
+	err := env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -5306,9 +4923,9 @@ func TestSyncEngineCodexSubagentLineage(t *testing.T) {
 	require.NoError(t, writeErr)
 	require.NoError(t, closeErr)
 
-	env.engine.SyncPaths([]string{parentPath})
+	env.Engine.SyncPaths([]string{parentPath})
 
-	err = env.db.Reader().QueryRow(t.Context(), `
+	err = env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -5321,29 +4938,29 @@ func TestSyncEngineCodexSubagentLineage(t *testing.T) {
 
 func TestSyncEngineProgress(t *testing.T) {
 	t.Parallel()
-	env := setupFocusedTestEnv(
+	env := syncenv.SetupFocused(
 		t, parser.AgentClaude, parser.AgentForge, parser.AgentPiebald,
 	)
 
 	msg := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "msg").
+		AddClaudeUser(syncenv.TsZero, "msg").
 		String()
 
 	var firstClaudePath string
 	for _, name := range []string{"a", "b", "c"} {
-		path := env.writeClaudeSession(
+		path := env.WriteClaudeSession(
 			t, "test-proj", name+".jsonl", msg,
 		)
 		if firstClaudePath == "" {
 			firstClaudePath = path
 		}
 	}
-	piebald := createPiebaldDB(t, env.piebaldDir)
-	piebald.addChat(t, 42, "Piebald", "Prompt.", "Answer.", "2026-05-01T10:05:00Z")
-	forge := createForgeDB(t, env.forgeDir)
-	forge.addConversation(
+	piebald := syncenv.CreatePiebaldDB(t, env.PiebaldDir)
+	piebald.AddChat(t, 42, "Piebald", "Prompt.", "Answer.", "2026-05-01T10:05:00Z")
+	forge := syncenv.CreateForgeDB(t, env.ForgeDir)
+	forge.AddConversation(
 		t, "progress-forge", "Forge Progress",
-		forgeTestContext("Forge prompt.", "Forge answer."),
+		syncenv.ForgeTestContext(t, "Forge prompt.", "Forge answer."),
 		"2026-05-02 09:58:15.741021507",
 		"2026-05-02 10:00:16.848497543",
 		`{"input_tokens":100,"output_tokens":10,"cached_input_tokens":20}`,
@@ -5354,7 +4971,7 @@ func TestSyncEngineProgress(t *testing.T) {
 	var last sync.Progress
 	var events []sync.Progress
 	var seenCurrent sync.Progress
-	env.engine.SyncAll(t.Context(), func(p sync.Progress) {
+	env.Engine.SyncAll(t.Context(), func(p sync.Progress) {
 		progressCalls++
 		if firstTotal == 0 {
 			firstTotal = p.SessionsTotal
@@ -5362,7 +4979,7 @@ func TestSyncEngineProgress(t *testing.T) {
 		last = p
 		events = append(events, p)
 		if seenCurrent.Phase == "" {
-			current, ok := env.engine.CurrentProgress()
+			current, ok := env.Engine.CurrentProgress()
 			require.True(t, ok, "CurrentProgress should be available during sync")
 			assert.Equal(t, p.Phase, current.Phase, "current progress phase")
 			assert.Equal(t, p.SessionsTotal, current.SessionsTotal, "current progress total")
@@ -5377,7 +4994,7 @@ func TestSyncEngineProgress(t *testing.T) {
 	assert.Equal(t, 5, last.SessionsTotal, "last progress = %d/%d, want 5/5", last.SessionsDone, last.SessionsTotal)
 	requireProgressDoneOnce(t, events, 5)
 	require.NotEmpty(t, seenCurrent.Phase, "expected progress to be observed")
-	_, ok := env.engine.CurrentProgress()
+	_, ok := env.Engine.CurrentProgress()
 	assert.False(t, ok, "CurrentProgress should be cleared after sync")
 	requireDiscoveryBeforeSyncing(t, events, false)
 
@@ -5385,7 +5002,7 @@ func TestSyncEngineProgress(t *testing.T) {
 	firstTotal = 0
 	last = sync.Progress{}
 	events = nil
-	env.engine.SyncAll(t.Context(), func(p sync.Progress) {
+	env.Engine.SyncAll(t.Context(), func(p sync.Progress) {
 		progressCalls++
 		if firstTotal == 0 {
 			firstTotal = p.SessionsTotal
@@ -5400,12 +5017,12 @@ func TestSyncEngineProgress(t *testing.T) {
 	assert.Equal(t, 5, last.SessionsTotal, "second last progress = %d/%d, want 5/5", last.SessionsDone, last.SessionsTotal)
 	requireProgressDoneOnce(t, events, 5)
 
-	env.engine.SyncPaths([]string{firstClaudePath})
-	_, ok = env.engine.CurrentProgress()
+	env.Engine.SyncPaths([]string{firstClaudePath})
+	_, ok = env.Engine.CurrentProgress()
 	assert.False(t, ok, "CurrentProgress should be cleared after SyncPaths")
 
 	var resyncEvents []sync.Progress
-	stats := env.engine.ResyncAll(t.Context(), func(p sync.Progress) {
+	stats := env.Engine.ResyncAll(t.Context(), func(p sync.Progress) {
 		resyncEvents = append(resyncEvents, p)
 	})
 	require.False(t, stats.Aborted, "resync aborted: %+v", stats.Warnings)
@@ -5439,7 +5056,7 @@ func TestSyncEngineProgress(t *testing.T) {
 		"Closing rebuilt database",
 	}, finalizingDetails)
 
-	if env.db.HasFTS(t.Context()) {
+	if env.DB.HasFTS(t.Context()) {
 		var fts sync.Progress
 		for _, event := range resyncEvents {
 			if event.Phase == sync.PhaseRebuildingSearch {
@@ -5510,52 +5127,52 @@ func requireDiscoveryBeforeSyncing(t *testing.T, events []sync.Progress, wantRes
 
 func TestSyncEngineHashSkip(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "msg1").
+		AddClaudeUser(syncenv.TsZero, "msg1").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "hash-test.jsonl", content,
 	)
 
 	// First sync
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 
 	// Verify file metadata was stored
-	size, mtime, ok := env.db.GetSessionFileInfo(t.Context(), "hash-test")
+	size, mtime, ok := env.DB.GetSessionFileInfo(t.Context(), "hash-test")
 	require.True(t, ok, "file info not stored")
 	require.NotZero(t, mtime, "mtime not stored")
 	require.NotZero(t, size, "size not stored")
 
 	// Second sync — unchanged content → skipped
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 0 + 1, Synced: 0, Skipped: 1})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 0 + 1, Synced: 0, Skipped: 1})
 
 	// Advance mtime explicitly; a same-size rewrite can share a clock tick.
 	different := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "msg2").
+		AddClaudeUser(syncenv.TsZero, "msg2").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(different), 0o644))
 	setFileMtime(t, path, mtime+int64(time.Second))
 
 	// Third sync — mtime changed → re-synced
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 }
 
 func TestSyncAllDedupesClaudeSourcesBySessionID(t *testing.T) {
 	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{liveDir, archiveDir}))
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "same logical session").
+		AddClaudeUser(syncenv.TsZero, "same logical session").
 		String()
-	livePath := env.writeSession(
+	livePath := env.WriteSession(
 		t, liveDir, filepath.Join("proj-live", "duplicate.jsonl"), content,
 	)
-	archivePath := env.writeSession(
+	archivePath := env.WriteSession(
 		t, archiveDir, filepath.Join("proj-archive", "duplicate.jsonl"), content,
 	)
 	older := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -5563,14 +5180,14 @@ func TestSyncAllDedupesClaudeSourcesBySessionID(t *testing.T) {
 	require.NoError(t, os.Chtimes(archivePath, older, older))
 	require.NoError(t, os.Chtimes(livePath, newer, newer))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 	liveInfo, err := os.Stat(livePath)
 	require.NoError(t, err)
-	storedSize, storedMtime, ok := env.db.GetSessionFileInfo(t.Context(), "duplicate")
+	storedSize, storedMtime, ok := env.DB.GetSessionFileInfo(t.Context(), "duplicate")
 	require.True(t, ok, "file info not stored")
 	assert.Equal(t, liveInfo.Size(), storedSize)
 	assert.Equal(t, liveInfo.ModTime().UnixNano(), storedMtime)
@@ -5578,7 +5195,7 @@ func TestSyncAllDedupesClaudeSourcesBySessionID(t *testing.T) {
 	touchedArchive := newer.Add(time.Second)
 	require.NoError(t, os.Chtimes(archivePath, touchedArchive, touchedArchive))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        0,
 		Skipped:       1,
@@ -5589,15 +5206,15 @@ func TestSyncChangedPathFallbackDedupesClaudeSourcesBySessionID(t *testing.T) {
 	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{liveDir, archiveDir}))
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "same logical fallback session").
+		AddClaudeUser(syncenv.TsZero, "same logical fallback session").
 		String()
-	livePath := env.writeSession(
+	livePath := env.WriteSession(
 		t, liveDir, filepath.Join("proj-live", "fallback-duplicate.jsonl"), content,
 	)
-	archivePath := env.writeSession(
+	archivePath := env.WriteSession(
 		t, archiveDir, filepath.Join("proj-archive", "fallback-duplicate.jsonl"), content,
 	)
 	older := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -5605,7 +5222,7 @@ func TestSyncChangedPathFallbackDedupesClaudeSourcesBySessionID(t *testing.T) {
 	require.NoError(t, os.Chtimes(archivePath, older, older))
 	require.NoError(t, os.Chtimes(livePath, newer, newer))
 
-	result, err := env.engine.SyncChangedPathPlanContext(
+	result, err := env.Engine.SyncChangedPathPlanContext(
 		t.Context(), sync.ChangedPathPlan{
 			FallbackProviders: []parser.AgentType{parser.AgentClaude},
 		}, nil,
@@ -5614,22 +5231,22 @@ func TestSyncChangedPathFallbackDedupesClaudeSourcesBySessionID(t *testing.T) {
 	assert.Equal(t, 1, result.FilesDiscovered)
 	assert.Equal(t, 1, result.FilesProcessed)
 	assert.Equal(t, 1, result.Stats.Synced)
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "fallback-duplicate"))
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "fallback-duplicate"))
 }
 
 func TestSyncAllClaudeDuplicateLiveGrowthBeatsUnchangedStoredArchive(t *testing.T) {
 	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{liveDir, archiveDir}))
 
 	initial := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "initial message").
+		AddClaudeUser(syncenv.TsZero, "initial message").
 		String()
-	livePath := env.writeSession(
+	livePath := env.WriteSession(
 		t, liveDir, filepath.Join("proj-live", "duplicate-grow.jsonl"), initial,
 	)
-	archivePath := env.writeSession(
+	archivePath := env.WriteSession(
 		t, archiveDir, filepath.Join("proj-archive", "duplicate-grow.jsonl"), initial,
 	)
 	older := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -5637,12 +5254,12 @@ func TestSyncAllClaudeDuplicateLiveGrowthBeatsUnchangedStoredArchive(t *testing.
 	require.NoError(t, os.Chtimes(livePath, older, older))
 	require.NoError(t, os.Chtimes(archivePath, newer, newer))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	assert.Equal(t, archivePath, env.db.GetSessionFilePath(t.Context(), "duplicate-grow"))
+	assert.Equal(t, archivePath, env.DB.GetSessionFilePath(t.Context(), "duplicate-grow"))
 
 	f, err := os.OpenFile(livePath, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
@@ -5652,28 +5269,28 @@ func TestSyncAllClaudeDuplicateLiveGrowthBeatsUnchangedStoredArchive(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "duplicate-grow"))
-	assertMessageContent(t, env.db, "duplicate-grow", "initial message", "live follow-up")
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "duplicate-grow"))
+	assertMessageContent(t, env.DB, "duplicate-grow", "initial message", "live follow-up")
 }
 
 func TestSyncAllSinceClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.T) {
 	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{liveDir, archiveDir}))
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "same logical session").
+		AddClaudeUser(syncenv.TsZero, "same logical session").
 		String()
-	livePath := env.writeSession(
+	livePath := env.WriteSession(
 		t, liveDir, filepath.Join("proj-live", "duplicate-since.jsonl"), content,
 	)
-	archivePath := env.writeSession(
+	archivePath := env.WriteSession(
 		t, archiveDir, filepath.Join("proj-archive", "duplicate-since.jsonl"), content,
 	)
 	baseTime := time.Now().Add(-3 * time.Hour)
@@ -5681,36 +5298,36 @@ func TestSyncAllSinceClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.
 	require.NoError(t, os.Chtimes(archivePath, baseTime, baseTime))
 	require.NoError(t, os.Chtimes(livePath, preferredTime, preferredTime))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "duplicate-since"))
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "duplicate-since"))
 
 	cutoff := preferredTime.Add(time.Hour)
 	touchedArchive := cutoff.Add(time.Minute)
 	require.NoError(t, os.Chtimes(archivePath, touchedArchive, touchedArchive))
 
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	assert.Zero(t, stats.Synced, "stale duplicate must not be re-synced")
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "duplicate-since"))
-	assertMessageContent(t, env.db, "duplicate-since", "same logical session")
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "duplicate-since"))
+	assertMessageContent(t, env.DB, "duplicate-since", "same logical session")
 }
 
 func TestSyncPathsClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.T) {
 	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{liveDir, archiveDir}))
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "same logical session").
+		AddClaudeUser(syncenv.TsZero, "same logical session").
 		String()
-	livePath := env.writeSession(
+	livePath := env.WriteSession(
 		t, liveDir, filepath.Join("proj-live", "duplicate-watch.jsonl"), content,
 	)
-	archivePath := env.writeSession(
+	archivePath := env.WriteSession(
 		t, archiveDir, filepath.Join("proj-archive", "duplicate-watch.jsonl"), content,
 	)
 	older := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -5718,21 +5335,21 @@ func TestSyncPathsClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.T) 
 	require.NoError(t, os.Chtimes(archivePath, older, older))
 	require.NoError(t, os.Chtimes(livePath, newer, newer))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "duplicate-watch"))
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "duplicate-watch"))
 
 	touchedArchive := newer.Add(time.Second)
 	require.NoError(t, os.Chtimes(archivePath, touchedArchive, touchedArchive))
 
-	env.engine.SyncPaths([]string{archivePath})
-	assert.Zero(t, env.engine.LastSyncStats().Synced,
+	env.Engine.SyncPaths([]string{archivePath})
+	assert.Zero(t, env.Engine.LastSyncStats().Synced,
 		"stale watcher duplicate must not be re-synced")
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "duplicate-watch"))
-	assertMessageContent(t, env.db, "duplicate-watch", "same logical session")
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "duplicate-watch"))
+	assertMessageContent(t, env.DB, "duplicate-watch", "same logical session")
 }
 
 func TestSyncAllClaudeDuplicatePathRewriterKeepsStoredPreferred(t *testing.T) {
@@ -5753,7 +5370,7 @@ func TestSyncAllClaudeDuplicatePathRewriterKeepsStoredPreferred(t *testing.T) {
 	})
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "same logical session").
+		AddClaudeUser(syncenv.TsZero, "same logical session").
 		String()
 	livePath := filepath.Join(liveDir, "proj-live", "duplicate-remote.jsonl")
 	archivePath := filepath.Join(archiveDir, "proj-archive", "duplicate-remote.jsonl")
@@ -5764,7 +5381,7 @@ func TestSyncAllClaudeDuplicatePathRewriterKeepsStoredPreferred(t *testing.T) {
 	require.NoError(t, os.Chtimes(archivePath, older, older))
 	require.NoError(t, os.Chtimes(livePath, newer, newer))
 
-	runSyncAndAssert(t, engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -5774,7 +5391,7 @@ func TestSyncAllClaudeDuplicatePathRewriterKeepsStoredPreferred(t *testing.T) {
 	touchedArchive := newer.Add(time.Second)
 	require.NoError(t, os.Chtimes(archivePath, touchedArchive, touchedArchive))
 
-	runSyncAndAssert(t, engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        0,
 		Skipped:       1,
@@ -5785,55 +5402,55 @@ func TestSyncAllClaudeDuplicatePathRewriterKeepsStoredPreferred(t *testing.T) {
 
 func TestSyncEngineSkipCache(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	// Write malformed content that produces 0 valid messages
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "skip-test.jsonl",
 		"not json at all\x00\x01",
 	)
 
 	// The deliberately malformed content yields one parser malformed
 	// line, which the sync summary now surfaces per agent.
-	malformed := sync.AnomalyStats{
+	malformed := sessionwrite.AnomalyStats{
 		MalformedLinesByAgent: map[string]int{"claude": 1},
 		MalformedLinesTotal:   1,
 	}
 
 	// First sync — file parsed (empty session stored)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1, Skipped: 0, Anomalies: malformed,
 	})
 
 	// Second sync — unchanged mtime, should be skipped
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 0 + 1, Synced: 0, Skipped: 1})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 0 + 1, Synced: 0, Skipped: 1})
 
 	// Touch file (change mtime) but keep same content
 	touchTime := time.Now().Add(time.Minute)
 	require.NoError(t, os.Chtimes(path, touchTime, touchTime))
 
 	// Third sync — mtime changed → re-synced (harmless)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1 + 0, Synced: 1, Skipped: 0, Anomalies: malformed,
 	})
 }
 
 func TestSyncEngineFileAppend(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	initial := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "first").
+		AddClaudeUser(syncenv.TsZero, "first").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "append-test.jsonl", initial,
 	)
 
 	// First sync
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "append-test", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "append-test", 1)
 
 	// Append a new message (changes size and hash)
 	appended := initial + testjsonl.NewSessionBuilder().
@@ -5843,9 +5460,9 @@ func TestSyncEngineFileAppend(t *testing.T) {
 	os.WriteFile(path, []byte(appended), 0o644)
 
 	// Re-sync — different size → re-synced
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "append-test", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "append-test", 2)
 }
 
 // TestSyncSingleSessionReplacesContent verifies that an
@@ -5855,109 +5472,109 @@ func TestSyncSingleSessionReplacesContent(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	original := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "original question").
+		AddClaudeUser(syncenv.TsZero, "original question").
 		AddClaudeAssistant(tsZeroS5, "original answer").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "replace-test.jsonl", original,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	assertMessageContent(
-		t, env.db, "replace-test",
+		t, env.DB, "replace-test",
 		"original question", "original answer",
 	)
 
 	// Rewrite the file with different content but same
 	// number of messages (same ordinals 0 and 1).
 	updated := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "updated question").
+		AddClaudeUser(syncenv.TsZero, "updated question").
 		AddClaudeAssistant(tsZeroS5, "updated answer").
 		String()
 	os.WriteFile(path, []byte(updated), 0o644)
 
 	// SyncSingleSession should fully replace messages.
-	err := env.engine.SyncSingleSession(
+	err := env.Engine.SyncSingleSession(
 		"replace-test",
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	assertMessageContent(
-		t, env.db, "replace-test",
+		t, env.DB, "replace-test",
 		"updated question", "updated answer",
 	)
 }
 
 func TestSyncSingleSessionHash(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello").
+		AddClaudeUser(syncenv.TsZero, "hello").
 		AddClaudeAssistant(tsZeroS5, "hi").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "single-hash.jsonl", content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
-	env.assertResyncRoundTrip(t, "single-hash")
+	env.Engine.SyncAll(t.Context(), nil)
+	env.AssertResyncRoundTrip(t, "single-hash")
 }
 
 func TestSyncSingleSessionHashCodex(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 
 	uuid := "a1b2c3d4-1234-5678-9abc-def012345678"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Add tests").
-		AddCodexMessage(tsEarlyS5, "assistant", "Adding test coverage.").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Add tests").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "Adding test coverage.").
 		String()
 
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-"+uuid+".jsonl", content,
 	)
 
 	sessionID := "codex:" + uuid
 
-	env.engine.SyncAll(t.Context(), nil)
-	env.assertResyncRoundTrip(t, sessionID)
+	env.Engine.SyncAll(t.Context(), nil)
+	env.AssertResyncRoundTrip(t, sessionID)
 }
 
 func TestSyncAllImportsCodexExec(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 
 	uuid := "e5f6a7b8-5678-9012-cdef-123456789012"
 	// Exec-originated sessions should be imported during the
 	// normal bulk sync path.
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "codex_exec",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "run ls").
-		AddCodexMessage(tsEarlyS5, "assistant", "done").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "run ls").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "done").
 		String()
 
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-"+uuid+".jsonl", content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionState(
-		t, env.db, "codex:"+uuid,
+	syncenv.AssertSessionState(
+		t, env.DB, "codex:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "codex", sess.Agent, "agent = %q, want codex", sess.Agent)
 		},
@@ -5968,57 +5585,57 @@ func TestSyncAllImportsCodexExecFromLegacySkipCache(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 
 	uuid := "f6a7b8c9-6789-0123-def0-234567890123"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "codex_exec",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "run ls").
-		AddCodexMessage(tsEarlyS5, "assistant", "done").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "run ls").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "done").
 		String()
 
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-"+uuid+".jsonl", content,
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err, "stat codex session")
 
-	require.NoError(t, env.db.ReplaceSkippedFiles(t.Context(), map[string]int64{
+	require.NoError(t, env.DB.ReplaceSkippedFiles(t.Context(), map[string]int64{
 		path: info.ModTime().UnixNano(),
 	}), "seed skipped files")
 
-	// setupTestEnv already built an engine, which ran the
+	// Setup already built an engine, which ran the
 	// codex exec migration against an empty skip cache and
 	// flipped the flag to "done". Reset the flag so the new
 	// engine below observes a legacy skip entry and scrubs
 	// it, matching the production upgrade path.
-	err = env.db.SetSyncState(t.Context(),
+	err = env.DB.SetSyncState(t.Context(),
 		sync.CodexExecMigrationKey, "",
 	)
 	require.NoError(t, err, "reset migration flag")
 
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude:   {env.claudeDir},
-			parser.AgentCodex:    {env.codexDir},
-			parser.AgentCursor:   {env.cursorDir},
-			parser.AgentGemini:   {env.geminiDir},
-			parser.AgentOpenCode: {env.opencodeDir},
-			parser.AgentIflow:    {env.iflowDir},
-			parser.AgentAmp:      {env.ampDir},
-			parser.AgentPi:       {env.piDir},
+			parser.AgentClaude:   {env.ClaudeDir},
+			parser.AgentCodex:    {env.CodexDir},
+			parser.AgentCursor:   {env.CursorDir},
+			parser.AgentGemini:   {env.GeminiDir},
+			parser.AgentOpenCode: {env.OpencodeDir},
+			parser.AgentIflow:    {env.IflowDir},
+			parser.AgentAmp:      {env.AmpDir},
+			parser.AgentPi:       {env.PiDir},
 		},
 		Machine: "local",
 	})
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionState(
-		t, env.db, "codex:"+uuid,
+	syncenv.AssertSessionState(
+		t, env.DB, "codex:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "codex", sess.Agent, "agent = %q, want codex", sess.Agent)
 		},
@@ -6034,9 +5651,9 @@ func TestSyncAllImportsCodexExecFromLegacySkipCache(
 // would be reopened on every startup.
 func TestCodexExecMigrationIdempotent(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	// setupTestEnv already built an engine that set the
+	// Setup already built an engine that set the
 	// migration flag against an empty skip cache. Write a
 	// codex exec file and seed it into the skip cache to
 	// mimic a fresh parse-error cache entry made by a
@@ -6044,13 +5661,13 @@ func TestCodexExecMigrationIdempotent(t *testing.T) {
 	uuid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "codex_exec",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "run ls").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "run ls").
 		String()
 
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-"+uuid+".jsonl", content,
 	)
@@ -6062,30 +5679,30 @@ func TestCodexExecMigrationIdempotent(t *testing.T) {
 		sha256.Sum256([]byte(content)),
 	)
 
-	require.NoError(t, env.db.ReplaceSkippedFiles(t.Context(), map[string]int64{
+	require.NoError(t, env.DB.ReplaceSkippedFiles(t.Context(), map[string]int64{
 		cacheKey: info.ModTime().UnixNano(),
 	}), "seed skipped files")
 
 	// Rebuild the engine without resetting the migration
 	// flag. The migration must be a no-op: the seeded entry
 	// stays in the DB and the engine respects it on sync.
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude:   {env.claudeDir},
-			parser.AgentCodex:    {env.codexDir},
-			parser.AgentCursor:   {env.cursorDir},
-			parser.AgentGemini:   {env.geminiDir},
-			parser.AgentOpenCode: {env.opencodeDir},
-			parser.AgentIflow:    {env.iflowDir},
-			parser.AgentAmp:      {env.ampDir},
-			parser.AgentPi:       {env.piDir},
+			parser.AgentClaude:   {env.ClaudeDir},
+			parser.AgentCodex:    {env.CodexDir},
+			parser.AgentCursor:   {env.CursorDir},
+			parser.AgentGemini:   {env.GeminiDir},
+			parser.AgentOpenCode: {env.OpencodeDir},
+			parser.AgentIflow:    {env.IflowDir},
+			parser.AgentAmp:      {env.AmpDir},
+			parser.AgentPi:       {env.PiDir},
 		},
 		Machine: "local",
 	})
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	loaded, err := env.db.LoadSkippedFiles(t.Context())
+	loaded, err := env.DB.LoadSkippedFiles(t.Context())
 	require.NoError(t, err, "load skipped files")
 	_, ok := loaded[cacheKey]
 	require.True(t, ok,
@@ -6096,118 +5713,118 @@ func TestCodexExecMigrationIdempotent(t *testing.T) {
 
 func TestSyncEngineTombstoneClearOnMtimeChange(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	// Write something that produces 0 messages but parses OK
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "tombstone-clear.jsonl", "garbage\n",
 	)
 
 	// First sync
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	// Replace with valid content
 	valid := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello").
+		AddClaudeUser(syncenv.TsZero, "hello").
 		AddClaudeAssistant(tsZeroS5, "hi").
 		String()
 
 	os.WriteFile(path, []byte(valid), 0o644)
 
 	// Re-sync — content changed (different size) → re-synced
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "tombstone-clear", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "tombstone-clear", 2)
 }
 
 func TestSyncSingleSessionProjectFallback(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	// 1. Create a session in a directory "default-proj"
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello").
+		AddClaudeUser(syncenv.TsZero, "hello").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "default-proj", "fallback-test.jsonl", content,
 	)
 
 	// 2. Initial sync - should get "default-proj"
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionProject(t, env.db, "fallback-test", "default_proj")
+	assertSessionProject(t, env.DB, "fallback-test", "default_proj")
 
 	// 3. Manually update project to "custom_proj"
 	// This simulates a user override we want to preserve
-	env.updateSessionProject(t, "fallback-test", "custom_proj")
+	env.UpdateSessionProject(t, "fallback-test", "custom_proj")
 
-	assertSessionProject(t, env.db, "fallback-test", "custom_proj")
+	assertSessionProject(t, env.DB, "fallback-test", "custom_proj")
 
 	// 4. SyncSingleSession should NOT revert to "default_proj"
-	err := env.engine.SyncSingleSession("fallback-test")
+	err := env.Engine.SyncSingleSession("fallback-test")
 	require.NoError(t, err, "SyncSingleSession")
 
-	assertSessionProject(t, env.db, "fallback-test", "custom_proj")
+	assertSessionProject(t, env.DB, "fallback-test", "custom_proj")
 
 	// Case A: Empty project -> should fall back to directory
-	env.updateSessionProject(t, "fallback-test", "")
+	env.UpdateSessionProject(t, "fallback-test", "")
 
-	err = env.engine.SyncSingleSession("fallback-test")
+	err = env.Engine.SyncSingleSession("fallback-test")
 	require.NoError(t, err, "SyncSingleSession (empty)")
 
-	assertSessionProject(t, env.db, "fallback-test", "default_proj")
+	assertSessionProject(t, env.DB, "fallback-test", "default_proj")
 
 	// Case B: Bad project -> should fall back to directory
-	env.updateSessionProject(t, "fallback-test", "_Users_alice_bad")
+	env.UpdateSessionProject(t, "fallback-test", "_Users_alice_bad")
 
-	err = env.engine.SyncSingleSession("fallback-test")
+	err = env.Engine.SyncSingleSession("fallback-test")
 	require.NoError(t, err, "SyncSingleSession (bad)")
 
-	assertSessionProject(t, env.db, "fallback-test", "default_proj")
+	assertSessionProject(t, env.DB, "fallback-test", "default_proj")
 }
 
 func TestSyncEngineNoTrailingNewline(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello").
+		AddClaudeUser(syncenv.TsEarly, "Hello").
 		StringNoTrailingNewline()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "no-newline.jsonl", content,
 	)
 
 	// Sync should succeed
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "no-newline", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "no-newline", 1)
 }
 
 func TestSyncPathsClaude(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		String()
 	untouchedContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Untouched").
+		AddClaudeUser(syncenv.TsZero, "Untouched").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "paths-test.jsonl", content,
 	)
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "paths-untouched.jsonl", untouchedContent,
 	)
 
 	// Initial full sync
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2 + 0, Synced: 2, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2 + 0, Synced: 2, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "paths-test", 1)
-	assertSessionMessageCount(t, env.db, "paths-untouched", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "paths-test", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "paths-untouched", 1)
 
 	// Append a message (changes size and hash)
 	appended := content + testjsonl.NewSessionBuilder().
@@ -6216,35 +5833,35 @@ func TestSyncPathsClaude(t *testing.T) {
 	os.WriteFile(path, []byte(appended), 0o644)
 
 	// SyncPaths with just the changed file
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(t, env.db, "paths-test", 2)
-	assertSessionMessageCount(t, env.db, "paths-untouched", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "paths-test", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "paths-untouched", 1)
 }
 
 func TestSyncPathsCodex(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	uuid := "c3d4e5f6-3456-7890-abcd-ef1234567890"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Add tests").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Add tests").
 		String()
 
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-"+uuid+".jsonl", content,
 	)
 
 	// SyncPaths should process this Codex file
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionState(
-		t, env.db, "codex:"+uuid,
+	syncenv.AssertSessionState(
+		t, env.DB, "codex:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "codex", sess.Agent, "agent = %q, want codex", sess.Agent)
 		},
@@ -6253,22 +5870,22 @@ func TestSyncPathsCodex(t *testing.T) {
 
 func TestSyncPathsIgnoresAgentFiles(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		String()
 
 	// Create an agent-* file (should be ignored)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "agent-abc.jsonl", content,
 	)
 
 	// SyncPaths should ignore agent-* files
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	// No session should exist for agent-abc
-	sess, _ := env.db.GetSession(
+	sess, _ := env.DB.GetSession(
 		t.Context(), "agent-abc",
 	)
 	assert.Nil(t, sess, "agent-* file should be ignored")
@@ -6276,35 +5893,35 @@ func TestSyncPathsIgnoresAgentFiles(t *testing.T) {
 
 func TestSyncEngineCodexNoTrailingNewline(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	uuid := "b2c3d4e5-2345-6789-0abc-def123456789"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Hello").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Hello").
 		StringNoTrailingNewline()
 
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-"+uuid+".jsonl", content,
 	)
 
 	// Sync should succeed
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 1)
 }
 
 func TestSyncPathsTrailingSlashDirs(t *testing.T) {
 	t.Parallel()
 	// Dirs with trailing slashes should still work after
-	// filepath.Clean normalisation in isUnder.
+	// filepath.Clean normalisation in IsUnder.
 	claudeDir := t.TempDir() + "/"
 	codexDir := t.TempDir() + "/"
-	env := setupTestEnv(t, WithClaudeDirs([]string{claudeDir}), WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{claudeDir}), WithCodexDirs([]string{codexDir}))
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		String()
 
 	claudePath := filepath.Join(
@@ -6312,30 +5929,30 @@ func TestSyncPathsTrailingSlashDirs(t *testing.T) {
 	)
 	dbtest.WriteTestFile(t, claudePath, []byte(content))
 
-	env.engine.SyncPaths([]string{claudePath})
+	env.Engine.SyncPaths([]string{claudePath})
 
-	assertSessionMessageCount(t, env.db, "trailing", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "trailing", 1)
 }
 
 func TestSyncPathsGemini(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	sessionID := "gem-test-uuid"
 	hash := "abcdef1234567890"
 	content := testjsonl.GeminiSessionJSON(
-		sessionID, hash, tsEarly, tsEarlyS5,
+		sessionID, hash, syncenv.TsEarly, syncenv.TsEarlyS5,
 		[]map[string]any{
 			testjsonl.GeminiUserMsg(
-				"m1", tsEarly, "Hello Gemini",
+				"m1", syncenv.TsEarly, "Hello Gemini",
 			),
 			testjsonl.GeminiAssistantMsg(
-				"m2", tsEarlyS5, "Hi there!", nil,
+				"m2", syncenv.TsEarlyS5, "Hi there!", nil,
 			),
 		},
 	)
 
-	path := env.writeGeminiSession(
+	path := env.WriteGeminiSession(
 		t,
 		filepath.Join(
 			"tmp", hash, "chats",
@@ -6344,31 +5961,31 @@ func TestSyncPathsGemini(t *testing.T) {
 		content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionState(
-		t, env.db, "gemini:"+sessionID,
+	syncenv.AssertSessionState(
+		t, env.DB, "gemini:"+sessionID,
 		func(sess *db.Session) {
 			assert.Equal(t, "gemini", sess.Agent, "agent = %q, want gemini", sess.Agent)
 		},
 	)
-	assertSessionMessageCount(t, env.db, "gemini:"+sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:"+sessionID, 2)
 }
 
 func TestSyncPathsGeminiJSONL(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	sessionID := "gem-test-jsonl"
 	hash := "abcdef1234567890"
 	content := strings.Join([]string{
-		`{"sessionId":"gem-test-jsonl","projectHash":"abcdef1234567890","startTime":"` + tsEarly + `","lastUpdated":"` + tsEarly + `","kind":"main"}`,
-		`{"id":"m1","timestamp":"` + tsEarly + `","type":"user","content":[{"text":"Hello Gemini"}]}`,
-		`{"$set":{"lastUpdated":"` + tsEarlyS5 + `"}}`,
-		`{"id":"m2","timestamp":"` + tsEarlyS5 + `","type":"gemini","content":"Hi there!","model":"gemini-3.1-pro-preview","tokens":{"input":10,"output":5,"cached":0}}`,
+		`{"sessionId":"gem-test-jsonl","projectHash":"abcdef1234567890","startTime":"` + syncenv.TsEarly + `","lastUpdated":"` + syncenv.TsEarly + `","kind":"main"}`,
+		`{"id":"m1","timestamp":"` + syncenv.TsEarly + `","type":"user","content":[{"text":"Hello Gemini"}]}`,
+		`{"$set":{"lastUpdated":"` + syncenv.TsEarlyS5 + `"}}`,
+		`{"id":"m2","timestamp":"` + syncenv.TsEarlyS5 + `","type":"gemini","content":"Hi there!","model":"gemini-3.1-pro-preview","tokens":{"input":10,"output":5,"cached":0}}`,
 	}, "\n")
 
-	path := env.writeGeminiSession(
+	path := env.WriteGeminiSession(
 		t,
 		filepath.Join(
 			"tmp", hash, "chats",
@@ -6377,83 +5994,83 @@ func TestSyncPathsGeminiJSONL(t *testing.T) {
 		content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionState(
-		t, env.db, "gemini:"+sessionID,
+	syncenv.AssertSessionState(
+		t, env.DB, "gemini:"+sessionID,
 		func(sess *db.Session) {
 			assert.Equal(t, "gemini", sess.Agent, "agent = %q, want gemini", sess.Agent)
 		},
 	)
-	assertSessionMessageCount(t, env.db, "gemini:"+sessionID, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:"+sessionID, 2)
 }
 
 func TestReconcileGeminiMissingSessionIDDoesNotBlockHealthySources(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentGemini)
+	env := syncenv.SetupAgent(t, parser.AgentGemini)
 	hash := "abcdef1234567890"
-	damagedPath := env.writeGeminiSession(
+	damagedPath := env.WriteGeminiSession(
 		t,
 		filepath.Join(
 			"tmp", hash, "chats",
 			"session-missing-id.jsonl",
 		),
 		strings.Join([]string{
-			`{"sessionId":"reconcile-damaged","projectHash":"` + hash + `","startTime":"` + tsEarly + `","lastUpdated":"` + tsEarlyS5 + `","kind":"main"}`,
-			`{"id":"m1","timestamp":"` + tsEarly + `","type":"user","content":[{"text":"archived prompt"}]}`,
+			`{"sessionId":"reconcile-damaged","projectHash":"` + hash + `","startTime":"` + syncenv.TsEarly + `","lastUpdated":"` + syncenv.TsEarlyS5 + `","kind":"main"}`,
+			`{"id":"m1","timestamp":"` + syncenv.TsEarly + `","type":"user","content":[{"text":"archived prompt"}]}`,
 		}, "\n"),
 	)
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	assertSessionMessageCount(t, env.db, "gemini:reconcile-damaged", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:reconcile-damaged", 1)
 
 	require.NoError(t, os.WriteFile(
 		damagedPath,
 		[]byte(strings.Join([]string{
-			`{"id":"m1","timestamp":"` + tsEarly + `","type":"user","content":[{"text":"orphaned prompt"}]}`,
-			`{"id":"m2","timestamp":"` + tsEarlyS5 + `","type":"gemini","content":"orphaned reply"}`,
+			`{"id":"m1","timestamp":"` + syncenv.TsEarly + `","type":"user","content":[{"text":"orphaned prompt"}]}`,
+			`{"id":"m2","timestamp":"` + syncenv.TsEarlyS5 + `","type":"gemini","content":"orphaned reply"}`,
 		}, "\n")),
 		0o600,
 	))
-	validPath := env.writeGeminiSession(
+	validPath := env.WriteGeminiSession(
 		t,
 		filepath.Join(
 			"tmp", hash, "chats",
 			"session-valid.jsonl",
 		),
 		strings.Join([]string{
-			`{"sessionId":"reconcile-valid","projectHash":"` + hash + `","startTime":"` + tsEarly + `","lastUpdated":"` + tsEarlyS5 + `","kind":"main"}`,
-			`{"id":"m1","timestamp":"` + tsEarly + `","type":"user","content":[{"text":"healthy prompt"}]}`,
+			`{"sessionId":"reconcile-valid","projectHash":"` + hash + `","startTime":"` + syncenv.TsEarly + `","lastUpdated":"` + syncenv.TsEarlyS5 + `","kind":"main"}`,
+			`{"id":"m1","timestamp":"` + syncenv.TsEarly + `","type":"user","content":[{"text":"healthy prompt"}]}`,
 		}, "\n"),
 	)
 
 	reconcile := func() {
 		t.Helper()
-		err := env.engine.ReconcileWatchRoots(
-			t.Context(), []string{env.geminiDir}, false,
+		err := env.Engine.ReconcileWatchRoots(
+			t.Context(), []string{env.GeminiDir}, false,
 		)
 		require.NoError(t, err)
-		result := env.engine.LastReconciliationResult()
+		result := env.Engine.LastReconciliationResult()
 		assert.True(t, result.Complete)
 		assert.Zero(t, result.ProviderFailures)
 	}
 
 	reconcile()
-	assertSessionMessageCount(t, env.db, "gemini:reconcile-valid", 1)
-	assertSessionMessageCount(t, env.db, "gemini:reconcile-damaged", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:reconcile-valid", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:reconcile-damaged", 1)
 
 	reconcile()
-	assertSessionMessageCount(t, env.db, "gemini:reconcile-damaged", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:reconcile-damaged", 1)
 	assert.FileExists(t, damagedPath)
 	assert.FileExists(t, validPath)
 }
 
 func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	sessionID := "gem-project-refresh"
-	projectsPath := filepath.Join(env.geminiDir, "projects.json")
+	projectsPath := filepath.Join(env.GeminiDir, "projects.json")
 	writeProject := func(name string) {
 		t.Helper()
 		require.NoError(t, os.WriteFile(
@@ -6466,28 +6083,28 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 		), "write projects")
 	}
 	writeProject("one")
-	path := env.writeGeminiSession(
+	path := env.WriteGeminiSession(
 		t,
 		filepath.Join(
 			"tmp", "alias", "chats",
 			"session-001.json",
 		),
 		testjsonl.GeminiSessionJSON(
-			sessionID, "alias", tsEarly, tsEarlyS5,
+			sessionID, "alias", syncenv.TsEarly, syncenv.TsEarlyS5,
 			[]map[string]any{
 				testjsonl.GeminiUserMsg(
-					"m1", tsEarly, "Hello Gemini",
+					"m1", syncenv.TsEarly, "Hello Gemini",
 				),
 				testjsonl.GeminiAssistantMsg(
-					"m2", tsEarlyS5, "Hi there!", nil,
+					"m2", syncenv.TsEarlyS5, "Hi there!", nil,
 				),
 			},
 		),
 	)
 
-	env.engine.SyncPaths([]string{path})
-	assertSessionState(
-		t, env.db, "gemini:"+sessionID,
+	env.Engine.SyncPaths([]string{path})
+	syncenv.AssertSessionState(
+		t, env.DB, "gemini:"+sessionID,
 		func(sess *db.Session) {
 			assert.Equal(t, "one", sess.Project)
 		},
@@ -6495,45 +6112,45 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 
 	info, err := os.Stat(path)
 	require.NoError(t, err, "stat gemini session")
-	env.engine.InjectSkipCache(map[string]int64{
+	env.Engine.InjectSkipCache(map[string]int64{
 		path: info.ModTime().UnixNano(),
 	})
 
 	writeProject("two")
-	env.engine.SyncPaths([]string{projectsPath})
+	env.Engine.SyncPaths([]string{projectsPath})
 
-	assertSessionState(
-		t, env.db, "gemini:"+sessionID,
+	syncenv.AssertSessionState(
+		t, env.DB, "gemini:"+sessionID,
 		func(sess *db.Session) {
 			assert.Equal(t, "two", sess.Project)
 		},
 	)
 
 	writeProject("three")
-	env.engine.SyncPaths([]string{path, projectsPath})
+	env.Engine.SyncPaths([]string{path, projectsPath})
 
-	assertSessionState(
-		t, env.db, "gemini:"+sessionID,
+	syncenv.AssertSessionState(
+		t, env.DB, "gemini:"+sessionID,
 		func(sess *db.Session) {
 			assert.Equal(t, "three", sess.Project)
 		},
 	)
 
 	writeProject("four")
-	env.engine.SyncPaths([]string{projectsPath, path})
+	env.Engine.SyncPaths([]string{projectsPath, path})
 
-	assertSessionState(
-		t, env.db, "gemini:"+sessionID,
+	syncenv.AssertSessionState(
+		t, env.DB, "gemini:"+sessionID,
 		func(sess *db.Session) {
 			assert.Equal(t, "four", sess.Project)
 		},
 	)
 
 	require.NoError(t, os.Remove(projectsPath), "remove projects")
-	env.engine.SyncPaths([]string{projectsPath})
+	env.Engine.SyncPaths([]string{projectsPath})
 
-	assertSessionState(
-		t, env.db, "gemini:"+sessionID,
+	syncenv.AssertSessionState(
+		t, env.DB, "gemini:"+sessionID,
 		func(sess *db.Session) {
 			assert.Equal(t, "alias", sess.Project)
 		},
@@ -6542,10 +6159,10 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 
 func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
-		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
-			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory"),
+	env := syncenv.Setup(t)
+	env.WriteGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", syncenv.TsEarly, syncenv.TsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", syncenv.TsEarly, "Check inventory"),
 		}),
 	)
 
@@ -6553,22 +6170,22 @@ func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
 	for _, cwd := range []string{"", "/projects/shop", "/work/shop"} {
 		if cwd != "" {
 			data := fmt.Appendf(nil, `{"projects":{%q:"shop"}}`, cwd)
-			require.NoError(t, os.WriteFile(filepath.Join(env.geminiDir, "projects.json"), data, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(env.GeminiDir, "projects.json"), data, 0o600))
 		}
-		env.engine.SyncAll(t.Context(), nil)
-		assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+		env.Engine.SyncAll(t.Context(), nil)
+		syncenv.AssertSessionState(t, env.DB, "gemini:shop", func(sess *db.Session) {
 			assert.Equal(t, "shop", sess.Project)
 			assert.Equal(t, cwd, sess.Cwd)
 		})
 	}
-	require.NoError(t, os.Remove(filepath.Join(env.geminiDir, "projects.json")))
-	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
-		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
-			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory again"),
+	require.NoError(t, os.Remove(filepath.Join(env.GeminiDir, "projects.json")))
+	env.WriteGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", syncenv.TsEarly, syncenv.TsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", syncenv.TsEarly, "Check inventory again"),
 		}),
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionState(t, env.DB, "gemini:shop", func(sess *db.Session) {
 		assert.Equal(t, "/work/shop", sess.Cwd)
 		assert.Equal(t, "Check inventory again", *sess.FirstMessage)
 	})
@@ -6576,90 +6193,90 @@ func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
 
 func TestSyncPathsCodexAcceptsFlatArchived(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	uuid := "d4e5f6a7-4567-8901-bcde-f12345678901"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Add tests").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Add tests").
 		String()
 
-	path := env.writeSession(
-		t, env.codexDir,
+	path := env.WriteSession(
+		t, env.CodexDir,
 		"rollout-flat-"+uuid+".jsonl", content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, err := env.db.GetSession(
+	sess, err := env.DB.GetSession(
 		t.Context(), "codex:"+uuid,
 	)
 	require.NoError(t, err, "GetSession")
 	require.NotNil(t, sess, "expected flat archived Codex session to sync")
-	assert.Equal(t, path, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	assert.Equal(t, path, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
 }
 
 func TestSyncPathsCodexPrefersLivePathOverArchived(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	uuid := "e5f6a7b8-5678-9012-cdef-234567890123"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Dedupe me").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Dedupe me").
 		String()
 
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "05", "04"),
 		"rollout-2026-05-04T02-10-04-"+uuid+".jsonl",
 		content,
 	)
-	archivedPath := env.writeSession(
-		t, env.codexDir,
+	archivedPath := env.WriteSession(
+		t, env.CodexDir,
 		"rollout-2026-05-04T14-31-58-"+uuid+".jsonl",
 		content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	sess, err := env.db.GetSession(
+	sess, err := env.DB.GetSession(
 		t.Context(), "codex:"+uuid,
 	)
 	require.NoError(t, err, "GetSession")
 	require.NotNil(t, sess, "expected Codex session to sync")
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 1)
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 1)
 	_ = archivedPath
 }
 
 func TestSyncAllSinceCodexKeepsChangedArchivedDuplicate(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	uuid := "f6a7b8c9-6789-0123-def0-345678901234"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Sync changed archive").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Sync changed archive").
 		String()
 
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "05", "04"),
 		"rollout-2026-05-04T02-10-04-"+uuid+".jsonl",
 		content,
 	)
-	archivedPath := env.writeSession(
-		t, env.codexDir,
+	archivedPath := env.WriteSession(
+		t, env.CodexDir,
 		"rollout-2026-05-04T14-31-58-"+uuid+".jsonl",
 		content,
 	)
@@ -6670,15 +6287,15 @@ func TestSyncAllSinceCodexKeepsChangedArchivedDuplicate(t *testing.T) {
 	require.NoError(t, os.Chtimes(livePath, oldTime, oldTime), "chtimes live")
 	require.NoError(t, os.Chtimes(archivedPath, newTime, newTime), "chtimes archived")
 
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	sess, err := env.db.GetSession(
+	sess, err := env.DB.GetSession(
 		t.Context(), "codex:"+uuid,
 	)
 	require.NoError(t, err, "GetSession")
 	require.NotNil(t, sess, "expected archived Codex session to sync")
-	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	assert.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
 }
 
 func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
@@ -6686,17 +6303,17 @@ func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Rename me").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Rename me").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -6712,8 +6329,8 @@ func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, initialTime, initialTime), "chtimes initial session")
 	require.NoError(t, os.Chtimes(indexPath, initialTime, initialTime), "chtimes initial index")
 
-	env.engine.SyncAll(t.Context(), nil)
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	env.Engine.SyncAll(t.Context(), nil)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess, "expected Codex session to sync")
 	if assert.NotNil(t, sess.SessionName, "expected session_name to be imported") {
@@ -6728,10 +6345,10 @@ func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, newIndexTime, newIndexTime), "chtimes index")
 
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after rename")
 	require.NotNil(t, sess, "expected renamed Codex session to remain")
 	if assert.NotNil(t, sess.SessionName, "expected renamed session_name") {
@@ -6742,21 +6359,21 @@ func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
 // TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName covers the
 // quick-sync sibling of the incremental masking race: a title-only index rename
 // whose mtime lands at/after the cutoff but at or below the stored (index-folded)
-// file_mtime must still refresh the session_name. codexIndexNeedsRefreshSince
+// file_mtime must still refresh the session_name. CodexIndexNeedsRefreshSince
 // must compare the title directly instead of gating on indexMtime > storedMtime.
 func TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Rename me").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Rename me").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -6776,8 +6393,8 @@ func TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName(t *testing.T)
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime), "chtimes initial session")
 	require.NoError(t, os.Chtimes(indexPath, highIndexTime, highIndexTime), "chtimes initial index")
 
-	env.engine.SyncAll(t.Context(), nil)
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	env.Engine.SyncAll(t.Context(), nil)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess, "expected Codex session to sync")
 	require.NotNil(t, sess.SessionName, "expected session_name to be imported")
@@ -6797,10 +6414,10 @@ func TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName(t *testing.T)
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, lowIndexTime, lowIndexTime), "chtimes renamed index")
 
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after rename")
 	require.NotNil(t, sess, "expected renamed Codex session to remain")
 	if assert.NotNil(t, sess.SessionName, "expected renamed session_name") {
@@ -6820,14 +6437,14 @@ func TestSyncAllSkipsUnchangedTitledCodexSessionAfterIndexRemoval(t *testing.T) 
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e2"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Keep my title").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Keep my title").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -6847,8 +6464,8 @@ func TestSyncAllSkipsUnchangedTitledCodexSessionAfterIndexRemoval(t *testing.T) 
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-	env.engine.SyncAll(t.Context(), nil)
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	env.Engine.SyncAll(t.Context(), nil)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess, "expected Codex session to sync")
 	require.NotNil(t, sess.SessionName, "expected session_name to be imported")
@@ -6857,11 +6474,11 @@ func TestSyncAllSkipsUnchangedTitledCodexSessionAfterIndexRemoval(t *testing.T) 
 	// A Codex upgrade removes session_index.jsonl; the transcript is untouched.
 	require.NoError(t, os.Remove(indexPath))
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 0, stats.Synced,
 		"an unchanged titled session must skip once the index is gone")
 
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after index removal")
 	require.NotNil(t, sess, "expected Codex session to remain")
 	if assert.NotNil(t, sess.SessionName, "stored title must survive the skip") {
@@ -6875,16 +6492,16 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 		name        string
 		wantReparse bool
 		resync      func(
-			t *testing.T, env *testEnv, sessionID, indexPath string,
+			t *testing.T, env *syncenv.Env, sessionID, indexPath string,
 		)
 	}{
 		{
 			name: "removed index through SyncPaths",
 			resync: func(
-				t *testing.T, env *testEnv, _, indexPath string,
+				t *testing.T, env *syncenv.Env, _, indexPath string,
 			) {
 				t.Helper()
-				require.NoError(t, env.engine.SyncPathsContext(
+				require.NoError(t, env.Engine.SyncPathsContext(
 					t.Context(), []string{indexPath},
 				))
 			},
@@ -6893,15 +6510,15 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 			name:        "stale data version",
 			wantReparse: true,
 			resync: func(
-				t *testing.T, env *testEnv, sessionID, _ string,
+				t *testing.T, env *syncenv.Env, sessionID, _ string,
 			) {
 				t.Helper()
 
 				require.Greater(t, db.CurrentDataVersion(), 1)
-				require.NoError(t, env.db.SetSessionDataVersion(t.Context(),
+				require.NoError(t, env.DB.SetSessionDataVersion(t.Context(),
 					sessionID, db.CurrentDataVersion()-1,
 				))
-				stats := env.engine.SyncAll(t.Context(), nil)
+				stats := env.Engine.SyncAll(t.Context(), nil)
 				require.Equal(t, 1, stats.Synced,
 					"stale data version must force a full reparse")
 			},
@@ -6910,10 +6527,10 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 			name:        "ResyncAll rebuild",
 			wantReparse: true,
 			resync: func(
-				t *testing.T, env *testEnv, _, _ string,
+				t *testing.T, env *syncenv.Env, _, _ string,
 			) {
 				t.Helper()
-				stats := env.engine.ResyncAll(t.Context(), nil)
+				stats := env.Engine.ResyncAll(t.Context(), nil)
 				require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
 				require.Equal(t, 1, stats.Synced)
 			},
@@ -6926,15 +6543,15 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 			root := t.TempDir()
 			codexDir := filepath.Join(root, "sessions")
 			require.NoError(t, os.MkdirAll(codexDir, 0o755))
-			env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+			env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 			uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e4"
 			sessionID := "codex:" + uuid
 			content := testjsonl.NewSessionBuilder().
-				AddCodexMeta(tsEarly, uuid, "/repo", "user").
-				AddCodexMessage(tsEarlyS1, "user", "Keep my title").
+				AddCodexMeta(syncenv.TsEarly, uuid, "/repo", "user").
+				AddCodexMessage(syncenv.TsEarlyS1, "user", "Keep my title").
 				String()
-			path := env.writeCodexSession(
+			path := env.WriteCodexSession(
 				t,
 				filepath.Join("2026", "06", "11"),
 				"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -6950,9 +6567,9 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 			require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime))
 			require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-			first := env.engine.SyncAll(t.Context(), nil)
+			first := env.Engine.SyncAll(t.Context(), nil)
 			require.Equal(t, 1, first.Synced)
-			sess, err := env.db.GetSessionFull(t.Context(), sessionID)
+			sess, err := env.DB.GetSessionFull(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.NotNil(t, sess)
 			require.NotNil(t, sess.SessionName)
@@ -6963,7 +6580,7 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 			require.NoError(t, os.Remove(indexPath))
 			tt.resync(t, env, sessionID, indexPath)
 
-			sess, err = env.db.GetSessionFull(t.Context(), sessionID)
+			sess, err = env.DB.GetSessionFull(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.NotNil(t, sess)
 			if assert.NotNil(t, sess.SessionName,
@@ -6988,14 +6605,14 @@ func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e3"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/repo", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Clear my title").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/repo", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Clear my title").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -7016,9 +6633,9 @@ func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
 	}
 
 	writeIndex("Stored title", transcriptTime.Add(time.Hour))
-	first := env.engine.SyncAll(t.Context(), nil)
+	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, first.Synced)
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	if assert.NotNil(t, sess.SessionName) {
@@ -7026,10 +6643,10 @@ func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
 	}
 
 	writeIndex("", transcriptTime.Add(2*time.Hour))
-	second := env.engine.SyncAll(t.Context(), nil)
+	second := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, second.Synced,
 		"an explicit blank index title must trigger a refresh")
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Nil(t, sess.SessionName, "the stored title must be cleared")
@@ -7038,19 +6655,19 @@ func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
 	// archive. Prove that an explicitly present blank still bypasses that carry
 	// forward instead of resurrecting the archived title.
 	writeIndex("Stored title", transcriptTime.Add(3*time.Hour))
-	restored := env.engine.SyncAll(t.Context(), nil)
+	restored := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, restored.Synced)
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.SessionName)
 	require.Equal(t, "Stored title", *sess.SessionName)
 
 	writeIndex("", transcriptTime.Add(4*time.Hour))
-	rebuilt := env.engine.ResyncAll(t.Context(), nil)
+	rebuilt := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, rebuilt.Aborted, "ResyncAll aborted: %v", rebuilt.Warnings)
 	require.Equal(t, 1, rebuilt.Synced)
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Nil(t, sess.SessionName,
@@ -7066,14 +6683,14 @@ func TestSyncAllWarmGateCodexIndexSameStatRenameRefreshesName(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/tmp/project", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Rename me").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/tmp/project", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Rename me").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -7098,12 +6715,12 @@ func TestSyncAllWarmGateCodexIndexSameStatRenameRefreshesName(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-	first := env.engine.SyncAll(t.Context(), nil)
+	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, first.Synced)
-	second := env.engine.SyncAll(t.Context(), nil)
+	second := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 0, second.Synced, "second pass must warm source trust")
 
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.SessionName)
@@ -7118,10 +6735,10 @@ func TestSyncAllWarmGateCodexIndexSameStatRenameRefreshesName(t *testing.T) {
 	require.NoError(t, os.WriteFile(indexPath, renamedIndex, 0o644))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-	third := env.engine.SyncAll(t.Context(), nil)
+	third := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, third.Synced,
 		"same-stat title rewrite must bypass warm source trust")
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.SessionName)
@@ -7133,31 +6750,31 @@ func TestSyncAllSinceCodexIndexRefreshOnlySyncsRenamedSession(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	renamedUUID := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	unchangedUUID := "019eb791-cf7d-75c1-8439-9ed74c1229e2"
 	renamedContent := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, renamedUUID,
+			syncenv.TsEarly, renamedUUID,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Rename me").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Rename me").
 		String()
 	unchangedContent := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, unchangedUUID,
+			syncenv.TsEarly, unchangedUUID,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Leave me").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Leave me").
 		String()
-	renamedPath := env.writeCodexSession(
+	renamedPath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+renamedUUID+".jsonl",
 		renamedContent,
 	)
-	unchangedPath := env.writeCodexSession(
+	unchangedPath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-45-06-"+unchangedUUID+".jsonl",
@@ -7175,8 +6792,8 @@ func TestSyncAllSinceCodexIndexRefreshOnlySyncsRenamedSession(t *testing.T) {
 	require.NoError(t, os.Chtimes(unchangedPath, initialTime, initialTime), "chtimes initial unchanged")
 	require.NoError(t, os.Chtimes(indexPath, initialTime, initialTime), "chtimes initial index")
 
-	env.engine.SyncAll(t.Context(), nil)
-	unchangedBefore, err := env.db.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
+	env.Engine.SyncAll(t.Context(), nil)
+	unchangedBefore, err := env.DB.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
 	require.NoError(t, err, "GetSessionFull unchanged before rename")
 	require.NotNil(t, unchangedBefore, "expected unchanged Codex session to sync")
 	require.NotNil(t, unchangedBefore.SessionName, "expected unchanged session_name")
@@ -7192,17 +6809,17 @@ func TestSyncAllSinceCodexIndexRefreshOnlySyncsRenamedSession(t *testing.T) {
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, newIndexTime, newIndexTime), "chtimes index")
 
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	renamed, err := env.db.GetSessionFull(t.Context(), "codex:"+renamedUUID)
+	renamed, err := env.DB.GetSessionFull(t.Context(), "codex:"+renamedUUID)
 	require.NoError(t, err, "GetSessionFull renamed after index update")
 	require.NotNil(t, renamed, "expected renamed Codex session to remain")
 	if assert.NotNil(t, renamed.SessionName, "expected renamed session_name") {
 		assert.Equal(t, "Renamed title", *renamed.SessionName)
 	}
 
-	unchangedAfter, err := env.db.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
+	unchangedAfter, err := env.DB.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
 	require.NoError(t, err, "GetSessionFull unchanged after index update")
 	require.NotNil(t, unchangedAfter, "expected unchanged Codex session to remain")
 	if assert.NotNil(t, unchangedAfter.SessionName, "expected unchanged session_name") {
@@ -7219,7 +6836,7 @@ func TestSyncAllSinceCodexIndexRefreshOnlySyncsRenamedSession(t *testing.T) {
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, unchangedIndexTime, unchangedIndexTime), "chtimes unchanged index")
 
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 0, stats.Synced,
 		"SyncAll synced = %d, want 0 when only the global index mtime changed", stats.Synced)
 }
@@ -7229,26 +6846,26 @@ func TestSyncPathsCodexIndexEventRefreshesRenamedSession(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	renamedUUID := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	unchangedUUID := "019eb791-cf7d-75c1-8439-9ed74c1229e2"
-	renamedPath := env.writeCodexSession(
+	renamedPath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+renamedUUID+".jsonl",
 		testjsonl.NewSessionBuilder().
-			AddCodexMeta(tsEarly, renamedUUID, "/home/user/code/api", "user").
-			AddCodexMessage(tsEarlyS1, "user", "Rename me").
+			AddCodexMeta(syncenv.TsEarly, renamedUUID, "/home/user/code/api", "user").
+			AddCodexMessage(syncenv.TsEarlyS1, "user", "Rename me").
 			String(),
 	)
-	unchangedPath := env.writeCodexSession(
+	unchangedPath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-45-06-"+unchangedUUID+".jsonl",
 		testjsonl.NewSessionBuilder().
-			AddCodexMeta(tsEarly, unchangedUUID, "/home/user/code/api", "user").
-			AddCodexMessage(tsEarlyS1, "user", "Leave me").
+			AddCodexMeta(syncenv.TsEarly, unchangedUUID, "/home/user/code/api", "user").
+			AddCodexMessage(syncenv.TsEarlyS1, "user", "Leave me").
 			String(),
 	)
 
@@ -7263,8 +6880,8 @@ func TestSyncPathsCodexIndexEventRefreshesRenamedSession(t *testing.T) {
 	require.NoError(t, os.Chtimes(unchangedPath, initialTime, initialTime), "chtimes unchanged")
 	require.NoError(t, os.Chtimes(indexPath, initialTime, initialTime), "chtimes index")
 
-	env.engine.SyncAll(t.Context(), nil)
-	unchangedBefore, err := env.db.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
+	env.Engine.SyncAll(t.Context(), nil)
+	unchangedBefore, err := env.DB.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
 	require.NoError(t, err, "GetSessionFull unchanged before rename")
 	require.NotNil(t, unchangedBefore, "expected unchanged Codex session to sync")
 	require.NotNil(t, unchangedBefore.FileMtime, "expected unchanged file_mtime")
@@ -7279,16 +6896,16 @@ func TestSyncPathsCodexIndexEventRefreshesRenamedSession(t *testing.T) {
 
 	// The live watcher only delivers the index path; SyncPaths must translate
 	// it into a refresh of the renamed session.
-	env.engine.SyncPaths([]string{indexPath})
+	env.Engine.SyncPaths([]string{indexPath})
 
-	renamed, err := env.db.GetSessionFull(t.Context(), "codex:"+renamedUUID)
+	renamed, err := env.DB.GetSessionFull(t.Context(), "codex:"+renamedUUID)
 	require.NoError(t, err, "GetSessionFull renamed after index event")
 	require.NotNil(t, renamed, "expected renamed Codex session to remain")
 	if assert.NotNil(t, renamed.SessionName, "expected renamed session_name") {
 		assert.Equal(t, "Renamed title", *renamed.SessionName)
 	}
 
-	unchangedAfter, err := env.db.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
+	unchangedAfter, err := env.DB.GetSessionFull(t.Context(), "codex:"+unchangedUUID)
 	require.NoError(t, err, "GetSessionFull unchanged after index event")
 	require.NotNil(t, unchangedAfter, "expected unchanged Codex session to remain")
 	require.NotNil(t, unchangedAfter.FileMtime, "expected unchanged file_mtime after event")
@@ -7303,32 +6920,32 @@ func TestSyncAllSinceCodexIndexRefreshDoesNotShadowChangedArchivedDuplicate(t *t
 	archivedDir := filepath.Join(root, "archived_sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
 	require.NoError(t, os.MkdirAll(archivedDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir, archivedDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir, archivedDir}))
 
 	uuid := "f7a8b9ca-7890-1234-ef01-456789012345"
 	liveContent := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Live copy").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Live copy").
 		String()
 	archivedContent := testjsonl.NewSessionBuilder().
 		AddCodexMeta(
-			tsEarly, uuid,
+			syncenv.TsEarly, uuid,
 			"/home/user/code/api", "user",
 		).
-		AddCodexMessage(tsEarlyS1, "user", "Archived copy").
-		AddCodexMessage(tsEarlyS5, "assistant", "Updated archive").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Archived copy").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "Updated archive").
 		String()
 
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "05", "04"),
 		"rollout-2026-05-04T02-10-04-"+uuid+".jsonl",
 		liveContent,
 	)
-	archivedPath := env.writeSession(
+	archivedPath := env.WriteSession(
 		t,
 		archivedDir,
 		"rollout-2026-05-04T14-31-58-"+uuid+".jsonl",
@@ -7345,8 +6962,8 @@ func TestSyncAllSinceCodexIndexRefreshDoesNotShadowChangedArchivedDuplicate(t *t
 	require.NoError(t, os.Chtimes(archivedPath, initialTime, initialTime), "chtimes initial archived")
 	require.NoError(t, os.Chtimes(indexPath, initialTime, initialTime), "chtimes initial index")
 
-	env.engine.SyncAll(t.Context(), nil)
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	env.Engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
 
 	newTime := time.Now().Add(-30 * time.Minute)
 	cutoff := time.Now().Add(-1 * time.Hour)
@@ -7358,17 +6975,17 @@ func TestSyncAllSinceCodexIndexRefreshDoesNotShadowChangedArchivedDuplicate(t *t
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, newTime, newTime), "chtimes index")
 
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess, "expected Codex session to sync")
-	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	assert.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
 	if assert.NotNil(t, sess.SessionName, "expected renamed session_name") {
 		assert.Equal(t, "Renamed title", *sess.SessionName)
 	}
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
 }
 
 func TestReconcileWatchRootsCodexPreservesLiveDuplicateOfRemovedArchivedCopy(
@@ -7380,42 +6997,42 @@ func TestReconcileWatchRootsCodexPreservesLiveDuplicateOfRemovedArchivedCopy(
 	archivedDir := filepath.Join(root, "archived_sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
 	require.NoError(t, os.MkdirAll(archivedDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir, archivedDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir, archivedDir}))
 
 	uuid := "f7a8b9ca-7890-1234-ef01-456789012345"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Duplicated copy").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Duplicated copy").
 		String()
 
 	// Only the archived copy exists at first sync, so the DB tracks it.
-	archivedPath := env.writeSession(
+	archivedPath := env.WriteSession(
 		t, archivedDir, "rollout-2026-05-04T14-31-58-"+uuid+".jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	require.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
 
 	// The tracked archived copy vanishes while a live dated duplicate remains.
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t, filepath.Join("2026", "05", "04"),
 		"rollout-2026-05-04T02-10-04-"+uuid+".jsonl", content,
 	)
 	require.NoError(t, os.Remove(archivedPath))
-	require.NoError(t, env.engine.ReconcileWatchRoots(
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
 		t.Context(), []string{archivedDir}, false,
 	))
 
-	active, err := env.db.GetSession(t.Context(), "codex:"+uuid)
+	active, err := env.DB.GetSession(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, active,
 		"a surviving same-UUID duplicate is a replacement, not a deletion")
 
 	// With every copy gone, reconciliation must still tombstone.
 	require.NoError(t, os.Remove(livePath))
-	require.NoError(t, env.engine.ReconcileWatchRoots(
+	require.NoError(t, env.Engine.ReconcileWatchRoots(
 		t.Context(), []string{codexDir, archivedDir}, false,
 	))
-	tombstoned, err := env.db.GetSession(t.Context(), "codex:"+uuid)
+	tombstoned, err := env.DB.GetSession(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	assert.NotNil(t, tombstoned,
 		"deleting the last on-disk copy must still tombstone the session")
@@ -7439,21 +7056,21 @@ func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 			archivedDir := filepath.Join(root, "archived_sessions")
 			require.NoError(t, os.MkdirAll(codexDir, 0o755))
 			require.NoError(t, os.MkdirAll(archivedDir, 0o755))
-			env := setupTestEnv(t, WithCodexDirs([]string{codexDir, archivedDir}))
+			env := syncenv.Setup(t, WithCodexDirs([]string{codexDir, archivedDir}))
 
 			uuidFor := func(i int) string {
 				return fmt.Sprintf("f7a8b9ca-7890-1234-ef01-4567890123%02d", i)
 			}
 			contentFor := func(uuid string) string {
 				return testjsonl.NewSessionBuilder().
-					AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-					AddCodexMessage(tsEarlyS1, "user", "Copy "+uuid).
+					AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+					AddCodexMessage(syncenv.TsEarlyS1, "user", "Copy "+uuid).
 					String()
 			}
 			// Unrelated live sessions scale the archive; per-pass
 			// replacement work must not scale with them.
 			for i := 10; i < 10+tc.extraLive; i++ {
-				env.writeCodexSession(
+				env.WriteCodexSession(
 					t, filepath.Join("2026", "05", "04"),
 					"rollout-2026-05-04T01-00-00-"+uuidFor(i)+".jsonl",
 					contentFor(uuidFor(i)),
@@ -7461,19 +7078,19 @@ func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 			}
 			archived := make([]string, 3)
 			for i := range archived {
-				archived[i] = env.writeSession(
+				archived[i] = env.WriteSession(
 					t, archivedDir,
 					"rollout-2026-05-04T14-31-58-"+uuidFor(i)+".jsonl",
 					contentFor(uuidFor(i)),
 				)
 			}
 			require.Equal(t,
-				3+tc.extraLive, env.engine.SyncAll(t.Context(), nil).Synced,
+				3+tc.extraLive, env.Engine.SyncAll(t.Context(), nil).Synced,
 			)
 
 			// Every archived copy vanishes; only the first has a
 			// surviving live duplicate.
-			env.writeCodexSession(
+			env.WriteCodexSession(
 				t, filepath.Join("2026", "05", "04"),
 				"rollout-2026-05-04T02-10-04-"+uuidFor(0)+".jsonl",
 				contentFor(uuidFor(0)),
@@ -7481,21 +7098,21 @@ func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 			for _, path := range archived {
 				require.NoError(t, os.Remove(path))
 			}
-			require.NoError(t, env.engine.ReconcileWatchRoots(
+			require.NoError(t, env.Engine.ReconcileWatchRoots(
 				t.Context(), []string{codexDir, archivedDir}, false,
 			))
 
-			preserved, err := env.db.GetSession(t.Context(), "codex:"+uuidFor(0))
+			preserved, err := env.DB.GetSession(t.Context(), "codex:"+uuidFor(0))
 			require.NoError(t, err)
 			assert.NotNil(t, preserved,
 				"the duplicate-backed session must survive")
 			for i := 1; i < 3; i++ {
-				gone, err := env.db.GetSession(t.Context(), "codex:"+uuidFor(i))
+				gone, err := env.DB.GetSession(t.Context(), "codex:"+uuidFor(i))
 				require.NoError(t, err)
 				assert.NotNil(t, gone,
 					"sessions with no surviving copy must tombstone")
 			}
-			result := env.engine.LastReconciliationResult()
+			result := env.Engine.LastReconciliationResult()
 			assert.Equal(t, 0, result.Metrics.CodexReplacementIndexBuilds,
 				"a streamed pass must answer replacement lookups from the discovery spool without an extra archive walk")
 		})
@@ -7509,21 +7126,21 @@ func TestSyncPathsCodexIndexEventRefreshesStoredDuplicate(t *testing.T) {
 	archivedDir := filepath.Join(root, "archived_sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
 	require.NoError(t, os.MkdirAll(archivedDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir, archivedDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir, archivedDir}))
 
 	uuid := "f7a8b9ca-7890-1234-ef01-456789012345"
 	archivedContent := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Archived copy").
-		AddCodexMessage(tsEarlyS5, "assistant", "Archived reply").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Archived copy").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "Archived reply").
 		String()
 	staleLiveContent := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Stale live copy").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Stale live copy").
 		String()
 
 	// Only the archived copy exists at first sync, so the DB tracks it.
-	archivedPath := env.writeSession(
+	archivedPath := env.WriteSession(
 		t, archivedDir,
 		"rollout-2026-05-04T14-31-58-"+uuid+".jsonl",
 		archivedContent,
@@ -7537,12 +7154,12 @@ func TestSyncPathsCodexIndexEventRefreshesStoredDuplicate(t *testing.T) {
 	require.NoError(t, os.Chtimes(archivedPath, initialTime, initialTime), "chtimes archived")
 	require.NoError(t, os.Chtimes(indexPath, initialTime, initialTime), "chtimes index")
 
-	env.engine.SyncAll(t.Context(), nil)
-	require.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
+	env.Engine.SyncAll(t.Context(), nil)
+	require.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid),
 		"DB must track the archived copy before the rename")
 
 	// A stale live duplicate now exists, and the index records a rename.
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "05", "04"),
 		"rollout-2026-05-04T02-10-04-"+uuid+".jsonl",
@@ -7556,17 +7173,17 @@ func TestSyncPathsCodexIndexEventRefreshesStoredDuplicate(t *testing.T) {
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, newIndexTime, newIndexTime), "chtimes index rename")
 
-	env.engine.SyncPaths([]string{indexPath})
+	env.Engine.SyncPaths([]string{indexPath})
 
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after index event")
 	require.NotNil(t, sess, "expected Codex session to remain")
-	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
+	assert.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid),
 		"index rename must refresh the stored archived copy, not the stale live duplicate")
 	if assert.NotNil(t, sess.SessionName, "expected renamed session_name") {
 		assert.Equal(t, "Renamed title", *sess.SessionName)
 	}
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
 }
 
 func TestSyncPathsCodexArchivedDuplicateEventPinsChangedFile(t *testing.T) {
@@ -7576,30 +7193,30 @@ func TestSyncPathsCodexArchivedDuplicateEventPinsChangedFile(t *testing.T) {
 	archivedDir := filepath.Join(root, "archived_sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
 	require.NoError(t, os.MkdirAll(archivedDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir, archivedDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir, archivedDir}))
 
 	uuid := "f7a8b9ca-7890-1234-ef01-456789012346"
 	staleLiveContent := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Stale live copy").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Stale live copy").
 		String()
 	archivedContent := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Archived copy").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Archived copy").
 		String()
 	updatedArchivedContent := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Archived copy").
-		AddCodexMessage(tsEarlyS5, "assistant", "Updated archived reply").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Archived copy").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "Updated archived reply").
 		String()
 
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "05", "04"),
 		"rollout-2026-05-04T02-10-04-"+uuid+".jsonl",
 		staleLiveContent,
 	)
-	archivedPath := env.writeSession(
+	archivedPath := env.WriteSession(
 		t, archivedDir,
 		"rollout-2026-05-04T14-31-58-"+uuid+".jsonl",
 		archivedContent,
@@ -7608,18 +7225,18 @@ func TestSyncPathsCodexArchivedDuplicateEventPinsChangedFile(t *testing.T) {
 	require.NoError(t, os.Chtimes(livePath, initialTime, initialTime), "chtimes live")
 	require.NoError(t, os.Chtimes(archivedPath, initialTime, initialTime), "chtimes archived")
 
-	env.engine.SyncAll(t.Context(), nil)
-	assert.Equal(t, livePath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid))
+	env.Engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, livePath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid))
 
 	newTime := time.Now().Add(-30 * time.Minute)
 	require.NoError(t, os.WriteFile(archivedPath, []byte(updatedArchivedContent), 0o644))
 	require.NoError(t, os.Chtimes(archivedPath, newTime, newTime), "chtimes archived update")
 
-	env.engine.SyncPaths([]string{archivedPath})
+	env.Engine.SyncPaths([]string{archivedPath})
 
-	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
+	assert.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid),
 		"archived transcript event must parse the changed file, not the stale live duplicate")
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
 }
 
 func TestSyncSingleSessionCodexPreservesStoredArchivedDuplicate(t *testing.T) {
@@ -7629,22 +7246,22 @@ func TestSyncSingleSessionCodexPreservesStoredArchivedDuplicate(t *testing.T) {
 	archivedDir := filepath.Join(root, "archived_sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
 	require.NoError(t, os.MkdirAll(archivedDir, 0o755))
-	env := setupSingleAgentTestEnvWithDirs(
+	env := syncenv.SetupAgentDirs(
 		t, parser.AgentCodex, []string{codexDir, archivedDir},
 	)
 
 	uuid := "f7a8b9ca-7890-1234-ef01-456789012347"
 	archivedContent := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Archived copy").
-		AddCodexMessage(tsEarlyS5, "assistant", "Archived reply").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Archived copy").
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "Archived reply").
 		String()
 	staleLiveContent := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Stale live copy").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Stale live copy").
 		String()
 
-	archivedPath := env.writeSession(
+	archivedPath := env.WriteSession(
 		t, archivedDir,
 		"rollout-2026-05-04T14-31-58-"+uuid+".jsonl",
 		archivedContent,
@@ -7652,11 +7269,11 @@ func TestSyncSingleSessionCodexPreservesStoredArchivedDuplicate(t *testing.T) {
 	initialTime := time.Now().Add(-2 * time.Hour)
 	require.NoError(t, os.Chtimes(archivedPath, initialTime, initialTime), "chtimes archived")
 
-	env.engine.SyncAll(t.Context(), nil)
-	require.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
+	env.Engine.SyncAll(t.Context(), nil)
+	require.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid),
 		"DB must track the archived copy before a stale live duplicate appears")
 
-	livePath := env.writeCodexSession(
+	livePath := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "05", "04"),
 		"rollout-2026-05-04T02-10-04-"+uuid+".jsonl",
@@ -7664,46 +7281,46 @@ func TestSyncSingleSessionCodexPreservesStoredArchivedDuplicate(t *testing.T) {
 	)
 	require.NoError(t, os.Chtimes(livePath, initialTime, initialTime), "chtimes live")
 
-	require.NoError(t, env.engine.SyncSingleSession("codex:"+uuid))
+	require.NoError(t, env.Engine.SyncSingleSession("codex:"+uuid))
 
-	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
+	assert.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid),
 		"single-session resync must preserve the stored archived source")
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
 
-	require.NoError(t, env.engine.RefreshSessionByIDContext(t.Context(), "codex:"+uuid))
-	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
+	require.NoError(t, env.Engine.RefreshSessionByIDContext(t.Context(), "codex:"+uuid))
+	assert.Equal(t, archivedPath, env.DB.GetSessionFilePath(t.Context(), "codex:"+uuid),
 		"ID refresh must preserve the archived source when no labeled copy exists")
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
 }
 
 func TestSyncPathsGeminiRejectsWrongStructure(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	sessionID := "gem-wrong-struct"
 	content := testjsonl.GeminiSessionJSON(
-		sessionID, "somehash", tsEarly, tsEarlyS5,
+		sessionID, "somehash", syncenv.TsEarly, syncenv.TsEarlyS5,
 		[]map[string]any{
 			testjsonl.GeminiUserMsg(
-				"m1", tsEarly, "Hello",
+				"m1", syncenv.TsEarly, "Hello",
 			),
 		},
 	)
 
-	// Write session-*.json directly under geminiDir (wrong)
-	path1 := env.writeGeminiSession(
+	// Write session-*.json directly under GeminiDir (wrong)
+	path1 := env.WriteGeminiSession(
 		t, "session-wrong.json", content,
 	)
 	// Write under tmp/<hash> but without /chats/ dir
-	path2 := env.writeGeminiSession(
+	path2 := env.WriteGeminiSession(
 		t,
 		filepath.Join("tmp", "abc123", "session-bad.json"),
 		content,
 	)
 
-	env.engine.SyncPaths([]string{path1, path2})
+	env.Engine.SyncPaths([]string{path1, path2})
 
-	sess, _ := env.db.GetSession(
+	sess, _ := env.DB.GetSession(
 		t.Context(), "gemini:"+sessionID,
 	)
 	assert.Nil(t, sess, "Gemini file outside tmp/<hash>/chats "+"should be ignored")
@@ -7711,65 +7328,65 @@ func TestSyncPathsGeminiRejectsWrongStructure(t *testing.T) {
 
 func TestSyncPathsAmp(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := `{"id":"T-019ca26f-aaaa-bbbb-cccc-dddddddddddd","created":1704103200000,"title":"Amp session","env":{"initial":{"trees":[{"displayName":"amp_proj"}]}},"messages":[{"role":"user","content":[{"type":"text","text":"hello from amp"}]},{"role":"assistant","content":[{"type":"text","text":"hi"}]}]}`
 
-	path := env.writeAmpThread(
+	path := env.WriteAmpThread(
 		t, "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json",
 		content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionState(
-		t, env.db,
+	syncenv.AssertSessionState(
+		t, env.DB,
 		"amp:T-019ca26f-aaaa-bbbb-cccc-dddddddddddd",
 		func(sess *db.Session) {
 			assert.Equal(t, "amp", sess.Agent, "agent = %q, want amp", sess.Agent)
 		},
 	)
-	assertSessionMessageCount(
-		t, env.db,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB,
 		"amp:T-019ca26f-aaaa-bbbb-cccc-dddddddddddd", 2,
 	)
 
 	updated := `{"id":"T-019ca26f-aaaa-bbbb-cccc-dddddddddddd","created":1704103200000,"title":"Amp session","env":{"initial":{"trees":[{"displayName":"amp_proj"}]}},"messages":[{"role":"user","content":[{"type":"text","text":"hello from amp"}]},{"role":"assistant","content":[{"type":"text","text":"hi"}]},{"role":"assistant","content":[{"type":"text","text":"incremental update"}]}]}`
 	os.WriteFile(path, []byte(updated), 0o644)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(
-		t, env.db,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB,
 		"amp:T-019ca26f-aaaa-bbbb-cccc-dddddddddddd", 3,
 	)
 }
 
 func TestSyncPathsAmpRejectsWrongStructure(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := `{"id":"T-019ca26f-aaaa-bbbb-cccc-dddddddddddd","created":1704103200000,"title":"Amp session","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`
 
 	// Nested paths under ampDir should be ignored.
-	nested := env.writeAmpThread(
+	nested := env.WriteAmpThread(
 		t, filepath.Join("nested", "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json"),
 		content,
 	)
 	// Non-thread filename pattern at ampDir root should be ignored.
-	wrongName := env.writeAmpThread(
+	wrongName := env.WriteAmpThread(
 		t, "thread-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json",
 		content,
 	)
 	// Malformed thread ID should be ignored.
-	malformed := env.writeAmpThread(
+	malformed := env.WriteAmpThread(
 		t, "T-.json",
 		content,
 	)
 
-	env.engine.SyncPaths([]string{nested, wrongName, malformed})
+	env.Engine.SyncPaths([]string{nested, wrongName, malformed})
 
-	sess, _ := env.db.GetSession(
+	sess, _ := env.DB.GetSession(
 		t.Context(), "amp:T-019ca26f-aaaa-bbbb-cccc-dddddddddddd",
 	)
 	assert.Nil(t, sess, "Amp files outside root-level valid T-<id>.json should be ignored")
@@ -7777,43 +7394,43 @@ func TestSyncPathsAmpRejectsWrongStructure(t *testing.T) {
 
 func TestSyncPathsStatsUpdated(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "stats-test.jsonl", content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	stats := env.engine.LastSyncStats()
+	stats := env.Engine.LastSyncStats()
 	assert.Equal(t, 1, stats.Synced, "LastSyncStats.Synced = %d, want 1", stats.Synced)
-	lastSync := env.engine.LastSync()
+	lastSync := env.Engine.LastSync()
 	assert.False(t, lastSync.IsZero(), "LastSync should be set after SyncPaths")
 }
 
 func TestSyncPathsClaudeParentSessionID(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithSessionID(
-			tsZero, "Hello", "parent-uuid",
+			syncenv.TsZero, "Hello", "parent-uuid",
 		).
 		AddClaudeAssistant(tsZeroS5, "Hi there!").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "child-test.jsonl", content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionState(
-		t, env.db, "child-test",
+	syncenv.AssertSessionState(
+		t, env.DB, "child-test",
 		func(sess *db.Session) {
 			require.NotNil(t, sess.ParentSessionID,
 				"parent_session_id = %v, want %q", sess.ParentSessionID, "parent-uuid")
@@ -7825,20 +7442,20 @@ func TestSyncPathsClaudeParentSessionID(t *testing.T) {
 
 func TestSyncPathsClaudeNoParentSessionID(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "no-parent-test.jsonl", content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionState(
-		t, env.db, "no-parent-test",
+	syncenv.AssertSessionState(
+		t, env.DB, "no-parent-test",
 		func(sess *db.Session) {
 			assert.Nil(t, sess.ParentSessionID, "parent_session_id = %v, want nil", sess.ParentSessionID)
 		},
@@ -7847,28 +7464,28 @@ func TestSyncPathsClaudeNoParentSessionID(t *testing.T) {
 
 func TestSyncSubagentSetsParentSessionID(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Create parent session
 	parentContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Build the feature").
-		AddClaudeAssistant(tsEarlyS5, "On it.").
+		AddClaudeUser(syncenv.TsEarly, "Build the feature").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "On it.").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "parent-uuid.jsonl", parentContent,
 	)
 
 	// Create subagent file with sessionId pointing to parent
 	subContent := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithSessionID(
-			tsEarly, "Do subtask", "parent-uuid",
+			syncenv.TsEarly, "Do subtask", "parent-uuid",
 		).
-		AddClaudeAssistant(tsEarlyS5, "Subtask done.").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Subtask done.").
 		String()
 
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"test-proj", "parent-uuid",
 			"subagents", "agent-worker1.jsonl",
@@ -7877,19 +7494,19 @@ func TestSyncSubagentSetsParentSessionID(t *testing.T) {
 	)
 
 	// SyncAll should discover both parent and subagent
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2, Synced: 2, Skipped: 0})
 
 	// Verify parent has no parent_session_id
-	assertSessionState(
-		t, env.db, "parent-uuid",
+	syncenv.AssertSessionState(
+		t, env.DB, "parent-uuid",
 		func(sess *db.Session) {
 			assert.Nil(t, sess.ParentSessionID, "parent parent_session_id = %v, want nil", sess.ParentSessionID)
 		},
 	)
 
 	// Verify subagent has parent_session_id set
-	assertSessionState(
-		t, env.db, "agent-worker1",
+	syncenv.AssertSessionState(
+		t, env.DB, "agent-worker1",
 		func(sess *db.Session) {
 			require.NotNil(t, sess.ParentSessionID,
 				"subagent parent_session_id = %v, want %q", sess.ParentSessionID, "parent-uuid")
@@ -7898,16 +7515,16 @@ func TestSyncSubagentSetsParentSessionID(t *testing.T) {
 			assert.Equal(t, "claude", sess.Agent, "agent = %q, want claude", sess.Agent)
 		},
 	)
-	assertSessionMessageCount(t, env.db, "agent-worker1", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "agent-worker1", 2)
 
 	// Verify FindSourceFile works for subagent
-	src := env.engine.FindSourceFile(t.Context(), "agent-worker1")
+	src := env.Engine.FindSourceFile(t.Context(), "agent-worker1")
 	assert.NotEmpty(t, src, "FindSourceFile returned empty for subagent")
 }
 
 func TestSyncClaudeToolResultAgentIDLinksSubagentToolCall(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	parentContent := strings.Join([]string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"Build the feature"},"cwd":"/tmp"}`,
@@ -7915,19 +7532,19 @@ func TestSyncClaudeToolResultAgentIDLinksSubagentToolCall(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T10:00:05Z","uuid":"u3","parentUuid":"u2","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_agent_result","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"abc123def4567890"}}`,
 	}, "\n")
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "parent-agentid.jsonl", parentContent,
 	)
 
 	subContent := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithSessionID(
-			tsEarly, "Do subtask", "parent-agentid",
+			syncenv.TsEarly, "Do subtask", "parent-agentid",
 		).
-		AddClaudeAssistant(tsEarlyS5, "Subtask done.").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Subtask done.").
 		String()
 
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"test-proj", "parent-agentid",
 			"subagents", "agent-abc123def4567890.jsonl",
@@ -7935,10 +7552,10 @@ func TestSyncClaudeToolResultAgentIDLinksSubagentToolCall(t *testing.T) {
 		subContent,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2, Synced: 2, Skipped: 0})
 
 	var got string
-	err := env.db.Reader().QueryRow(t.Context(), `
+	err := env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -7950,7 +7567,7 @@ func TestSyncClaudeToolResultAgentIDLinksSubagentToolCall(t *testing.T) {
 
 func TestSyncClaudeSameMessageIDAgentChunksLinkAllSubagents(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	parentContent := strings.Join([]string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"summarize with subagents"},"cwd":"/tmp"}`,
@@ -7963,19 +7580,19 @@ func TestSyncClaudeSameMessageIDAgentChunksLinkAllSubagents(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T10:00:07Z","uuid":"r3","parentUuid":"a4","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_third","content":"done third"}]},"toolUseResult":{"status":"completed","agentId":"childthird"}}`,
 	}, "\n")
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "parent-same-message.jsonl", parentContent,
 	)
 
 	for _, child := range []string{"childfirst", "childsecond", "childthird"} {
 		subContent := testjsonl.NewSessionBuilder().
 			AddClaudeUserWithSessionID(
-				tsEarly, "Do "+child, "parent-same-message",
+				syncenv.TsEarly, "Do "+child, "parent-same-message",
 			).
-			AddClaudeAssistant(tsEarlyS5, child+" done.").
+			AddClaudeAssistant(syncenv.TsEarlyS5, child+" done.").
 			String()
-		env.writeSession(
-			t, env.claudeDir,
+		env.WriteSession(
+			t, env.ClaudeDir,
 			filepath.Join(
 				"test-proj", "parent-same-message",
 				"subagents", "agent-"+child+".jsonl",
@@ -7984,9 +7601,9 @@ func TestSyncClaudeSameMessageIDAgentChunksLinkAllSubagents(t *testing.T) {
 		)
 	}
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 4, Synced: 4, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 4, Synced: 4, Skipped: 0})
 
-	rows, err := env.db.Reader().Query(t.Context(), `
+	rows, err := env.DB.Reader().Query(t.Context(), `
 		SELECT tool_use_id, subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ?
@@ -8017,28 +7634,28 @@ func TestSyncClaudeSameMessageIDAgentChunksLinkAllSubagents(t *testing.T) {
 
 func TestSyncPathsClaudeSubagent(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Create parent session
 	parentContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		AddClaudeAssistant(tsZeroS5, "Hi!").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "parent-sess.jsonl", parentContent,
 	)
 
 	// Create subagent file with sessionId pointing to parent
 	subagentContent := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithSessionID(
-			tsZero, "Do subtask", "parent-sess",
+			syncenv.TsZero, "Do subtask", "parent-sess",
 		).
 		AddClaudeAssistant(tsZeroS5, "Done.").
 		String()
 
-	subPath := env.writeSession(
-		t, env.claudeDir,
+	subPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"test-proj", "parent-sess",
 			"subagents", "agent-sub1.jsonl",
@@ -8047,10 +7664,10 @@ func TestSyncPathsClaudeSubagent(t *testing.T) {
 	)
 
 	// SyncPaths should accept the subagent path
-	env.engine.SyncPaths([]string{subPath})
+	env.Engine.SyncPaths([]string{subPath})
 
-	assertSessionState(
-		t, env.db, "agent-sub1",
+	syncenv.AssertSessionState(
+		t, env.DB, "agent-sub1",
 		func(sess *db.Session) {
 			assert.Equal(t, "claude", sess.Agent, "agent = %q, want claude", sess.Agent)
 		},
@@ -8061,24 +7678,24 @@ func TestSyncPathsClaudeSubagentUsesCompanionDirectoryParent(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	parentContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		AddClaudeAssistant(tsZeroS5, "Hi!").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "parent-sess.jsonl", parentContent,
 	)
 
 	subagentContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Do subtask").
+		AddClaudeUser(syncenv.TsZero, "Do subtask").
 		AddClaudeAssistant(tsZeroS5, "Done.").
 		String()
 
-	subPath := env.writeSession(
-		t, env.claudeDir,
+	subPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"test-proj", "parent-sess",
 			"subagents", "agent-sub1.jsonl",
@@ -8086,10 +7703,10 @@ func TestSyncPathsClaudeSubagentUsesCompanionDirectoryParent(
 		subagentContent,
 	)
 
-	env.engine.SyncPaths([]string{subPath})
+	env.Engine.SyncPaths([]string{subPath})
 
-	assertSessionState(
-		t, env.db, "agent-sub1",
+	syncenv.AssertSessionState(
+		t, env.DB, "agent-sub1",
 		func(sess *db.Session) {
 			require.NotNil(t, sess.ParentSessionID,
 				"subagent parent_session_id = %v, want %q", sess.ParentSessionID, "parent-sess")
@@ -8105,13 +7722,13 @@ func TestSyncSessionWithSubagentsRefreshesNestedChildFromSubagent(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	rootContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Coordinate the work").
+		AddClaudeUser(syncenv.TsZero, "Coordinate the work").
 		AddClaudeAssistant(tsZeroS5, "Delegating.").
 		String()
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "root-session.jsonl", rootContent,
 	)
 
@@ -8120,8 +7737,8 @@ func TestSyncSessionWithSubagentsRefreshesNestedChildFromSubagent(
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","sessionId":"root-session","message":{"content":[{"type":"tool_use","id":"toolu_nested","name":"Agent","input":{"description":"nested","subagent_type":"Explore","prompt":"inspect"}}]}}`,
 		`{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"u2","parentUuid":"a1","sessionId":"root-session","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_nested","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"nested-child"}}`,
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"test-proj", "root-session", "subagents",
 			"agent-orchestrator.jsonl",
@@ -8129,19 +7746,19 @@ func TestSyncSessionWithSubagentsRefreshesNestedChildFromSubagent(
 		orchestratorContent,
 	)
 
-	runSyncAndAssert(
-		t, env.engine,
+	syncenv.RunSyncAndAssert(
+		t, env.Engine,
 		sync.SyncStats{TotalSessions: 2, Synced: 2, Skipped: 0},
 	)
 
 	nestedContent := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithSessionID(
-			tsEarly, "Inspect the code", "root-session",
+			syncenv.TsEarly, "Inspect the code", "root-session",
 		).
-		AddClaudeAssistant(tsEarlyS5, "Inspection complete.").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Inspection complete.").
 		String()
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"test-proj", "root-session", "subagents",
 			"workflows", "wf-1", "agent-nested-child.jsonl",
@@ -8149,11 +7766,11 @@ func TestSyncSessionWithSubagentsRefreshesNestedChildFromSubagent(
 		nestedContent,
 	)
 
-	require.NoError(t, env.engine.SyncSessionWithSubagentsContext(
+	require.NoError(t, env.Engine.SyncSessionWithSubagentsContext(
 		t.Context(), "agent-orchestrator",
 	))
-	assertSessionState(
-		t, env.db, "agent-nested-child",
+	syncenv.AssertSessionState(
+		t, env.DB, "agent-nested-child",
 		func(sess *db.Session) {
 			require.NotNil(t, sess.ParentSessionID)
 			assert.Equal(
@@ -8166,17 +7783,17 @@ func TestSyncSessionWithSubagentsRefreshesNestedChildFromSubagent(
 
 func TestSyncPathsClaudeNestedWorkflowSubagent(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	subagentContent := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithSessionID(
-			tsZero, "Deep research", "parent-sess",
+			syncenv.TsZero, "Deep research", "parent-sess",
 		).
 		AddClaudeAssistant(tsZeroS5, "Done.").
 		String()
 
-	subPath := env.writeSession(
-		t, env.claudeDir,
+	subPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"test-proj", "parent-sess",
 			"subagents", "workflows", "wf-123",
@@ -8185,10 +7802,10 @@ func TestSyncPathsClaudeNestedWorkflowSubagent(t *testing.T) {
 		subagentContent,
 	)
 
-	env.engine.SyncPaths([]string{subPath})
+	env.Engine.SyncPaths([]string{subPath})
 
-	assertSessionState(
-		t, env.db, "agent-deep",
+	syncenv.AssertSessionState(
+		t, env.DB, "agent-deep",
 		func(sess *db.Session) {
 			assert.Equal(t, "claude", sess.Agent, "agent = %q, want claude", sess.Agent)
 		},
@@ -8197,15 +7814,15 @@ func TestSyncPathsClaudeNestedWorkflowSubagent(t *testing.T) {
 
 func TestSyncPathsClaudeRejectsNonAgentInSubagents(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		String()
 
 	// Write a non-agent file in subagents dir
-	path := env.writeSession(
-		t, env.claudeDir,
+	path := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj", "session",
 			"subagents", "not-agent.jsonl",
@@ -8213,9 +7830,9 @@ func TestSyncPathsClaudeRejectsNonAgentInSubagents(t *testing.T) {
 		content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, _ := env.db.GetSession(
+	sess, _ := env.DB.GetSession(
 		t.Context(), "not-agent",
 	)
 	assert.Nil(t, sess, "non-agent file in subagents dir "+"should be rejected")
@@ -8223,22 +7840,22 @@ func TestSyncPathsClaudeRejectsNonAgentInSubagents(t *testing.T) {
 
 func TestSyncPathsClaudeRejectsNested(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "Hello").
+		AddClaudeUser(syncenv.TsZero, "Hello").
 		String()
 
 	// Write at proj/subdir/nested.jsonl — should be rejected
 	// since Claude expects exactly <project>/<session>.jsonl.
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, filepath.Join("proj", "subdir"),
 		"nested.jsonl", content,
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, _ := env.db.GetSession(
+	sess, _ := env.DB.GetSession(
 		t.Context(), "nested",
 	)
 	assert.Nil(t, sess, "nested Claude path should be rejected "+"(only <project>/<session>.jsonl allowed)")
@@ -8250,74 +7867,74 @@ func TestSyncPathsClaudeRejectsNested(t *testing.T) {
 // text/tool data).
 func TestSyncEngineOpenCodeBulkSync(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
 
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-sess-001"
 	var timeCreated int64 = 1704067200000 // 2024-01-01T00:00:00Z
 	var timeUpdated int64 = 1704067205000 // +5s
 
-	oc.addSession(
+	oc.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-u1", sessionID, "user", timeCreated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-a1", sessionID, "assistant",
 		timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"original question", timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-a1", sessionID, "msg-a1",
 		"original answer", timeCreated+1,
 	)
 
 	// First SyncAll should discover and store the session.
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	agentviewID := "opencode:" + sessionID
-	assertSessionState(t, env.db, agentviewID,
+	syncenv.AssertSessionState(t, env.DB, agentviewID,
 		func(sess *db.Session) {
 			assert.Equal(t, "opencode", sess.Agent, "agent = %q, want opencode", sess.Agent)
 		},
 	)
-	assertSessionMessageCount(t, env.db, agentviewID, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, agentviewID, 2)
 	assertMessageContent(
-		t, env.db, agentviewID,
+		t, env.DB, agentviewID,
 		"original question", "original answer",
 	)
 
 	// Mutate the session in place: replace content but
 	// keep the same number of messages (same ordinals).
 	// Bump time_updated so the sync engine detects it.
-	oc.replaceTextContent(
+	oc.ReplaceTextContent(
 		t, sessionID,
 		"updated question", "updated answer",
 		timeCreated,
 	)
-	oc.updateSessionTime(t, sessionID, timeUpdated+1000)
+	oc.UpdateSessionTime(t, sessionID, timeUpdated+1000)
 
 	// Second SyncAll should fully replace messages.
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertMessageContent(
-		t, env.db, agentviewID,
+		t, env.DB, agentviewID,
 		"updated question", "updated answer",
 	)
 
 	// Third SyncAll with no changes should be a no-op
 	// (time_updated unchanged, so session is skipped).
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertMessageContent(
-		t, env.db, agentviewID,
+		t, env.DB, agentviewID,
 		"updated question", "updated answer",
 	)
 }
@@ -8326,46 +7943,46 @@ func TestSyncEngineOpenCodeDataVersionRefreshesUnchangedCwdProject(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.mustExec(t, "add session directory column",
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.MustExec(t, "add session directory column",
 		`ALTER TABLE session
 		 ADD COLUMN directory TEXT NOT NULL DEFAULT ''`,
 	)
-	oc.addProject(t, "global", "/")
+	oc.AddProject(t, "global", "/")
 
 	const sessionID = "oc-global-session"
-	oc.mustExec(t, "insert session directory",
+	oc.MustExec(t, "insert session directory",
 		`INSERT INTO session
 			(id, project_id, directory, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?)`,
 		sessionID, "global", "/home/user/code/lonely-app",
 		int64(1704067200000), int64(1704067205000),
 	)
-	oc.addMessage(t, "msg-u1", sessionID, "user", 1704067200000)
-	oc.addTextPart(
+	oc.AddMessage(t, "msg-u1", sessionID, "user", 1704067200000)
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1", "hello", 1704067200000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Synced)
 
 	agentviewID := "opencode:" + sessionID
-	stored := openCodeStoredSession(t, env.db, agentviewID)
+	stored := openCodeStoredSession(t, env.DB, agentviewID)
 	stored.Cwd = "/"
 	stored.Project = "unknown"
-	require.NoError(t, env.db.UpsertSession(t.Context(), *stored))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), agentviewID, 70))
+	require.NoError(t, env.DB.UpsertSession(t.Context(), *stored))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), agentviewID, 70))
 
-	sourceState, ok := parser.StatSQLiteContainerState(oc.path)
+	sourceState, ok := parser.StatSQLiteContainerState(oc.Path)
 	require.True(t, ok)
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Synced)
-	afterState, ok := parser.StatSQLiteContainerState(oc.path)
+	afterState, ok := parser.StatSQLiteContainerState(oc.Path)
 	require.True(t, ok)
 	assert.Equal(t, sourceState, afterState, "source database must remain unchanged")
 
-	assertSessionState(t, env.db, agentviewID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, agentviewID, func(sess *db.Session) {
 		assert.Equal(t, "/home/user/code/lonely-app", sess.Cwd)
 		assert.Equal(t, "lonely_app", sess.Project)
 		assert.Equal(t, db.CurrentDataVersion(), sess.DataVersion)
@@ -8376,26 +7993,26 @@ func TestSyncEngineOpenCodeStorageMalformedProjectPreservesArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-storage-malformed-project"
-	oc.addSession(
+	oc.AddSession(
 		t, "legacy-project", sessionID, "", "Malformed Project",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(t, sessionID, "msg-user", "user", 1704067200000, nil)
-	oc.addTextPart(t, sessionID, "msg-user", "part-user", "question", 1704067200000)
+	oc.AddMessage(t, sessionID, "msg-user", "user", 1704067200000, nil)
+	oc.AddTextPart(t, sessionID, "msg-user", "part-user", "question", 1704067200000)
 	projectPath := filepath.Join(
-		env.opencodeDir, "storage", "project", "legacy-project.json",
+		env.OpencodeDir, "storage", "project", "legacy-project.json",
 	)
-	oc.writeJSON(t, projectPath, map[string]any{
+	oc.WriteJSON(t, projectPath, map[string]any{
 		"id": "legacy-project", "worktree": "/home/user/code/legacy-app",
 	})
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.Equal(t, 1, stats.Synced)
-	assertSessionState(t, env.db, "opencode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "opencode:"+sessionID, func(sess *db.Session) {
 		assert.Equal(t, "/home/user/code/legacy-app", sess.Cwd)
 		assert.Equal(t, "legacy_app", sess.Project)
 	})
@@ -8403,11 +8020,11 @@ func TestSyncEngineOpenCodeStorageMalformedProjectPreservesArchive(
 	require.NoError(t, os.WriteFile(projectPath, []byte("{"), 0o644))
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(projectPath, future, future))
-	err := env.engine.SyncPathsContext(
+	err := env.Engine.SyncPathsContext(
 		t.Context(), []string{projectPath},
 	)
 	require.Error(t, err, "malformed project metadata must be reported by scoped sync")
-	assertSessionState(t, env.db, "opencode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "opencode:"+sessionID, func(sess *db.Session) {
 		assert.Equal(t, "/home/user/code/legacy-app", sess.Cwd)
 		assert.Equal(t, "legacy_app", sess.Project)
 	})
@@ -8417,37 +8034,37 @@ func TestSyncEngineOpenCodeStorageDataVersionRefreshesArchivedCwdProject(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-storage-data-version-project"
-	oc.addSession(
+	oc.AddSession(
 		t, "legacy-project", sessionID, "", "Data Version Project",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(t, sessionID, "msg-user", "user", 1704067200000, nil)
-	oc.addTextPart(t, sessionID, "msg-user", "part-user", "question", 1704067200000)
+	oc.AddMessage(t, sessionID, "msg-user", "user", 1704067200000, nil)
+	oc.AddTextPart(t, sessionID, "msg-user", "part-user", "question", 1704067200000)
 	projectPath := filepath.Join(
-		env.opencodeDir, "storage", "project", "legacy-project.json",
+		env.OpencodeDir, "storage", "project", "legacy-project.json",
 	)
-	oc.writeJSON(t, projectPath, map[string]any{
+	oc.WriteJSON(t, projectPath, map[string]any{
 		"id": "legacy-project", "worktree": "/home/user/code/legacy-app",
 	})
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1, Skipped: 0,
 	})
-	stored := openCodeStoredSession(t, env.db, "opencode:"+sessionID)
+	stored := openCodeStoredSession(t, env.DB, "opencode:"+sessionID)
 	stored.Cwd = ""
 	stored.Project = "unknown"
-	require.NoError(t, env.db.UpsertSession(t.Context(), *stored))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(),
+	require.NoError(t, env.DB.UpsertSession(t.Context(), *stored))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(),
 		"opencode:"+sessionID, db.CurrentDataVersion()-1,
 	))
 
-	require.NoError(t, env.engine.SyncPathsContext(
+	require.NoError(t, env.Engine.SyncPathsContext(
 		t.Context(), []string{projectPath},
 	))
-	assertSessionState(t, env.db, "opencode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "opencode:"+sessionID, func(sess *db.Session) {
 		assert.Equal(t, "/home/user/code/legacy-app", sess.Cwd)
 		assert.Equal(t, "legacy_app", sess.Project)
 		assert.Equal(t, db.CurrentDataVersion(), sess.DataVersion)
@@ -8458,44 +8075,44 @@ func TestSyncEngineOpenCodeReviewWithGeneratedTitleIsAutomated(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-review-title"
 	timeCreated := int64(1704067200000)
 	timeUpdated := int64(1704067205000)
-	oc.mustExec(t, "insert titled session",
+	oc.MustExec(t, "insert titled session",
 		`INSERT INTO session
 			(id, project_id, title, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?)`,
 		sessionID, "proj-1", "Review generated title",
 		timeCreated, timeUpdated,
 	)
-	oc.addMessage(t, "msg-u1", sessionID, "user", timeCreated)
-	oc.addMessage(t, "msg-a1", sessionID, "assistant", timeCreated+1)
-	oc.addTextPart(
+	oc.AddMessage(t, "msg-u1", sessionID, "user", timeCreated)
+	oc.AddMessage(t, "msg-a1", sessionID, "assistant", timeCreated+1)
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"You are a code reviewer. Review the code changes shown below.",
 		timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-a1", sessionID, "msg-a1",
 		"Review complete.", timeCreated+1,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	agentviewID := "opencode:" + sessionID
-	assertSessionState(t, env.db, agentviewID,
+	syncenv.AssertSessionState(t, env.DB, agentviewID,
 		func(sess *db.Session) {
 			assert.True(t, sess.IsAutomated,
 				"OpenCode review sessions with generated titles must still be classified as automated")
 		},
 	)
 
-	page, err := env.db.ListSessions(
+	page, err := env.DB.ListSessions(
 		t.Context(),
 		db.SessionFilter{ExcludeAutomated: true, Limit: 10},
 	)
@@ -8506,101 +8123,101 @@ func TestSyncEngineOpenCodeReviewWithGeneratedTitleIsAutomated(
 
 func TestSyncEngineOpenCodeStorageBulkSync(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", "oc-storage-1",
 		"/home/user/code/myapp", "Storage Sync",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-storage-1", "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-storage-1", "msg-u1", "part-u1",
 		"hello from storage", 1704067200000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-storage-1", "msg-a1", "assistant",
 		1704067201000, map[string]any{
 			"modelID": "gpt-5.2-codex",
 		},
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-storage-1", "msg-a1", "part-a1",
 		"reply from storage", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	assertSessionState(t, env.db, "opencode:oc-storage-1",
+	syncenv.AssertSessionState(t, env.DB, "opencode:oc-storage-1",
 		func(sess *db.Session) {
 			assert.Equal(t, "opencode", sess.Agent, "agent = %q, want opencode", sess.Agent)
 		},
 	)
-	assert.Equal(t, sessionPath, env.engine.FindSourceFile(t.Context(), "opencode:oc-storage-1"))
+	assert.Equal(t, sessionPath, env.Engine.FindSourceFile(t.Context(), "opencode:oc-storage-1"))
 	assertMessageContent(
-		t, env.db, "opencode:oc-storage-1",
+		t, env.DB, "opencode:oc-storage-1",
 		"hello from storage", "reply from storage",
 	)
 }
 
 func TestSyncSingleSessionOpenCodeSQLiteFallback(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-sqlite-sync-single"
 	timeCreated := int64(1704067200000)
 	timeUpdated := int64(1704067205000)
 
-	oc.addSession(
+	oc.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-u1", sessionID, "user", timeCreated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-a1", sessionID, "assistant", timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"original sqlite question", timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-a1", sessionID, "msg-a1",
 		"original sqlite answer", timeCreated+1,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	oc.replaceTextContent(
+	oc.ReplaceTextContent(
 		t, sessionID,
 		"updated sqlite question",
 		"updated sqlite answer",
 		timeCreated,
 	)
-	oc.updateSessionTime(t, sessionID, timeUpdated+1000)
+	oc.UpdateSessionTime(t, sessionID, timeUpdated+1000)
 
-	err := env.engine.SyncSingleSession(
+	err := env.Engine.SyncSingleSession(
 		"opencode:" + sessionID,
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"updated sqlite question",
 		"updated sqlite answer",
 	)
@@ -8610,75 +8227,75 @@ func TestSyncSingleSessionOpenCodeSQLiteFallbackPreservesStorageArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-sqlite-single-preserve"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Storage Archive",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"hello storage", 1704067200000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"storage archive answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
 	err := os.RemoveAll(
-		filepath.Join(env.opencodeDir, "storage"),
+		filepath.Join(env.OpencodeDir, "storage"),
 	)
 	require.NoError(t, err, "remove storage tree")
 
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/myapp")
-	sqlite.addSession(
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/myapp")
+	sqlite.AddSession(
 		t, sessionID, "proj-1",
 		1704067200000, 1704067205000,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "sqlite-msg-u1", sessionID, "user",
 		1704067200000,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "sqlite-part-u1", sessionID, "sqlite-msg-u1",
 		"hello sqlite fallback", 1704067200000,
 	)
 
-	err = env.engine.SyncSingleSession(
+	err = env.Engine.SyncSingleSession(
 		"opencode:" + sessionID,
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"hello storage", "storage archive answer",
 	)
 }
 
 func TestOpenCodeSQLiteRootSyncPathsAndStaleReparse(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
 	const projectID = "proj-1"
-	oc.addProject(t, projectID, "/home/user/code/myapp")
+	oc.AddProject(t, projectID, "/home/user/code/myapp")
 
 	const (
 		timeCreated = int64(1704067200000)
@@ -8690,10 +8307,10 @@ func TestOpenCodeSQLiteRootSyncPathsAndStaleReparse(t *testing.T) {
 		t.Helper()
 		created := timeCreated + offset
 		updated := timeUpdated + offset
-		oc.addSession(t, sessionID, projectID, created, updated)
+		oc.AddSession(t, sessionID, projectID, created, updated)
 		userMessageID := sessionID + "-msg-u1"
-		oc.addMessage(t, userMessageID, sessionID, "user", created)
-		oc.addTextPart(
+		oc.AddMessage(t, userMessageID, sessionID, "user", created)
+		oc.AddTextPart(
 			t, sessionID+"-part-u1", sessionID, userMessageID,
 			question, created,
 		)
@@ -8701,10 +8318,10 @@ func TestOpenCodeSQLiteRootSyncPathsAndStaleReparse(t *testing.T) {
 			return ""
 		}
 		assistantMessageID := sessionID + "-msg-a1"
-		oc.addMessage(
+		oc.AddMessage(
 			t, assistantMessageID, sessionID, "assistant", created+1,
 		)
-		oc.addTextPart(
+		oc.AddTextPart(
 			t, sessionID+"-part-a1", sessionID, assistantMessageID,
 			answer, created+1,
 		)
@@ -8737,75 +8354,75 @@ func TestOpenCodeSQLiteRootSyncPathsAndStaleReparse(t *testing.T) {
 		"bad original question", "", 40,
 	)
 
-	initialMtime := env.engine.SourceMtime(t.Context(), "opencode:"+sourceMtimeID)
+	initialMtime := env.Engine.SourceMtime(t.Context(), "opencode:"+sourceMtimeID)
 	require.Equal(t, (timeUpdated+20)*1_000_000, initialMtime, "initial source mtime")
 
 	sourceUpdated := timeUpdated + 1020
-	oc.updateSessionTime(t, sourceMtimeID, sourceUpdated)
-	updatedMtime := env.engine.SourceMtime(t.Context(), "opencode:"+sourceMtimeID)
+	oc.UpdateSessionTime(t, sourceMtimeID, sourceUpdated)
+	updatedMtime := env.Engine.SourceMtime(t.Context(), "opencode:"+sourceMtimeID)
 	require.Equal(t, sourceUpdated*1_000_000, updatedMtime, "updated source mtime")
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 5,
 		Synced:        5,
 		Skipped:       0,
 	})
 
-	oc.replaceTextContent(
+	oc.ReplaceTextContent(
 		t, syncPathsID,
 		"updated sqlite question",
 		"updated sqlite answer",
 		timeCreated,
 	)
-	oc.updateSessionTime(t, syncPathsID, timeUpdated+1000)
+	oc.UpdateSessionTime(t, syncPathsID, timeUpdated+1000)
 
-	env.engine.SyncPaths([]string{oc.path})
+	env.Engine.SyncPaths([]string{oc.Path})
 
 	assertMessageContent(
-		t, env.db, "opencode:"+syncPathsID,
+		t, env.DB, "opencode:"+syncPathsID,
 		"updated sqlite question",
 		"updated sqlite answer",
 	)
 
-	oc.updateMessageData(t, staleAssistantMessageID, map[string]any{
+	oc.UpdateMessageData(t, staleAssistantMessageID, map[string]any{
 		"role":    "assistant",
 		"modelID": "claude-3-7-sonnet",
 	})
-	err := env.db.SetSessionDataVersion(t.Context(),
+	err := env.DB.SetSessionDataVersion(t.Context(),
 		"opencode:"+staleVersionID, 0,
 	)
 	require.NoError(t, err, "SetSessionDataVersion")
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 0, stats.Failed, "SyncAll stats = %+v", stats)
 	require.NotZero(t, stats.Synced, "SyncAll stats = %+v", stats)
 
-	msgs := fetchMessages(t, env.db, "opencode:"+staleVersionID)
+	msgs := syncenv.FetchMessages(t, env.DB, "opencode:"+staleVersionID)
 	assert.Equal(t, "claude-3-7-sonnet", msgs[1].Model)
 
-	oc.replaceTextContent(
+	oc.ReplaceTextContent(
 		t, goodSessionID,
 		"good updated question",
 		"good updated answer",
 		timeCreated+30,
 	)
-	oc.updateSessionTime(t, goodSessionID, timeUpdated+1030)
-	oc.updateSessionTime(t, badSessionID, timeUpdated+2040)
-	oc.mustExec(
+	oc.UpdateSessionTime(t, goodSessionID, timeUpdated+1030)
+	oc.UpdateSessionTime(t, badSessionID, timeUpdated+2040)
+	oc.MustExec(
 		t, "corrupt bad session message time",
 		"UPDATE message SET time_created = ? WHERE id = ?",
 		"broken-time", badSessionID+"-msg-u1",
 	)
 
-	env.engine.SyncPaths([]string{oc.path})
+	env.Engine.SyncPaths([]string{oc.Path})
 
 	assertMessageContent(
-		t, env.db, "opencode:"+goodSessionID,
+		t, env.DB, "opencode:"+goodSessionID,
 		"good updated question",
 		"good updated answer",
 	)
 	assertMessageContent(
-		t, env.db, "opencode:"+badSessionID,
+		t, env.DB, "opencode:"+badSessionID,
 		"bad original question",
 	)
 }
@@ -8814,64 +8431,64 @@ func TestSyncAllOpenCodeSQLiteFallbackPreservesStorageArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-sqlite-bulk-preserve"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Storage Archive Bulk",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"hello storage", 1704067200000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"storage archive answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
 	err := os.RemoveAll(
-		filepath.Join(env.opencodeDir, "storage"),
+		filepath.Join(env.OpencodeDir, "storage"),
 	)
 	require.NoError(t, err, "remove storage tree")
 
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/myapp")
-	sqlite.addSession(
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/myapp")
+	sqlite.AddSession(
 		t, sessionID, "proj-1",
 		1704067200000, 1704067205000,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "sqlite-msg-u1", sessionID, "user",
 		1704067200000,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "sqlite-part-u1", sessionID, "sqlite-msg-u1",
 		"hello sqlite fallback", 1704067200000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 0, stats.Failed, "stats.Failed = %d, want 0", stats.Failed)
 	require.Equal(t, 0, stats.Synced, "stats.Synced = %d, want 0", stats.Synced)
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"hello storage", "storage archive answer",
 	)
 }
@@ -8880,59 +8497,59 @@ func TestSyncPathsOpenCodeSQLiteDBEventIgnoresStaleSkipCache(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-sqlite-sync-paths-skip-cache"
 	timeCreated := int64(1704067200000)
 	timeUpdated := int64(1704067205000)
 
-	oc.addSession(
+	oc.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-u1", sessionID, "user", timeCreated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-a1", sessionID, "assistant", timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"original sqlite question", timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-a1", sessionID, "msg-a1",
 		"original sqlite answer", timeCreated+1,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	info, err := os.Stat(oc.path)
+	info, err := os.Stat(oc.Path)
 	require.NoError(t, err, "stat opencode db")
 	cachedMtime := info.ModTime()
-	env.engine.InjectSkipCache(map[string]int64{
-		oc.path: cachedMtime.UnixNano(),
+	env.Engine.InjectSkipCache(map[string]int64{
+		oc.Path: cachedMtime.UnixNano(),
 	})
 
-	oc.replaceTextContent(
+	oc.ReplaceTextContent(
 		t, sessionID,
 		"updated sqlite question",
 		"updated sqlite answer",
 		timeCreated,
 	)
-	oc.updateSessionTime(t, sessionID, timeUpdated+1000)
-	require.NoError(t, os.Chtimes(oc.path, cachedMtime, cachedMtime), "restore db mtime")
+	oc.UpdateSessionTime(t, sessionID, timeUpdated+1000)
+	require.NoError(t, os.Chtimes(oc.Path, cachedMtime, cachedMtime), "restore db mtime")
 
-	env.engine.SyncPaths([]string{oc.path})
+	env.Engine.SyncPaths([]string{oc.Path})
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"updated sqlite question",
 		"updated sqlite answer",
 	)
@@ -8942,16 +8559,16 @@ func TestSyncPathsOpenCodeStorageChildRetryWithoutSessionMtimeChange(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", "oc-storage-retry",
 		"/home/user/code/myapp", "Retry Session",
 		1704067200000, 1704067205000,
 	)
 	messagePath := filepath.Join(
-		env.opencodeDir, "storage", "message",
+		env.OpencodeDir, "storage", "message",
 		"oc-storage-retry", "msg-u1.json",
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(messagePath), 0o755), "mkdir message dir")
@@ -8960,8 +8577,8 @@ func TestSyncPathsOpenCodeStorageChildRetryWithoutSessionMtimeChange(
 	)
 	require.NoError(t, err, "write invalid message")
 
-	env.engine.SyncPaths([]string{messagePath})
-	sess, err := env.db.GetSession(
+	env.Engine.SyncPaths([]string{messagePath})
+	sess, err := env.DB.GetSession(
 		t.Context(), "opencode:oc-storage-retry",
 	)
 	require.NoError(t, err, "GetSession")
@@ -8971,11 +8588,11 @@ func TestSyncPathsOpenCodeStorageChildRetryWithoutSessionMtimeChange(
 	require.NoError(t, err, "stat session path")
 	sessionMtime := info.ModTime().UnixNano()
 
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-storage-retry", "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-storage-retry", "msg-u1", "part-u1",
 		"hello after retry", 1704067200000,
 	)
@@ -8986,10 +8603,10 @@ func TestSyncPathsOpenCodeStorageChildRetryWithoutSessionMtimeChange(
 	)
 	require.NoError(t, err, "restore session mtime")
 
-	env.engine.SyncPaths([]string{messagePath})
+	env.Engine.SyncPaths([]string{messagePath})
 
 	assertMessageContent(
-		t, env.db, "opencode:oc-storage-retry",
+		t, env.DB, "opencode:oc-storage-retry",
 		"hello after retry",
 	)
 }
@@ -8998,30 +8615,30 @@ func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", "oc-storage-mtime",
 		"/home/user/code/myapp", "Mtime Session",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-storage-mtime", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := oc.addTextPart(
+	partPath := oc.AddTextPart(
 		t, "oc-storage-mtime", "msg-a1", "part-a1",
 		"initial reply", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	_, initialMtime, ok := env.db.GetSessionFileInfo(t.Context(),
+	_, initialMtime, ok := env.DB.GetSessionFileInfo(t.Context(),
 		"opencode:oc-storage-mtime",
 	)
 	require.True(t, ok, "expected initial session file_mtime")
@@ -9046,7 +8663,7 @@ func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 	)
 	require.NoError(t, err, "restore session mtime")
 	ocProvider, ok := providers.New(parser.AgentOpenCode, parser.ProviderConfig{
-		Roots:   []string{env.opencodeDir},
+		Roots:   []string{env.OpencodeDir},
 		Machine: "local",
 	})
 	require.True(t, ok, "opencode provider available")
@@ -9067,39 +8684,39 @@ func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 	require.Equal(t, "updated reply", parsedMsgs[0].Content,
 		"parsed messages after rewrite = %#v, want updated reply", parsedMsgs)
 
-	env.engine.SyncPaths([]string{partPath})
+	env.Engine.SyncPaths([]string{partPath})
 
-	_, updatedMtime, ok := env.db.GetSessionFileInfo(t.Context(),
+	_, updatedMtime, ok := env.DB.GetSessionFileInfo(t.Context(),
 		"opencode:oc-storage-mtime",
 	)
 	require.True(t, ok, "expected updated session file_mtime")
 	require.Greater(t, updatedMtime, initialMtime, "updated file_mtime = %d, want > %d", updatedMtime, initialMtime)
 	assertMessageContent(
-		t, env.db, "opencode:oc-storage-mtime",
+		t, env.DB, "opencode:oc-storage-mtime",
 		"updated reply",
 	)
 }
 
 func TestSourceMtimeOpenCodeStorageIncludesChildFiles(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", "oc-source-mtime",
 		"/home/user/code/myapp", "Source Mtime",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-source-mtime", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := oc.addTextPart(
+	partPath := oc.AddTextPart(
 		t, "oc-source-mtime", "msg-a1", "part-a1",
 		"initial reply", 1704067201000,
 	)
 
-	initialMtime := env.engine.SourceMtime(t.Context(), "opencode:oc-source-mtime")
+	initialMtime := env.Engine.SourceMtime(t.Context(), "opencode:oc-source-mtime")
 	require.NotZero(t, initialMtime, "expected initial composite source mtime")
 
 	info, err := os.Stat(sessionPath)
@@ -9114,30 +8731,30 @@ func TestSourceMtimeOpenCodeStorageIncludesChildFiles(t *testing.T) {
 	require.NoError(t, os.Chtimes(partPath, future, future), "chtimes part")
 	require.NoError(t, os.Chtimes(sessionPath, sessionMtime, sessionMtime), "restore session mtime")
 
-	updatedMtime := env.engine.SourceMtime(t.Context(), "opencode:oc-source-mtime")
+	updatedMtime := env.Engine.SourceMtime(t.Context(), "opencode:oc-source-mtime")
 	require.Greater(t, updatedMtime, initialMtime, "updated source mtime = %d, want > %d", updatedMtime, initialMtime)
 }
 
 func TestSourceMtimeOpenCodeStorageTracksChildRemoval(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	oc.addSession(
+	oc.AddSession(
 		t, "global", "oc-source-remove",
 		"/home/user/code/myapp", "Source Remove",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-source-remove", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := oc.addTextPart(
+	partPath := oc.AddTextPart(
 		t, "oc-source-remove", "msg-a1", "part-a1",
 		"initial reply", 1704067201000,
 	)
 
-	initialMtime := env.engine.SourceMtime(t.Context(), "opencode:oc-source-remove")
+	initialMtime := env.Engine.SourceMtime(t.Context(), "opencode:oc-source-remove")
 	require.NotZero(t, initialMtime, "expected initial composite source mtime")
 
 	partDir := filepath.Dir(partPath)
@@ -9145,40 +8762,40 @@ func TestSourceMtimeOpenCodeStorageTracksChildRemoval(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(partDir, future, future), "chtimes part dir")
 
-	updatedMtime := env.engine.SourceMtime(t.Context(), "opencode:oc-source-remove")
+	updatedMtime := env.Engine.SourceMtime(t.Context(), "opencode:oc-source-remove")
 	require.Greater(t, updatedMtime, initialMtime, "updated source mtime = %d, want > %d", updatedMtime, initialMtime)
 }
 
 func TestSourceMtimeOpenCodeStorageTracksPartDirRemoval(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	oc.addSession(
+	oc.AddSession(
 		t, "global", "oc-source-remove-dir",
 		"/home/user/code/myapp", "Source Remove Dir",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-source-remove-dir", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := oc.addTextPart(
+	partPath := oc.AddTextPart(
 		t, "oc-source-remove-dir", "msg-a1", "part-a1",
 		"initial reply", 1704067201000,
 	)
 
-	initialMtime := env.engine.SourceMtime(t.Context(), "opencode:oc-source-remove-dir")
+	initialMtime := env.Engine.SourceMtime(t.Context(), "opencode:oc-source-remove-dir")
 	require.NotZero(t, initialMtime, "expected initial composite source mtime")
 
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.RemoveAll(filepath.Dir(partPath)), "remove part dir")
 	partRoot := filepath.Join(
-		env.opencodeDir, "storage", "part",
+		env.OpencodeDir, "storage", "part",
 	)
 	require.NoError(t, os.Chtimes(partRoot, future, future), "chtimes part root")
 
-	updatedMtime := env.engine.SourceMtime(t.Context(), "opencode:oc-source-remove-dir")
+	updatedMtime := env.Engine.SourceMtime(t.Context(), "opencode:oc-source-remove-dir")
 	require.Greater(t, updatedMtime, initialMtime, "updated source mtime = %d, want > %d", updatedMtime, initialMtime)
 }
 
@@ -9186,24 +8803,24 @@ func TestSourceMtimeOpenCodeStorageTracksMessageDirRemoval(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	oc.addSession(
+	oc.AddSession(
 		t, "global", "oc-source-remove-message-dir",
 		"/home/user/code/myapp", "Source Remove Message Dir",
 		1704067200000, 1704067205000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, "oc-source-remove-message-dir", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-source-remove-message-dir", "msg-a1", "part-a1",
 		"initial reply", 1704067201000,
 	)
 
-	initialMtime := env.engine.SourceMtime(t.Context(),
+	initialMtime := env.Engine.SourceMtime(t.Context(),
 		"opencode:oc-source-remove-message-dir",
 	)
 	require.NotZero(t, initialMtime, "expected initial composite source mtime")
@@ -9211,11 +8828,11 @@ func TestSourceMtimeOpenCodeStorageTracksMessageDirRemoval(
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.RemoveAll(filepath.Dir(messagePath)), "remove message dir")
 	messageRoot := filepath.Join(
-		env.opencodeDir, "storage", "message",
+		env.OpencodeDir, "storage", "message",
 	)
 	require.NoError(t, os.Chtimes(messageRoot, future, future), "chtimes message root")
 
-	updatedMtime := env.engine.SourceMtime(t.Context(),
+	updatedMtime := env.Engine.SourceMtime(t.Context(),
 		"opencode:oc-source-remove-message-dir",
 	)
 	require.Greater(t, updatedMtime, initialMtime, "updated source mtime = %d, want > %d", updatedMtime, initialMtime)
@@ -9223,150 +8840,150 @@ func TestSourceMtimeOpenCodeStorageTracksMessageDirRemoval(
 
 func TestOpenCodeHybridRootSyncsSQLiteSessions(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	storage.addSession(
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	storage.AddSession(
 		t, "global", "oc-hybrid-storage",
 		"/home/user/code/storage-app", "Hybrid Storage",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, "oc-hybrid-storage", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, "oc-hybrid-storage", "msg-a1", "part-a1",
 		"storage reply", 1704067201000,
 	)
 
 	const duplicateID = "oc-hybrid-dup"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", duplicateID,
 		"/home/user/code/storage-app", "Hybrid Dup",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, duplicateID, "msg-storage-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, duplicateID, "msg-storage-a1", "part-storage-a1",
 		"canonical storage reply", 1704067201000,
 	)
 
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/sqlite-app")
-	sqlite.addProject(t, "proj-2", "/home/user/code/storage-app")
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/sqlite-app")
+	sqlite.AddProject(t, "proj-2", "/home/user/code/storage-app")
 	sessionID := "oc-hybrid-sqlite"
 	timeCreated := int64(1704067200000)
 	timeUpdated := int64(1704067205000)
-	sqlite.addSession(
+	sqlite.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "sqlite-msg-u1", sessionID, "user", timeCreated,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "sqlite-msg-a1", sessionID, "assistant", timeCreated+1,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "sqlite-part-u1", sessionID, "sqlite-msg-u1",
 		"original sqlite question", timeCreated,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "sqlite-part-a1", sessionID, "sqlite-msg-a1",
 		"original sqlite answer", timeCreated+1,
 	)
 	// The duplicate SQLite row is much newer so that the storage transcript
 	// wins because of the duplicate-ID filter, not because of mtime ordering.
 	duplicateUpdated := int64(1804067200000)
-	sqlite.addSession(
+	sqlite.AddSession(
 		t, duplicateID, "proj-2",
 		timeCreated, duplicateUpdated,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "dup-sqlite-msg-u1", duplicateID, "user", timeCreated,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "dup-sqlite-msg-a1", duplicateID, "assistant", timeCreated+1,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "dup-sqlite-part-u1", duplicateID, "dup-sqlite-msg-u1",
 		"stale sqlite question", timeCreated,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "dup-sqlite-part-a1", duplicateID, "dup-sqlite-msg-a1",
 		"stale sqlite answer", timeCreated+1,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 3,
 		Synced:        3,
 		Skipped:       0,
 	})
 
 	assertMessageContent(
-		t, env.db, "opencode:oc-hybrid-storage",
+		t, env.DB, "opencode:oc-hybrid-storage",
 		"storage reply",
 	)
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"original sqlite question",
 		"original sqlite answer",
 	)
 	assertMessageContent(
-		t, env.db, "opencode:"+duplicateID,
+		t, env.DB, "opencode:"+duplicateID,
 		"canonical storage reply",
 	)
 
-	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
-	assert.Equal(t, virtualPath, env.engine.FindSourceFile(t.Context(), "opencode:"+sessionID))
-	assert.Equal(t, timeUpdated*1_000_000, env.engine.SourceMtime(t.Context(), "opencode:"+sessionID))
+	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.Path, sessionID)
+	assert.Equal(t, virtualPath, env.Engine.FindSourceFile(t.Context(), "opencode:"+sessionID))
+	assert.Equal(t, timeUpdated*1_000_000, env.Engine.SourceMtime(t.Context(), "opencode:"+sessionID))
 	duplicateStoragePath := filepath.Join(
-		env.opencodeDir, "storage", "session", "global",
+		env.OpencodeDir, "storage", "session", "global",
 		duplicateID+".json",
 	)
-	assert.Equal(t, duplicateStoragePath, env.engine.FindSourceFile(t.Context(), "opencode:"+duplicateID))
+	assert.Equal(t, duplicateStoragePath, env.Engine.FindSourceFile(t.Context(), "opencode:"+duplicateID))
 
-	sqlite.replaceTextContent(
+	sqlite.ReplaceTextContent(
 		t, sessionID,
 		"updated by sync paths",
 		"updated sqlite answer",
 		timeCreated,
 	)
-	sqlite.updateSessionTime(t, sessionID, timeUpdated+1000)
-	env.engine.SyncPaths([]string{sqlite.path})
+	sqlite.UpdateSessionTime(t, sessionID, timeUpdated+1000)
+	env.Engine.SyncPaths([]string{sqlite.Path})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"updated by sync paths",
 		"updated sqlite answer",
 	)
 
-	sqlite.replaceTextContent(
+	sqlite.ReplaceTextContent(
 		t, sessionID,
 		"updated by single sync",
 		"updated sqlite answer again",
 		timeCreated,
 	)
-	sqlite.updateSessionTime(t, sessionID, timeUpdated+2000)
-	require.NoError(t, env.engine.SyncSingleSession("opencode:"+sessionID), "SyncSingleSession")
+	sqlite.UpdateSessionTime(t, sessionID, timeUpdated+2000)
+	require.NoError(t, env.Engine.SyncSingleSession("opencode:"+sessionID), "SyncSingleSession")
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"updated by single sync",
 		"updated sqlite answer again",
 	)
 
-	sqlite.replaceTextContent(
+	sqlite.ReplaceTextContent(
 		t, duplicateID,
 		"newer stale sqlite question",
 		"newer stale sqlite answer",
 		timeCreated,
 	)
-	sqlite.updateSessionTime(t, duplicateID, duplicateUpdated+1000)
-	env.engine.SyncPaths([]string{sqlite.path})
+	sqlite.UpdateSessionTime(t, duplicateID, duplicateUpdated+1000)
+	env.Engine.SyncPaths([]string{sqlite.Path})
 	assertMessageContent(
-		t, env.db, "opencode:"+duplicateID,
+		t, env.DB, "opencode:"+duplicateID,
 		"canonical storage reply",
 	)
 }
@@ -9379,18 +8996,18 @@ func TestOpenCodeHybridRootSyncsSQLiteSessions(t *testing.T) {
 // session, not gate-skipped as part of an unchanged container.
 func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 	const sessionID = "oc-unshadow"
-	sessionPath := storage.addSession(
+	sessionPath := storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/app", "Unshadow",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-s1", "assistant", 1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-s1", "part-s1",
 		"storage canonical reply", 1704067201000,
 	)
@@ -9399,7 +9016,7 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 	// copy's updated time is comparably newer.
 	storageMtime := time.UnixMilli(1704067205000)
 	require.NoError(t, filepath.WalkDir(
-		filepath.Join(env.opencodeDir, "storage"),
+		filepath.Join(env.OpencodeDir, "storage"),
 		func(p string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -9412,11 +9029,11 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 	// once exposed it must supersede the preserved storage archive; while
 	// the storage JSON exists, the same-ID shadow keeps the row out of
 	// discovery regardless of recency.
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/app")
-	sqlite.addSession(t, sessionID, "proj-1", 1704067200000, 1704067299000)
-	sqlite.addMessage(t, "msg-q1", sessionID, "user", 1704067200000)
-	sqlite.addTextPart(
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/app")
+	sqlite.AddSession(t, sessionID, "proj-1", 1704067200000, 1704067299000)
+	sqlite.AddMessage(t, "msg-q1", sessionID, "user", 1704067200000)
+	sqlite.AddTextPart(
 		t, "part-q1", sessionID, "msg-q1",
 		"sqlite only question", 1704067200000,
 	)
@@ -9424,9 +9041,9 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 	// container at all — a fully shadowed container is never promoted, so
 	// only this row's presence puts the container's trust on the line.
 	const otherID = "oc-unshadow-other"
-	sqlite.addSession(t, otherID, "proj-1", 1704067200000, 1704067205000)
-	sqlite.addMessage(t, "msg-o1", otherID, "user", 1704067200000)
-	sqlite.addTextPart(
+	sqlite.AddSession(t, otherID, "proj-1", 1704067200000, 1704067205000)
+	sqlite.AddMessage(t, "msg-o1", otherID, "user", 1704067200000)
+	sqlite.AddTextPart(
 		t, "part-o1", otherID, "msg-o1",
 		"other sqlite question", 1704067200000,
 	)
@@ -9434,35 +9051,35 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 	// The verified pass sees the storage copy and the unshadowed SQLite
 	// row; the shadowed row stays out of discovery, and the container is
 	// promoted to trusted with only the unshadowed row verified.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2,
 		Synced:        2,
 	})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "storage canonical reply",
+		t, env.DB, "opencode:"+sessionID, "storage canonical reply",
 	)
 
 	// Removing the storage copy exposes the SQLite row without touching
 	// the DB, so the container still matches its trusted state.
 	require.NoError(t, os.Remove(sessionPath), "remove session json")
 	require.NoError(t, os.RemoveAll(filepath.Join(
-		env.opencodeDir, "storage", "message", sessionID,
+		env.OpencodeDir, "storage", "message", sessionID,
 	)), "remove message dir")
 	require.NoError(t, os.RemoveAll(filepath.Join(
-		env.opencodeDir, "storage", "part", "msg-s1",
+		env.OpencodeDir, "storage", "part", "msg-s1",
 	)), "remove part dir")
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2,
 		Synced:        1,
 		Skipped:       1,
 	})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "sqlite only question",
+		t, env.DB, "opencode:"+sessionID, "sqlite only question",
 	)
-	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
+	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.Path, sessionID)
 	assert.Equal(t, virtualPath,
-		env.engine.FindSourceFile(t.Context(), "opencode:"+sessionID),
+		env.Engine.FindSourceFile(t.Context(), "opencode:"+sessionID),
 		"the session must now resolve to the SQLite source")
 }
 
@@ -9475,38 +9092,38 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 // changed), and the re-exposed row is gate-skipped instead of parsed.
 func TestOpenCodeHybridFullyShadowedContainerDropsStaleTrust(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
 	const sessionID = "oc-reshadow"
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/app")
-	sqlite.addSession(t, sessionID, "proj-1", 1704067200000, 1704067299000)
-	sqlite.addMessage(t, "msg-q1", sessionID, "user", 1704067200000)
-	sqlite.addTextPart(
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/app")
+	sqlite.AddSession(t, sessionID, "proj-1", 1704067200000, 1704067299000)
+	sqlite.AddMessage(t, "msg-q1", sessionID, "user", 1704067200000)
+	sqlite.AddTextPart(
 		t, "part-q1", sessionID, "msg-q1",
 		"sqlite canonical question", 1704067200000,
 	)
 
 	// The verified pass sees only the SQLite row and trusts the container.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "sqlite canonical question",
+		t, env.DB, "opencode:"+sessionID, "sqlite canonical question",
 	)
 
 	// A storage JSON appears for the same session and shadows the row;
 	// this full sync discovers no SQLite sources for the container.
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	sessionPath := storage.addSession(
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	sessionPath := storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/app", "Reshadow",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-s1", "assistant", 1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-s1", "part-s1",
 		"storage interim reply", 1704067201000,
 	)
@@ -9514,7 +9131,7 @@ func TestOpenCodeHybridFullyShadowedContainerDropsStaleTrust(t *testing.T) {
 	// (the archived session mtime is a composite over files and dirs).
 	storageMtime := time.UnixMilli(1704067205000)
 	require.NoError(t, filepath.WalkDir(
-		filepath.Join(env.opencodeDir, "storage"),
+		filepath.Join(env.OpencodeDir, "storage"),
 		func(p string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -9523,12 +9140,12 @@ func TestOpenCodeHybridFullyShadowedContainerDropsStaleTrust(t *testing.T) {
 		},
 	), "backdate storage tree")
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "storage interim reply",
+		t, env.DB, "opencode:"+sessionID, "storage interim reply",
 	)
 
 	// The storage copy disappears again; the DB never changed, so a stale
@@ -9536,18 +9153,18 @@ func TestOpenCodeHybridFullyShadowedContainerDropsStaleTrust(t *testing.T) {
 	// the re-exposed, newer row.
 	require.NoError(t, os.Remove(sessionPath), "remove session json")
 	require.NoError(t, os.RemoveAll(filepath.Join(
-		env.opencodeDir, "storage", "message", sessionID,
+		env.OpencodeDir, "storage", "message", sessionID,
 	)), "remove message dir")
 	require.NoError(t, os.RemoveAll(filepath.Join(
-		env.opencodeDir, "storage", "part", "msg-s1",
+		env.OpencodeDir, "storage", "part", "msg-s1",
 	)), "remove part dir")
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "sqlite canonical question",
+		t, env.DB, "opencode:"+sessionID, "sqlite canonical question",
 	)
 }
 
@@ -9561,41 +9178,41 @@ func TestOpenCodeHybridFullyShadowedContainerDropsStaleTrust(t *testing.T) {
 // row forever and the archive would keep the interim storage copy.
 func TestOpenCodeHybridWatcherShadowCycleDropsRowTrust(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
 	const sessionID = "oc-watcher-shadow"
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/app")
-	sqlite.addSession(t, sessionID, "proj-1", 1704067200000, 1704067299000)
-	sqlite.addMessage(t, "msg-q1", sessionID, "user", 1704067200000)
-	sqlite.addTextPart(
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/app")
+	sqlite.AddSession(t, sessionID, "proj-1", 1704067200000, 1704067299000)
+	sqlite.AddMessage(t, "msg-q1", sessionID, "user", 1704067200000)
+	sqlite.AddTextPart(
 		t, "part-q1", sessionID, "msg-q1",
 		"sqlite canonical question", 1704067200000,
 	)
 
 	// The verified pass trusts the container with the row's membership.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 
 	// A storage JSON for the same session arrives and is synced through
 	// the watcher's changed-path pass, replacing the archived row.
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	sessionPath := storage.addSession(
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	sessionPath := storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/app", "Watcher Shadow",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-s1", "assistant", 1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-s1", "part-s1",
 		"storage interim reply", 1704067201000,
 	)
 	storageMtime := time.UnixMilli(1704067205000)
 	require.NoError(t, filepath.WalkDir(
-		filepath.Join(env.opencodeDir, "storage"),
+		filepath.Join(env.OpencodeDir, "storage"),
 		func(p string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -9603,9 +9220,9 @@ func TestOpenCodeHybridWatcherShadowCycleDropsRowTrust(t *testing.T) {
 			return os.Chtimes(p, storageMtime, storageMtime)
 		},
 	), "backdate storage tree")
-	env.engine.SyncPaths([]string{sessionPath})
+	env.Engine.SyncPaths([]string{sessionPath})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "storage interim reply",
+		t, env.DB, "opencode:"+sessionID, "storage interim reply",
 	)
 
 	// The storage copy disappears again without the watcher observing it
@@ -9613,20 +9230,20 @@ func TestOpenCodeHybridWatcherShadowCycleDropsRowTrust(t *testing.T) {
 	// never changed.
 	require.NoError(t, os.Remove(sessionPath), "remove session json")
 	require.NoError(t, os.RemoveAll(filepath.Join(
-		env.opencodeDir, "storage", "message", sessionID,
+		env.OpencodeDir, "storage", "message", sessionID,
 	)), "remove message dir")
 	require.NoError(t, os.RemoveAll(filepath.Join(
-		env.opencodeDir, "storage", "part", "msg-s1",
+		env.OpencodeDir, "storage", "part", "msg-s1",
 	)), "remove part dir")
 
 	// The full pass must re-verify the re-exposed row: it is newer than
 	// the interim storage archive and takes the session back.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID, "sqlite canonical question",
+		t, env.DB, "opencode:"+sessionID, "sqlite canonical question",
 	)
 }
 
@@ -9651,30 +9268,30 @@ func TestFindSourceFileSkipsHybridRootMissingSession(t *testing.T) {
 	)
 	require.NoError(t, err, "mkdir storage root")
 
-	hybridDB := createOpenCodeDB(t, hybridRoot)
-	hybridDB.addProject(t, "proj-x", "/tmp/x")
-	hybridDB.addSession(
+	hybridDB := syncenv.CreateOpenCodeDB(t, hybridRoot)
+	hybridDB.AddProject(t, "proj-x", "/tmp/x")
+	hybridDB.AddSession(
 		t, "oc-only-in-hybrid-db", "proj-x",
 		1704067200000, 1704067205000,
 	)
 
 	const wantedID = "oc-real-in-storage"
-	storage := createOpenCodeStorageFixture(t, storageRoot)
-	storage.addSession(
+	storage := syncenv.CreateOpenCodeStorageFixture(t, storageRoot)
+	storage.AddSession(
 		t, "global", wantedID,
 		"/home/user/code/realapp", "Real Storage",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, wantedID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, wantedID, "msg-a1", "part-a1",
 		"real storage reply", 1704067201000,
 	)
 
-	env := setupTestEnv(
+	env := syncenv.Setup(
 		t,
 		WithOpenCodeDirs([]string{hybridRoot, storageRoot}),
 	)
@@ -9682,46 +9299,46 @@ func TestFindSourceFileSkipsHybridRootMissingSession(t *testing.T) {
 		storageRoot, "storage", "session", "global",
 		wantedID+".json",
 	)
-	require.Equal(t, wantPath, env.engine.FindSourceFile(t.Context(), "opencode:"+wantedID), "FindSourceFile() = ..., want %q (hybrid root must not shadow)", wantPath)
+	require.Equal(t, wantPath, env.Engine.FindSourceFile(t.Context(), "opencode:"+wantedID), "FindSourceFile() = ..., want %q (hybrid root must not shadow)", wantPath)
 }
 
 func TestKiloStorageRewriteReplacesMessages(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	storage := createOpenCodeStorageFixture(t, env.kiloDir)
+	env := syncenv.Setup(t)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.KiloDir)
 	const sessionID = "kilo-storage-rewrite"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/kilo-app", "Kilo Rewrite",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"initial kilo reply", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	assertMessageContent(
-		t, env.db, "kilo:"+sessionID, "initial kilo reply",
+		t, env.DB, "kilo:"+sessionID, "initial kilo reply",
 	)
 
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"rewritten kilo reply", 1704067201000,
 	)
 	changed := time.Unix(1804067200, 0)
 	require.NoError(t, os.Chtimes(partPath, changed, changed))
-	env.engine.SyncPaths([]string{partPath})
+	env.Engine.SyncPaths([]string{partPath})
 
 	assertMessageContent(
-		t, env.db, "kilo:"+sessionID, "rewritten kilo reply",
+		t, env.DB, "kilo:"+sessionID, "rewritten kilo reply",
 	)
 }
 
@@ -9734,10 +9351,10 @@ func TestKiloStorageRewriteReplacesMessages(t *testing.T) {
 // resolves the session file under session_diff to advance the message.
 func TestMiMoCodeSessionDiffStorageWatcherEvents(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentMiMoCode)
-	storage := createMiMoCodeStorageFixture(t, env.mimocodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentMiMoCode)
+	storage := createMiMoCodeStorageFixture(t, env.MimocodeDir)
 	const sessionID = "mimo-storage-watch"
-	sessionPath := storage.addSession(
+	sessionPath := storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/mimo-app", "MiMoCode Watch",
 		1704067200000, 1704067205000,
@@ -9745,83 +9362,83 @@ func TestMiMoCodeSessionDiffStorageWatcherEvents(t *testing.T) {
 	require.Contains(t, sessionPath,
 		filepath.Join("storage", "session_diff"),
 		"session JSON must live under storage/session_diff")
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"initial mimo reply", 1704067201000,
 	)
 
 	// A session-JSON create event under storage/session_diff must
 	// classify and index the session without any prior full sync.
-	env.engine.SyncPaths([]string{sessionPath})
-	assertSessionProject(t, env.db, "mimocode:"+sessionID, "mimo_app")
+	env.Engine.SyncPaths([]string{sessionPath})
+	assertSessionProject(t, env.DB, "mimocode:"+sessionID, "mimo_app")
 	assertMessageContent(
-		t, env.db, "mimocode:"+sessionID, "initial mimo reply",
+		t, env.DB, "mimocode:"+sessionID, "initial mimo reply",
 	)
 
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"rewritten mimo reply", 1704067201000,
 	)
 	changed := time.Unix(1804067200, 0)
 	require.NoError(t, os.Chtimes(partPath, changed, changed))
-	env.engine.SyncPaths([]string{partPath})
+	env.Engine.SyncPaths([]string{partPath})
 
 	assertMessageContent(
-		t, env.db, "mimocode:"+sessionID, "rewritten mimo reply",
+		t, env.DB, "mimocode:"+sessionID, "rewritten mimo reply",
 	)
 }
 
 // TestSyncPathsMiMoCodeStorageIgnoresStaleSessionSkipCache covers the
-// shouldCacheSkip change: a MiMoCode session JSON under
+// ShouldCacheSkip change: a MiMoCode session JSON under
 // storage/session_diff must never be skip-cached by its own mtime,
 // because its content depends on message/part files that change
 // independently. With the session subdir hard-coded to storage/session,
-// shouldCacheSkip would treat the session_diff file as cacheable, and a
+// ShouldCacheSkip would treat the session_diff file as cacheable, and a
 // stale skip-cache entry at an unchanged session mtime would suppress a
 // child-driven update.
 func TestSyncPathsMiMoCodeStorageIgnoresStaleSessionSkipCache(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentMiMoCode)
-	storage := createMiMoCodeStorageFixture(t, env.mimocodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentMiMoCode)
+	storage := createMiMoCodeStorageFixture(t, env.MimocodeDir)
 	const sessionID = "mimo-storage-skip-cache"
-	sessionPath := storage.addSession(
+	sessionPath := storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/mimo-app", "MiMoCode Skip Cache",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := storage.addTextPart(
+	partPath := storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"initial mimo reply", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	assertMessageContent(
-		t, env.db, "mimocode:"+sessionID, "initial mimo reply",
+		t, env.DB, "mimocode:"+sessionID, "initial mimo reply",
 	)
 
 	// Seed the skip cache for the session file at its current mtime.
 	info, err := os.Stat(sessionPath)
 	require.NoError(t, err, "stat session path")
 	sessionMtime := info.ModTime()
-	env.engine.InjectSkipCache(map[string]int64{
+	env.Engine.InjectSkipCache(map[string]int64{
 		sessionPath: sessionMtime.UnixNano(),
 	})
 
 	// Rewrite the part while holding the session JSON mtime constant,
 	// so a stale skip-cache entry keyed on the session path would
 	// suppress the update if session files were treated as cacheable.
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"rewritten mimo reply", 1704067201000,
 	)
@@ -9829,91 +9446,91 @@ func TestSyncPathsMiMoCodeStorageIgnoresStaleSessionSkipCache(t *testing.T) {
 		os.Chtimes(sessionPath, sessionMtime, sessionMtime),
 		"restore session mtime")
 
-	env.engine.SyncPaths([]string{partPath})
+	env.Engine.SyncPaths([]string{partPath})
 
 	assertMessageContent(
-		t, env.db, "mimocode:"+sessionID, "rewritten mimo reply",
+		t, env.DB, "mimocode:"+sessionID, "rewritten mimo reply",
 	)
 }
 
 func TestKiloPreservesStorageArchiveAgainstSQLiteFallback(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKilo)
-	storage := createOpenCodeStorageFixture(t, env.kiloDir)
+	env := syncenv.SetupAgent(t, parser.AgentKilo)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.KiloDir)
 	const sessionID = "kilo-hybrid-preserve"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/kilo-app", "Kilo Preserve",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-storage-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-storage-a1", "part-storage-a1",
 		"canonical kilo storage reply", 1704067201000,
 	)
 
-	sqlite := createKiloDB(t, env.kiloDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/kilo-app")
-	sqlite.addSession(
+	sqlite := syncenv.CreateKiloDB(t, env.KiloDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/kilo-app")
+	sqlite.AddSession(
 		t, sessionID, "proj-1",
 		1704067200000, 1704067201000,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "sqlite-msg-a1", sessionID, "assistant",
 		1704067201000,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "sqlite-part-a1", sessionID, "sqlite-msg-a1",
 		"older sqlite fallback reply", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 	})
 	assertMessageContent(
-		t, env.db, "kilo:"+sessionID,
+		t, env.DB, "kilo:"+sessionID,
 		"canonical kilo storage reply",
 	)
 
 	storageSessionPath := filepath.Join(
-		env.kiloDir, "storage", "session", "global",
+		env.KiloDir, "storage", "session", "global",
 		sessionID+".json",
 	)
 	require.NoError(t, os.Remove(storageSessionPath))
-	env.engine.SyncPaths([]string{sqlite.path})
+	env.Engine.SyncPaths([]string{sqlite.Path})
 
 	assertMessageContent(
-		t, env.db, "kilo:"+sessionID,
+		t, env.DB, "kilo:"+sessionID,
 		"canonical kilo storage reply",
 	)
 }
 
 func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", "oc-since-usage-part",
 		"/home/user/code/myapp", "Since Usage Part",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-since-usage-part", "msg-a1", "assistant",
 		1704067201000, map[string]any{
 			"modelID": "Gemini 3.5 Flash (High)",
 		},
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-since-usage-part", "msg-a1", "part-a1",
 		"initial reply", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -9925,8 +9542,8 @@ func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
 	sessionMtime := info.ModTime()
 	future := cutoff.Add(2 * time.Second)
 
-	usagePartPath := oc.writeJSON(t, filepath.Join(
-		env.opencodeDir, "storage", "part", "msg-a1", "part-finish.json",
+	usagePartPath := oc.WriteJSON(t, filepath.Join(
+		env.OpencodeDir, "storage", "part", "msg-a1", "part-finish.json",
 	), map[string]any{
 		"id":        "part-finish",
 		"sessionID": "oc-since-usage-part",
@@ -9949,10 +9566,10 @@ func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
 
 	// Composite freshness includes the part file, so the part-only edit is
 	// fresh relative to the cutoff and re-syncs the updated reply.
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "SyncAllSince synced = %d, want 1", stats.Synced)
 
-	daily, err := env.db.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := env.DB.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2024-01-01",
 		To:       "2024-01-01",
 		Timezone: "UTC",
@@ -9973,65 +9590,65 @@ func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
 // re-parse must be idempotent and keep the same content.
 func TestSyncAllOpenCodeStorageReparsesUnchangedSessionsIdempotently(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	oc.addSession(
+	oc.AddSession(
 		t, "global", "oc-skip-unchanged",
 		"/home/user/code/myapp", "Skip Unchanged",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-skip-unchanged", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-skip-unchanged", "msg-a1", "part-a1",
 		"stable reply", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.TotalSessions, "SyncAll stats = %+v", stats)
 	require.Equal(t, 0, stats.Failed, "SyncAll stats = %+v", stats)
 	assertMessageContent(
-		t, env.db, "opencode:oc-skip-unchanged", "stable reply",
+		t, env.DB, "opencode:oc-skip-unchanged", "stable reply",
 	)
 }
 
 func TestSyncAllOpenCodeStorageMissingMessagePreservesArchive(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", "oc-missing-message",
 		"/home/user/code/myapp", "Missing Message",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-missing-message", "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-missing-message", "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, "oc-missing-message", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-missing-message", "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10041,10 +9658,10 @@ func TestSyncAllOpenCodeStorageMissingMessagePreservesArchive(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertMessageContent(
-		t, env.db, "opencode:oc-missing-message",
+		t, env.DB, "opencode:oc-missing-message",
 		"question", "answer",
 	)
 }
@@ -10062,26 +9679,26 @@ func TestSyncAllUsageOnlyOpenCodeMissingUsageMessagePreservesArchive(
 		Machine: "local", ArchiveContent: config.ArchiveContentUsage,
 	})
 	t.Cleanup(engine.Close)
-	oc := createOpenCodeStorageFixture(t, opencodeDir)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, opencodeDir)
 
 	const sessionID = "oc-usage-only-missing-message"
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", sessionID, "/workspace/project", "Usage archive",
 		1704067200000, 1704067205000,
 	)
 	addMessage := func(
 		messageID, role string, created int64, input, output int,
 	) string {
-		path := oc.addMessage(
+		path := oc.AddMessage(
 			t, sessionID, messageID, role, created,
 			map[string]any{"modelID": "gpt-5.2-codex"},
 		)
-		oc.addTextPart(
+		oc.AddTextPart(
 			t, sessionID, messageID, "text-"+messageID,
 			role+" content", created,
 		)
 		if role == "assistant" {
-			oc.writeJSON(t, filepath.Join(
+			oc.WriteJSON(t, filepath.Join(
 				opencodeDir, "storage", "part", messageID,
 				"usage-"+messageID+".json",
 			), map[string]any{
@@ -10144,19 +9761,19 @@ func TestSyncAllUsageOnlyOpenCodeUpdatesLegacyMessageIdentity(t *testing.T) {
 		Machine: "local", ArchiveContent: config.ArchiveContentUsage,
 	})
 	t.Cleanup(engine.Close)
-	oc := createOpenCodeStorageFixture(t, opencodeDir)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, opencodeDir)
 	const sessionID = "oc-legacy-usage"
-	sessionPath := oc.addSession(t, "global", sessionID,
+	sessionPath := oc.AddSession(t, "global", sessionID,
 		"/workspace/project", "Usage archive", 1704067200000, 1704067205000)
-	oc.addMessage(t, sessionID, "msg-user", "user", 1704067200000, nil)
-	oc.addTextPart(t, sessionID, "msg-user", "text-user", "question", 1704067200000)
+	oc.AddMessage(t, sessionID, "msg-user", "user", 1704067200000, nil)
+	oc.AddTextPart(t, sessionID, "msg-user", "text-user", "question", 1704067200000)
 	writeAssistant := func(output int) {
-		oc.addMessage(t, sessionID, "msg-assistant", "assistant", 1704067201000,
+		oc.AddMessage(t, sessionID, "msg-assistant", "assistant", 1704067201000,
 			map[string]any{
 				"modelID": "gpt-5.2-codex",
 				"tokens":  map[string]any{"input": 100, "output": output},
 			})
-		oc.addTextPart(t, sessionID, "msg-assistant", "text-assistant", "answer", 1704067201000)
+		oc.AddTextPart(t, sessionID, "msg-assistant", "text-assistant", "answer", 1704067201000)
 	}
 	writeAssistant(10)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
@@ -10188,58 +9805,58 @@ func TestSyncAllOpenCodeStoragePreservesLegacySQLiteArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	sqlite := createOpenCodeDB(t, env.opencodeDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/myapp")
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	sqlite := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-storage-upgrade-legacy"
 	timeCreated := int64(1704067200000)
 	timeUpdated := int64(1704067205000)
 
-	sqlite.addSession(
+	sqlite.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "msg-u1", sessionID, "user", timeCreated,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "msg-a1", sessionID, "assistant", timeCreated+1,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"legacy sqlite question", timeCreated,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "part-a1", sessionID, "msg-a1",
 		"legacy sqlite answer", timeCreated+1,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	storage.addSession(
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Storage Upgrade",
 		timeCreated, timeUpdated+1000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		timeCreated, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"legacy sqlite question", timeCreated,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"legacy sqlite question",
 		"legacy sqlite answer",
 	)
@@ -10247,32 +9864,32 @@ func TestSyncAllOpenCodeStoragePreservesLegacySQLiteArchive(
 
 func TestSyncAllOpenCodeStorageMissingPartDirPreservesArchive(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", "oc-missing-part",
 		"/home/user/code/myapp", "Missing Part",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-missing-part", "msg-u1", "user",
 		1704067200000, nil,
 	)
-	partPath := oc.addTextPart(
+	partPath := oc.AddTextPart(
 		t, "oc-missing-part", "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "oc-missing-part", "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "oc-missing-part", "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10282,12 +9899,12 @@ func TestSyncAllOpenCodeStorageMissingPartDirPreservesArchive(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 0, stats.Failed, "stats.Failed = %d, want 0", stats.Failed)
 	require.Equal(t, 0, stats.Synced, "stats.Synced = %d, want 0", stats.Synced)
 
 	assertMessageContent(
-		t, env.db, "opencode:oc-missing-part",
+		t, env.DB, "opencode:oc-missing-part",
 		"question", "answer",
 	)
 }
@@ -10296,33 +9913,33 @@ func TestSyncSingleSessionOpenCodeStorageMissingMessagePreservesArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-missing-message-single"
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Missing Message Single",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10332,13 +9949,13 @@ func TestSyncSingleSessionOpenCodeStorageMissingMessagePreservesArchive(
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	err := env.engine.SyncSingleSession(
+	err := env.Engine.SyncSingleSession(
 		"opencode:" + sessionID,
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"question", "answer",
 	)
 }
@@ -10347,55 +9964,53 @@ func TestSyncSingleSessionOpenCodeStoragePreservedUpdateDoesNotEmit(
 	t *testing.T,
 ) {
 	t.Parallel()
-	em := &fakeEmitter{}
-	env := setupTestEnv(t, WithEmitter(em))
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	em := &syncfixture.Emitter{}
+	env := syncenv.Setup(t, WithEmitter(em))
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-missing-message-no-emit"
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Missing Message No Emit",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	em.mu.Lock()
-	em.scopes = em.scopes[:0]
-	em.mu.Unlock()
+	em.Reset()
 
 	require.NoError(t, os.Remove(messagePath), "remove message file")
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	err := env.engine.SyncSingleSession(
+	err := env.Engine.SyncSingleSession(
 		"opencode:" + sessionID,
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
-	assert.Empty(t, em.got(), "expected no emissions for preserved update")
+	assert.Empty(t, em.Scopes(), "expected no emissions for preserved update")
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"question", "answer",
 	)
 }
@@ -10404,33 +10019,33 @@ func TestSyncPathsOpenCodeStorageMissingMessagePreservesArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-missing-message-paths"
-	oc.addSession(
+	oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Missing Message Paths",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10438,10 +10053,10 @@ func TestSyncPathsOpenCodeStorageMissingMessagePreservesArchive(
 
 	require.NoError(t, os.Remove(messagePath), "remove message file")
 
-	env.engine.SyncPaths([]string{messagePath})
+	env.Engine.SyncPaths([]string{messagePath})
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"question", "answer",
 	)
 }
@@ -10450,52 +10065,50 @@ func TestSyncPathsOpenCodeStoragePreservedUpdateDoesNotEmitOrCountSynced(
 	t *testing.T,
 ) {
 	t.Parallel()
-	em := &fakeEmitter{}
-	env := setupTestEnv(t, WithEmitter(em))
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	em := &syncfixture.Emitter{}
+	env := syncenv.Setup(t, WithEmitter(em))
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-missing-message-paths-no-emit"
-	oc.addSession(
+	oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Missing Message Paths No Emit",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	em.mu.Lock()
-	em.scopes = em.scopes[:0]
-	em.mu.Unlock()
+	em.Reset()
 
 	require.NoError(t, os.Remove(messagePath), "remove message file")
 
-	env.engine.SyncPaths([]string{messagePath})
+	env.Engine.SyncPaths([]string{messagePath})
 
-	assert.Empty(t, em.got(), "expected no emissions for preserved SyncPaths update")
-	stats := env.engine.LastSyncStats()
+	assert.Empty(t, em.Scopes(), "expected no emissions for preserved SyncPaths update")
+	stats := env.Engine.LastSyncStats()
 	require.Equal(t, 0, stats.Synced, "LastSyncStats().Synced = %d, want 0", stats.Synced)
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"question", "answer",
 	)
 }
@@ -10504,33 +10117,33 @@ func TestSyncPathsOpenCodeStorageMissingPartDirPreservesArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-missing-part-paths"
-	oc.addSession(
+	oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Missing Part Paths",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := oc.addTextPart(
+	partPath := oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10538,10 +10151,10 @@ func TestSyncPathsOpenCodeStorageMissingPartDirPreservesArchive(
 
 	require.NoError(t, os.RemoveAll(filepath.Dir(partPath)), "remove part dir")
 
-	env.engine.SyncPaths([]string{messagePath})
+	env.Engine.SyncPaths([]string{messagePath})
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"question", "answer",
 	)
 }
@@ -10550,29 +10163,29 @@ func TestSyncSingleSessionOpenCodeStorageMissingPartPreservesArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-missing-part-single"
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Missing Part Single",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	part1Path := oc.addTextPart(
+	part1Path := oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"first part", 1704067201000,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a2",
 		"second part", 1704067201001,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10582,13 +10195,13 @@ func TestSyncSingleSessionOpenCodeStorageMissingPartPreservesArchive(
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	err := env.engine.SyncSingleSession(
+	err := env.Engine.SyncSingleSession(
 		"opencode:" + sessionID,
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"first part\nsecond part",
 	)
 }
@@ -10597,25 +10210,25 @@ func TestSyncAllOpenCodeStorageContentRewritePreservesArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-content-rewrite"
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Content Rewrite",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	partPath := oc.addTextPart(
+	partPath := oc.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"complete response", 1704067200000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10627,10 +10240,10 @@ func TestSyncAllOpenCodeStorageContentRewritePreservesArchive(
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"complete response",
 	)
 }
@@ -10639,27 +10252,27 @@ func TestSyncAllOpenCodeStorageMissingStepFinishPreservesTokens(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.Setup(t)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-missing-step-finish"
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Missing Step Finish",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, map[string]any{
 			"modelID": "gpt-5.2-codex",
 		},
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
-	stepFinishPath := oc.writeJSON(t, filepath.Join(
-		env.opencodeDir, "storage", "part", "msg-a1", "part-a2.json",
+	stepFinishPath := oc.WriteJSON(t, filepath.Join(
+		env.OpencodeDir, "storage", "part", "msg-a1", "part-a2.json",
 	), map[string]any{
 		"id":        "part-a2",
 		"sessionID": sessionID,
@@ -10674,7 +10287,7 @@ func TestSyncAllOpenCodeStorageMissingStepFinishPreservesTokens(
 		},
 	})
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -10684,9 +10297,9 @@ func TestSyncAllOpenCodeStorageMissingStepFinishPreservesTokens(
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "opencode:"+sessionID,
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -10696,7 +10309,7 @@ func TestSyncAllOpenCodeStorageMissingStepFinishPreservesTokens(
 	require.True(t, full.HasPeakContextTokens, "session context tokens = (%v, %d), want (true, 300)", full.HasPeakContextTokens, full.PeakContextTokens)
 	require.Equal(t, 300, full.PeakContextTokens, "session context tokens = (%v, %d), want (true, 300)", full.HasPeakContextTokens, full.PeakContextTokens)
 
-	msgs := fetchMessages(t, env.db, "opencode:"+sessionID)
+	msgs := syncenv.FetchMessages(t, env.DB, "opencode:"+sessionID)
 	require.Len(t, msgs, 1, "len(msgs) = %d, want 1", len(msgs))
 	require.True(t, msgs[0].HasOutputTokens, "message output tokens = (%v, %d), want (true, 200)", msgs[0].HasOutputTokens, msgs[0].OutputTokens)
 	require.Equal(t, 200, msgs[0].OutputTokens, "message output tokens = (%v, %d), want (true, 200)", msgs[0].HasOutputTokens, msgs[0].OutputTokens)
@@ -10709,69 +10322,69 @@ func TestSyncAllOpenCodeStorageMissingStepFinishPreservesTokens(
 // left stale from a previous sync.
 func TestSyncEngineOpenCodeToolCallReplace(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-tool-sess"
 	var timeCreated int64 = 1704067200000
 	var timeUpdated int64 = 1704067205000
 
-	oc.addSession(
+	oc.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
 
 	// Assistant message with a tool call.
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-u1", sessionID, "user", timeCreated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-a1", sessionID, "assistant",
 		timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"run ls", timeCreated,
 	)
-	oc.addToolPart(
+	oc.AddToolPart(
 		t, "part-tool1", sessionID, "msg-a1",
 		"bash", "call-1", timeCreated+1,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	agentviewID := "opencode:" + sessionID
-	assertToolCallCount(t, env.db, agentviewID, 1)
+	assertToolCallCount(t, env.DB, agentviewID, 1)
 
 	// Replace: remove tool call, add text instead.
-	oc.deleteMessages(t, sessionID)
-	oc.deleteParts(t, sessionID)
-	oc.addMessage(
+	oc.DeleteMessages(t, sessionID)
+	oc.DeleteParts(t, sessionID)
+	oc.AddMessage(
 		t, "msg-u1-v2", sessionID, "user", timeCreated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-a1-v2", sessionID, "assistant",
 		timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-u1-v2", sessionID, "msg-u1-v2",
 		"run ls", timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-a1-v2", sessionID, "msg-a1-v2",
 		"here are the files", timeCreated+1,
 	)
-	oc.updateSessionTime(t, sessionID, timeUpdated+1000)
+	oc.UpdateSessionTime(t, sessionID, timeUpdated+1000)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertMessageContent(
-		t, env.db, agentviewID,
+		t, env.DB, agentviewID,
 		"run ls", "here are the files",
 	)
-	assertToolCallCount(t, env.db, agentviewID, 0)
+	assertToolCallCount(t, env.DB, agentviewID, 0)
 }
 
 // TestSyncEngineConcurrentSerialization verifies that
@@ -10784,13 +10397,13 @@ func TestSyncEngineOpenCodeToolCallReplace(t *testing.T) {
 // signal only arrives after the barrier is released.
 func TestSyncEngineConcurrentSerialization(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	for i := range 3 {
 		content := testjsonl.NewSessionBuilder().
-			AddClaudeUser(tsZero, fmt.Sprintf("msg %d", i)).
+			AddClaudeUser(syncenv.TsZero, fmt.Sprintf("msg %d", i)).
 			String()
-		env.writeClaudeSession(
+		env.WriteClaudeSession(
 			t, "proj",
 			fmt.Sprintf("conc-%d.jsonl", i), content,
 		)
@@ -10826,7 +10439,7 @@ func TestSyncEngineConcurrentSerialization(t *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		env.engine.SyncAll(t.Context(), syncProgress)
+		env.Engine.SyncAll(t.Context(), syncProgress)
 	}()
 
 	// Wait until SyncAll is inside the locked section.
@@ -10834,7 +10447,7 @@ func TestSyncEngineConcurrentSerialization(t *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		env.engine.ResyncAll(t.Context(), resyncProgress)
+		env.Engine.ResyncAll(t.Context(), resyncProgress)
 	}()
 
 	// ResyncAll should be blocked on the mutex. Give it
@@ -10862,13 +10475,13 @@ func TestSyncEngineConcurrentSerialization(t *testing.T) {
 	wg.Wait()
 }
 
-// TestSyncEnginePostFilterCounts verifies that writeBatch
+// TestSyncEnginePostFilterCounts verifies that WriteBatch
 // stores post-filter message counts (after pairAndFilter
 // removes empty user+tool_result messages), not the raw
 // parser counts.
 func TestSyncEnginePostFilterCounts(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Build a session with 4 raw messages:
 	//   1. user with content (kept)
@@ -10877,7 +10490,7 @@ func TestSyncEnginePostFilterCounts(t *testing.T) {
 	//   4. assistant with text (kept)
 	// Post-filter: 3 messages, 1 user message.
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Read main.go").
+		AddClaudeUser(syncenv.TsEarly, "Read main.go").
 		AddRaw(testjsonl.ClaudeAssistantJSON(
 			[]map[string]any{{
 				"type": "tool_use",
@@ -10887,24 +10500,24 @@ func TestSyncEnginePostFilterCounts(t *testing.T) {
 					"file_path": "main.go",
 				},
 			}},
-			tsEarlyS1,
+			syncenv.TsEarlyS1,
 		)).
 		AddRaw(testjsonl.ClaudeToolResultUserJSON(
-			"toolu_1", "package main", tsEarlyS5,
+			"toolu_1", "package main", syncenv.TsEarlyS5,
 		)).
-		AddClaudeAssistant(tsEarlyS5, "Here it is.").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Here it is.").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj",
 		"filter-count.jsonl", content,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1 + 0, Synced: 1, Skipped: 0})
 
 	// Verify stored counts match post-filter values.
-	assertSessionMessageCount(t, env.db, "filter-count", 3)
-	assertSessionState(t, env.db, "filter-count", func(sess *db.Session) {
+	syncenv.AssertSessionMessageCount(t, env.DB, "filter-count", 3)
+	syncenv.AssertSessionState(t, env.DB, "filter-count", func(sess *db.Session) {
 		assert.Equal(t, 1, sess.UserMessageCount, "user_message_count = %d, want 1", sess.UserMessageCount)
 	})
 }
@@ -10914,10 +10527,10 @@ func TestSyncEnginePostFilterCounts(t *testing.T) {
 // post-filter counts.
 func TestSyncSingleSessionPostFilterCounts(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content2 := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Read main.go").
+		AddClaudeUser(syncenv.TsEarly, "Read main.go").
 		AddRaw(testjsonl.ClaudeAssistantJSON(
 			[]map[string]any{{
 				"type": "tool_use",
@@ -10927,25 +10540,25 @@ func TestSyncSingleSessionPostFilterCounts(t *testing.T) {
 					"file_path": "main.go",
 				},
 			}},
-			tsEarlyS1,
+			syncenv.TsEarlyS1,
 		)).
 		AddRaw(testjsonl.ClaudeToolResultUserJSON(
-			"toolu_1", "package main", tsEarlyS5,
+			"toolu_1", "package main", syncenv.TsEarlyS5,
 		)).
-		AddClaudeAssistant(tsEarlyS5, "Here it is.").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Here it is.").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj",
 		"filter-single.jsonl", content2,
 	)
 
 	// SyncAll to populate the session in the DB.
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	// Corrupt stored counts and clear mtime so
 	// SyncSingleSession re-parses via writeSessionFull.
-	err := env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	err := env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(t.Context(),
 			"UPDATE sessions"+
 				" SET message_count = 999,"+
@@ -10967,14 +10580,14 @@ func TestSyncSingleSessionPostFilterCounts(t *testing.T) {
 	})
 	require.NoError(t, err, "corrupt counts")
 
-	err = env.engine.SyncSingleSession(
+	err = env.Engine.SyncSingleSession(
 		"filter-single",
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	// Counts should be corrected by writeSessionFull.
-	assertSessionMessageCount(t, env.db, "filter-single", 3)
-	assertSessionState(t, env.db, "filter-single", func(sess *db.Session) {
+	syncenv.AssertSessionMessageCount(t, env.DB, "filter-single", 3)
+	syncenv.AssertSessionState(t, env.DB, "filter-single", func(sess *db.Session) {
 		assert.Equal(t, 1, sess.UserMessageCount, "user_message_count = %d, want 1", sess.UserMessageCount)
 	})
 }
@@ -10983,13 +10596,13 @@ func TestSyncEngineMultiClaudeDir(t *testing.T) {
 	t.Parallel()
 	claudeDir1 := t.TempDir()
 	claudeDir2 := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{claudeDir1, claudeDir2}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{claudeDir1, claudeDir2}))
 
 	content1 := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello from dir1").
+		AddClaudeUser(syncenv.TsEarly, "Hello from dir1").
 		String()
 	content2 := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello from dir2").
+		AddClaudeUser(syncenv.TsEarly, "Hello from dir2").
 		String()
 
 	// Write sessions to different directories
@@ -10999,22 +10612,22 @@ func TestSyncEngineMultiClaudeDir(t *testing.T) {
 	path2 := filepath.Join(claudeDir2, "proj2", "sess2.jsonl")
 	dbtest.WriteTestFile(t, path2, []byte(content2))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2, Skipped: 0})
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 2, Synced: 2, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "sess1", 1)
-	assertSessionMessageCount(t, env.db, "sess2", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "sess1", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "sess2", 1)
 
 	// SyncPaths should work across directories
 	appended := content1 + testjsonl.NewSessionBuilder().
-		AddClaudeAssistant(tsEarlyS5, "Reply").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Reply").
 		String()
 	os.WriteFile(path1, []byte(appended), 0o644)
-	env.engine.SyncPaths([]string{path1})
+	env.Engine.SyncPaths([]string{path1})
 
-	assertSessionMessageCount(t, env.db, "sess1", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "sess1", 2)
 
 	// FindSourceFile should search across directories
-	src := env.engine.FindSourceFile(t.Context(), "sess2")
+	src := env.Engine.FindSourceFile(t.Context(), "sess2")
 	assert.NotEmpty(t, src, "FindSourceFile failed for sess2 in second directory")
 }
 
@@ -11027,7 +10640,7 @@ func TestSyncEngineMultiCursorDir(t *testing.T) {
 	t.Parallel()
 	cursorDir1 := t.TempDir()
 	cursorDir2 := t.TempDir()
-	env := setupTestEnv(
+	env := syncenv.Setup(
 		t, WithCursorDirs([]string{cursorDir1, cursorDir2}),
 	)
 
@@ -11038,30 +10651,30 @@ func TestSyncEngineMultiCursorDir(t *testing.T) {
 
 	// Write sessions to different Cursor directories.
 	// Cursor project dir uses hyphenated encoding.
-	env.writeCursorSession(
+	env.WriteCursorSession(
 		t, cursorDir1,
 		"Users-alice-code-proj1",
 		"sess1.txt", transcript1,
 	)
-	path2 := env.writeCursorSession(
+	path2 := env.WriteCursorSession(
 		t, cursorDir2,
 		"Users-alice-code-proj2",
 		"sess2.txt", transcript2,
 	)
 
 	// SyncAll should discover sessions from both dirs.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2, Synced: 2, Skipped: 0,
 	})
 
-	assertSessionState(
-		t, env.db, "cursor:sess1",
+	syncenv.AssertSessionState(
+		t, env.DB, "cursor:sess1",
 		func(sess *db.Session) {
 			assert.Equal(t, "cursor", sess.Agent, "agent = %q, want cursor", sess.Agent)
 		},
 	)
-	assertSessionState(
-		t, env.db, "cursor:sess2",
+	syncenv.AssertSessionState(
+		t, env.DB, "cursor:sess2",
 		func(sess *db.Session) {
 			assert.Equal(t, "cursor", sess.Agent, "agent = %q, want cursor", sess.Agent)
 		},
@@ -11073,107 +10686,107 @@ func TestSyncEngineMultiCursorDir(t *testing.T) {
 		"user:\nFollow-up\n" +
 		"assistant:\nGot it.\n"
 	os.WriteFile(path2, []byte(updated), 0o644)
-	env.engine.SyncPaths([]string{path2})
+	env.Engine.SyncPaths([]string{path2})
 
-	assertSessionMessageCount(t, env.db, "cursor:sess2", 4)
+	syncenv.AssertSessionMessageCount(t, env.DB, "cursor:sess2", 4)
 
 	// FindSourceFile should work across directories.
-	src := env.engine.FindSourceFile(t.Context(), "cursor:sess2")
+	src := env.Engine.FindSourceFile(t.Context(), "cursor:sess2")
 	assert.NotEmpty(t, src, "FindSourceFile failed for cursor:sess2 "+"in second directory")
 }
 
 func TestSyncPathsCursorNestedLayout(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	path := env.writeNestedCursorSession(
-		t, env.cursorDir,
+	path := env.WriteNestedCursorSession(
+		t, env.CursorDir,
 		"Users-alice-code-nested-proj",
 		"nested-sync", ".jsonl",
 		"user:\nHello nested cursor\nassistant:\nHi there!\n",
 	)
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	assertSessionProject(
-		t, env.db, "cursor:nested-sync", "nested_proj",
+		t, env.DB, "cursor:nested-sync", "nested_proj",
 	)
-	assertSessionMessageCount(
-		t, env.db, "cursor:nested-sync", 2,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "cursor:nested-sync", 2,
 	)
 }
 
 func TestSyncCursorSubagentTranscriptLinksParentSession(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	project := "Users-alice-code-nested-proj"
-	env.writeNestedCursorSession(
-		t, env.cursorDir, project, "parent-sync", ".jsonl",
+	env.WriteNestedCursorSession(
+		t, env.CursorDir, project, "parent-sync", ".jsonl",
 		`{"role":"user","message":{"content":"<user_query>Delegate</user_query>"}}`+"\n"+
 			`{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Subagent","id":null,"input":{"subagent_type":"explore","prompt":"Look around"}}]}}`+"\n",
 	)
-	env.writeSession(
-		t, env.cursorDir,
+	env.WriteSession(
+		t, env.CursorDir,
 		filepath.Join(project, "agent-transcripts", "parent-sync", "subagents", "child-sync.jsonl"),
 		`{"role":"user","message":{"content":"<user_query>Look around</user_query>"}}`+"\n"+
 			`{"role":"assistant","message":{"content":"Found it."}}`+"\n",
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2, Synced: 2, Skipped: 0,
 	})
 
-	child, err := env.db.GetSession(t.Context(), "cursor:child-sync")
+	child, err := env.DB.GetSession(t.Context(), "cursor:child-sync")
 	require.NoError(t, err)
 	require.NotNil(t, child.ParentSessionID)
 	assert.Equal(t, "cursor:parent-sync", *child.ParentSessionID)
 	assert.Equal(t, "subagent", child.RelationshipType)
-	assertSessionProject(t, env.db, "cursor:child-sync", "nested_proj")
-	assertSessionMessageCount(t, env.db, "cursor:child-sync", 2)
+	assertSessionProject(t, env.DB, "cursor:child-sync", "nested_proj")
+	syncenv.AssertSessionMessageCount(t, env.DB, "cursor:child-sync", 2)
 
-	parent, err := env.db.GetSession(t.Context(), "cursor:parent-sync")
+	parent, err := env.DB.GetSession(t.Context(), "cursor:parent-sync")
 	require.NoError(t, err)
 	assert.Nil(t, parent.ParentSessionID)
 
 	// A child written after the parent was synced arrives through the
 	// watcher's changed-path route rather than a full discovery pass.
-	later := env.writeSession(
-		t, env.cursorDir,
+	later := env.WriteSession(
+		t, env.CursorDir,
 		filepath.Join(project, "agent-transcripts", "parent-sync", "subagents", "later-sync.jsonl"),
 		`{"role":"user","message":{"content":"<user_query>Verify</user_query>"}}`+"\n"+
 			`{"role":"assistant","message":{"content":"Verified."}}`+"\n",
 	)
-	env.engine.SyncPaths([]string{later})
+	env.Engine.SyncPaths([]string{later})
 
-	laterSess, err := env.db.GetSession(t.Context(), "cursor:later-sync")
+	laterSess, err := env.DB.GetSession(t.Context(), "cursor:later-sync")
 	require.NoError(t, err)
 	require.NotNil(t, laterSess.ParentSessionID)
 	assert.Equal(t, "cursor:parent-sync", *laterSess.ParentSessionID)
 	assert.Equal(t, "subagent", laterSess.RelationshipType)
-	assertSessionProject(t, env.db, "cursor:later-sync", "nested_proj")
+	assertSessionProject(t, env.DB, "cursor:later-sync", "nested_proj")
 }
 
 func TestSyncPathsCursorDuplicateSubagentPreservesCanonicalSession(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	transcripts := filepath.Join("project-a", "agent-transcripts")
-	canonical := env.writeSession(t, env.cursorDir,
+	canonical := env.WriteSession(t, env.CursorDir,
 		filepath.Join(transcripts, "aaa", "subagents", "child.jsonl"),
 		`{"role":"user","message":{"content":"Canonical child content"}}`+"\n",
 	)
-	duplicate := env.writeSession(t, env.cursorDir,
+	duplicate := env.WriteSession(t, env.CursorDir,
 		filepath.Join(transcripts, "bbb", "subagents", "child.jsonl"),
 		`{"role":"user","message":{"content":"Different duplicate content"}}`+"\n"+
 			`{"role":"assistant","message":{"content":"Duplicate response"}}`+"\n",
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
-	assert.Equal(t, canonical, env.db.GetSessionFilePath(t.Context(), "cursor:child"))
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assert.Equal(t, canonical, env.DB.GetSessionFilePath(t.Context(), "cursor:child"))
 
-	env.engine.SyncPaths([]string{duplicate})
+	env.Engine.SyncPaths([]string{duplicate})
 
-	assert.Equal(t, canonical, env.db.GetSessionFilePath(t.Context(), "cursor:child"))
-	assertMessageContent(t, env.db, "cursor:child", "Canonical child content")
-	child, err := env.db.GetSession(t.Context(), "cursor:child")
+	assert.Equal(t, canonical, env.DB.GetSessionFilePath(t.Context(), "cursor:child"))
+	assertMessageContent(t, env.DB, "cursor:child", "Canonical child content")
+	child, err := env.DB.GetSession(t.Context(), "cursor:child")
 	require.NoError(t, err)
 	require.NotNil(t, child.ParentSessionID)
 	assert.Equal(t, "cursor:aaa", *child.ParentSessionID)
@@ -11181,9 +10794,9 @@ func TestSyncPathsCursorDuplicateSubagentPreservesCanonicalSession(t *testing.T)
 
 func TestSyncCursorSubagentWithMissingParentTranscript(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	env.writeSession(
-		t, env.cursorDir,
+	env := syncenv.Setup(t)
+	env.WriteSession(
+		t, env.CursorDir,
 		filepath.Join(
 			"Users-alice-code-nested-proj", "agent-transcripts",
 			"gone-parent", "subagents", "orphan-child.jsonl",
@@ -11192,11 +10805,11 @@ func TestSyncCursorSubagentWithMissingParentTranscript(t *testing.T) {
 			`{"role":"assistant","message":{"content":"Found it."}}`+"\n",
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1, Skipped: 0,
 	})
 
-	child, err := env.db.GetSession(t.Context(), "cursor:orphan-child")
+	child, err := env.DB.GetSession(t.Context(), "cursor:orphan-child")
 	require.NoError(t, err)
 	require.NotNil(t, child.ParentSessionID)
 	assert.Equal(t, "cursor:gone-parent", *child.ParentSessionID)
@@ -11204,7 +10817,7 @@ func TestSyncCursorSubagentWithMissingParentTranscript(t *testing.T) {
 
 	// The sidebar promotes a child whose parent row is absent to a root, so
 	// the session stays reachable instead of hanging off a missing parent.
-	index, err := env.db.GetSidebarSessionIndex(t.Context(), db.SessionFilter{})
+	index, err := env.DB.GetSidebarSessionIndex(t.Context(), db.SessionFilter{})
 	require.NoError(t, err)
 	ids := make([]string, 0, len(index.Sessions))
 	for _, row := range index.Sessions {
@@ -11217,20 +10830,20 @@ func TestSyncSingleSessionCursorNestedLayoutPreservesProject(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	path := env.writeNestedCursorSession(
-		t, env.cursorDir,
+	path := env.WriteNestedCursorSession(
+		t, env.CursorDir,
 		"Users-alice-code-nested-proj",
 		"nested-resync", ".jsonl",
 		"user:\nHello nested cursor\nassistant:\nHi there!\n",
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1, Skipped: 0,
 	})
 	assertSessionProject(
-		t, env.db, "cursor:nested-resync", "nested_proj",
+		t, env.DB, "cursor:nested-resync", "nested_proj",
 	)
 
 	updated := "user:\nHello nested cursor\n" +
@@ -11239,22 +10852,22 @@ func TestSyncSingleSessionCursorNestedLayoutPreservesProject(
 		"assistant:\nGot it.\n"
 	require.NoError(t, os.WriteFile(path, []byte(updated), 0o644), "WriteFile")
 
-	err := env.engine.SyncSingleSession(
+	err := env.Engine.SyncSingleSession(
 		"cursor:nested-resync",
 	)
 	require.NoError(t, err, "SyncSingleSession")
 
 	assertSessionProject(
-		t, env.db, "cursor:nested-resync", "nested_proj",
+		t, env.DB, "cursor:nested-resync", "nested_proj",
 	)
-	assertSessionMessageCount(
-		t, env.db, "cursor:nested-resync", 4,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "cursor:nested-resync", 4,
 	)
 }
 
 func TestSyncForkDetection(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Main branch: a->b->c->d->e->f->g->h->k->l (5 user turns)
 	// Fork from b: i->j (1 user turn on fork branch)
@@ -11274,13 +10887,13 @@ func TestSyncForkDetection(t *testing.T) {
 		AddClaudeAssistantWithUUID("2024-01-01T10:01:01Z", "fork-ok", "j", "i").
 		String()
 
-	env.writeClaudeSession(t, "test-proj", "parent-uuid.jsonl", content)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 2, Skipped: 0})
+	env.WriteClaudeSession(t, "test-proj", "parent-uuid.jsonl", content)
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 2, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "parent-uuid", 10)
-	assertSessionMessageCount(t, env.db, "parent-uuid-i", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "parent-uuid", 10)
+	syncenv.AssertSessionMessageCount(t, env.DB, "parent-uuid-i", 2)
 
-	assertSessionState(t, env.db, "parent-uuid-i", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "parent-uuid-i", func(sess *db.Session) {
 		require.NotNil(t, sess.ParentSessionID, "fork parent = nil, want parent-uuid")
 		assert.Equal(t, "parent-uuid", *sess.ParentSessionID, "fork parent = %v, want parent-uuid", sess.ParentSessionID)
 		assert.Equal(t, "fork", sess.RelationshipType, "fork relationship_type = %q, want fork", sess.RelationshipType)
@@ -11289,7 +10902,7 @@ func TestSyncForkDetection(t *testing.T) {
 
 func TestSyncSmallGapRetry(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Main: a->b->c->d (1 user turn after fork point = small gap)
 	// Retry from b: e->f
@@ -11302,32 +10915,32 @@ func TestSyncSmallGapRetry(t *testing.T) {
 		AddClaudeAssistantWithUUID("2024-01-01T10:01:01Z", "resp2", "f", "e").
 		String()
 
-	env.writeClaudeSession(t, "test-proj", "retry-uuid.jsonl", content)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
+	env.WriteClaudeSession(t, "test-proj", "retry-uuid.jsonl", content)
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1, Skipped: 0})
 
-	assertSessionMessageCount(t, env.db, "retry-uuid", 4)
+	syncenv.AssertSessionMessageCount(t, env.DB, "retry-uuid", 4)
 }
 
 func TestResyncAllReplacesMessageContent(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	sessionID := "gem-resync-test"
 	hash := "resync123"
 
 	content := testjsonl.GeminiSessionJSON(
-		sessionID, hash, tsEarly, tsEarlyS5,
+		sessionID, hash, syncenv.TsEarly, syncenv.TsEarlyS5,
 		[]map[string]any{
 			testjsonl.GeminiUserMsg(
-				"u1", tsEarly, "Explain this code",
+				"u1", syncenv.TsEarly, "Explain this code",
 			),
 			testjsonl.GeminiAssistantMsg(
-				"a1", tsEarlyS5, "Here is the explanation.",
+				"a1", syncenv.TsEarlyS5, "Here is the explanation.",
 				&testjsonl.GeminiMsgOpts{
 					Thoughts: []testjsonl.GeminiThought{{
 						Subject:     "Analysis",
 						Description: "Reading the code",
-						Timestamp:   tsEarlyS1,
+						Timestamp:   syncenv.TsEarlyS1,
 					}},
 				},
 			),
@@ -11337,22 +10950,22 @@ func TestResyncAllReplacesMessageContent(t *testing.T) {
 	relPath := filepath.Join(
 		"tmp", hash, "chats", "session-001.json",
 	)
-	env.writeGeminiSession(t, relPath, content)
+	env.WriteGeminiSession(t, relPath, content)
 
 	// Initial sync.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
 
 	fullID := "gemini:" + sessionID
-	msgs := fetchMessages(t, env.db, fullID)
+	msgs := syncenv.FetchMessages(t, env.DB, fullID)
 	require.Len(t, msgs, 2, "got %d messages, want 2", len(msgs))
 
 	// Simulate a parser change by directly modifying message
 	// content in the DB. This mirrors what happens when the Go
 	// parser is updated (e.g. thinking format change) but the
 	// source files on disk are unchanged.
-	err := env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	err := env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
 			"UPDATE messages SET content = ?"+
 				" WHERE session_id = ? AND ordinal = 1",
@@ -11366,14 +10979,14 @@ func TestResyncAllReplacesMessageContent(t *testing.T) {
 	// Capture FTS state before resync so a regression that
 	// breaks FTS isn't masked by HasFTS() returning false
 	// post-resync.
-	hadFTS := env.db.HasFTS(t.Context())
+	hadFTS := env.DB.HasFTS(t.Context())
 
 	// ResyncAll should re-parse and replace message content. Gemini is
 	// provider-authoritative, so it has no DB-backed mtime skip; a plain
 	// SyncAll would also re-parse the unchanged file. ResyncAll additionally
 	// drops and rebuilds the FTS index, which is what this test guards.
-	env.engine.ResyncAll(t.Context(), nil)
-	msgs = fetchMessages(t, env.db, fullID)
+	env.Engine.ResyncAll(t.Context(), nil)
+	msgs = syncenv.FetchMessages(t, env.DB, fullID)
 	require.Len(t, msgs, 2, "got %d messages after resync, want 2", len(msgs))
 	assert.NotContains(t, msgs[1].Content, "stale content", "ResyncAll did not replace message content")
 	assert.Contains(t, msgs[1].Content, "Here is the explanation.",
@@ -11382,8 +10995,8 @@ func TestResyncAllReplacesMessageContent(t *testing.T) {
 	// FTS search should work after resync (index was dropped
 	// and rebuilt).
 	if hadFTS {
-		require.True(t, env.db.HasFTS(t.Context()), "FTS available before resync but not after")
-		page, err := env.db.Search(
+		require.True(t, env.DB.HasFTS(t.Context()), "FTS available before resync but not after")
+		page, err := env.DB.Search(
 			t.Context(),
 			db.SearchFilter{Query: "explanation"},
 		)
@@ -11394,29 +11007,29 @@ func TestResyncAllReplacesMessageContent(t *testing.T) {
 
 func TestResyncAllPreservesTrashedSessionData(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	original := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "original trashed prompt").
+		AddClaudeUser(syncenv.TsZero, "original trashed prompt").
 		AddClaudeAssistant(tsZeroS5, "original trashed reply").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "resync-trash.jsonl", original,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
 	orphanContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "orphan prompt").
+		AddClaudeUser(syncenv.TsZero, "orphan prompt").
 		AddClaudeAssistant(tsZeroS5, "orphan reply").
 		String()
-	orphanPath := env.writeClaudeSession(
+	orphanPath := env.WriteClaudeSession(
 		t, "test-proj", "active-orphan.jsonl", orphanContent,
 	)
-	env.engine.SyncPaths([]string{orphanPath})
-	assertSessionMessageCount(t, env.db, "active-orphan", 2)
-	require.NoError(t, env.db.UpdateSessionSignals(t.Context(),
+	env.Engine.SyncPaths([]string{orphanPath})
+	syncenv.AssertSessionMessageCount(t, env.DB, "active-orphan", 2)
+	require.NoError(t, env.DB.UpdateSessionSignals(t.Context(),
 		"active-orphan",
 		db.SessionSignalUpdate{
 			Outcome:           "completed",
@@ -11433,18 +11046,18 @@ func TestResyncAllPreservesTrashedSessionData(t *testing.T) {
 	), "UpdateSessionSignals orphan")
 	require.NoError(t, os.Remove(orphanPath), "remove orphan source")
 
-	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "resync-trash"), "SoftDeleteSession")
+	require.NoError(t, env.DB.SoftDeleteSession(t.Context(), "resync-trash"), "SoftDeleteSession")
 
 	replacement := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "replacement prompt").
+		AddClaudeUser(syncenv.TsZero, "replacement prompt").
 		AddClaudeAssistant(tsZeroS5, "replacement reply").
 		String()
 	dbtest.WriteTestFile(t, path, []byte(replacement))
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %+v", stats)
-	assertSessionMessageCount(t, env.db, "active-orphan", 2)
-	assertSessionState(t, env.db, "active-orphan", func(sess *db.Session) {
+	syncenv.AssertSessionMessageCount(t, env.DB, "active-orphan", 2)
+	syncenv.AssertSessionState(t, env.DB, "active-orphan", func(sess *db.Session) {
 		if sess.HealthScore == nil || *sess.HealthScore != 94 {
 			require.FailNowf(t, "test failed", "orphan health score = %v, want 94", sess.HealthScore)
 		}
@@ -11459,13 +11072,13 @@ func TestResyncAllPreservesTrashedSessionData(t *testing.T) {
 		}
 	})
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "resync-trash",
 	)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, full, "trashed session was not preserved as trashed")
 	require.NotNil(t, full.DeletedAt, "trashed session was not preserved as trashed")
-	msgs := fetchMessages(t, env.db, "resync-trash")
+	msgs := syncenv.FetchMessages(t, env.DB, "resync-trash")
 	require.Len(t, msgs, 2, "messages = %d, want 2", len(msgs))
 	require.Equal(t, "original trashed prompt", msgs[0].Content, "trashed content = %q, want original content", msgs[0].Content)
 }
@@ -11478,39 +11091,39 @@ func TestResyncAllPreservesTrashedSessionData(t *testing.T) {
 // reinstate it.
 func TestResyncAllSurfacesQueuedCommands(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsEarly),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsEarly),
 		testjsonl.ClaudeAssistantJSON([]map[string]any{
 			{"type": "text", "text": "starting"},
-		}, tsEarlyS1),
+		}, syncenv.TsEarlyS1),
 		testjsonl.ClaudeQueuedCommandJSON(
 			"also do X", "2024-01-01T10:00:02Z",
 		),
 		testjsonl.ClaudeAssistantJSON([]map[string]any{
 			{"type": "text", "text": "done"},
-		}, tsEarlyS5),
+		}, syncenv.TsEarlyS5),
 	)
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "queued-resync.jsonl", content,
 	)
 
 	// Initial sync uses the current parser, which surfaces the
 	// queued_command as message ordinal 2.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
 
 	const sessionID = "queued-resync"
-	msgs := fetchMessages(t, env.db, sessionID)
+	msgs := syncenv.FetchMessages(t, env.DB, sessionID)
 	require.Len(t, msgs, 4, "initial sync: got %d messages, want 4", len(msgs))
 
 	// Simulate an old-parser DB by removing the queued_command
 	// row directly. Older versions of the parser would never
 	// have stored it.
-	err := env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	err := env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
 			"DELETE FROM messages WHERE session_id = ?"+
 				" AND source_subtype = 'queued_command'",
@@ -11519,21 +11132,21 @@ func TestResyncAllSurfacesQueuedCommands(t *testing.T) {
 		return err
 	})
 	require.NoError(t, err, "delete queued_command row")
-	msgs = fetchMessages(t, env.db, sessionID)
+	msgs = syncenv.FetchMessages(t, env.DB, sessionID)
 	require.Len(t, msgs, 3, "after stale simulation: got %d, want 3", len(msgs))
 
 	// SyncAll must NOT recover the dropped row: the source
 	// file is unchanged on disk, so the engine skips it.
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Skipped, "SyncAll: expected Skipped=1, got %d", stats.Skipped)
-	msgs = fetchMessages(t, env.db, sessionID)
+	msgs = syncenv.FetchMessages(t, env.DB, sessionID)
 	require.Len(t, msgs, 3, "after SyncAll: got %d, want 3", len(msgs))
 
 	// ResyncAll re-parses every session from scratch and the
 	// queued_command reappears.
-	env.engine.ResyncAll(t.Context(), nil)
+	env.Engine.ResyncAll(t.Context(), nil)
 
-	msgs = fetchMessages(t, env.db, sessionID)
+	msgs = syncenv.FetchMessages(t, env.DB, sessionID)
 	require.Len(t, msgs, 4, "after ResyncAll: got %d, want 4", len(msgs))
 
 	var queued *db.Message
@@ -11551,23 +11164,23 @@ func TestResyncAllSurfacesQueuedCommands(t *testing.T) {
 
 func TestResyncAllPreservesInsights(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello").
-		AddClaudeAssistant(tsEarlyS5, "Hi there!").
+		AddClaudeUser(syncenv.TsEarly, "Hello").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Hi there!").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "insight-test.jsonl", content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "insight-test", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "insight-test", 2)
 
 	// Insert two insights and delete the first so the surviving
 	// row has an ID gap that ResyncAll must preserve.
-	deletedID, err := env.db.InsertInsight(t.Context(), db.Insight{
+	deletedID, err := env.DB.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-14",
 		DateTo:   "2025-01-14",
@@ -11575,7 +11188,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 		Content:  "deleted before resync",
 	})
 	require.NoError(t, err, "InsertInsight deleted")
-	keptID, err := env.db.InsertInsight(t.Context(), db.Insight{
+	keptID, err := env.DB.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-15",
 		DateTo:   "2025-01-15",
@@ -11583,17 +11196,17 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 		Content:  "test insight survives resync",
 	})
 	require.NoError(t, err, "InsertInsight kept")
-	require.NoError(t, env.db.DeleteInsight(t.Context(), deletedID), "DeleteInsight")
+	require.NoError(t, env.DB.DeleteInsight(t.Context(), deletedID), "DeleteInsight")
 
 	// ResyncAll should rebuild sessions and preserve
 	// insights and their IDs.
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced, "expected at least 1 synced session")
 
-	assertSessionMessageCount(t, env.db, "insight-test", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "insight-test", 2)
 
-	insights, err := env.db.ListInsights(
-		t.Context(), db.InsightFilter{},
+	insights, err := env.DB.ListInsights(
+		t.Context(), annotationdb.InsightFilter{},
 	)
 	require.NoError(t, err, "ListInsights")
 	require.Len(t, insights, 1, "got %d insights, want 1", len(insights))
@@ -11603,24 +11216,24 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 
 func TestResyncAllConsumesCopiedHierarchyRepairs(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hierarchy repair session").
-		AddClaudeAssistant(tsEarlyS5, "hierarchy repair reply").
+		AddClaudeUser(syncenv.TsEarly, "hierarchy repair session").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "hierarchy repair reply").
 		String()
-	env.writeClaudeSession(t, "test-proj", "hierarchy-repair.jsonl", content)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	env.WriteClaudeSession(t, "test-proj", "hierarchy-repair.jsonl", content)
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
-	require.NoError(t, env.db.QueueSubagentParentRepairs(t.Context(),
+	require.NoError(t, env.DB.QueueSubagentParentRepairs(t.Context(),
 		[]string{"queued-relink"},
 	))
-	require.NoError(t, env.db.QueueSubagentParentCleanupRepairs(t.Context(),
+	require.NoError(t, env.DB.QueueSubagentParentCleanupRepairs(t.Context(),
 		[]string{"queued-cleanup"},
 	))
 
 	var repairCounts [][2]int
-	stats := env.engine.ResyncAll(t.Context(), func(p sync.Progress) {
+	stats := env.Engine.ResyncAll(t.Context(), func(p sync.Progress) {
 		if p.Phase == sync.PhaseFinalizing && p.SessionsTotal > 0 {
 			assert.True(t, p.Resync)
 			repairCounts = append(repairCounts, [2]int{p.SessionsDone, p.SessionsTotal})
@@ -11634,7 +11247,7 @@ func TestResyncAllConsumesCopiedHierarchyRepairs(t *testing.T) {
 		"subagent_parent_cleanup_queue",
 	} {
 		var pending int
-		require.NoError(t, env.db.Reader().QueryRow(t.Context(),
+		require.NoError(t, env.DB.Reader().QueryRow(t.Context(),
 			"SELECT count(*) FROM "+table,
 		).Scan(&pending))
 		assert.Zero(t, pending, "%s must be consumed before swap", table)
@@ -11643,22 +11256,22 @@ func TestResyncAllConsumesCopiedHierarchyRepairs(t *testing.T) {
 
 func TestResyncAllAbortsWhenCopiedHierarchyRepairFails(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "original hierarchy repair session").
-		AddClaudeAssistant(tsEarlyS5, "original hierarchy repair reply").
+		AddClaudeUser(syncenv.TsEarly, "original hierarchy repair session").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "original hierarchy repair reply").
 		String()
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "hierarchy-repair-resync.jsonl", content,
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
-	require.NoError(t, env.db.QueueSubagentParentRepairs(t.Context(),
+	require.NoError(t, env.DB.QueueSubagentParentRepairs(t.Context(),
 		[]string{"queued-hierarchy-repair"},
 	))
 
-	stats, err := env.engine.ResyncAllWithOptions(
+	stats, err := env.Engine.ResyncAllWithOptions(
 		t.Context(), nil,
 		sync.RebuildOptions{Contributors: []sync.RebuildContributor{{
 			Name: "repair-failure-fixture",
@@ -11670,7 +11283,7 @@ func TestResyncAllAbortsWhenCopiedHierarchyRepairFails(t *testing.T) {
 				IDPrefix:  "repair-fixture~",
 				Ephemeral: true,
 			},
-			AfterSync: func(_ *sync.Engine, tempDB *db.DB) error {
+			AfterSync: func(_ *sync.Engine, tempDB *archivedb.DB) error {
 				return tempDB.Update(t.Context(), func(tx *sql.Tx) error {
 					_, triggerErr := tx.ExecContext(t.Context(), `
 						CREATE TRIGGER fail_copied_hierarchy_repair
@@ -11688,27 +11301,27 @@ func TestResyncAllAbortsWhenCopiedHierarchyRepairFails(t *testing.T) {
 	assert.True(t, stats.Aborted)
 	assert.Contains(t, strings.Join(stats.Warnings, "\n"),
 		"hierarchy repair failed, aborting swap")
-	assertSessionMessageCount(t, env.db, "hierarchy-repair-resync", 2)
-	assert.NoFileExists(t, env.db.Path()+"-resync")
+	syncenv.AssertSessionMessageCount(t, env.DB, "hierarchy-repair-resync", 2)
+	assert.NoFileExists(t, env.DB.Path()+"-resync")
 }
 
 func TestResyncAllPreservesModelPricing(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello").
-		AddClaudeAssistant(tsEarlyS5, "Hi there!").
+		AddClaudeUser(syncenv.TsEarly, "Hello").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Hi there!").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "pricing-test.jsonl", content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "pricing-test", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "pricing-test", 2)
 
-	require.NoError(t, env.db.UpsertModelPricing([]db.ModelPricing{
+	require.NoError(t, env.DB.UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern:  "claude-opus-4-8",
 			InputPerMTok:  money.MustParseDollars("15"),
@@ -11716,10 +11329,10 @@ func TestResyncAllPreservesModelPricing(t *testing.T) {
 		},
 	}), "UpsertModelPricing")
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced, "expected at least 1 synced session")
 
-	pricing, err := env.db.GetModelPricing("claude-opus-4-8")
+	pricing, err := env.DB.GetModelPricing("claude-opus-4-8")
 	require.NoError(t, err, "GetModelPricing")
 	require.NotNil(t, pricing,
 		"model pricing must survive the resync swap")
@@ -11729,31 +11342,31 @@ func TestResyncAllPreservesModelPricing(t *testing.T) {
 
 func TestResyncAllAbortsWhenSessionSnapshotMetadataCannotCopy(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "original content").
-		AddClaudeAssistant(tsEarlyS5, "original reply").
+		AddClaudeUser(syncenv.TsEarly, "original content").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "original reply").
 		String()
-	env.writeClaudeSession(t, "test-proj", "metadata-copy.jsonl", content)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "metadata-copy", 2)
+	env.WriteClaudeSession(t, "test-proj", "metadata-copy.jsonl", content)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "metadata-copy", 2)
 
-	dbPath := env.db.Path()
-	require.NoError(t, env.db.Close())
+	dbPath := env.DB.Path()
+	require.NoError(t, env.DB.Close())
 	raw, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `DROP TABLE starred_sessions;
 		CREATE TABLE starred_sessions (broken_column TEXT)`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	require.NoError(t, env.db.Reopen())
+	require.NoError(t, env.DB.Reopen())
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 
 	assert.True(t, stats.Aborted)
 	assert.Contains(t, strings.Join(stats.Warnings, "\n"),
 		"session metadata copy failed, aborting swap")
-	assertSessionMessageCount(t, env.db, "metadata-copy", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "metadata-copy", 2)
 }
 
 // TestResyncAllAbortsOnFailures verifies that ResyncAll
@@ -11761,19 +11374,19 @@ func TestResyncAllAbortsWhenSessionSnapshotMetadataCannotCopy(t *testing.T) {
 // successes.
 func TestResyncAllAbortsOnFailures(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "original content").
-		AddClaudeAssistant(tsEarlyS5, "original reply").
+		AddClaudeUser(syncenv.TsEarly, "original content").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "original reply").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "abort-test.jsonl", content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "abort-test", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "abort-test", 2)
 
 	if runtime.GOOS == "windows" {
 		t.Skip("chmod(0) does not prevent reads on Windows")
@@ -11786,14 +11399,14 @@ func TestResyncAllAbortsOnFailures(t *testing.T) {
 	// error. This is deterministic: os.Open will fail with
 	// a permission error on every attempt.
 	sessionPath := filepath.Join(
-		env.claudeDir, "test-proj", "abort-test.jsonl",
+		env.ClaudeDir, "test-proj", "abort-test.jsonl",
 	)
 	require.NoError(t, os.Chmod(sessionPath, 0), "chmod")
 	t.Cleanup(func() {
 		os.Chmod(sessionPath, 0o644)
 	})
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 
 	require.NotEqual(t, 0, stats.Failed, "expected failures, got 0")
 	require.NotZero(t, stats.TotalSessions, "expected TotalSessions > 0")
@@ -11810,9 +11423,9 @@ func TestResyncAllAbortsOnFailures(t *testing.T) {
 
 	// Original data should be preserved since swap was
 	// aborted.
-	assertSessionMessageCount(t, env.db, "abort-test", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "abort-test", 2)
 	assertMessageContent(
-		t, env.db, "abort-test",
+		t, env.DB, "abort-test",
 		"original content", "original reply",
 	)
 }
@@ -11832,7 +11445,7 @@ func TestResyncAllAbortsWithForkAndFailures(t *testing.T) {
 		t.Skip("root can read mode-0 files")
 	}
 
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// File 1: fork-producing session (1 file → 2 sessions).
 	// Main branch has 5 user turns; fork from b creates a
@@ -11876,33 +11489,33 @@ func TestResyncAllAbortsWithForkAndFailures(t *testing.T) {
 		).
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj", "forked.jsonl", forkContent,
 	)
 
 	// Files 2 & 3: normal sessions that we'll make unreadable.
 	for _, name := range []string{"bad1.jsonl", "bad2.jsonl"} {
 		c := testjsonl.NewSessionBuilder().
-			AddClaudeUser(tsEarly, "hello").
+			AddClaudeUser(syncenv.TsEarly, "hello").
 			String()
-		env.writeClaudeSession(t, "proj", name, c)
+		env.WriteClaudeSession(t, "proj", name, c)
 	}
 
 	// Initial sync: all 3 files parse fine.
 	// Fork file produces 2 sessions: "forked" (10 msgs)
 	// and "forked-i" (2 msgs).
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "forked", 10)
-	assertSessionMessageCount(t, env.db, "forked-i", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "forked", 10)
+	syncenv.AssertSessionMessageCount(t, env.DB, "forked-i", 2)
 
 	// Make both normal files unreadable.
 	for _, name := range []string{"bad1.jsonl", "bad2.jsonl"} {
-		p := filepath.Join(env.claudeDir, "proj", name)
+		p := filepath.Join(env.ClaudeDir, "proj", name)
 		require.NoError(t, os.Chmod(p, 0), "chmod %s", name)
 		t.Cleanup(func() { os.Chmod(p, 0o644) })
 	}
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 
 	// Expect: filesOK=1, Failed=2, Synced=2.
 	// Abort should fire because Failed(2) > filesOK(1).
@@ -11918,8 +11531,8 @@ func TestResyncAllAbortsWithForkAndFailures(t *testing.T) {
 	assert.True(t, hasAbortWarning, "expected abort: Failed(2) > filesOK(1) "+"should trigger even though Failed == Synced")
 
 	// Original data preserved.
-	assertSessionMessageCount(t, env.db, "forked", 10)
-	assertSessionMessageCount(t, env.db, "forked-i", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "forked", 10)
+	syncenv.AssertSessionMessageCount(t, env.DB, "forked-i", 2)
 }
 
 // TestResyncAllPostReopenAvailability verifies that reads and
@@ -11927,24 +11540,24 @@ func TestResyncAllAbortsWithForkAndFailures(t *testing.T) {
 // the close-rename-reopen cycle.
 func TestResyncAllPostReopenAvailability(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "availability check").
-		AddClaudeAssistant(tsEarlyS5, "still here").
+		AddClaudeUser(syncenv.TsEarly, "availability check").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "still here").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "avail-proj", "avail.jsonl", content,
 	)
 
 	// Initial sync.
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
 
 	// Resync triggers the full close-rename-reopen cycle.
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Synced, "resync: synced = %d, want 1", stats.Synced)
 	assert.False(t, stats.Aborted, "unexpected Aborted = true on successful resync")
 	for _, w := range stats.Warnings {
@@ -11952,17 +11565,17 @@ func TestResyncAllPostReopenAvailability(t *testing.T) {
 	}
 
 	// Verify reads work on the reopened DB.
-	s, err := env.db.GetSession(
+	s, err := env.DB.GetSession(
 		t.Context(), "avail",
 	)
 	require.NoError(t, err, "GetSession after resync")
 	require.NotNil(t, s, "session missing after resync")
 
-	msgs := fetchMessages(t, env.db, "avail")
+	msgs := syncenv.FetchMessages(t, env.DB, "avail")
 	require.Len(t, msgs, 2, "got %d messages, want 2", len(msgs))
 
 	// Verify writes work on the reopened DB.
-	err = env.db.UpsertSession(t.Context(), db.Session{
+	err = env.DB.UpsertSession(t.Context(), db.Session{
 		ID:           "post-resync-write",
 		Project:      "avail-proj",
 		Machine:      "local",
@@ -11970,7 +11583,7 @@ func TestResyncAllPostReopenAvailability(t *testing.T) {
 		MessageCount: 1,
 	})
 	require.NoError(t, err, "UpsertSession after resync")
-	s2, err := env.db.GetSession(
+	s2, err := env.DB.GetSession(
 		t.Context(), "post-resync-write",
 	)
 	require.NoError(t, err, "GetSession post-write")
@@ -11978,7 +11591,7 @@ func TestResyncAllPostReopenAvailability(t *testing.T) {
 
 	// Verify a subsequent SyncAll still works (engine state
 	// is consistent with the reopened DB).
-	stats2 := env.engine.SyncAll(t.Context(), nil)
+	stats2 := env.Engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 0, stats2.Synced, "post-resync SyncAll: synced=%d skipped=%d", stats2.Synced, stats2.Skipped)
 	assert.Equal(t, 1, stats2.Skipped, "post-resync SyncAll: synced=%d skipped=%d", stats2.Synced, stats2.Skipped)
 }
@@ -11988,18 +11601,18 @@ func TestResyncAllPostReopenAvailability(t *testing.T) {
 // runs the close-rename-reopen cycle.
 func TestResyncAllConcurrentReads(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "concurrent engine").
-		AddClaudeAssistant(tsEarlyS5, "response").
+		AddClaudeUser(syncenv.TsEarly, "concurrent engine").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "response").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "conc-proj", "conc.jsonl", content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -12019,7 +11632,7 @@ func TestResyncAllConcurrentReads(t *testing.T) {
 					return
 				default:
 				}
-				s, _ := env.db.GetSession(ctx, "conc")
+				s, _ := env.DB.GetSession(ctx, "conc")
 				// Signal ready after first successful read.
 				if s != nil {
 					readyCount.Done()
@@ -12034,7 +11647,7 @@ func TestResyncAllConcurrentReads(t *testing.T) {
 				}
 				// Ignore errors; the test verifies no
 				// panics/deadlocks and post-resync health.
-				env.db.GetSession(ctx, "conc")
+				env.DB.GetSession(ctx, "conc")
 			}
 		})
 	}
@@ -12047,14 +11660,14 @@ func TestResyncAllConcurrentReads(t *testing.T) {
 	<-readersReady
 
 	// Run resync while readers are active.
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	cancel()
 	wg.Wait()
 
 	require.Equal(t, 1, stats.Synced, "resync: synced = %d, want 1", stats.Synced)
 
 	// Post-resync reads must succeed.
-	s, err := env.db.GetSession(
+	s, err := env.DB.GetSession(
 		t.Context(), "conc",
 	)
 	require.NoError(t, err, "GetSession after resync")
@@ -12067,28 +11680,28 @@ func TestResyncAllConcurrentReads(t *testing.T) {
 // inaccessible or misconfigured).
 func TestResyncAllAbortsOnEmptyDiscovery(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	// Seed existing data via initial sync.
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "keep me").
-		AddClaudeAssistant(tsEarlyS5, "ok").
+		AddClaudeUser(syncenv.TsEarly, "keep me").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "ok").
 		String()
-	env.writeClaudeSession(t, "proj", "keep.jsonl", content)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "keep", 2)
+	env.WriteClaudeSession(t, "proj", "keep.jsonl", content)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "keep", 2)
 
 	// Remove all session files to simulate empty discovery.
 	entries, err := os.ReadDir(
-		filepath.Join(env.claudeDir, "proj"),
+		filepath.Join(env.ClaudeDir, "proj"),
 	)
 	require.NoError(t, err, "reading dir")
 	for _, e := range entries {
-		p := filepath.Join(env.claudeDir, "proj", e.Name())
+		p := filepath.Join(env.ClaudeDir, "proj", e.Name())
 		os.Remove(p)
 	}
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 
 	// Swap must be aborted.
 	hasAbortWarning := false
@@ -12100,7 +11713,7 @@ func TestResyncAllAbortsOnEmptyDiscovery(t *testing.T) {
 	assert.True(t, hasAbortWarning, "expected abort when discovery returns zero files "+"but old DB has sessions")
 
 	// Original data must be preserved.
-	assertSessionMessageCount(t, env.db, "keep", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "keep", 2)
 }
 
 // TestResyncAllKiroSQLiteOnly verifies that current-store Kiro
@@ -12108,24 +11721,24 @@ func TestResyncAllAbortsOnEmptyDiscovery(t *testing.T) {
 // they are DB-backed rather than JSONL-backed.
 func TestResyncAllKiroSQLiteOnly(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	ks := createKiroSQLiteDB(t, env.kiroDir)
-	ks.addSession(
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	ks := syncenv.CreateKiroSQLiteDB(t, env.KiroDir)
+	ks.AddSession(
 		t, "/home/user/code/kiro-app", "kiro-resync-only",
-		readKiroSQLiteFixture(t, "standard_payload.json"),
+		syncenv.ReadKiroSQLiteFixture(t, "standard_payload.json"),
 		1779012000000, 1779012030000,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	agentviewID := "kiro:kiro-resync-only"
-	assertSessionMessageCount(t, env.db, agentviewID, 4)
+	syncenv.AssertSessionMessageCount(t, env.DB, agentviewID, 4)
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	for _, w := range stats.Warnings {
 		require.NotContains(t, w, "resync aborted", "ResyncAll aborted for Kiro SQLite-only dataset: %s", w)
 	}
 	require.NotZero(t, stats.Synced, "expected Kiro SQLite sessions to be synced")
-	assertSessionMessageCount(t, env.db, agentviewID, 4)
+	syncenv.AssertSessionMessageCount(t, env.DB, agentviewID, 4)
 }
 
 func TestResyncAllMixedOpenCodeRootsKeepsSQLiteFallback(t *testing.T) {
@@ -12138,51 +11751,51 @@ func TestResyncAllMixedOpenCodeRootsKeepsSQLiteFallback(t *testing.T) {
 	), 0o755)
 	require.NoError(t, err, "mkdir storage root")
 
-	env := setupTestEnv(
+	env := syncenv.Setup(
 		t, WithOpenCodeDirs([]string{storageRoot, sqliteRoot}),
 	)
 
-	oc := createOpenCodeDB(t, sqliteRoot)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	oc := syncenv.CreateOpenCodeDB(t, sqliteRoot)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-resync-sqlite-fallback"
 	var timeCreated int64 = 1704067200000
 	var timeUpdated int64 = 1704067205000
 
-	oc.addSession(
+	oc.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-u1", sessionID, "user", timeCreated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-a1", sessionID, "assistant",
 		timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"hello sqlite fallback", timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-a1", sessionID, "msg-a1",
 		"hi sqlite fallback", timeCreated+1,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	agentviewID := "opencode:" + sessionID
-	assertSessionMessageCount(t, env.db, agentviewID, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, agentviewID, 2)
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 
 	for _, w := range stats.Warnings {
 		require.NotContains(t, w, "resync aborted", "ResyncAll aborted for mixed OpenCode roots: %s", w)
 	}
 	require.NotZero(t, stats.Synced, "expected SQLite fallback OpenCode session to be synced")
 
-	assertSessionMessageCount(t, env.db, agentviewID, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, agentviewID, 2)
 	assertMessageContent(
-		t, env.db, agentviewID,
+		t, env.DB, agentviewID,
 		"hello sqlite fallback",
 		"hi sqlite fallback",
 	)
@@ -12192,90 +11805,90 @@ func TestResyncAllOpenCodeStorageArchiveHandlesSQLiteFallbackFreshness(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	staleSessionID := "oc-storage-to-stale-sqlite"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", staleSessionID,
 		"/home/user/code/myapp", "Storage Then Stale SQLite",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, staleSessionID, "msg-stale-u1", "user",
 		1704067200000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, staleSessionID, "msg-stale-u1", "part-stale-u1",
 		"hello stale storage", 1704067200000,
 	)
 	newerSessionID := "oc-storage-to-newer-sqlite"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", newerSessionID,
 		"/home/user/code/myapp", "Storage Then Newer SQLite",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, newerSessionID, "msg-newer-u1", "user",
 		1704067200000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, newerSessionID, "msg-newer-u1", "part-newer-u1",
 		"hello newer storage", 1704067200000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2,
 		Synced:        2,
 		Skipped:       0,
 	})
 
 	err := os.RemoveAll(
-		filepath.Join(env.opencodeDir, "storage"),
+		filepath.Join(env.OpencodeDir, "storage"),
 	)
 	require.NoError(t, err, "remove storage tree")
 
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
-	oc.addSession(
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
+	oc.AddSession(
 		t, staleSessionID, "proj-1",
 		1704067200000, 1704067209000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-stale-u1", staleSessionID, "user",
 		1704067200000,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-stale-u1", staleSessionID, "msg-stale-u1",
 		"hello stale sqlite fallback", 1704067200000,
 	)
 
 	sqliteUpdatedAt := time.Now().Add(2 * time.Second).UnixMilli()
-	oc.addSession(
+	oc.AddSession(
 		t, newerSessionID, "proj-1",
 		1704067200000, sqliteUpdatedAt,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-newer-u1", newerSessionID, "user",
 		1704067200000,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-newer-u1", newerSessionID, "msg-newer-u1",
 		"hello newer sqlite fallback", 1704067200000,
 	)
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	for _, w := range stats.Warnings {
 		require.NotContains(t, w, "resync aborted", "ResyncAll aborted for storage->sqlite freshness: %s", w)
 	}
 	require.NotZero(t, stats.Synced, "expected newer sqlite fallback to be synced")
 
 	assertMessageContent(
-		t, env.db, "opencode:"+staleSessionID,
+		t, env.DB, "opencode:"+staleSessionID,
 		"hello stale storage",
 	)
 	assertMessageContent(
-		t, env.db, "opencode:"+newerSessionID,
+		t, env.DB, "opencode:"+newerSessionID,
 		"hello newer sqlite fallback",
 	)
 }
@@ -12284,51 +11897,51 @@ func TestResyncAllKiloStorageArchivePreservesStaleSQLiteFallback(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKilo)
-	storage := createOpenCodeStorageFixture(t, env.kiloDir)
+	env := syncenv.SetupAgent(t, parser.AgentKilo)
+	storage := syncenv.CreateOpenCodeStorageFixture(t, env.KiloDir)
 
 	sessionID := "kilo-storage-to-sqlite"
-	storage.addSession(
+	storage.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/kilo-app", "Storage Then SQLite",
 		1704067200000, 1704067205000,
 	)
-	storage.addMessage(
+	storage.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	storage.addTextPart(
+	storage.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"hello kilo storage", 1704067200000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
 	err := os.RemoveAll(
-		filepath.Join(env.kiloDir, "storage"),
+		filepath.Join(env.KiloDir, "storage"),
 	)
 	require.NoError(t, err, "remove storage tree")
 
-	sqlite := createKiloDB(t, env.kiloDir)
-	sqlite.addProject(t, "proj-1", "/home/user/code/kilo-app")
-	sqlite.addSession(
+	sqlite := syncenv.CreateKiloDB(t, env.KiloDir)
+	sqlite.AddProject(t, "proj-1", "/home/user/code/kilo-app")
+	sqlite.AddSession(
 		t, sessionID, "proj-1",
 		1704067200000, 1704067209000,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "msg-u1", sessionID, "user",
 		1704067200000,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"hello kilo sqlite fallback", 1704067200000,
 	)
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted for Kilo storage archive")
 	for _, w := range stats.Warnings {
 		require.NotContains(t, w, "resync aborted", "ResyncAll aborted for Kilo storage->sqlite fallback: %s", w)
@@ -12336,36 +11949,36 @@ func TestResyncAllKiloStorageArchivePreservesStaleSQLiteFallback(
 	require.Equal(t, 0, stats.Synced, "stats.Synced = %d, want 0", stats.Synced)
 
 	assertMessageContent(
-		t, env.db, "kilo:"+sessionID,
+		t, env.DB, "kilo:"+sessionID,
 		"hello kilo storage",
 	)
 
 	sqliteOnlyID := "kilo-sqlite-only"
-	sqlite.addSession(
+	sqlite.AddSession(
 		t, sqliteOnlyID, "proj-1",
 		1704067210000, 1704067215000,
 	)
-	sqlite.addMessage(
+	sqlite.AddMessage(
 		t, "sqlite-only-msg-a1", sqliteOnlyID, "assistant",
 		1704067211000,
 	)
-	sqlite.addTextPart(
+	sqlite.AddTextPart(
 		t, "sqlite-only-part-a1", sqliteOnlyID, "sqlite-only-msg-a1",
 		"sqlite-only kilo reply", 1704067211000,
 	)
 
-	stats = env.engine.ResyncAll(t.Context(), nil)
+	stats = env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted for Kilo SQLite-only session")
 	for _, w := range stats.Warnings {
 		require.NotContains(t, w, "resync aborted", "ResyncAll aborted for Kilo SQLite-only session: %s", w)
 	}
 	require.NotZero(t, stats.Synced, "expected Kilo SQLite-only session to be synced")
 	assertMessageContent(
-		t, env.db, "kilo:"+sqliteOnlyID,
+		t, env.DB, "kilo:"+sqliteOnlyID,
 		"sqlite-only kilo reply",
 	)
 	assertMessageContent(
-		t, env.db, "kilo:"+sessionID,
+		t, env.DB, "kilo:"+sessionID,
 		"hello kilo storage",
 	)
 }
@@ -12374,33 +11987,33 @@ func TestResyncAllOpenCodeStorageMissingMessagePreservesArchive(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeStorageFixture(t, env.OpencodeDir)
 
 	sessionID := "oc-resync-missing-message"
-	sessionPath := oc.addSession(
+	sessionPath := oc.AddSession(
 		t, "global", sessionID,
 		"/home/user/code/myapp", "Resync Missing Message",
 		1704067200000, 1704067205000,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, sessionID, "msg-u1", "user",
 		1704067200000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-u1", "part-u1",
 		"question", 1704067200000,
 	)
-	messagePath := oc.addMessage(
+	messagePath := oc.AddMessage(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"answer", 1704067201000,
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -12410,13 +12023,13 @@ func TestResyncAllOpenCodeStorageMissingMessagePreservesArchive(
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(sessionPath, future, future), "touch session path")
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	for _, w := range stats.Warnings {
 		require.NotContains(t, w, "resync aborted", "ResyncAll aborted for missing OpenCode message: %s", w)
 	}
 
 	assertMessageContent(
-		t, env.db, "opencode:"+sessionID,
+		t, env.DB, "opencode:"+sessionID,
 		"question", "answer",
 	)
 }
@@ -12428,64 +12041,64 @@ func TestResyncAllOpenCodeStorageMissingMessagePreservesArchive(
 // succeeding must not mask the loss of file-backed sessions.
 func TestResyncAllAbortsMixedSourceEmptyFiles(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Seed file-backed sessions.
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "file session").
-		AddClaudeAssistant(tsEarlyS5, "file reply").
+		AddClaudeUser(syncenv.TsEarly, "file session").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "file reply").
 		String()
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj", "mixed-file.jsonl", content,
 	)
 
 	// Seed OpenCode sessions.
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 
 	sessionID := "oc-mixed"
 	var timeCreated int64 = 1704067200000
 	var timeUpdated int64 = 1704067205000
 
-	oc.addSession(
+	oc.AddSession(
 		t, sessionID, "proj-1",
 		timeCreated, timeUpdated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-u1", sessionID, "user", timeCreated,
 	)
-	oc.addMessage(
+	oc.AddMessage(
 		t, "msg-a1", sessionID, "assistant",
 		timeCreated+1,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-u1", sessionID, "msg-u1",
 		"oc question", timeCreated,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-a1", sessionID, "msg-a1",
 		"oc answer", timeCreated+1,
 	)
 
 	// Initial sync: both sources.
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "mixed-file", 2)
-	assertSessionMessageCount(
-		t, env.db, "opencode:"+sessionID, 2,
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "mixed-file", 2)
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "opencode:"+sessionID, 2,
 	)
 
 	// Remove all file-based sessions to simulate empty
 	// file discovery. OpenCode data remains.
 	entries, err := os.ReadDir(
-		filepath.Join(env.claudeDir, "proj"),
+		filepath.Join(env.ClaudeDir, "proj"),
 	)
 	require.NoError(t, err, "reading dir")
 	for _, e := range entries {
-		p := filepath.Join(env.claudeDir, "proj", e.Name())
+		p := filepath.Join(env.ClaudeDir, "proj", e.Name())
 		os.Remove(p)
 	}
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 
 	// Must abort: file-backed sessions would be lost.
 	hasAbortWarning := false
@@ -12497,9 +12110,9 @@ func TestResyncAllAbortsMixedSourceEmptyFiles(t *testing.T) {
 	assert.True(t, hasAbortWarning, "expected abort when file dirs are empty "+"but old DB has file-backed sessions")
 
 	// Both file-backed and OpenCode data preserved.
-	assertSessionMessageCount(t, env.db, "mixed-file", 2)
-	assertSessionMessageCount(
-		t, env.db, "opencode:"+sessionID, 2,
+	syncenv.AssertSessionMessageCount(t, env.DB, "mixed-file", 2)
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "opencode:"+sessionID, 2,
 	)
 }
 
@@ -12525,7 +12138,7 @@ func TestNewEngineDefensiveCopy(t *testing.T) {
 
 	// Write a session the engine should find.
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello").
+		AddClaudeUser(syncenv.TsZero, "hello").
 		String()
 	path := filepath.Join(
 		claudeDir, "proj", "copy-test.jsonl",
@@ -12540,7 +12153,7 @@ func TestNewEngineDefensiveCopy(t *testing.T) {
 	// Engine should still find the session via its own copy.
 	stats := engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Synced, "Synced = %d, want 1 (engine used mutated map)", stats.Synced)
-	assertSessionMessageCount(t, database, "copy-test", 1)
+	syncenv.AssertSessionMessageCount(t, database, "copy-test", 1)
 
 	// Verify slice-level aliasing is also prevented.
 	// Build a fresh engine where we mutate an element
@@ -12557,7 +12170,7 @@ func TestNewEngineDefensiveCopy(t *testing.T) {
 	})
 
 	content2 := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "slice test").
+		AddClaudeUser(syncenv.TsZero, "slice test").
 		String()
 	path2 := filepath.Join(
 		claudeDir2, "proj", "slice-test.jsonl",
@@ -12569,7 +12182,7 @@ func TestNewEngineDefensiveCopy(t *testing.T) {
 
 	stats2 := engine2.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats2.Synced, "Synced = %d, want 1 (engine used aliased slice)", stats2.Synced)
-	assertSessionMessageCount(t, db2, "slice-test", 1)
+	syncenv.AssertSessionMessageCount(t, db2, "slice-test", 1)
 }
 
 // TestSyncPathsClaudeFallsThrough verifies that a file under
@@ -12616,7 +12229,7 @@ func TestSyncPathsClaudeFallsThrough(t *testing.T) {
 
 	engine.SyncPaths([]string{ampPath})
 
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database,
 		"amp:T-019ca26f-eeee-dddd-cccc-bbbbbbbbbbbb",
 		func(sess *db.Session) {
@@ -12664,7 +12277,7 @@ func TestSyncPathsClassifyFallsThrough(t *testing.T) {
 
 	engine.SyncPaths([]string{ampPath})
 
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database,
 		"amp:T-019ca26f-ffff-aaaa-bbbb-cccccccccccc",
 		func(sess *db.Session) {
@@ -12774,7 +12387,7 @@ func TestSyncPathsVSCodeCopilotWorkspaceMetadataRefreshesProject(t *testing.T) {
 	)
 
 	engine.SyncPaths([]string{jsonlPath})
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "vscode-copilot:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "one", sess.Project)
@@ -12789,7 +12402,7 @@ func TestSyncPathsVSCodeCopilotWorkspaceMetadataRefreshesProject(t *testing.T) {
 
 	writeWorkspace("two")
 	engine.SyncPaths([]string{workspacePath})
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "vscode-copilot:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "two", sess.Project)
@@ -12798,7 +12411,7 @@ func TestSyncPathsVSCodeCopilotWorkspaceMetadataRefreshesProject(t *testing.T) {
 
 	writeWorkspace("three")
 	engine.SyncPaths([]string{jsonlPath, workspacePath})
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "vscode-copilot:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "three", sess.Project)
@@ -12895,7 +12508,7 @@ func TestCopilotRetriesInterruptedSplit(t *testing.T) {
 	restarted := sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(restarted.Close)
 	require.Zero(t, restarted.SyncAll(ctx, nil).Failed)
-	messages := fetchMessages(t, database, "copilot:delegated:subagent:worker")
+	messages := syncenv.FetchMessages(t, database, "copilot:delegated:subagent:worker")
 	require.Len(t, messages, 2)
 	assert.Equal(t, "Looks good", messages[1].Content)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, parent.ID))
@@ -12931,7 +12544,7 @@ func TestSyncPathsCopilotUsesAssistantOutputFallback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, events, "fallback is stored on the assistant message")
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2026-06-15",
 		To:       "2026-06-15",
 		Timezone: "UTC",
@@ -12967,7 +12580,7 @@ func TestSyncPathsCopilotShutdownUsageSuppressesAssistantFallback(t *testing.T) 
 
 	engine.SyncPaths([]string{path})
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From:     "2026-06-15",
 		To:       "2026-06-15",
 		Timezone: "UTC",
@@ -13082,8 +12695,8 @@ func TestSyncAllPositronJSONLPriority(t *testing.T) {
 	sess, err := database.GetSession(t.Context(), "positron:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assertSessionMessageCount(t, database, "positron:"+uuid, 2)
-	msgs := fetchMessages(t, database, "positron:"+uuid)
+	syncenv.AssertSessionMessageCount(t, database, "positron:"+uuid, 2)
+	msgs := syncenv.FetchMessages(t, database, "positron:"+uuid)
 	require.NotEmpty(t, msgs)
 	assert.Equal(t, "jsonl preferred", msgs[0].Content)
 }
@@ -13136,7 +12749,7 @@ func TestSyncPathsPositronWorkspaceMetadataRefreshesProject(t *testing.T) {
 	)
 
 	engine.SyncPaths([]string{jsonlPath})
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "positron:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "one", sess.Project)
@@ -13151,7 +12764,7 @@ func TestSyncPathsPositronWorkspaceMetadataRefreshesProject(t *testing.T) {
 
 	writeWorkspace("two")
 	engine.SyncPaths([]string{workspacePath})
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "positron:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "two", sess.Project)
@@ -13160,7 +12773,7 @@ func TestSyncPathsPositronWorkspaceMetadataRefreshesProject(t *testing.T) {
 
 	writeWorkspace("three")
 	engine.SyncPaths([]string{jsonlPath, workspacePath})
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "positron:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "three", sess.Project)
@@ -13219,7 +12832,7 @@ func TestSyncAllSincePositronWorkspaceMetadataRefreshesProject(t *testing.T) {
 	require.NoError(t, os.Chtimes(workspacePath, initialTime, initialTime))
 
 	engine.SyncAll(t.Context(), nil)
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "positron:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "one", sess.Project)
@@ -13237,7 +12850,7 @@ func TestSyncAllSincePositronWorkspaceMetadataRefreshesProject(t *testing.T) {
 	stats := engine.SyncAllSince(t.Context(), cutoff, nil)
 	assert.Equal(t, 1, stats.Synced, "synced = %d, want 1", stats.Synced)
 
-	assertSessionState(
+	syncenv.AssertSessionState(
 		t, database, "positron:"+uuid,
 		func(sess *db.Session) {
 			assert.Equal(t, "two", sess.Project)
@@ -13279,7 +12892,7 @@ func TestPiSessionIntegration(t *testing.T) {
 	stats := engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.Synced, "expected 1 synced session, got %d (failed=%d)", stats.Synced, stats.Failed)
 
-	assertSessionState(t, database, "pi:pi-test-session-uuid",
+	syncenv.AssertSessionState(t, database, "pi:pi-test-session-uuid",
 		func(sess *db.Session) {
 			assert.Equal(t, "pi", sess.Agent, "agent = %q, want %q", sess.Agent, "pi")
 			// The fixture has 2 real user messages. model_change and
@@ -13295,7 +12908,7 @@ func TestPiSessionIntegration(t *testing.T) {
 
 	// SyncSingleSession should work for pi sessions.
 	require.NoError(t, engine.SyncSingleSession("pi:pi-test-session-uuid"), "SyncSingleSession pi")
-	assertSessionState(t, database, "pi:pi-test-session-uuid",
+	syncenv.AssertSessionState(t, database, "pi:pi-test-session-uuid",
 		func(sess *db.Session) {
 			assert.Equal(t, "pi", sess.Agent, "after SyncSingleSession: agent = %q, want %q", sess.Agent, "pi")
 		},
@@ -13304,61 +12917,53 @@ func TestPiSessionIntegration(t *testing.T) {
 
 func TestOMPSyncAllAndChangedPathUseProvider(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	path := env.writeSession(
+	env := syncenv.Setup(t)
+	path := env.WriteSession(
 		t,
-		env.ompDir,
+		env.OmpDir,
 		filepath.Join("encoded-cwd", "omp-sync.jsonl"),
-		piLikeProviderFixture("omp-sync", "/Users/alice/code/omp-app"),
+		syncenv.PiLikeProviderFixture("omp-sync", "/Users/alice/code/omp-app"),
 	)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
-	assertSessionState(t, env.db, "omp:omp-sync", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "omp:omp-sync", func(sess *db.Session) {
 		assert.Equal(t, "omp", sess.Agent)
 		assert.Equal(t, "omp_app", sess.Project)
 	})
-	assert.Equal(t, path, env.engine.FindSourceFile(t.Context(), "omp:omp-sync"))
+	assert.Equal(t, path, env.Engine.FindSourceFile(t.Context(), "omp:omp-sync"))
 
-	updated := piLikeProviderFixture("omp-sync", "/Users/alice/code/omp-renamed")
+	updated := syncenv.PiLikeProviderFixture("omp-sync", "/Users/alice/code/omp-renamed")
 	dbtest.WriteTestFile(t, path, []byte(updated))
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionState(t, env.db, "omp:omp-sync", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "omp:omp-sync", func(sess *db.Session) {
 		assert.Equal(t, "omp", sess.Agent)
 		assert.Equal(t, "omp_renamed", sess.Project)
 	})
 }
 
-func piLikeProviderFixture(sessionID, cwd string) string {
-	return strings.Join([]string{
-		`{"type":"session","version":3,"id":"` + sessionID + `","timestamp":"2025-01-01T10:00:00Z","cwd":"` + cwd + `"}`,
-		`{"type":"message","id":"msg-1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"Inspect the source."}}`,
-		`{"type":"message","id":"msg-2","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":"Ready.","model":"claude-opus-4-5"}}`,
-	}, "\n")
-}
-
 func TestIncrementalSync_ClaudeAppend(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Initial sync: one user message.
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("hello", tsZero),
+		testjsonl.ClaudeUserJSON("hello", syncenv.TsZero),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "inc-test.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionMessageCount(t, env.db, "inc-test", 1)
-	assertMessageRoles(t, env.db, "inc-test", "user")
-	msgs := fetchMessages(t, env.db, "inc-test")
+	syncenv.AssertSessionMessageCount(t, env.DB, "inc-test", 1)
+	assertMessageRoles(t, env.DB, "inc-test", "user")
+	msgs := syncenv.FetchMessages(t, env.DB, "inc-test")
 	require.Equal(t, "inc-test", msgs[0].SessionID, "msgs[0].SessionID = %q, want inc-test", msgs[0].SessionID)
 
 	// Verify metadata is set from full parse.
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "inc-test",
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -13394,16 +12999,16 @@ func TestIncrementalSync_ClaudeAppend(t *testing.T) {
 	require.NoError(t, err, "append")
 
 	// SyncPaths triggers incremental parse.
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	// Session count updated.
-	assertSessionMessageCount(t, env.db, "inc-test", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "inc-test", 2)
 	assertMessageRoles(
-		t, env.db, "inc-test", "user", "assistant",
+		t, env.DB, "inc-test", "user", "assistant",
 	)
 
 	// New message has correct session_id.
-	msgs = fetchMessages(t, env.db, "inc-test")
+	msgs = syncenv.FetchMessages(t, env.DB, "inc-test")
 	for i, m := range msgs {
 		assert.Equal(t, "inc-test", m.SessionID, "msgs[%d].SessionID = %q, want inc-test", i, m.SessionID)
 	}
@@ -13411,7 +13016,7 @@ func TestIncrementalSync_ClaudeAppend(t *testing.T) {
 	// file_hash is refreshed to the appended content's fingerprint (not
 	// cleared, not left on the pre-append snapshot) so the freshness gate can
 	// use it to detect a later same-size in-place rewrite.
-	updated, err := env.db.GetSessionFull(
+	updated, err := env.DB.GetSessionFull(
 		t.Context(), "inc-test",
 	)
 	require.NoError(t, err, "GetSessionFull after incremental")
@@ -13419,7 +13024,7 @@ func TestIncrementalSync_ClaudeAppend(t *testing.T) {
 	require.NotEmpty(t, *updated.FileHash, "file_hash empty after incremental append")
 	assert.NotEqual(t, origHash, *updated.FileHash,
 		"file_hash = %q, want it refreshed away from the pre-append snapshot", origHash)
-	wantHash, err := sync.ComputeFileHash(path)
+	wantHash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err, "hash appended file")
 	assert.Equal(t, wantHash, *updated.FileHash,
 		"file_hash does not match the appended file content")
@@ -13435,17 +13040,17 @@ func TestIncrementalSync_ClaudeAppend(t *testing.T) {
 
 func TestIncrementalSync_ClaudeAgentSettingAppendUsesFullParse(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("hello", tsZero),
+		testjsonl.ClaudeUserJSON("hello", syncenv.TsZero),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "identity-append.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionState(t, env.db, "identity-append", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "identity-append", func(sess *db.Session) {
 		assert.Equal(t, string(parser.AgentClaude), sess.Agent)
 		assert.Empty(t, sess.AgentLabel)
 		assert.Empty(t, sess.Entrypoint)
@@ -13458,10 +13063,10 @@ func TestIncrementalSync_ClaudeAgentSettingAppendUsesFullParse(t *testing.T) {
 	require.NoError(t, err, "append")
 	require.NoError(t, f.Close(), "close append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(t, env.db, "identity-append", 2)
-	assertSessionState(t, env.db, "identity-append", func(sess *db.Session) {
+	syncenv.AssertSessionMessageCount(t, env.DB, "identity-append", 2)
+	syncenv.AssertSessionState(t, env.DB, "identity-append", func(sess *db.Session) {
 		assert.Equal(t, string(parser.AgentClaude), sess.Agent)
 		assert.Equal(t, "triage", sess.AgentLabel)
 		assert.Equal(t, "sdk-cli", sess.Entrypoint)
@@ -13470,18 +13075,18 @@ func TestIncrementalSync_ClaudeAgentSettingAppendUsesFullParse(t *testing.T) {
 
 func TestIncrementalSync_ClaudeStoredEntrypointAppendStaysIncremental(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Real Claude CLI transcripts carry a top-level entrypoint ("cli") on
 	// most message lines; the first full parse stores it as session
 	// identity.
 	initial := `{"type":"user","timestamp":"2026-06-01T00:00:00Z","uuid":"u1","entrypoint":"cli","message":{"content":"hello"}}` + "\n"
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "identity-stored.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionState(t, env.db, "identity-stored", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "identity-stored", func(sess *db.Session) {
 		assert.Equal(t, "cli", sess.Entrypoint)
 		assert.Equal(t, 0, sess.ParserMalformedLines)
 	})
@@ -13499,10 +13104,10 @@ func TestIncrementalSync_ClaudeStoredEntrypointAppendStaysIncremental(t *testing
 	require.NoError(t, err, "append")
 	require.NoError(t, f.Close(), "close append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(t, env.db, "identity-stored", 2)
-	assertSessionState(t, env.db, "identity-stored", func(sess *db.Session) {
+	syncenv.AssertSessionMessageCount(t, env.DB, "identity-stored", 2)
+	syncenv.AssertSessionState(t, env.DB, "identity-stored", func(sess *db.Session) {
 		assert.Equal(t, "cli", sess.Entrypoint)
 		assert.Empty(t, sess.AgentLabel)
 		assert.Equal(t, 0, sess.ParserMalformedLines,
@@ -13512,19 +13117,19 @@ func TestIncrementalSync_ClaudeStoredEntrypointAppendStaysIncremental(t *testing
 
 func TestIncrementalSync_ClaudeAITitleAppendPersistsSessionName(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("First question", tsZero),
-		testjsonl.ClaudeAssistantJSON("First answer", tsZeroS1),
+		testjsonl.ClaudeUserJSON("First question", syncenv.TsZero),
+		testjsonl.ClaudeAssistantJSON("First answer", syncenv.TsZeroS1),
 	)
-	path := env.writeClaudeSession(t, "proj", "ai-title-append.jsonl", initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	path := env.WriteClaudeSession(t, "proj", "ai-title-append.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
-	before, err := env.db.GetSessionFull(t.Context(), "ai-title-append")
+	before, err := env.DB.GetSessionFull(t.Context(), "ai-title-append")
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	assert.Nil(t, before.SessionName)
-	beforeMessages := fetchMessages(t, env.db, "ai-title-append")
+	beforeMessages := syncenv.FetchMessages(t, env.DB, "ai-title-append")
 	require.Len(t, beforeMessages, 2)
 
 	appendFile, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -13534,9 +13139,9 @@ func TestIncrementalSync_ClaudeAITitleAppendPersistsSessionName(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NoError(t, appendFile.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	after, err := env.db.GetSessionFull(t.Context(), "ai-title-append")
+	after, err := env.DB.GetSessionFull(t.Context(), "ai-title-append")
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	name := "<nil>"
@@ -13547,25 +13152,25 @@ func TestIncrementalSync_ClaudeAITitleAppendPersistsSessionName(t *testing.T) {
 	assert.Equal(t, "Generated title", name)
 	assert.Equal(t, before.MessageCount, after.MessageCount)
 	assert.Equal(t, 2, after.MessageCount)
-	assertSessionState(t, env.db, "ai-title-append", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "ai-title-append", func(sess *db.Session) {
 		assert.Equal(t, 2, sess.MessageCount)
 	})
-	afterMessages := fetchMessages(t, env.db, "ai-title-append")
+	afterMessages := syncenv.FetchMessages(t, env.DB, "ai-title-append")
 	require.Len(t, afterMessages, len(beforeMessages))
 	assert.Equal(t, beforeMessages[0].Content, afterMessages[0].Content)
 }
 
 func TestIncrementalSync_ClaudeCustomTitleAppendReplacesSessionName(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("First question", tsZero),
-		testjsonl.ClaudeAssistantJSON("First answer", tsZeroS1),
+		testjsonl.ClaudeUserJSON("First question", syncenv.TsZero),
+		testjsonl.ClaudeAssistantJSON("First answer", syncenv.TsZeroS1),
 		`{"type":"ai-title","aiTitle":"Generated title"}`,
 	)
-	path := env.writeClaudeSession(t, "proj", "custom-title-append.jsonl", initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	before, err := env.db.GetSessionFull(t.Context(), "custom-title-append")
+	path := env.WriteClaudeSession(t, "proj", "custom-title-append.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	before, err := env.DB.GetSessionFull(t.Context(), "custom-title-append")
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, before.SessionName)
@@ -13578,9 +13183,9 @@ func TestIncrementalSync_ClaudeCustomTitleAppendReplacesSessionName(t *testing.T
 	)
 	require.NoError(t, err)
 	require.NoError(t, appendFile.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	after, err := env.db.GetSessionFull(t.Context(), "custom-title-append")
+	after, err := env.DB.GetSessionFull(t.Context(), "custom-title-append")
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	require.NotNil(t, after.SessionName)
@@ -13592,13 +13197,13 @@ func TestIncrementalSync_ClaudeAITitleAndMessageAppendPersistsSessionName(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("First question", tsZero),
-		testjsonl.ClaudeAssistantJSON("First answer", tsZeroS1),
+		testjsonl.ClaudeUserJSON("First question", syncenv.TsZero),
+		testjsonl.ClaudeAssistantJSON("First answer", syncenv.TsZeroS1),
 	)
-	path := env.writeClaudeSession(t, "proj", "ai-title-message.jsonl", initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	path := env.WriteClaudeSession(t, "proj", "ai-title-message.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"ai-title","aiTitle":"Generated title"}`,
@@ -13609,18 +13214,18 @@ func TestIncrementalSync_ClaudeAITitleAndMessageAppendPersistsSessionName(
 	_, err = appendFile.WriteString(appended)
 	require.NoError(t, err)
 	require.NoError(t, appendFile.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	stored, err := env.db.GetSessionFull(t.Context(), "ai-title-message")
+	stored, err := env.DB.GetSessionFull(t.Context(), "ai-title-message")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.NotNil(t, stored.SessionName)
 	assert.Equal(t, "Generated title", *stored.SessionName)
 	assert.Equal(t, 3, stored.MessageCount)
-	assertSessionState(t, env.db, "ai-title-message", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "ai-title-message", func(sess *db.Session) {
 		assert.Equal(t, 3, sess.MessageCount)
 	})
-	messages := fetchMessages(t, env.db, "ai-title-message")
+	messages := syncenv.FetchMessages(t, env.DB, "ai-title-message")
 	require.Len(t, messages, 3)
 	assert.Equal(t, "Second question", messages[2].Content)
 	t.Logf("SessionName=%q message_count=%d new_message=%q", *stored.SessionName, stored.MessageCount, messages[2].Content)
@@ -13630,14 +13235,14 @@ func TestIncrementalSync_ClaudeStoredAITitleAppendStaysIncremental(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("First question", tsZero),
+		testjsonl.ClaudeUserJSON("First question", syncenv.TsZero),
 		`{"type":"ai-title","aiTitle":"Stored title"}`,
-		testjsonl.ClaudeAssistantJSON("First answer", tsZeroS1),
+		testjsonl.ClaudeAssistantJSON("First answer", syncenv.TsZeroS1),
 	)
-	path := env.writeClaudeSession(t, "proj", "stored-ai-title.jsonl", initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	path := env.WriteClaudeSession(t, "proj", "stored-ai-title.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	appended := "not json\n" +
 		`{"type":"ai-title","aiTitle":"Stored title"}` + "\n"
@@ -13646,16 +13251,16 @@ func TestIncrementalSync_ClaudeStoredAITitleAppendStaysIncremental(
 	_, err = appendFile.WriteString(appended)
 	require.NoError(t, err)
 	require.NoError(t, appendFile.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	stored, err := env.db.GetSessionFull(t.Context(), "stored-ai-title")
+	stored, err := env.DB.GetSessionFull(t.Context(), "stored-ai-title")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.NotNil(t, stored.SessionName)
 	assert.Equal(t, "Stored title", *stored.SessionName)
 	assert.Equal(t, 0, stored.ParserMalformedLines)
 	assert.True(t, stored.LastWriteIncremental)
-	assertSessionState(t, env.db, "stored-ai-title", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "stored-ai-title", func(sess *db.Session) {
 		assert.Equal(t, 0, sess.ParserMalformedLines)
 	})
 	t.Logf("ParserMalformedLines=%d SessionName=%q LastWriteIncremental=%t", stored.ParserMalformedLines, *stored.SessionName, stored.LastWriteIncremental)
@@ -13665,15 +13270,15 @@ func TestIncrementalSync_ClaudeClearedRenameAITitleAppendKeepsNameEmpty(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("First question", tsZero),
+		testjsonl.ClaudeUserJSON("First question", syncenv.TsZero),
 		`{"type":"ai-title","aiTitle":"Generated title"}`,
 		`{"type":"system","content":"<command-name>/rename</command-name><command-args></command-args>"}`,
-		testjsonl.ClaudeAssistantJSON("First answer", tsZeroS1),
+		testjsonl.ClaudeAssistantJSON("First answer", syncenv.TsZeroS1),
 	)
-	path := env.writeClaudeSession(t, "proj", "cleared-rename.jsonl", initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	path := env.WriteClaudeSession(t, "proj", "cleared-rename.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	appendTitle := func() {
 		t.Helper()
@@ -13685,22 +13290,22 @@ func TestIncrementalSync_ClaudeClearedRenameAITitleAppendKeepsNameEmpty(
 		)
 		require.NoError(t, err)
 		require.NoError(t, appendFile.Close())
-		env.engine.SyncPaths([]string{path})
+		env.Engine.SyncPaths([]string{path})
 	}
 
 	appendTitle()
-	first, err := env.db.GetSessionFull(t.Context(), "cleared-rename")
+	first, err := env.DB.GetSessionFull(t.Context(), "cleared-rename")
 	require.NoError(t, err)
 	require.NotNil(t, first)
 	assert.Nil(t, first.SessionName)
 	assert.Equal(t, 1, first.ParserMalformedLines)
 	appendTitle()
-	second, err := env.db.GetSessionFull(t.Context(), "cleared-rename")
+	second, err := env.DB.GetSessionFull(t.Context(), "cleared-rename")
 	require.NoError(t, err)
 	require.NotNil(t, second)
 	assert.Nil(t, second.SessionName)
 	assert.Equal(t, 2, second.ParserMalformedLines)
-	assertSessionState(t, env.db, "cleared-rename", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, env.DB, "cleared-rename", func(sess *db.Session) {
 		assert.Equal(t, 2, sess.ParserMalformedLines)
 	})
 	t.Logf("SessionName=%q ParserMalformedLines=%d then %d", "", first.ParserMalformedLines, second.ParserMalformedLines)
@@ -13709,21 +13314,21 @@ func TestIncrementalSync_ClaudeClearedRenameAITitleAppendKeepsNameEmpty(
 func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", tsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
-	path := env.writeClaudeSession(t, "proj", "drift.jsonl", initial)
-	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-	conn, err := sql.Open("agentsview_archive_sqlite3", env.db.Path())
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", syncenv.TsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
+	path := env.WriteClaudeSession(t, "proj", "drift.jsonl", initial)
+	require.Zero(t, env.Engine.SyncAll(ctx, nil).Failed)
+	conn, err := sql.Open("agentsview_archive_sqlite3", env.DB.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")
 	require.NoError(t, err)
 	_, err = conn.ExecContext(ctx, "UPDATE sessions SET message_count = 0, next_ordinal = 0 WHERE id = ?", "drift")
 	require.NoError(t, err)
-	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 0, Role: "user", Content: "stray 0"}}))
-	before, err := env.db.GetSessionFull(ctx, "drift")
+	require.NoError(t, env.DB.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 0, Role: "user", Content: "stray 0"}}))
+	before, err := env.DB.GetSessionFull(ctx, "drift")
 	require.NoError(t, err)
-	messages := fetchMessages(t, env.db, "drift")
+	messages := syncenv.FetchMessages(t, env.DB, "drift")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
 	_, err = f.WriteString(testjsonl.ClaudeUserJSON("message 2", tsZeroS5) + "\n")
@@ -13732,40 +13337,37 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_drift_insert BEFORE INSERT ON messages
 		WHEN NEW.session_id = 'drift' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
 	require.NoError(t, err)
-	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
-	after, err := env.db.GetSessionFull(ctx, "drift")
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Failed)
+	after, err := env.DB.GetSessionFull(ctx, "drift")
 	require.NoError(t, err)
-	assert.Equal(t, messages, fetchMessages(t, env.db, "drift"))
+	assert.Equal(t, messages, syncenv.FetchMessages(t, env.DB, "drift"))
 	assert.Equal(t, before.NextOrdinal, after.NextOrdinal)
 	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_drift_insert`)
 	require.NoError(t, err)
-	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-	msgs := fetchMessages(t, env.db, "drift")
+	require.Zero(t, env.Engine.SyncAll(ctx, nil).Failed)
+	msgs := syncenv.FetchMessages(t, env.DB, "drift")
 	require.Len(t, msgs, 3)
 	for i, msg := range msgs {
 		assert.Equal(t, i, msg.Ordinal)
 		assert.Equal(t, fmt.Sprintf("message %d", i), msg.Content)
 	}
-	stored, err := env.db.GetSessionFull(ctx, "drift")
+	stored, err := env.DB.GetSessionFull(ctx, "drift")
 	require.NoError(t, err)
 	assert.Equal(t, 3, stored.NextOrdinal)
 }
 
 func TestClaudeIncrementalCausePrecedesSubagentTitleChange(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	path := env.writeSession(t, env.claudeDir, filepath.Join("proj", "parent", "subagents", "agent-precedence.jsonl"), testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
-		testjsonl.ClaudeAssistantJSON("answer", tsZeroS1),
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	path := env.WriteSession(t, env.ClaudeDir, filepath.Join("proj", "parent", "subagents", "agent-precedence.jsonl"), testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
+		testjsonl.ClaudeAssistantJSON("answer", syncenv.TsZeroS1),
 	))
-	require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)
-	require.NoError(t, env.db.InsertMessages(t.Context(), []db.Message{{SessionID: "agent-precedence", Ordinal: 2, Role: "user", Content: "stray"}}))
+	require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, env.DB.InsertMessages(t.Context(), []db.Message{{SessionID: "agent-precedence", Ordinal: 2, Role: "user", Content: "stray"}}))
 	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
 	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsZeroS5))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	env.engine.SyncPaths([]string{path})
+	logs := testutil.CaptureLog(t)
+	env.Engine.SyncPaths([]string{path})
 	assert.Contains(t, logs.String(), "full parse claude "+path+": stored ordinals drifted")
 	assert.NotContains(t, logs.String(), "full parse claude "+path+": subagent title changed")
 }
@@ -13773,18 +13375,18 @@ func TestClaudeIncrementalCausePrecedesSubagentTitleChange(t *testing.T) {
 func TestClaudeOrdinalDriftKeepsAmbiguousPinnedNote(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	path := env.writeSession(t, env.claudeDir, filepath.Join("proj", "parent", "subagents", "agent-drift-pin.jsonl"), testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("duplicate", tsZero),
-		testjsonl.ClaudeUserJSON("duplicate", tsZero),
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	path := env.WriteSession(t, env.ClaudeDir, filepath.Join("proj", "parent", "subagents", "agent-drift-pin.jsonl"), testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("duplicate", syncenv.TsZero),
+		testjsonl.ClaudeUserJSON("duplicate", syncenv.TsZero),
 	))
-	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
-		{SessionID: "agent-drift-pin", Ordinal: 2, Role: "user", Content: "duplicate", Timestamp: tsZero},
-		{SessionID: "agent-drift-pin", Ordinal: 3, Role: "user", Content: "duplicate", Timestamp: tsZero},
+	require.Zero(t, env.Engine.SyncAll(ctx, nil).Failed)
+	require.NoError(t, env.DB.InsertMessages(ctx, []db.Message{
+		{SessionID: "agent-drift-pin", Ordinal: 2, Role: "user", Content: "duplicate", Timestamp: syncenv.TsZero},
+		{SessionID: "agent-drift-pin", Ordinal: 3, Role: "user", Content: "duplicate", Timestamp: syncenv.TsZero},
 	}))
-	old := fetchMessages(t, env.db, "agent-drift-pin")
-	_, err := env.db.PinMessage(ctx, "agent-drift-pin", old[3].ID, new("keep this note"))
+	old := syncenv.FetchMessages(t, env.DB, "agent-drift-pin")
+	_, err := env.DB.PinMessage(ctx, "agent-drift-pin", old[3].ID, new("keep this note"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -13792,25 +13394,25 @@ func TestClaudeOrdinalDriftKeepsAmbiguousPinnedNote(t *testing.T) {
 	_, err = f.WriteString(testjsonl.ClaudeUserJSON("new message", tsZeroS5) + "\n")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	conn, err := sql.Open("sqlite3", env.db.Path())
+	conn, err := sql.Open("sqlite3", env.DB.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_copy BEFORE INSERT ON messages
 		WHEN NEW.session_id LIKE 'agent-drift-pin:replaced:%' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
 	require.NoError(t, err)
-	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
-	assert.Equal(t, old, fetchMessages(t, env.db, "agent-drift-pin"))
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, old, syncenv.FetchMessages(t, env.DB, "agent-drift-pin"))
 	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_copy`)
 	require.NoError(t, err)
-	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-	assert.Len(t, fetchMessages(t, env.db, "agent-drift-pin"), 3)
-	pins, err := env.db.ListPinnedMessages(ctx, "agent-drift-pin", "")
+	require.Zero(t, env.Engine.SyncAll(ctx, nil).Failed)
+	assert.Len(t, syncenv.FetchMessages(t, env.DB, "agent-drift-pin"), 3)
+	pins, err := env.DB.ListPinnedMessages(ctx, "agent-drift-pin", "")
 	require.NoError(t, err)
 	assert.Empty(t, pins)
-	trashed, err := env.db.ListTrashedSessions(ctx)
+	trashed, err := env.DB.ListTrashedSessions(ctx)
 	require.NoError(t, err)
 	require.Len(t, trashed, 1)
-	pins, err = env.db.ListPinnedMessages(ctx, trashed[0].ID, "")
+	pins, err = env.DB.ListPinnedMessages(ctx, trashed[0].ID, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	assert.Equal(t, 3, pins[0].Ordinal)
@@ -13824,20 +13426,20 @@ func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-			path := env.writeClaudeSession(t, "proj", "drift-retry.jsonl", testjsonl.JoinJSONL(
-				testjsonl.ClaudeUserJSON("message 0", tsZero),
+			env := syncenv.SetupAgent(t, parser.AgentClaude)
+			path := env.WriteClaudeSession(t, "proj", "drift-retry.jsonl", testjsonl.JoinJSONL(
+				testjsonl.ClaudeUserJSON("message 0", syncenv.TsZero),
 				testjsonl.ClaudeUserJSON("message 1", tsZeroS5),
 			))
-			require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
-			require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift-retry", Ordinal: 2, Role: "user", Content: "stray"}}))
+			require.Equal(t, 0, env.Engine.SyncAll(ctx, nil).Failed)
+			require.NoError(t, env.DB.InsertMessages(ctx, []db.Message{{SessionID: "drift-retry", Ordinal: 2, Role: "user", Content: "stray"}}))
 			if mode == "first import" {
-				require.NoError(t, env.db.SetSessionDataVersion(ctx, "drift-retry", db.CurrentDataVersion()-1))
-				env.engine = sync.NewEngine(ctx, env.db, sync.EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+				require.NoError(t, env.DB.SetSessionDataVersion(ctx, "drift-retry", db.CurrentDataVersion()-1))
+				env.Engine = sync.NewEngine(ctx, env.DB, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.ClaudeDir}},
 					Machine:   "local",
 				})
-				t.Cleanup(env.engine.Close)
+				t.Cleanup(env.Engine.Close)
 			}
 			appendMessage := func(content string) {
 				t.Helper()
@@ -13848,11 +13450,11 @@ func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
 				require.NoError(t, f.Close())
 			}
 			appendMessage("message 2")
-			before, err := env.db.GetSessionFull(ctx, "drift-retry")
+			before, err := env.DB.GetSessionFull(ctx, "drift-retry")
 			require.NoError(t, err)
-			messages := fetchMessages(t, env.db, "drift-retry")
-			version := env.db.GetSessionDataVersion(ctx, "drift-retry")
-			conn, err := sql.Open("sqlite3", env.db.Path())
+			messages := syncenv.FetchMessages(t, env.DB, "drift-retry")
+			version := env.DB.GetSessionDataVersion(ctx, "drift-retry")
+			conn, err := sql.Open("sqlite3", env.DB.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 			_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_drift_insert BEFORE INSERT ON messages
@@ -13860,38 +13462,38 @@ func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
 			require.NoError(t, err)
 			switch mode {
 			case "sync":
-				require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+				require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Failed)
 			case "first import":
-				stats, ran, err := env.engine.RunFirstImport(ctx, nil)
+				stats, ran, err := env.Engine.RunFirstImport(ctx, nil)
 				require.NoError(t, err)
 				require.True(t, ran)
 				require.Equal(t, 1, stats.Failed)
 			case "single session":
-				require.Error(t, env.engine.SyncSingleSessionContext(ctx, "drift-retry"))
+				require.Error(t, env.Engine.SyncSingleSessionContext(ctx, "drift-retry"))
 			}
-			after, err := env.db.GetSessionFull(ctx, "drift-retry")
+			after, err := env.DB.GetSessionFull(ctx, "drift-retry")
 			require.NoError(t, err)
-			assert.Equal(t, messages, fetchMessages(t, env.db, "drift-retry"))
+			assert.Equal(t, messages, syncenv.FetchMessages(t, env.DB, "drift-retry"))
 			assert.Equal(t, before.NextOrdinal, after.NextOrdinal)
 			assert.Equal(t, before.FileSize, after.FileSize)
-			assert.Equal(t, version, env.db.GetSessionDataVersion(ctx, "drift-retry"))
+			assert.Equal(t, version, env.DB.GetSessionDataVersion(ctx, "drift-retry"))
 			_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_drift_insert`)
 			require.NoError(t, err)
 			switch mode {
 			case "first import":
-				_, _, err = env.engine.RunFirstImport(ctx, nil)
+				_, _, err = env.Engine.RunFirstImport(ctx, nil)
 				require.NoError(t, err)
 			case "single session":
-				require.NoError(t, env.engine.SyncSingleSessionContext(ctx, "drift-retry"))
+				require.NoError(t, env.Engine.SyncSingleSessionContext(ctx, "drift-retry"))
 			default:
-				require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+				require.Equal(t, 0, env.Engine.SyncAll(ctx, nil).Failed)
 			}
 			appendMessage("message 3")
-			require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
-			stored, err := env.db.GetSessionFull(ctx, "drift-retry")
+			require.Equal(t, 0, env.Engine.SyncAll(ctx, nil).Failed)
+			stored, err := env.DB.GetSessionFull(ctx, "drift-retry")
 			require.NoError(t, err)
 			assert.True(t, stored.LastWriteIncremental)
-			got := fetchMessages(t, env.db, "drift-retry")
+			got := syncenv.FetchMessages(t, env.DB, "drift-retry")
 			require.Len(t, got, 4)
 			for i, msg := range got {
 				assert.Equal(t, i, msg.Ordinal)
@@ -13903,15 +13505,15 @@ func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
 
 func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "filtered-tail.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	firstAppend := testjsonl.JoinJSONL(
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_pair","name":"Read","input":{"file_path":"README.md"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
@@ -13923,7 +13525,7 @@ func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
 	require.NoError(t, err, "write first append")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	secondAppend := testjsonl.JoinJSONL(
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:03Z","uuid":"a2","parentUuid":"r1","message":{"content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1,"output_tokens":2},"stop_reason":"end_turn"}}`,
@@ -13934,9 +13536,9 @@ func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
 	require.NoError(t, err, "write second append")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "filtered-tail")
+	msgs := syncenv.FetchMessages(t, env.DB, "filtered-tail")
 	require.Len(t, msgs, 3)
 	assert.Equal(t, 0, msgs[0].Ordinal, "ordinal 0")
 	assert.Equal(t, 1, msgs[1].Ordinal, "ordinal 1")
@@ -13945,15 +13547,15 @@ func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
 
 func TestIncrementalSync_ClaudeQueueOperationPreservesSubagentMapping(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "queued-subagent.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_queue","name":"Agent","input":{"description":"inspect","subagent_type":"Explore","prompt":"inspect"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
@@ -13965,9 +13567,9 @@ func TestIncrementalSync_ClaudeQueueOperationPreservesSubagentMapping(t *testing
 	require.NoError(t, err, "append queue mapping")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "queued-subagent")
+	msgs := syncenv.FetchMessages(t, env.DB, "queued-subagent")
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(
@@ -13982,16 +13584,16 @@ func TestIncrementalSync_ClaudeQueueOperationOnlyRepairsStoredSubagentMapping(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_queue_only","name":"Agent","input":{"description":"inspect","subagent_type":"Explore","prompt":"inspect"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "queued-subagent-split.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"queue-operation","operation":"enqueue","timestamp":"2024-01-01T10:00:02Z","sessionId":"queued-subagent-split","content":"{\"task_id\":\"childqueueonly\",\"tool_use_id\":\"toolu_queue_only\",\"description\":\"inspect\",\"task_type\":\"local_agent\"}"}`,
@@ -14002,9 +13604,9 @@ func TestIncrementalSync_ClaudeQueueOperationOnlyRepairsStoredSubagentMapping(
 	require.NoError(t, err, "append queue mapping")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "queued-subagent-split")
+	msgs := syncenv.FetchMessages(t, env.DB, "queued-subagent-split")
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(
@@ -14019,16 +13621,16 @@ func TestIncrementalSync_ClaudeProgressOnlyRepairsStoredSubagentMapping(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_progress_only","name":"Agent","input":{"description":"inspect","subagent_type":"Explore","prompt":"inspect"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "progress-subagent-split.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"progress","timestamp":"2024-01-01T10:00:02Z","parentToolUseID":"toolu_progress_only","data":{"type":"agent_progress","agentId":"childprogressonly"}}`,
@@ -14039,9 +13641,9 @@ func TestIncrementalSync_ClaudeProgressOnlyRepairsStoredSubagentMapping(
 	require.NoError(t, err, "append progress mapping")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "progress-subagent-split")
+	msgs := syncenv.FetchMessages(t, env.DB, "progress-subagent-split")
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(
@@ -14056,16 +13658,16 @@ func TestIncrementalSync_ClaudeProgressWithLateResultPersistsBoth(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_progress_late","name":"Agent","input":{"description":"inspect","subagent_type":"Explore","prompt":"inspect"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "progress-late-result.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"progress","timestamp":"2024-01-01T10:00:02Z","parentToolUseID":"toolu_progress_late","data":{"type":"agent_progress","agentId":"childlate"}}`,
@@ -14077,9 +13679,9 @@ func TestIncrementalSync_ClaudeProgressWithLateResultPersistsBoth(
 	require.NoError(t, err, "append progress mapping and result")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "progress-late-result")
+	msgs := syncenv.FetchMessages(t, env.DB, "progress-late-result")
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(t,
@@ -14098,19 +13700,19 @@ func TestIncrementalSync_ClaudeProgressWithLateResultPersistsBoth(
 // full parse instead of treating the new content as an append.
 func TestIncrementalSync_ClaudeFileReplaced(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	original := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "replaced.jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionMessageCount(t, env.db, "replaced", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "replaced", 1)
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "replaced",
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -14122,21 +13724,21 @@ func TestIncrementalSync_ClaudeFileReplaced(t *testing.T) {
 	// original so an incremental parse would mistakenly append the
 	// new file's bytes past the old offset.
 	replacement := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("second", tsZero),
+		testjsonl.ClaudeUserJSON("second", syncenv.TsZero),
 		testjsonl.ClaudeUserJSON("third", tsZeroS5),
 	)
 	tmp := path + ".tmp"
 	require.NoError(t, os.WriteFile(tmp, []byte(replacement), 0o644), "write replacement")
 	require.NoError(t, os.Rename(tmp, path), "rename replacement")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	// The stored inode must track the new file (i.e. a full
 	// parse re-ran and overwrote the identity). If the incremental
 	// path had run instead, the old inode would still be stored
 	// and the appended bytes would be interpreted as continuation
 	// of the original file.
-	full, err = env.db.GetSessionFull(
+	full, err = env.DB.GetSessionFull(
 		t.Context(), "replaced",
 	)
 	require.NoError(t, err, "GetSessionFull after replace")
@@ -14153,47 +13755,47 @@ func TestIncrementalSync_ClaudeFileReplaced(t *testing.T) {
 
 func TestIncrementalSync_ClaudeTruncatedFileReplacesStoredMessages(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	original := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("stale assistant", tsZeroS5),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "truncated-replace.jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "truncated-replace", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "truncated-replace", 2)
 
 	replacement := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("replacement", tsZero),
+		testjsonl.ClaudeUserJSON("replacement", syncenv.TsZero),
 	)
 	require.Less(t, len(replacement), len(original), "replacement must truncate file")
 	require.NoError(t, os.WriteFile(path, []byte(replacement), 0o644), "write truncated replacement")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(t, env.db, "truncated-replace", 1)
-	msgs := fetchMessages(t, env.db, "truncated-replace")
+	syncenv.AssertSessionMessageCount(t, env.DB, "truncated-replace", 1)
+	msgs := syncenv.FetchMessages(t, env.DB, "truncated-replace")
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "replacement", msgs[0].Content)
 }
 
 func TestIncrementalSync_ClaudeSameSizeFileReplaceUsesFullParse(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	original := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("alpha", tsZeroS5),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "same-size-replace.jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	replacement := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("third", tsZero),
+		testjsonl.ClaudeUserJSON("third", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("bravo", tsZeroS5),
 	)
 	require.Len(t, replacement, len(original), "replacement fixture must keep same byte size")
@@ -14201,9 +13803,9 @@ func TestIncrementalSync_ClaudeSameSizeFileReplaceUsesFullParse(t *testing.T) {
 	require.NoError(t, os.WriteFile(tmp, []byte(replacement), 0o644), "write replacement")
 	require.NoError(t, os.Rename(tmp, path), "rename replacement")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "same-size-replace")
+	msgs := syncenv.FetchMessages(t, env.DB, "same-size-replace")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "third", msgs[0].Content)
 	assert.Equal(t, "bravo", msgs[1].Content)
@@ -14213,18 +13815,18 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeFileReplaceUsesFullParse(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	original := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("alpha", tsZeroS5),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "same-size-same-mtime-replace.jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "same-size-same-mtime-replace",
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -14235,7 +13837,7 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeFileReplaceUsesFullParse(
 	originalMtime := info.ModTime()
 
 	replacement := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("third", tsZero),
+		testjsonl.ClaudeUserJSON("third", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("bravo", tsZeroS5),
 	)
 	require.Len(t, replacement, len(original), "replacement fixture must keep same byte size")
@@ -14244,13 +13846,13 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeFileReplaceUsesFullParse(
 	require.NoError(t, os.Rename(tmp, path), "rename replacement")
 	require.NoError(t, os.Chtimes(path, originalMtime, originalMtime), "restore replacement mtime")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "same-size-same-mtime-replace")
+	msgs := syncenv.FetchMessages(t, env.DB, "same-size-same-mtime-replace")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "third", msgs[0].Content)
 	assert.Equal(t, "bravo", msgs[1].Content)
-	full, err = env.db.GetSessionFull(
+	full, err = env.DB.GetSessionFull(
 		t.Context(), "same-size-same-mtime-replace",
 	)
 	require.NoError(t, err, "GetSessionFull after replace")
@@ -14262,7 +13864,7 @@ func TestIncrementalSync_ClaudeForkSameSizeSameMtimeFileReplaceUsesFullParse(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	original := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithUUID("2024-01-01T10:00:00Z", "start", "a", "").
@@ -14278,14 +13880,14 @@ func TestIncrementalSync_ClaudeForkSameSizeSameMtimeFileReplaceUsesFullParse(
 		AddClaudeUserWithUUID("2024-01-01T10:01:00Z", "fork-start", "i", "b").
 		AddClaudeAssistantWithUUID("2024-01-01T10:01:01Z", "fork-ok", "j", "i").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "same-size-same-mtime-fork-replace.jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionMessageCount(t, env.db, "same-size-same-mtime-fork-replace", 10)
-	assertSessionMessageCount(t, env.db, "same-size-same-mtime-fork-replace-i", 2)
-	full, err := env.db.GetSessionFull(
+	syncenv.AssertSessionMessageCount(t, env.DB, "same-size-same-mtime-fork-replace", 10)
+	syncenv.AssertSessionMessageCount(t, env.DB, "same-size-same-mtime-fork-replace-i", 2)
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "same-size-same-mtime-fork-replace",
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -14315,17 +13917,17 @@ func TestIncrementalSync_ClaudeForkSameSizeSameMtimeFileReplaceUsesFullParse(
 	require.NoError(t, os.Rename(tmp, path), "rename replacement")
 	require.NoError(t, os.Chtimes(path, originalMtime, originalMtime), "restore replacement mtime")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "same-size-same-mtime-fork-replace")
+	msgs := syncenv.FetchMessages(t, env.DB, "same-size-same-mtime-fork-replace")
 	require.Len(t, msgs, 10)
 	assert.Equal(t, "START", msgs[0].Content)
 	assert.Equal(t, "NO5", msgs[9].Content)
-	forkMsgs := fetchMessages(t, env.db, "same-size-same-mtime-fork-replace-i")
+	forkMsgs := syncenv.FetchMessages(t, env.DB, "same-size-same-mtime-fork-replace-i")
 	require.Len(t, forkMsgs, 2)
 	assert.Equal(t, "fork-other", forkMsgs[0].Content)
 	assert.Equal(t, "FORK-NO", forkMsgs[1].Content)
-	full, err = env.db.GetSessionFull(
+	full, err = env.DB.GetSessionFull(
 		t.Context(), "same-size-same-mtime-fork-replace",
 	)
 	require.NoError(t, err, "GetSessionFull after replace")
@@ -14351,7 +13953,7 @@ func TestIncrementalSync_ClaudePathRewriterIgnoresTempInodeChange(t *testing.T) 
 		return "host:" + filepath.ToSlash(p)
 	}
 	content := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("alpha", tsZeroS5),
 	)
 	firstPath := filepath.Join(firstRoot, "proj", "remote-same.jsonl")
@@ -14367,7 +13969,7 @@ func TestIncrementalSync_ClaudePathRewriterIgnoresTempInodeChange(t *testing.T) 
 		PathRewriter: rewriter,
 		Ephemeral:    true,
 	})
-	runSyncAndAssert(t, firstEngine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, firstEngine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,
 	})
 
@@ -14386,7 +13988,7 @@ func TestIncrementalSync_ClaudePathRewriterIgnoresTempInodeChange(t *testing.T) 
 		PathRewriter: rewriter,
 		Ephemeral:    true,
 	})
-	runSyncAndAssert(t, secondEngine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, secondEngine, sync.SyncStats{
 		TotalSessions: 1, Synced: 0, Skipped: 1,
 	})
 }
@@ -14400,11 +14002,11 @@ func TestIncrementalSync_ClaudePathRewriterIgnoresTempInodeChange(t *testing.T) 
 // still skip while a genuine same-size same-mtime rewrite must full-parse.
 func TestIncrementalSync_ClaudePathRewriterSameSizeSameMtimeRewrite(t *testing.T) {
 	original := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("alpha", tsZeroS5),
 	)
 	changed := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("third", tsZero),
+		testjsonl.ClaudeUserJSON("third", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("bravo", tsZeroS5),
 	)
 	require.Len(t, changed, len(original), "fixtures must keep same byte size")
@@ -14470,7 +14072,7 @@ func TestIncrementalSync_ClaudePathRewriterSameSizeSameMtimeRewrite(t *testing.T
 				PathRewriter: rewriter,
 				Ephemeral:    true,
 			})
-			runSyncAndAssert(t, firstEngine, sync.SyncStats{
+			syncenv.RunSyncAndAssert(t, firstEngine, sync.SyncStats{
 				TotalSessions: 1, Synced: 1,
 			})
 
@@ -14490,13 +14092,13 @@ func TestIncrementalSync_ClaudePathRewriterSameSizeSameMtimeRewrite(t *testing.T
 				PathRewriter: rewriter,
 				Ephemeral:    true,
 			})
-			runSyncAndAssert(t, secondEngine, sync.SyncStats{
+			syncenv.RunSyncAndAssert(t, secondEngine, sync.SyncStats{
 				TotalSessions: 1,
 				Synced:        tt.wantSynced,
 				Skipped:       tt.wantSkipped,
 			})
 
-			msgs := fetchMessages(t, database, "host~remote-rewrite")
+			msgs := syncenv.FetchMessages(t, database, "host~remote-rewrite")
 			require.Len(t, msgs, 2)
 			assert.Equal(t, tt.wantUser, msgs[0].Content)
 			assert.Equal(t, tt.wantAssistant, msgs[1].Content)
@@ -14506,24 +14108,24 @@ func TestIncrementalSync_ClaudePathRewriterSameSizeSameMtimeRewrite(t *testing.T
 
 func TestIncrementalSync_ClaudeSameSizeInPlaceRewriteClearsStaleRows(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	original := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("stale assistant", tsZeroS5),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "same-size-in-place.jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "same-size-in-place", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "same-size-in-place", 2)
 
 	replacement := ""
 	for padding := range 4096 {
 		candidate := testjsonl.JoinJSONL(
 			testjsonl.ClaudeUserJSON(
 				"replacement"+strings.Repeat("x", padding),
-				tsZero,
+				syncenv.TsZero,
 			),
 		)
 		if len(candidate) == len(original) {
@@ -14538,10 +14140,10 @@ func TestIncrementalSync_ClaudeSameSizeInPlaceRewriteClearsStaleRows(t *testing.
 	now := time.Now().Add(time.Second)
 	require.NoError(t, os.Chtimes(path, now, now), "bump replacement mtime")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(t, env.db, "same-size-in-place", 1)
-	msgs := fetchMessages(t, env.db, "same-size-in-place")
+	syncenv.AssertSessionMessageCount(t, env.DB, "same-size-in-place", 1)
+	msgs := syncenv.FetchMessages(t, env.DB, "same-size-in-place")
 	require.Len(t, msgs, 1)
 	assert.Contains(t, msgs[0].Content, "replacement")
 }
@@ -14557,19 +14159,19 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeInPlaceRewriteUsesFullParse(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	original := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeUserJSON("first", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("alpha", tsZeroS5),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "same-size-same-mtime-in-place.jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "same-size-same-mtime-in-place", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "same-size-same-mtime-in-place", 2)
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "same-size-same-mtime-in-place",
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -14580,7 +14182,7 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeInPlaceRewriteUsesFullParse(
 	originalMtime := info.ModTime()
 
 	replacement := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("third", tsZero),
+		testjsonl.ClaudeUserJSON("third", syncenv.TsZero),
 		testjsonl.ClaudeAssistantJSON("bravo", tsZeroS5),
 	)
 	require.Len(t, replacement, len(original), "replacement fixture must keep same byte size")
@@ -14591,14 +14193,14 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeInPlaceRewriteUsesFullParse(
 	require.NoError(t, os.WriteFile(path, []byte(replacement), 0o644), "in-place rewrite")
 	require.NoError(t, os.Chtimes(path, originalMtime, originalMtime), "restore mtime")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "same-size-same-mtime-in-place")
+	msgs := syncenv.FetchMessages(t, env.DB, "same-size-same-mtime-in-place")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "third", msgs[0].Content)
 	assert.Equal(t, "bravo", msgs[1].Content)
 
-	full, err = env.db.GetSessionFull(
+	full, err = env.DB.GetSessionFull(
 		t.Context(), "same-size-same-mtime-in-place",
 	)
 	require.NoError(t, err, "GetSessionFull after replace")
@@ -14618,7 +14220,7 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeInPlaceRewriteUsesFullParse(
 // back to a whole-transcript parse, which force-replaces every row.
 func TestIncrementalSync_ClaudeMidStreamSplitFallsBackToFullParse(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	first, err := json.Marshal(map[string]any{
 		"type":      "assistant",
@@ -14640,21 +14242,21 @@ func TestIncrementalSync_ClaudeMidStreamSplitFallsBackToFullParse(t *testing.T) 
 	require.NoError(t, err, "marshal first snapshot")
 
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("hello", tsZero),
+		testjsonl.ClaudeUserJSON("hello", syncenv.TsZero),
 		string(first),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "split-stream.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionMessageCount(t, env.db, "split-stream", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "split-stream", 2)
 
 	// Append a continuation snapshot with the same message.id —
 	// this is the second half of the same streaming response.
 	second, err := json.Marshal(map[string]any{
 		"type":       "assistant",
-		"timestamp":  tsEarly,
+		"timestamp":  syncenv.TsEarly,
 		"uuid":       "a2",
 		"parentUuid": "a1",
 		"message": map[string]any{
@@ -14678,14 +14280,14 @@ func TestIncrementalSync_ClaudeMidStreamSplitFallsBackToFullParse(t *testing.T) 
 	f.Close()
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	// After the full-parse fallback, the two same-message.id
 	// snapshots are merged into ONE assistant message — total
 	// message count stays at 2 (user + merged assistant).
-	assertSessionMessageCount(t, env.db, "split-stream", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "split-stream", 2)
 
-	msgs := fetchMessages(t, env.db, "split-stream")
+	msgs := syncenv.FetchMessages(t, env.DB, "split-stream")
 	require.Len(t, msgs, 2, "len(msgs) = %d, want 2", len(msgs))
 	require.Equal(t, "assistant", msgs[1].Role, "msgs[1].Role = %q, want assistant", msgs[1].Role)
 	// The partial snapshot ("Hello") must be REPLACED by the final
@@ -14700,25 +14302,25 @@ func TestIncrementalSync_ClaudeMidStreamSplitFallsBackToFullParse(t *testing.T) 
 // already-stored tool_call without forcing a full message replacement.
 func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	parentInitial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_one","content":[{"type":"tool_use","id":"toolu_late","name":"Agent","input":{"description":"d","subagent_type":"Explore","prompt":"p"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
 	)
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-late-link", "parent-late-link.jsonl", parentInitial,
 	)
 
 	subContent := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithSessionID(
-			tsEarly, "do thing", "parent-late-link",
+			syncenv.TsEarly, "do thing", "parent-late-link",
 		).
-		AddClaudeAssistant(tsEarlyS5, "done").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "done").
 		String()
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-late-link", "parent-late-link",
 			"subagents", "agent-childlate.jsonl",
@@ -14726,11 +14328,11 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 		subContent,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	// Linkage starts empty (the toolUseResult hasn't appeared yet).
 	var assistantMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id
 		FROM messages
 		WHERE session_id = ? AND ordinal = 1`,
@@ -14738,7 +14340,7 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	).Scan(&assistantMessageID), "query message id before append")
 
 	var got sql.NullString
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -14751,7 +14353,7 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	// Append a tool_result with toolUseResult.agentId pointing at
 	// the existing subagent session. Incremental parse will return
 	// ErrClaudeIncrementalNeedsFullParse so the engine must full-
-	// parse with forceReplace to update the stored tool_call row.
+	// parse with ForceReplace to update the stored tool_call row.
 	toolResult := `{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"r1","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_late","content":"done\u0000\u0001"}]},"toolUseResult":{"status":"completed","agentId":"childlate"}}`
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open for append")
@@ -14759,17 +14361,17 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	f.Close()
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	var gotMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id
 		FROM messages
 		WHERE session_id = ? AND ordinal = 1`,
 		"parent-late-link",
 	).Scan(&gotMessageID), "query message id after append")
 
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -14777,52 +14379,27 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	).Scan(&got), "query after append")
 	assert.Equal(t, assistantMessageID, gotMessageID, "assistant message row should remain in place during incremental linkage")
 	assert.Equal(t, "agent-childlate", got.String, "subagent_session_id = %q, want %q", got.String, "agent-childlate")
-	msgs := fetchMessages(t, env.db, "parent-late-link")
+	msgs := syncenv.FetchMessages(t, env.DB, "parent-late-link")
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(t, "done", msgs[1].ToolCalls[0].ResultContent)
 	assert.Equal(t, len("done"), msgs[1].ToolCalls[0].ResultContentLength)
 }
 
-// lockedLogBuffer captures process-global log output; the engine may log
-// from background goroutines while a sync runs.
-type lockedLogBuffer struct {
-	mu  gosync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedLogBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-func (b *lockedLogBuffer) Reset() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf.Reset()
-}
-
 // A Codex incremental decline must be logged with a provider-agnostic
 // fallback reason, not as appended Claude lines.
 func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ab"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/workspace/project", "user").
-		AddCodexMessage(tsEarlyS1, "user", "hello").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/workspace/project", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "hello").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2026", "07", "14"),
 		"rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	spawnEnd := `{"timestamp":"2024-01-01T10:01:05Z","type":"event_msg","payload":{"type":"collab_agent_spawn_end","call_id":"call_spawn","new_thread_id":"11111111-2222-4333-8444-555555555555","status":"pending_init"}}`
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -14831,13 +14408,9 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 	f.Close()
 	require.NoError(t, writeErr, "append")
 
-	var logBuf lockedLogBuffer
-	prev := log.Writer()
-	log.SetOutput(&logBuf)
-	t.Cleanup(func() { log.SetOutput(prev) })
+	logBuf := testutil.CaptureLog(t)
 
-	env.engine.SyncPaths([]string{path})
-	log.SetOutput(prev)
+	env.Engine.SyncPaths([]string{path})
 
 	logs := logBuf.String()
 	require.Contains(t, logs, "full parse codex "+path+": subagent event",
@@ -14847,83 +14420,71 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 }
 
 func TestIncrementalSync_FirstImportsHaveNoFullParseCause(t *testing.T) {
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	for _, id := range []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"} {
-		env.writeClaudeSession(t, "proj", id+".jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", tsEarly)))
-		env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+id+".jsonl", testjsonl.JoinJSONL(
-			testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "user", tsEarly),
-			testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		env.WriteClaudeSession(t, "proj", id+".jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", syncenv.TsEarly)))
+		env.WriteCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+id+".jsonl", testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "user", syncenv.TsEarly),
+			testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 		))
 	}
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	require.Equal(t, 4, env.engine.SyncAll(t.Context(), nil).Synced)
+	logs := testutil.CaptureLog(t)
+	require.Equal(t, 4, env.Engine.SyncAll(t.Context(), nil).Synced)
 	assert.NotContains(t, logs.String(), "full parse claude ")
 	assert.NotContains(t, logs.String(), "full parse codex ")
 }
 
 func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	path := env.writeClaudeSession(t, "proj", "restored.jsonl", testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("first", tsEarly),
-		testjsonl.ClaudeAssistantJSON("answer", tsEarlyS1),
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	path := env.WriteClaudeSession(t, "proj", "restored.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", syncenv.TsEarly),
+		testjsonl.ClaudeAssistantJSON("answer", syncenv.TsEarlyS1),
 	))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	marked, err := env.db.MarkSessionSourceMissing(t.Context(), "local", "claude", "restored", path)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	marked, err := env.DB.MarkSessionSourceMissing(t.Context(), "local", "claude", "restored", path)
 	require.NoError(t, err)
 	require.True(t, marked)
-	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsEarlyS5))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	env.engine.SyncPaths([]string{path})
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", syncenv.TsEarlyS5))
+	logs := testutil.CaptureLog(t)
+	env.Engine.SyncPaths([]string{path})
 	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
 	assert.Contains(t, logs.String(), "full parse claude "+path+": source restored")
-	session, err := env.db.GetSessionFull(t.Context(), "restored")
+	session, err := env.DB.GetSessionFull(t.Context(), "restored")
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Nil(t, session.SourceMissingAt)
-	assertSessionMessageCount(t, env.db, "restored", 3)
+	syncenv.AssertSessionMessageCount(t, env.DB, "restored", 3)
 }
 
 func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ae"
 	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", tsEarly),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", syncenv.TsEarly),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	path := env.WriteCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "other", 1)), 0o644))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	env.engine.SyncPaths([]string{path})
+	logs := testutil.CaptureLog(t)
+	env.Engine.SyncPaths([]string{path})
 	assert.Contains(t, logs.String(), "full parse codex "+path+": mtime changed, size unchanged")
 }
 
 func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	path := env.writeClaudeSession(t, "proj", "refresh.jsonl", testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("hello", tsEarly),
-		testjsonl.ClaudeAssistantJSON("hello", tsEarlyS1),
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	path := env.WriteClaudeSession(t, "proj", "refresh.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", syncenv.TsEarly),
+		testjsonl.ClaudeAssistantJSON("hello", syncenv.TsEarlyS1),
 	))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	logs := testutil.CaptureLog(t)
+	require.NoError(t, env.Engine.SyncSingleSessionContext(t.Context(), "refresh"))
 	assert.NotContains(t, logs.String(), "full parse claude "+path)
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), "hello", "other", 1)), 0o644))
-	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	require.NoError(t, env.Engine.SyncSingleSessionContext(t.Context(), "refresh"))
 	assert.Contains(t, logs.String(), "full parse claude "+path+": rewritten in place")
 }
 
@@ -14936,19 +14497,19 @@ func TestIncrementalSync_ClaudePlainToolResultLinksIncrementally(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_one","content":[{"type":"tool_use","id":"toolu_plain","name":"Bash","input":{"command":"ls"}}],"stop_reason":"tool_use"}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-plain-result", "parent-plain-result.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	var assistantMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id
 		FROM messages
 		WHERE session_id = ? AND ordinal = 1`,
@@ -14962,10 +14523,10 @@ func TestIncrementalSync_ClaudePlainToolResultLinksIncrementally(
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	var gotMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id
 		FROM messages
 		WHERE session_id = ? AND ordinal = 1`,
@@ -14974,7 +14535,7 @@ func TestIncrementalSync_ClaudePlainToolResultLinksIncrementally(
 	assert.Equal(t, assistantMessageID, gotMessageID,
 		"assistant row must survive the append (incremental, not replace)")
 
-	msgs := fetchMessages(t, env.db, "parent-plain-result")
+	msgs := syncenv.FetchMessages(t, env.DB, "parent-plain-result")
 	require.Len(t, msgs, 2,
 		"tool-result-only carrier must not be stored as a message")
 	require.Len(t, msgs[1].ToolCalls, 1)
@@ -14992,7 +14553,7 @@ func TestIncrementalSync_ClaudeRewindOntoFilteredCarrierFullParses(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"content":"go"},"cwd":"/tmp"}`,
@@ -15000,14 +14561,14 @@ func TestIncrementalSync_ClaudeRewindOntoFilteredCarrierFullParses(
 		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"out"}]}}`,
 		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2024-01-01T10:00:03Z","message":{"id":"msg_2","content":[{"type":"text","text":"first answer"}]}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-rewind", "parent-rewind.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	// The carrier u2 is filtered from stored messages but resolvable
 	// in the full parser's DAG.
-	msgs := fetchMessages(t, env.db, "parent-rewind")
+	msgs := syncenv.FetchMessages(t, env.DB, "parent-rewind")
 	require.Len(t, msgs, 3, "carrier must not be stored")
 
 	appended := `{"type":"assistant","uuid":"a3","parentUuid":"u2","timestamp":"2024-01-01T10:01:00Z","message":{"id":"msg_3","content":[{"type":"text","text":"retry answer"}]}}`
@@ -15017,9 +14578,9 @@ func TestIncrementalSync_ClaudeRewindOntoFilteredCarrierFullParses(
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs = fetchMessages(t, env.db, "parent-rewind")
+	msgs = syncenv.FetchMessages(t, env.DB, "parent-rewind")
 	var contents []string
 	for _, m := range msgs {
 		contents = append(contents, m.Content)
@@ -15038,20 +14599,20 @@ func TestIncrementalSync_ClaudeLinearBoundChainBreakStaysIncremental(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"attachment","uuid":"att-0","timestamp":"2024-01-01T10:00:00Z","attachment":{"type":"task_reminder"}}`,
 		`{"type":"user","uuid":"u1","parentUuid":"att-0","timestamp":"2024-01-01T10:00:00Z","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_1","content":[{"type":"text","text":"hi"}]}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-linear-bound", "parent-linear-bound.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	var assistantMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id
 		FROM messages
 		WHERE session_id = ? AND ordinal = 1`,
@@ -15071,10 +14632,10 @@ func TestIncrementalSync_ClaudeLinearBoundChainBreakStaysIncremental(
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	var gotMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id
 		FROM messages
 		WHERE session_id = ? AND ordinal = 1`,
@@ -15083,7 +14644,7 @@ func TestIncrementalSync_ClaudeLinearBoundChainBreakStaysIncremental(
 	assert.Equal(t, assistantMessageID, gotMessageID,
 		"append must stay on the incremental path (no row replacement)")
 
-	msgs := fetchMessages(t, env.db, "parent-linear-bound")
+	msgs := syncenv.FetchMessages(t, env.DB, "parent-linear-bound")
 	require.Len(t, msgs, 3)
 	assert.Equal(t, "next", msgs[2].Content)
 }
@@ -15092,8 +14653,8 @@ func TestIncrementalSync_ClaudeAgentIDLinkUsesRemotePrefix(t *testing.T) {
 	t.Parallel()
 	claudeDir := t.TempDir()
 	database := dbtest.OpenTestDB(t)
-	env := &testEnv{claudeDir: claudeDir, db: database}
-	env.engine = sync.NewEngine(t.Context(), database, sync.EngineConfig{
+	env := &syncenv.Env{ClaudeDir: claudeDir, DB: database}
+	env.Engine = sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {claudeDir},
 		},
@@ -15105,10 +14666,10 @@ func TestIncrementalSync_ClaudeAgentIDLinkUsesRemotePrefix(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_prefix","name":"Agent","input":{"description":"d","subagent_type":"Explore","prompt":"p"}}]}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-prefix-link", "parent-prefix-link.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	toolResult := `{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"r1","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_prefix","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"childprefix"}}`
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -15117,7 +14678,7 @@ func TestIncrementalSync_ClaudeAgentIDLinkUsesRemotePrefix(t *testing.T) {
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	var got string
 	require.NoError(t, database.Reader().QueryRow(t.Context(), `
@@ -15131,15 +14692,15 @@ func TestIncrementalSync_ClaudeAgentIDLinkUsesRemotePrefix(t *testing.T) {
 
 func TestIncrementalSync_ClaudeAgentIDLinksToolUseFromSameAppend(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-same-append-link", "parent-same-append-link.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_one","content":[{"type":"tool_use","id":"toolu_same_append","name":"Agent","input":{"description":"d","subagent_type":"Explore","prompt":"p"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
@@ -15151,11 +14712,11 @@ func TestIncrementalSync_ClaudeAgentIDLinksToolUseFromSameAppend(t *testing.T) {
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(t, env.db, "parent-same-append-link", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "parent-same-append-link", 2)
 	var got sql.NullString
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -15166,15 +14727,15 @@ func TestIncrementalSync_ClaudeAgentIDLinksToolUseFromSameAppend(t *testing.T) {
 
 func TestIncrementalSync_ClaudeAgentIDUsesFirstLinkAndLatestResult(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-multiple-links", "parent-multiple-links.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_multiple_links","name":"Agent","input":{"description":"d","subagent_type":"Explore","prompt":"p"}}]}}`,
@@ -15187,9 +14748,9 @@ func TestIncrementalSync_ClaudeAgentIDUsesFirstLinkAndLatestResult(t *testing.T)
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "parent-multiple-links")
+	msgs := syncenv.FetchMessages(t, env.DB, "parent-multiple-links")
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(t, "agent-firstchild", msgs[1].ToolCalls[0].SubagentSessionID)
@@ -15199,17 +14760,17 @@ func TestIncrementalSync_ClaudeAgentIDUsesFirstLinkAndLatestResult(t *testing.T)
 
 func TestIncrementalSync_ClaudeAgentIDPreservesExistingSubagentLink(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_first_link","name":"Agent","input":{"description":"d","subagent_type":"Explore","prompt":"p"}}]}}`,
 		`{"type":"queue-operation","operation":"enqueue","timestamp":"2024-01-01T10:00:02Z","sessionId":"parent-first-link","content":"{\"task_id\":\"queuefirst\",\"tool_use_id\":\"toolu_first_link\",\"description\":\"d\",\"task_type\":\"local_agent\"}"}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-first-link", "parent-first-link.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	toolResult := `{"type":"user","timestamp":"2024-01-01T10:00:03Z","uuid":"r1","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_first_link","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"laterresult"}}`
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -15218,10 +14779,10 @@ func TestIncrementalSync_ClaudeAgentIDPreservesExistingSubagentLink(t *testing.T
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	var got string
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -15232,15 +14793,15 @@ func TestIncrementalSync_ClaudeAgentIDPreservesExistingSubagentLink(t *testing.T
 
 func TestIncrementalSync_ClaudeAgentIDDoesNotLinkNonSubagentTool(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-read-link", "parent-read-link.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_read_link","name":"Read","input":{"file_path":"README.md"}}]}}`,
@@ -15252,10 +14813,10 @@ func TestIncrementalSync_ClaudeAgentIDDoesNotLinkNonSubagentTool(t *testing.T) {
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	var got sql.NullString
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT subagent_session_id
 		FROM tool_calls
 		WHERE session_id = ? AND tool_use_id = ?`,
@@ -15266,15 +14827,15 @@ func TestIncrementalSync_ClaudeAgentIDDoesNotLinkNonSubagentTool(t *testing.T) {
 
 func TestIncrementalSync_ClaudeAgentIDMissingToolCallAdvancesCursor(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-missing-link", "parent-missing-link.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := `{"type":"user","isMeta":true,"timestamp":"2024-01-01T10:00:01Z","uuid":"r1","parentUuid":"u1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_missing","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"missingchild"}}` + "\n"
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -15283,30 +14844,30 @@ func TestIncrementalSync_ClaudeAgentIDMissingToolCallAdvancesCursor(t *testing.T
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	info, err := os.Stat(path)
 	require.NoError(t, err, "stat appended transcript")
-	sess, err := env.db.GetSessionFull(t.Context(), "parent-missing-link")
+	sess, err := env.DB.GetSessionFull(t.Context(), "parent-missing-link")
 	require.NoError(t, err, "get session after append")
 	require.NotNil(t, sess.FileSize)
 	assert.Equal(t, info.Size(), *sess.FileSize)
 	assert.True(t, sess.LastWriteIncremental)
-	assertSessionMessageCount(t, env.db, "parent-missing-link", 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "parent-missing-link", 1)
 }
 
 func TestIncrementalSync_ClaudeMetaAgentIDResultMatchesFullParse(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_meta_link","name":"Agent","input":{"description":"d","subagent_type":"Explore","prompt":"p"}}]}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-meta-link", "parent-meta-link.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := `{"type":"user","isMeta":true,"timestamp":"2024-01-01T10:00:02Z","uuid":"r1","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_meta_link","content":"meta-only output"}]},"toolUseResult":{"status":"completed","agentId":"metachild"}}` + "\n"
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -15315,10 +14876,10 @@ func TestIncrementalSync_ClaudeMetaAgentIDResultMatchesFullParse(t *testing.T) {
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, writeErr, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	assertToolCall := func(stage string) {
-		msgs := fetchMessages(t, env.db, "parent-meta-link")
+		msgs := syncenv.FetchMessages(t, env.DB, "parent-meta-link")
 		require.Len(t, msgs, 2, stage)
 		require.Len(t, msgs[1].ToolCalls, 1, stage)
 		assert.Equal(t, "agent-metachild", msgs[1].ToolCalls[0].SubagentSessionID, stage)
@@ -15327,22 +14888,22 @@ func TestIncrementalSync_ClaudeMetaAgentIDResultMatchesFullParse(t *testing.T) {
 	}
 	assertToolCall("incremental parse")
 
-	env.engine.ResyncAll(t.Context(), nil)
+	env.Engine.ResyncAll(t.Context(), nil)
 	assertToolCall("full parse")
 }
 
 func TestIncrementalSync_ClaudeCrossSyncToolResultFallback(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"go"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_tool","content":[{"type":"tool_use","id":"toolu_cross","name":"Read","input":{"file_path":"README.md"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj-cross-tool", "cross-tool.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appended := `{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"r1","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_cross","content":"done"}]}}` + "\n"
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -15351,9 +14912,9 @@ func TestIncrementalSync_ClaudeCrossSyncToolResultFallback(t *testing.T) {
 	require.NoError(t, err, "append tool_result")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "cross-tool")
+	msgs := syncenv.FetchMessages(t, env.DB, "cross-tool")
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(t, "done", msgs[1].ToolCalls[0].ResultContent, "result_content")
@@ -15361,29 +14922,29 @@ func TestIncrementalSync_ClaudeCrossSyncToolResultFallback(t *testing.T) {
 
 func TestIncrementalSync_CodexAppend(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"inc-cx", "/tmp/proj",
-			"codex_cli_rs", tsEarly,
+			"codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-20240101-inc-cx.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before := fetchMessages(t, env.db, "codex:inc-cx")
+	before := syncenv.FetchMessages(t, env.DB, "codex:inc-cx")
 	require.Len(t, before, 1)
 	firstMessageID := before[0].ID
 
 	// Append new messages.
 	appended := testjsonl.JoinJSONL(
 		testjsonl.CodexMsgJSON(
-			"assistant", "world", tsEarlyS5,
+			"assistant", "world", syncenv.TsEarlyS5,
 		),
 	)
 	f, err := os.OpenFile(
@@ -15394,9 +14955,9 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 	f.Close()
 	require.NoError(t, err, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "codex:inc-cx")
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:inc-cx")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, firstMessageID, msgs[0].ID,
 		"incremental append must preserve the existing message row")
@@ -15410,7 +14971,7 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 		assert.Equal(t, "codex:inc-cx", m.SessionID, "msgs[%d].SessionID = %q, want codex:inc-cx", i, m.SessionID)
 	}
 
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:inc-cx")
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:inc-cx")
 	require.NoError(t, err, "GetSessionFull after append")
 	require.NotNil(t, sess)
 	assert.True(t, sess.LastWriteIncremental)
@@ -15421,30 +14982,30 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 
 func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 	initial := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),
+		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", syncenv.TsEarly),
 		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
-		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview.jsonl", initial)
-	env.engine.SyncAll(t.Context(), nil)
+	path := env.WriteCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview.jsonl", initial)
+	env.Engine.SyncAll(t.Context(), nil)
 	appendAndSync := func(content string) {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 		require.NoError(t, err)
-		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", content, tsEarlyS5)))
+		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", content, syncenv.TsEarlyS5)))
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
-		env.engine.SyncPaths([]string{path})
+		env.Engine.SyncPaths([]string{path})
 	}
 	appendAndSync("<system-reminder>context</system-reminder>")
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:preview")
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:preview")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Nil(t, sess.FirstMessage)
 	assert.True(t, sess.LastWriteIncremental)
 	appendAndSync("<system-reminder>context</system-reminder> repair the build")
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:preview")
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:preview")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, new("repair the build"), sess.FirstMessage)
@@ -15453,29 +15014,29 @@ func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
 
 func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	env := syncenv.SetupAgent(t, parser.AgentCodex)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f5"
 	original := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "alpha request", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "alpha request", syncenv.TsEarlyS1),
 	)
 	rewritten := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "bravo request", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "bravo request", syncenv.TsEarlyS1),
 	)
 	require.Len(t, rewritten, len(original), "transcript fixtures must have equal length")
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", original,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	before, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, before.FileHash)
@@ -15484,7 +15045,7 @@ func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) 
 	require.NoError(t, err)
 	beforeChangeTime, ok := sync.FileChangeTime(path, beforeInfo)
 	require.True(t, ok)
-	env.engine.InjectSkipCache(map[string]int64{
+	env.Engine.InjectSkipCache(map[string]int64{
 		path: beforeInfo.ModTime().UnixNano(),
 	})
 
@@ -15504,22 +15065,22 @@ func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) 
 	require.Equal(t, beforeInfo.ModTime(), afterInfo.ModTime(), "rewrite must keep mtime")
 	require.True(t, os.SameFile(beforeInfo, afterInfo), "rewrite must keep file identity")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	// The stored change-time no longer matches after the rewrite, so the
 	// checkpoint no-op path must decline and the engine must re-parse the
 	// rewritten bytes.
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "bravo request", msgs[0].Content,
 		"a same-stat rewrite must be re-parsed, not trusted")
-	after, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	after, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	require.NotNil(t, after.FileHash)
 	assert.NotEqual(t, beforeHash, *after.FileHash,
 		"the re-parse must refresh the stored hash")
-	cp, ok, err := env.db.GetParserCheckpoint(t.Context(), "codex:"+uuid)
+	cp, ok, err := env.DB.GetParserCheckpoint(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, int64(len(original)), cp.Offset,
@@ -15540,15 +15101,15 @@ func TestSyncAllCodexPathRewriterSameStatRewriteUsesContentHash(t *testing.T) {
 	)
 	original := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "alpha request", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "alpha request", syncenv.TsEarlyS1),
 	)
 	rewritten := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "bravo request", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "bravo request", syncenv.TsEarlyS1),
 	)
 	require.Len(t, rewritten, len(original), "transcript fixtures must have equal length")
 	relPath := filepath.Join(
@@ -15580,7 +15141,7 @@ func TestSyncAllCodexPathRewriterSameStatRewriteUsesContentHash(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {firstRoot}},
 		Machine:   "host", IDPrefix: "host~", PathRewriter: rewriter, Ephemeral: true,
 	})
-	runSyncAndAssert(t, firstEngine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	syncenv.RunSyncAndAssert(t, firstEngine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 	before, err := database.GetSessionFull(t.Context(), "host~codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, before)
@@ -15591,9 +15152,9 @@ func TestSyncAllCodexPathRewriterSameStatRewriteUsesContentHash(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {secondRoot}},
 		Machine:   "host", IDPrefix: "host~", PathRewriter: rewriter, Ephemeral: true,
 	})
-	runSyncAndAssert(t, secondEngine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	syncenv.RunSyncAndAssert(t, secondEngine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
-	msgs := fetchMessages(t, database, "host~codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, database, "host~codex:"+uuid)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "bravo request", msgs[0].Content)
 	after, err := database.GetSessionFull(t.Context(), "host~codex:"+uuid)
@@ -15602,33 +15163,33 @@ func TestSyncAllCodexPathRewriterSameStatRewriteUsesContentHash(t *testing.T) {
 	require.NotNil(t, after.FileHash)
 	assert.False(t, after.LastWriteIncremental)
 	assert.NotEqual(t, beforeHash, *after.FileHash)
-	wantHash, err := sync.ComputeFileHash(secondPath)
+	wantHash, err := sourcefile.ComputeFileHash(secondPath)
 	require.NoError(t, err)
 	assert.Equal(t, wantHash, *after.FileHash)
 }
 
 func TestIncrementalSync_CodexLifecycleTailUpdatesTermination(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e7"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 		`{"type":"event_msg","timestamp":"2024-01-01T10:00:02Z","payload":{"type":"task_complete"}}`,
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before := fetchMessages(t, env.db, "codex:"+uuid)
+	before := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, before, 1)
 	firstMessageID := before[0].ID
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after initial parse")
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.TerminationStatus)
@@ -15641,15 +15202,15 @@ func TestIncrementalSync_CodexLifecycleTailUpdatesTermination(t *testing.T) {
 	)
 	require.NoError(t, err, "append task_started")
 	require.NoError(t, f.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after task_started")
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.TerminationStatus)
 	assert.Equal(t, "tool_call_pending", *sess.TerminationStatus)
 	assert.True(t, sess.LastWriteIncremental)
-	afterStarted := fetchMessages(t, env.db, "codex:"+uuid)
+	afterStarted := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, afterStarted, 1)
 	assert.Equal(t, firstMessageID, afterStarted[0].ID,
 		"message-less lifecycle tail must not replace messages")
@@ -15661,15 +15222,15 @@ func TestIncrementalSync_CodexLifecycleTailUpdatesTermination(t *testing.T) {
 	)
 	require.NoError(t, err, "append task_complete")
 	require.NoError(t, f.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after task_complete")
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.TerminationStatus)
 	assert.Equal(t, "awaiting_user", *sess.TerminationStatus)
 	assert.True(t, sess.LastWriteIncremental)
-	afterComplete := fetchMessages(t, env.db, "codex:"+uuid)
+	afterComplete := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, afterComplete, 1)
 	assert.Equal(t, firstMessageID, afterComplete[0].ID)
 
@@ -15683,15 +15244,15 @@ func TestIncrementalSync_CodexLifecycleTailUpdatesTermination(t *testing.T) {
 	))
 	require.NoError(t, err, "append message-bearing lifecycle tail")
 	require.NoError(t, f.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after message-bearing tail")
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.TerminationStatus)
 	assert.Equal(t, "tool_call_pending", *sess.TerminationStatus)
 	assert.True(t, sess.LastWriteIncremental)
-	afterMessage := fetchMessages(t, env.db, "codex:"+uuid)
+	afterMessage := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, afterMessage, 2)
 	assert.Equal(t, firstMessageID, afterMessage[0].ID)
 	assert.Equal(t, "working", afterMessage[1].Content)
@@ -15699,26 +15260,26 @@ func TestIncrementalSync_CodexLifecycleTailUpdatesTermination(t *testing.T) {
 
 func TestIncrementalSync_CodexStaleProjectForcesFullReparse(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e8"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/home/user/code/agentsview", "codex_cli_rs", tsEarly,
+			uuid, "/home/user/code/agentsview", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	before, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.Equal(t, "agentsview", before.Project)
-	require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
 			"UPDATE sessions SET project = ? WHERE id = ?",
 			"roborev_ci_28293_3831737461", "codex:"+uuid,
@@ -15729,19 +15290,19 @@ func TestIncrementalSync_CodexStaleProjectForcesFullReparse(t *testing.T) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open for append")
 	_, err = f.WriteString(
-		testjsonl.CodexMsgJSON("assistant", "world", tsEarlyS5) + "\n",
+		testjsonl.CodexMsgJSON("assistant", "world", syncenv.TsEarlyS5) + "\n",
 	)
 	require.NoError(t, err, "append assistant message")
 	require.NoError(t, f.Close())
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	after, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	after, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	assert.Equal(t, "agentsview", after.Project)
 	assert.False(t, after.LastWriteIncremental,
 		"project repair must use the authoritative full parse")
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
 }
 
 func TestSyncSingleSessionCodexAppendForcesFullReplacement(t *testing.T) {
@@ -15749,16 +15310,16 @@ func TestSyncSingleSessionCodexAppendForcesFullReplacement(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e9"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
@@ -15766,26 +15327,26 @@ func TestSyncSingleSessionCodexAppendForcesFullReplacement(t *testing.T) {
 	require.NoError(t, os.WriteFile(indexPath, []byte(
 		`{"id":"`+uuid+`","thread_name":"Original title"}`+"\n",
 	), 0o644))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open for append")
 	_, err = f.WriteString(
-		testjsonl.CodexMsgJSON("assistant", "world", tsEarlyS5) + "\n",
+		testjsonl.CodexMsgJSON("assistant", "world", syncenv.TsEarlyS5) + "\n",
 	)
 	require.NoError(t, err, "append assistant message")
 	require.NoError(t, f.Close())
 
-	require.NoError(t, env.engine.SyncSingleSession("codex:"+uuid))
+	require.NoError(t, env.Engine.SyncSingleSession("codex:"+uuid))
 
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	require.NotNil(t, sess.SessionName)
 	assert.Equal(t, "Original title", *sess.SessionName)
 	assert.False(t, sess.LastWriteIncremental,
 		"per-file ForceParse must take the full replacement path")
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, []string{"hello", "world"},
 		[]string{msgs[0].Content, msgs[1].Content})
@@ -15796,16 +15357,16 @@ func TestSyncPathsCodexEqualFingerprintTitleOnlyRefreshesName(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229eb"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "keep this message", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "keep this message", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
@@ -15817,9 +15378,9 @@ func TestSyncPathsCodexEqualFingerprintTitleOnlyRefreshesName(t *testing.T) {
 	indexTime := time.Now().Add(-time.Hour)
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	before, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, before.SessionName)
@@ -15844,16 +15405,16 @@ func TestSyncPathsCodexEqualFingerprintTitleOnlyRefreshesName(t *testing.T) {
 	require.Equal(t, *before.FileMtime, indexInfo.ModTime().UnixNano(),
 		"title-only rewrite keeps the stored composite mtime")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	after, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	after, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	require.NotNil(t, after.SessionName)
 	assert.Equal(t, "Renamed title", *after.SessionName)
 	assert.False(t, after.LastWriteIncremental,
 		"title refresh must use an authoritative full replacement")
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "keep this message", msgs[0].Content)
 }
@@ -15863,16 +15424,16 @@ func TestSyncPathsCodexIndexEventReloadsSameStatTitle(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f7"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "keep this message", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "keep this message", syncenv.TsEarlyS1),
 	)
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
@@ -15883,9 +15444,9 @@ func TestSyncPathsCodexIndexEventReloadsSameStatTitle(t *testing.T) {
 	require.NoError(t, os.WriteFile(indexPath, []byte(original), 0o644))
 	stableTime := time.Unix(1_800_000_000, 456_000_000)
 	require.NoError(t, os.Chtimes(indexPath, stableTime, stableTime))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	before, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, before.SessionName)
@@ -15900,9 +15461,9 @@ func TestSyncPathsCodexIndexEventReloadsSameStatTitle(t *testing.T) {
 	require.Equal(t, indexInfo.Size(), rewrittenInfo.Size())
 	require.Equal(t, indexInfo.ModTime(), rewrittenInfo.ModTime())
 
-	env.engine.SyncPaths([]string{indexPath})
+	env.Engine.SyncPaths([]string{indexPath})
 
-	after, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	after, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	require.NotNil(t, after.SessionName)
@@ -15916,16 +15477,16 @@ func TestWatcherOverflowReloadsSameStatCodexIndexTitle(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f8"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "keep overflow message", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "keep overflow message", syncenv.TsEarlyS1),
 	)
-	env.writeCodexSession(
+	env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
@@ -15936,9 +15497,9 @@ func TestWatcherOverflowReloadsSameStatCodexIndexTitle(t *testing.T) {
 	require.NoError(t, os.WriteFile(indexPath, []byte(original), 0o644))
 	stableTime := time.Unix(1_800_000_001, 456_000_000)
 	require.NoError(t, os.Chtimes(indexPath, stableTime, stableTime))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	before, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NotNil(t, before.SessionName)
@@ -15953,16 +15514,16 @@ func TestWatcherOverflowReloadsSameStatCodexIndexTitle(t *testing.T) {
 	require.Equal(t, indexInfo.Size(), rewrittenInfo.Size())
 	require.Equal(t, indexInfo.ModTime(), rewrittenInfo.ModTime())
 
-	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(
+	require.NoError(t, env.Engine.ReconcileWatchRootsAfterLostEvents(
 		t.Context(), nil, true,
 	))
-	after, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	after, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	require.NotNil(t, after.SessionName)
 	assert.Equal(t, "Bravo title", *after.SessionName)
 	assert.False(t, after.LastWriteIncremental)
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "keep overflow message", msgs[0].Content)
 }
@@ -15982,16 +15543,16 @@ func TestIncrementalSync_CodexStoresEffectiveMtime(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
@@ -16003,13 +15564,13 @@ func TestIncrementalSync_CodexStoresEffectiveMtime(t *testing.T) {
 	base := time.Now().Add(-2 * time.Hour)
 	require.NoError(t, os.Chtimes(path, base, base), "chtimes initial session")
 	require.NoError(t, os.Chtimes(indexPath, base, base), "chtimes initial index")
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 1)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 1)
 
 	// Append an assistant message so the next sync takes the incremental
 	// append path (the title is unchanged, so no index-rename full parse).
 	appended := testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("assistant", "world", tsEarlyS5),
+		testjsonl.CodexMsgJSON("assistant", "world", syncenv.TsEarlyS5),
 	)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open for append")
@@ -16025,10 +15586,10 @@ func TestIncrementalSync_CodexStoresEffectiveMtime(t *testing.T) {
 		indexPath, rollTime.Add(time.Hour), rollTime.Add(time.Hour),
 	), "chtimes index")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess, "session present")
 	require.NotNil(t, sess.FileMtime, "file_mtime stored")
@@ -16052,24 +15613,24 @@ func TestIncrementalSync_CodexPartialTailCommitsOnlySafeRecords(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e4"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 1)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 1)
 
 	completeTail := testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("assistant", "world", tsEarlyS5),
+		testjsonl.CodexMsgJSON("assistant", "world", syncenv.TsEarlyS5),
 	)
 	partialLine := testjsonl.CodexMsgJSON(
 		"assistant", "completed later", "2024-01-01T10:00:10Z",
@@ -16083,10 +15644,10 @@ func TestIncrementalSync_CodexPartialTailCommitsOnlySafeRecords(t *testing.T) {
 	require.NoError(t, err, "append partial trailing JSON")
 	require.NoError(t, f.Close(), "close after append")
 
-	env.engine.SyncPaths([]string{path})
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+	env.Engine.SyncPaths([]string{path})
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 2)
 
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess, "session present")
 	require.NotNil(t, sess.FileSize, "file_size stored")
@@ -16113,14 +15674,14 @@ func TestIncrementalSync_CodexPartialTailCommitsOnlySafeRecords(t *testing.T) {
 	require.NoError(t, err, "append later record")
 	require.NoError(t, f.Close(), "close completed transcript")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 4)
 	assert.Equal(t, []string{
 		"hello", "world", "completed later", "after partial",
 	}, []string{msgs[0].Content, msgs[1].Content, msgs[2].Content, msgs[3].Content})
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after partial completion")
 	require.NotNil(t, sess)
 	info, err := os.Stat(path)
@@ -16132,23 +15693,23 @@ func TestIncrementalSync_CodexPartialTailCommitsOnlySafeRecords(t *testing.T) {
 
 func TestIncrementalSync_CodexZeroConsumedPartialTailRetriesAtSameMtime(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229ec"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	completeLine := testjsonl.CodexMsgJSON(
-		"assistant", "arrived after partial write", tsEarlyS5,
+		"assistant", "arrived after partial write", syncenv.TsEarlyS5,
 	)
 	partialAt := len(completeLine) / 2
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -16159,9 +15720,9 @@ func TestIncrementalSync_CodexZeroConsumedPartialTailRetriesAtSameMtime(t *testi
 	fixedMtime := time.Now().Add(-time.Hour).Truncate(time.Second)
 	require.NoError(t, os.Chtimes(path, fixedMtime, fixedMtime))
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	intermediate, err := env.db.GetSessionFull(
+	intermediate, err := env.DB.GetSessionFull(
 		t.Context(), "codex:"+uuid,
 	)
 	require.NoError(t, err)
@@ -16181,13 +15742,13 @@ func TestIncrementalSync_CodexZeroConsumedPartialTailRetriesAtSameMtime(t *testi
 	require.NoError(t, os.Chtimes(path, fixedMtime, fixedMtime),
 		"restore the exact mtime cached by the partial pass")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, []string{"hello", "arrived after partial write"},
 		[]string{msgs[0].Content, msgs[1].Content})
-	final, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	final, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, final)
 	require.NotNil(t, final.FileSize)
@@ -16199,34 +15760,34 @@ func TestIncrementalSync_CodexZeroConsumedPartialTailRetriesAtSameMtime(t *testi
 
 func TestIncrementalSync_CodexUnsafeStoredOffsetForcesFullReparse(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229ea"
 	safePrefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 	)
 	completedLine := testjsonl.CodexMsgJSON(
-		"assistant", "completed record", tsEarlyS5,
+		"assistant", "completed record", syncenv.TsEarlyS5,
 	)
 	partialAt := len(completedLine) / 2
 	unsafeSnapshot := safePrefix + completedLine[:partialAt]
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
 		unsafeSnapshot,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	initial, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	initial, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, initial)
 	require.NotNil(t, initial.FileSize)
 	assert.Equal(t, int64(len(unsafeSnapshot)), *initial.FileSize,
 		"full parse records the raw snapshot size even when it ends mid-record")
-	assertSessionMessageCount(t, env.db, "codex:"+uuid, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, "codex:"+uuid, 1)
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open unsafe snapshot for completion")
@@ -16238,13 +15799,13 @@ func TestIncrementalSync_CodexUnsafeStoredOffsetForcesFullReparse(t *testing.T) 
 	require.NoError(t, err, "append later record")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 3)
 	assert.Equal(t, []string{"hello", "completed record", "later record"},
 		[]string{msgs[0].Content, msgs[1].Content, msgs[2].Content})
-	after, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	after, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, after)
 	assert.False(t, after.LastWriteIncremental,
@@ -16257,25 +15818,25 @@ func TestIncrementalSync_CodexUnsafeStoredOffsetForcesFullReparse(t *testing.T) 
 
 func TestIncrementalSync_CodexExecAppendRetainsEvents(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"inc-cx-exec", "/tmp/proj",
-			"codex_exec", tsEarly,
+			"codex_exec", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "run command", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run command", syncenv.TsEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
 			"exec_command", "call_cmd",
-			map[string]any{"cmd": "sleep 1"}, tsEarlyS5,
+			map[string]any{"cmd": "sleep 1"}, syncenv.TsEarlyS5,
 		),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-20240101-inc-cx-exec.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	before := fetchMessages(t, env.db, "codex:inc-cx-exec")
+	env.Engine.SyncAll(t.Context(), nil)
+	before := syncenv.FetchMessages(t, env.DB, "codex:inc-cx-exec")
 	require.Len(t, before, 2)
 	toolMessageID := before[1].ID
 
@@ -16292,9 +15853,9 @@ func TestIncrementalSync_CodexExecAppendRetainsEvents(t *testing.T) {
 	require.NoError(t, err, "append")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs := fetchMessages(t, env.db, "codex:inc-cx-exec")
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:inc-cx-exec")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, toolMessageID, msgs[1].ID,
 		"result-only append must preserve the existing tool message")
@@ -16305,15 +15866,15 @@ func TestIncrementalSync_CodexExecAppendRetainsEvents(t *testing.T) {
 	require.Len(t, call.ResultEvents, 1)
 	assert.Equal(t, "function_call_output", call.ResultEvents[0].Source)
 	assert.Equal(t, "done", call.ResultEvents[0].Content)
-	afterIncremental, err := env.db.GetSessionFull(
+	afterIncremental, err := env.DB.GetSessionFull(
 		t.Context(), "codex:inc-cx-exec",
 	)
 	require.NoError(t, err)
 	require.NotNil(t, afterIncremental)
 	assert.True(t, afterIncremental.LastWriteIncremental)
 
-	env.engine.ResyncAll(t.Context(), nil)
-	fullMsgs := fetchMessages(t, env.db, "codex:inc-cx-exec")
+	env.Engine.ResyncAll(t.Context(), nil)
+	fullMsgs := syncenv.FetchMessages(t, env.DB, "codex:inc-cx-exec")
 	require.Len(t, fullMsgs, 2)
 	require.Len(t, fullMsgs[1].ToolCalls, 1)
 	fullCall := fullMsgs[1].ToolCalls[0]
@@ -16325,28 +15886,28 @@ func TestIncrementalSync_CodexExecAppendRetainsEvents(t *testing.T) {
 
 func TestIncrementalSync_CodexLateTokenCountRewritesStoredMessage(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"inc-cx-late-usage", "/tmp/proj",
-			"codex_cli_rs", tsEarly,
+			"codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.5", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "run command", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.5", syncenv.TsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run command", syncenv.TsEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
 			"exec_command", "call_cmd",
-			map[string]any{"cmd": "sleep 1"}, tsEarlyS5,
+			map[string]any{"cmd": "sleep 1"}, syncenv.TsEarlyS5,
 		),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-20240101-inc-cx-late-usage.jsonl",
 		initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	msgs := fetchMessages(t, env.db, "codex:inc-cx-late-usage")
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:inc-cx-late-usage")
 	require.Len(t, msgs, 2)
 	assert.Empty(t, msgs[1].TokenUsage)
 
@@ -16366,9 +15927,9 @@ func TestIncrementalSync_CodexLateTokenCountRewritesStoredMessage(t *testing.T) 
 	require.NoError(t, err, "append")
 	require.NoError(t, f.Close())
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	msgs = fetchMessages(t, env.db, "codex:inc-cx-late-usage")
+	msgs = syncenv.FetchMessages(t, env.DB, "codex:inc-cx-late-usage")
 	require.Len(t, msgs, 2)
 	assert.NotEmpty(t, msgs[1].TokenUsage)
 	assert.Equal(t, 250, msgs[1].OutputTokens)
@@ -16380,22 +15941,22 @@ func TestIncrementalSync_CodexLateTokenCountWithIndexRenameRewritesStoredMessage
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			uuid, "/tmp/proj",
-			"codex_cli_rs", tsEarly,
+			"codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.5", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "run command", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.5", syncenv.TsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run command", syncenv.TsEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
 			"exec_command", "call_cmd",
-			map[string]any{"cmd": "sleep 1"}, tsEarlyS5,
+			map[string]any{"cmd": "sleep 1"}, syncenv.TsEarlyS5,
 		),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
 		initial,
@@ -16411,9 +15972,9 @@ func TestIncrementalSync_CodexLateTokenCountWithIndexRenameRewritesStoredMessage
 	require.NoError(t, os.Chtimes(path, initialTime, initialTime), "chtimes initial session")
 	require.NoError(t, os.Chtimes(indexPath, initialTime, initialTime), "chtimes initial index")
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 2)
 	assert.Empty(t, msgs[1].TokenUsage)
 
@@ -16441,16 +16002,16 @@ func TestIncrementalSync_CodexLateTokenCountWithIndexRenameRewritesStoredMessage
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, newTime.Add(time.Second), newTime.Add(time.Second)), "chtimes renamed index")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after rename")
 	require.NotNil(t, sess, "expected Codex session to remain")
 	if assert.NotNil(t, sess.SessionName, "expected renamed session_name") {
 		assert.Equal(t, "Renamed title", *sess.SessionName)
 	}
 
-	msgs = fetchMessages(t, env.db, "codex:"+uuid)
+	msgs = syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 2)
 	assert.NotEmpty(t, msgs[1].TokenUsage)
 	assert.Equal(t, 250, msgs[1].OutputTokens)
@@ -16471,17 +16032,17 @@ func TestIncrementalSync_CodexIndexRenameBelowStoredMtimeRefreshesName(t *testin
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp/proj", "codex_cli_rs", tsEarly,
+			uuid, "/tmp/proj", "codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.5", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "first", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.5", syncenv.TsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "first", syncenv.TsEarlyS1),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
 		initial,
@@ -16500,8 +16061,8 @@ func TestIncrementalSync_CodexIndexRenameBelowStoredMtimeRefreshesName(t *testin
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime), "chtimes initial session")
 	require.NoError(t, os.Chtimes(indexPath, highIndexTime, highIndexTime), "chtimes initial index")
 
-	env.engine.SyncAll(t.Context(), nil)
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	env.Engine.SyncAll(t.Context(), nil)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull")
 	require.NotNil(t, sess, "expected Codex session to sync")
 	require.NotNil(t, sess.SessionName, "expected session_name to be imported")
@@ -16515,7 +16076,7 @@ func TestIncrementalSync_CodexIndexRenameBelowStoredMtimeRefreshesName(t *testin
 	// stored value, so only a direct session-name comparison can catch the
 	// rename.
 	appended := testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("assistant", "second", tsEarlyS5),
+		testjsonl.CodexMsgJSON("assistant", "second", syncenv.TsEarlyS5),
 	)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open for append")
@@ -16532,9 +16093,9 @@ func TestIncrementalSync_CodexIndexRenameBelowStoredMtimeRefreshesName(t *testin
 	), 0o644))
 	require.NoError(t, os.Chtimes(indexPath, lowIndexTime, lowIndexTime), "chtimes renamed index")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	sess, err = env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err = env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err, "GetSessionFull after rename")
 	require.NotNil(t, sess, "expected Codex session to remain")
 	if assert.NotNil(t, sess.SessionName, "expected renamed session_name") {
@@ -16543,35 +16104,35 @@ func TestIncrementalSync_CodexIndexRenameBelowStoredMtimeRefreshesName(t *testin
 	assert.False(t, sess.LastWriteIncremental,
 		"a changed title must force an authoritative full replacement")
 	// The incremental append must still have landed.
-	msgs := fetchMessages(t, env.db, "codex:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:"+uuid)
 	require.Len(t, msgs, 2)
 }
 
 func TestIncrementalSync_CodexSubagentAppendFallsBackToFullParse(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	childID := "019c9c96-6ee7-77c0-ba4c-380f844289d5"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
 			"inc-cx-sub", "/tmp/proj",
-			"codex_cli_rs", tsEarly,
+			"codex_cli_rs", syncenv.TsEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "run child", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run child", syncenv.TsEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON("spawn_agent", "call_spawn", map[string]any{
 			"agent_type": "awaiter",
 			"message":    "run it",
-		}, tsEarlyS5),
+		}, syncenv.TsEarlyS5),
 		testjsonl.CodexFunctionCallOutputJSON("call_spawn", `{"agent_id":"`+childID+`","nickname":"Fennel"}`, "2024-01-01T10:01:00Z"),
 	)
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "01"),
 		"rollout-20240101-inc-cx-sub.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	assertSessionMessageCount(
-		t, env.db, "codex:inc-cx-sub", 2,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "codex:inc-cx-sub", 2,
 	)
 
 	appended := testjsonl.JoinJSONL(
@@ -16594,12 +16155,12 @@ func TestIncrementalSync_CodexSubagentAppendFallsBackToFullParse(t *testing.T) {
 	// SyncPaths hits the incremental Codex path first. The appended
 	// wait call is an explicit full-parse fallback case and should
 	// still produce the final parsed state successfully.
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	assertSessionMessageCount(
-		t, env.db, "codex:inc-cx-sub", 3,
+	syncenv.AssertSessionMessageCount(
+		t, env.DB, "codex:inc-cx-sub", 3,
 	)
-	msgs := fetchMessages(t, env.db, "codex:inc-cx-sub")
+	msgs := syncenv.FetchMessages(t, env.DB, "codex:inc-cx-sub")
 	require.Len(t, msgs, 3, "messages len = %d, want 3", len(msgs))
 	require.Len(t, msgs[2].ToolCalls, 1, "tool calls len = %d, want 1", len(msgs[2].ToolCalls))
 	waitCall := msgs[2].ToolCalls[0]
@@ -16612,20 +16173,20 @@ func TestIncrementalSync_CodexSubagentAppendFallsBackToFullParse(t *testing.T) {
 
 func TestResyncAllCancelledPreservesOriginalDB(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Seed the DB with a session via Claude JSONL.
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello").
-		AddClaudeAssistant(tsEarlyS5, "world").
+		AddClaudeUser(syncenv.TsEarly, "hello").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "world").
 		String()
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "cancel-project", "cancel-sess.jsonl", content,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	// Verify session exists with messages.
-	sess, err := env.db.GetSession(
+	sess, err := env.DB.GetSession(
 		t.Context(), "cancel-sess",
 	)
 	require.NoError(t, err, "session not found")
@@ -16638,16 +16199,16 @@ func TestResyncAllCancelledPreservesOriginalDB(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	stats := env.engine.ResyncAll(ctx, nil)
+	stats := env.Engine.ResyncAll(ctx, nil)
 
 	require.True(t, stats.Aborted, "expected ResyncAll to report Aborted")
 	assert.Equal(t, []string{"resync aborted: 0 synced, 0 failed: canceled: context canceled"}, stats.Warnings)
-	assert.Equal(t, stats, env.engine.LastSyncStats(),
+	assert.Equal(t, stats, env.Engine.LastSyncStats(),
 		"legacy LastSyncStats must match the returned cancellation result")
 
 	// Original DB should be preserved — session still
 	// has the original data.
-	sess, err = env.db.GetSession(
+	sess, err = env.DB.GetSession(
 		t.Context(), "cancel-sess",
 	)
 	require.NoError(t, err, "session lost after cancelled resync")
@@ -16657,50 +16218,50 @@ func TestResyncAllCancelledPreservesOriginalDB(t *testing.T) {
 
 func TestSyncAllCancelledDoesNotUpdateLastSync(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Seed the DB with a session.
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello").
+		AddClaudeUser(syncenv.TsEarly, "hello").
 		String()
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "ls-project", "ls-sess.jsonl", content,
 	)
 
 	// Run a successful sync to set lastSync.
-	env.engine.SyncAll(t.Context(), nil)
-	lastSync := env.engine.LastSync()
+	env.Engine.SyncAll(t.Context(), nil)
+	lastSync := env.Engine.LastSync()
 	require.False(t, lastSync.IsZero(), "expected lastSync to be set")
-	lastStats := env.engine.LastSyncStats()
+	lastStats := env.Engine.LastSyncStats()
 	require.NotZero(t, lastStats.Synced, "expected synced > 0")
 
 	// Run a cancelled sync.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	stats := env.engine.SyncAll(ctx, nil)
+	stats := env.Engine.SyncAll(ctx, nil)
 	require.True(t, stats.Aborted, "expected SyncAll to report Aborted")
 
 	// lastSync and lastSyncStats should be unchanged.
-	assert.Equal(t, lastSync, env.engine.LastSync(), "lastSync was updated by cancelled sync")
-	assert.Equal(t, lastStats.Synced, env.engine.LastSyncStats().Synced, "lastSyncStats was updated by cancelled sync")
+	assert.Equal(t, lastSync, env.Engine.LastSync(), "lastSync was updated by cancelled sync")
+	assert.Equal(t, lastStats.Synced, env.Engine.LastSyncStats().Synced, "lastSyncStats was updated by cancelled sync")
 }
 
 func TestSyncAllSince_FiltersByMtime(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Seed the DB with two sessions.
 	oldContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "old session").
+		AddClaudeUser(syncenv.TsEarly, "old session").
 		String()
-	oldPath := env.writeClaudeSession(
+	oldPath := env.WriteClaudeSession(
 		t, "proj-old", "old-sess.jsonl", oldContent,
 	)
 
 	newContent := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "new session").
+		AddClaudeUser(syncenv.TsEarly, "new session").
 		String()
-	newPath := env.writeClaudeSession(
+	newPath := env.WriteClaudeSession(
 		t, "proj-new", "new-sess.jsonl", newContent,
 	)
 
@@ -16712,27 +16273,27 @@ func TestSyncAllSince_FiltersByMtime(t *testing.T) {
 	// SyncAllSince with a cutoff 1 hour ago should only
 	// process the new file.
 	cutoff := time.Now().Add(-1 * time.Hour)
-	stats := env.engine.SyncAllSince(
+	stats := env.Engine.SyncAllSince(
 		t.Context(), cutoff, nil,
 	)
 	assert.Equal(t, 1, stats.Synced, "synced = %d, want 1", stats.Synced)
 
 	// Verify only the new session is in the DB.
-	page, err := env.db.ListSessions(
+	page, err := env.DB.ListSessions(
 		t.Context(), db.SessionFilter{Limit: 10},
 	)
 	require.NoError(t, err, "list sessions")
 	require.Len(t, page.Sessions, 1, "sessions = %d, want 1", len(page.Sessions))
 
 	// Second call with zero cutoff syncs everything.
-	stats = env.engine.SyncAllSince(
+	stats = env.Engine.SyncAllSince(
 		t.Context(), time.Time{}, nil,
 	)
 	// The new file is already in the DB (skip cache);
 	// the old file should now be synced too.
 	assert.NotZero(t, stats.Synced, "expected second sync to pick up backdated file")
 
-	page, err = env.db.ListSessions(
+	page, err = env.DB.ListSessions(
 		t.Context(), db.SessionFilter{Limit: 10},
 	)
 	require.NoError(t, err, "list sessions")
@@ -16745,19 +16306,19 @@ func TestSyncRootsSinceScopesDiscoveredFiles(t *testing.T) {
 	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{rootA, rootB}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{rootA, rootB}))
 
 	contentA := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "root a").
+		AddClaudeUser(syncenv.TsEarly, "root a").
 		String()
-	pathA := env.writeSession(
+	pathA := env.WriteSession(
 		t, rootA, filepath.Join("proj-a", "root-a.jsonl"), contentA,
 	)
 
 	contentB := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "root b").
+		AddClaudeUser(syncenv.TsEarly, "root b").
 		String()
-	pathB := env.writeSession(
+	pathB := env.WriteSession(
 		t, rootB, filepath.Join("proj-b", "root-b.jsonl"), contentB,
 	)
 
@@ -16768,13 +16329,13 @@ func TestSyncRootsSinceScopesDiscoveredFiles(t *testing.T) {
 	cutoff := time.Now().Add(-1 * time.Hour)
 	require.NoError(t, os.Chtimes(pathB, time.Now(), time.Now()), "touch root b")
 
-	stats := env.engine.SyncRootsSince(
+	stats := env.Engine.SyncRootsSince(
 		t.Context(), []string{rootB}, cutoff, nil,
 	)
 	assert.Equal(t, 1, stats.TotalSessions, "total sessions")
 	assert.Equal(t, 1, stats.Synced, "synced sessions")
 
-	page, err := env.db.ListSessions(
+	page, err := env.DB.ListSessions(
 		t.Context(), db.SessionFilter{Limit: 10},
 	)
 	require.NoError(t, err, "list sessions")
@@ -16787,33 +16348,33 @@ func TestSyncRootsSinceScopesOpenCodeSQLiteRoots(t *testing.T) {
 	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
-	env := setupTestEnv(t, WithOpenCodeDirs([]string{rootA, rootB}))
+	env := syncenv.Setup(t, WithOpenCodeDirs([]string{rootA, rootB}))
 
-	ocA := createOpenCodeDB(t, rootA)
-	ocA.addProject(t, "proj-a", "/home/user/code/root-a")
-	ocA.addSession(t, "oc-root-a", "proj-a", 1704067200000, 1704067205000)
-	ocA.addMessage(t, "msg-a-user", "oc-root-a", "user", 1704067200000)
-	ocA.addTextPart(
+	ocA := syncenv.CreateOpenCodeDB(t, rootA)
+	ocA.AddProject(t, "proj-a", "/home/user/code/root-a")
+	ocA.AddSession(t, "oc-root-a", "proj-a", 1704067200000, 1704067205000)
+	ocA.AddMessage(t, "msg-a-user", "oc-root-a", "user", 1704067200000)
+	ocA.AddTextPart(
 		t, "part-a-user", "oc-root-a", "msg-a-user", "root a",
 		1704067200000,
 	)
 
-	ocB := createOpenCodeDB(t, rootB)
-	ocB.addProject(t, "proj-b", "/home/user/code/root-b")
-	ocB.addSession(t, "oc-root-b", "proj-b", 1704067200000, 1704067205000)
-	ocB.addMessage(t, "msg-b-user", "oc-root-b", "user", 1704067200000)
-	ocB.addTextPart(
+	ocB := syncenv.CreateOpenCodeDB(t, rootB)
+	ocB.AddProject(t, "proj-b", "/home/user/code/root-b")
+	ocB.AddSession(t, "oc-root-b", "proj-b", 1704067200000, 1704067205000)
+	ocB.AddMessage(t, "msg-b-user", "oc-root-b", "user", 1704067200000)
+	ocB.AddTextPart(
 		t, "part-b-user", "oc-root-b", "msg-b-user", "root b",
 		1704067200000,
 	)
 
-	stats := env.engine.SyncRootsSince(
+	stats := env.Engine.SyncRootsSince(
 		t.Context(), []string{rootB}, time.Time{}, nil,
 	)
 	assert.Equal(t, 1, stats.TotalSessions, "total sessions")
 	assert.Equal(t, 1, stats.Synced, "synced sessions")
 
-	page, err := env.db.ListSessions(
+	page, err := env.DB.ListSessions(
 		t.Context(), db.SessionFilter{Limit: 10},
 	)
 	require.NoError(t, err, "list sessions")
@@ -16826,34 +16387,34 @@ func TestSyncRootsSinceDoesNotAdvanceGlobalWatermark(t *testing.T) {
 	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
-	env := setupTestEnv(t, WithClaudeDirs([]string{rootA, rootB}))
+	env := syncenv.Setup(t, WithClaudeDirs([]string{rootA, rootB}))
 
 	watermark := time.Now().Add(-24 * time.Hour).UTC()
-	require.NoError(t, env.db.SetSyncState(t.Context(),
+	require.NoError(t, env.DB.SetSyncState(t.Context(),
 		"last_sync_started_at",
 		watermark.Format(time.RFC3339Nano),
 	), "seed last_sync_started_at")
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "root a").
+		AddClaudeUser(syncenv.TsEarly, "root a").
 		String()
-	pathA := env.writeSession(
+	pathA := env.WriteSession(
 		t, rootA, filepath.Join("proj-a", "root-a.jsonl"), content,
 	)
 	fileTime := watermark.Add(time.Hour)
 	require.NoError(t, os.Chtimes(pathA, fileTime, fileTime), "chtimes root a")
 
-	env.engine.SyncRootsSince(
+	env.Engine.SyncRootsSince(
 		t.Context(), []string{rootB}, watermark, nil,
 	)
 
-	stats := env.engine.SyncAllSince(
-		t.Context(), env.engine.LastSyncStartedAt(t.Context()), nil,
+	stats := env.Engine.SyncAllSince(
+		t.Context(), env.Engine.LastSyncStartedAt(t.Context()), nil,
 	)
 	assert.Equal(t, 1, stats.TotalSessions, "total sessions")
 	assert.Equal(t, 1, stats.Synced, "synced sessions")
 
-	page, err := env.db.ListSessions(
+	page, err := env.DB.ListSessions(
 		t.Context(), db.SessionFilter{Limit: 10},
 	)
 	require.NoError(t, err, "list sessions")
@@ -16864,25 +16425,25 @@ func TestSyncRootsSinceDoesNotAdvanceGlobalWatermark(t *testing.T) {
 
 func TestSyncAll_PersistsStartedAndFinishedAt(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello").
+		AddClaudeUser(syncenv.TsEarly, "hello").
 		String()
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj", "sess.jsonl", content,
 	)
 
 	before := time.Now().UTC().Add(-1 * time.Second)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	after := time.Now().UTC().Add(1 * time.Second)
 
-	startedAt := env.engine.LastSyncStartedAt(t.Context())
+	startedAt := env.Engine.LastSyncStartedAt(t.Context())
 	require.False(t, startedAt.IsZero(), "LastSyncStartedAt is zero after sync")
 	assert.False(t, startedAt.Before(before) || startedAt.After(after),
 		"LastSyncStartedAt %v outside [%v, %v]", startedAt, before, after)
 
-	finishedRaw, err := env.db.GetSyncState(t.Context(),
+	finishedRaw, err := env.DB.GetSyncState(t.Context(),
 		"last_sync_finished_at",
 	)
 	require.NoError(t, err, "get finish state")
@@ -16891,67 +16452,67 @@ func TestSyncAll_PersistsStartedAndFinishedAt(t *testing.T) {
 
 func TestResyncAllPreservesPGPushMarkerID(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello").
+		AddClaudeUser(syncenv.TsEarly, "hello").
 		AddClaudeAssistant(tsZeroS5, "hi").
 		String()
-	env.writeClaudeSession(t, "proj", "sess.jsonl", content)
-	env.engine.SyncAll(t.Context(), nil)
+	env.WriteClaudeSession(t, "proj", "sess.jsonl", content)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	require.NoError(t, env.db.SetSyncState(t.Context(), "pg_push_marker_id", "marker-123"),
+	require.NoError(t, env.DB.SetSyncState(t.Context(), "pg_push_marker_id", "marker-123"),
 		"SetSyncState pg_push_marker_id")
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %+v", stats)
 
-	got, err := env.db.GetSyncState(t.Context(), "pg_push_marker_id")
+	got, err := env.DB.GetSyncState(t.Context(), "pg_push_marker_id")
 	require.NoError(t, err, "GetSyncState pg_push_marker_id after resync")
 	assert.Equal(t, "marker-123", got)
 }
 
 func TestOpenCodeExcludedSessionsAreSkipped(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
 
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj1", "/tmp/proj1")
-	oc.addSession(t, "oc-excl-sync", "proj1", 1000, 1000)
-	oc.addMessage(t, "msg-sync", "oc-excl-sync", "user", 1000)
-	oc.addTextPart(
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj1", "/tmp/proj1")
+	oc.AddSession(t, "oc-excl-sync", "proj1", 1000, 1000)
+	oc.AddMessage(t, "msg-sync", "oc-excl-sync", "user", 1000)
+	oc.AddTextPart(
 		t, "part-sync", "oc-excl-sync", "msg-sync", "hi", 1000,
 	)
-	oc.addSession(t, "oc-excl-single", "proj1", 1000, 1000)
-	oc.addMessage(
+	oc.AddSession(t, "oc-excl-single", "proj1", 1000, 1000)
+	oc.AddMessage(
 		t, "msg-single", "oc-excl-single", "user", 1000,
 	)
-	oc.addTextPart(
+	oc.AddTextPart(
 		t, "part-single", "oc-excl-single", "msg-single",
 		"hello", 1000,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	syncSessionID := "opencode:oc-excl-sync"
 	singleSessionID := "opencode:oc-excl-single"
-	assertSessionMessageCount(t, env.db, syncSessionID, 1)
-	assertSessionMessageCount(t, env.db, singleSessionID, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, syncSessionID, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, singleSessionID, 1)
 
 	// Permanently delete the session (marks it excluded).
-	require.NoError(t, env.db.DeleteSession(t.Context(), syncSessionID), "delete sync session")
-	require.NoError(t, env.db.DeleteSession(t.Context(), singleSessionID), "delete single session")
+	require.NoError(t, env.DB.DeleteSession(t.Context(), syncSessionID), "delete sync session")
+	require.NoError(t, env.DB.DeleteSession(t.Context(), singleSessionID), "delete single session")
 
 	// Bump time_updated so the parser would normally pick them up.
-	oc.updateSessionTime(t, "oc-excl-sync", 2000)
-	oc.updateSessionTime(t, "oc-excl-single", 2000)
+	oc.UpdateSessionTime(t, "oc-excl-sync", 2000)
+	oc.UpdateSessionTime(t, "oc-excl-single", 2000)
 
 	// Sync again: excluded sessions should not be counted as failures.
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 0, stats.Failed,
 		"excluded OpenCode session should not count as failure")
 
-	require.NoError(t, env.engine.SyncSingleSession(singleSessionID),
+	require.NoError(t, env.Engine.SyncSingleSession(singleSessionID),
 		"SyncSingleSession on excluded OpenCode session returned error")
 }
 
@@ -16960,57 +16521,57 @@ func TestOpenCodeExcludedSessionsAreSkipped(t *testing.T) {
 // returns nil, not an error.
 func TestSyncSingleSessionDeletedClaudeIsNoOp(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello").
+		AddClaudeUser(syncenv.TsZero, "hello").
 		AddClaudeAssistant(tsZeroS5, "hi").
 		String()
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "excl-single.jsonl", content,
 	)
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "test-proj", "trashed-single.jsonl", content,
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "excl-single", 2)
-	assertSessionMessageCount(t, env.db, "trashed-single", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "excl-single", 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "trashed-single", 2)
 
 	// Permanently delete → marks it excluded.
-	err := env.db.DeleteSession(t.Context(),
+	err := env.DB.DeleteSession(t.Context(),
 		"excl-single",
 	)
 	require.NoError(t, err, "DeleteSession")
-	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "trashed-single"), "SoftDeleteSession")
+	require.NoError(t, env.DB.SoftDeleteSession(t.Context(), "trashed-single"), "SoftDeleteSession")
 
-	require.NoError(t, env.engine.SyncSingleSession("excl-single"),
+	require.NoError(t, env.Engine.SyncSingleSession("excl-single"),
 		"SyncSingleSession on excluded session returned error")
-	require.NoError(t, env.engine.SyncSingleSession("trashed-single"),
+	require.NoError(t, env.Engine.SyncSingleSession("trashed-single"),
 		"SyncSingleSession on trashed session returned error")
 }
 
 func TestSyncAllTrashedSessionIsSkippedAndCached(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello").
+		AddClaudeUser(syncenv.TsZero, "hello").
 		AddClaudeAssistant(tsZeroS5, "hi").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "trashed-sync.jsonl", content,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "trashed-sync", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "trashed-sync", 2)
 
-	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "trashed-sync"), "SoftDeleteSession")
-	require.NoError(t, env.db.ResetAllMtimes(t.Context()), "ResetAllMtimes")
+	require.NoError(t, env.DB.SoftDeleteSession(t.Context(), "trashed-sync"), "SoftDeleteSession")
+	require.NoError(t, env.DB.ResetAllMtimes(t.Context()), "ResetAllMtimes")
 
 	updated := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello again with a longer prompt").
+		AddClaudeUser(syncenv.TsZero, "hello again with a longer prompt").
 		AddClaudeAssistant(tsZeroS5, "still here with a longer reply").
 		String()
 	require.NoError(t, os.Remove(path), "Remove")
@@ -17018,44 +16579,44 @@ func TestSyncAllTrashedSessionIsSkippedAndCached(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	require.NoError(t, os.Chtimes(path, future, future), "Chtimes")
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 0, stats.Failed, "Failed = %d, want 0 for trashed session", stats.Failed)
 	require.Equal(t, 0, stats.Synced, "Synced = %d, want 0 for trashed session", stats.Synced)
-	require.NotZero(t, env.engine.SnapshotSkipCache()[path], "skip cache missing trashed session path %s", path)
+	require.NotZero(t, env.Engine.SnapshotSkipCache()[path], "skip cache missing trashed session path %s", path)
 }
 
 func TestSyncAllTrashedSessionAppendUsesSkipPath(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsZero, "hello").
+		AddClaudeUser(syncenv.TsZero, "hello").
 		AddClaudeAssistant(tsZeroS5, "hi").
 		String()
 
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "test-proj", "trashed-append.jsonl", content,
 	)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "trashed-append", 2)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "trashed-append", 2)
 
-	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "trashed-append"), "SoftDeleteSession")
+	require.NoError(t, env.DB.SoftDeleteSession(t.Context(), "trashed-append"), "SoftDeleteSession")
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err, "open append")
 	_, err = f.WriteString(
 		testjsonl.NewSessionBuilder().
-			AddClaudeUser(tsEarly, "new prompt").
-			AddClaudeAssistant(tsEarlyS5, "new reply").
+			AddClaudeUser(syncenv.TsEarly, "new prompt").
+			AddClaudeAssistant(syncenv.TsEarlyS5, "new reply").
 			String(),
 	)
 	require.NoError(t, f.Close(), "close append")
 	require.NoError(t, err, "append")
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 0, stats.Failed, "Failed = %d, want 0 for trashed append", stats.Failed)
 	require.Equal(t, 0, stats.Synced, "Synced = %d, want 0 for trashed append", stats.Synced)
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "trashed-append",
 	)
 	require.NoError(t, err, "GetSessionFull")
@@ -17065,7 +16626,7 @@ func TestSyncAllTrashedSessionAppendUsesSkipPath(t *testing.T) {
 
 func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Initial sync: session opens with only a /clear command
 	// envelope. Under the new parser rule, first_message is
@@ -17073,15 +16634,15 @@ func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(
 			"<command-name>/clear</command-name>",
-			tsZero,
+			syncenv.TsZero,
 		),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "clear-only.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "clear-only",
 	)
 	require.NoError(t, err, "GetSessionFull after initial sync")
@@ -17093,7 +16654,7 @@ func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 	// Append a real user message — incremental sync must now
 	// fall back to a full parse so first_message gets populated.
 	appended := testjsonl.ClaudeUserJSON(
-		"Fix the login bug", tsZeroS1,
+		"Fix the login bug", syncenv.TsZeroS1,
 	) + "\n"
 	f, err := os.OpenFile(
 		path, os.O_APPEND|os.O_WRONLY, 0o644,
@@ -17103,9 +16664,9 @@ func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 	f.Close()
 	require.NoError(t, err, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	updated, err := env.db.GetSessionFull(
+	updated, err := env.DB.GetSessionFull(
 		t.Context(), "clear-only",
 	)
 	require.NoError(t, err, "GetSessionFull after append")
@@ -17118,22 +16679,22 @@ func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 
 func TestIncrementalSync_ClaudeIDEContextOnlyRepairedOnAppend(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	// Initial sync: Claude has only emitted injected IDE context,
 	// so there is no real user prompt to use as the title.
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(
 			"<ide_opened_file>The user opened /workspace/app/README.md.</ide_opened_file>",
-			tsZero,
+			syncenv.TsZero,
 		),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "ide-context-only.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "ide-context-only",
 	)
 	require.NoError(t, err, "GetSessionFull after initial sync")
@@ -17147,7 +16708,7 @@ func TestIncrementalSync_ClaudeIDEContextOnlyRepairedOnAppend(t *testing.T) {
 	// Appending the first real prompt must force a full parse so
 	// first_message is derived instead of remaining permanently empty.
 	appended := testjsonl.ClaudeUserJSON(
-		"Explain this code", tsZeroS1,
+		"Explain this code", syncenv.TsZeroS1,
 	) + "\n"
 	f, err := os.OpenFile(
 		path, os.O_APPEND|os.O_WRONLY, 0o644,
@@ -17157,9 +16718,9 @@ func TestIncrementalSync_ClaudeIDEContextOnlyRepairedOnAppend(t *testing.T) {
 	require.NoError(t, err, "append")
 	require.NoError(t, f.Close(), "close")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	updated, err := env.db.GetSessionFull(
+	updated, err := env.DB.GetSessionFull(
 		t.Context(), "ide-context-only",
 	)
 	require.NoError(t, err, "GetSessionFull after append")
@@ -17181,21 +16742,21 @@ func TestIncrementalSync_ClaudeIDEContextOnlyRepairedOnAppend(t *testing.T) {
 // transcript size.
 func TestIncrementalSync_ClaudeEmptyPreviewAppendStaysIncremental(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(
 			"This session is being continued from a previous "+
 				"conversation that ran out of context.",
-			tsZero,
+			syncenv.TsZero,
 		),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "continuation-only.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	full, err := env.db.GetSessionFull(
+	full, err := env.DB.GetSessionFull(
 		t.Context(), "continuation-only",
 	)
 	require.NoError(t, err, "GetSessionFull after initial sync")
@@ -17211,7 +16772,7 @@ func TestIncrementalSync_ClaudeEmptyPreviewAppendStaysIncremental(t *testing.T) 
 	appended := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(
 			"<ide_opened_file>The user opened /workspace/app/README.md.</ide_opened_file>",
-			tsZeroS1,
+			syncenv.TsZeroS1,
 		),
 		testjsonl.ClaudeUserJSON(
 			"<command-name>/clear</command-name>",
@@ -17225,9 +16786,9 @@ func TestIncrementalSync_ClaudeEmptyPreviewAppendStaysIncremental(t *testing.T) 
 	require.NoError(t, err, "append")
 	require.NoError(t, f.Close(), "close after append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	updated, err := env.db.GetSessionFull(
+	updated, err := env.DB.GetSessionFull(
 		t.Context(), "continuation-only",
 	)
 	require.NoError(t, err, "GetSessionFull after append")
@@ -17249,19 +16810,19 @@ func TestIncrementalSync_ClaudeEmptyPreviewAppendStaysIncremental(t *testing.T) 
 // incrementally.
 func TestIncrementalSync_ClaudeEmptyPreviewRepairedOnLaterPrompt(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(
 			"This session is being continued from a previous "+
 				"conversation that ran out of context.",
-			tsZero,
+			syncenv.TsZero,
 		),
 	)
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "proj", "continuation-late-prompt.jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appendLine := func(line string) {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -17273,11 +16834,11 @@ func TestIncrementalSync_ClaudeEmptyPreviewRepairedOnLaterPrompt(t *testing.T) {
 
 	appendLine(testjsonl.ClaudeUserJSON(
 		"<ide_selection>The user selected package main.</ide_selection>",
-		tsZeroS1,
+		syncenv.TsZeroS1,
 	))
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	mid, err := env.db.GetSessionFull(
+	mid, err := env.DB.GetSessionFull(
 		t.Context(), "continuation-late-prompt",
 	)
 	require.NoError(t, err, "GetSessionFull after IDE append")
@@ -17288,9 +16849,9 @@ func TestIncrementalSync_ClaudeEmptyPreviewRepairedOnLaterPrompt(t *testing.T) {
 		mid.UserMessageCount)
 
 	appendLine(testjsonl.ClaudeUserJSON("Explain this code", tsZeroS5))
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	updated, err := env.db.GetSessionFull(
+	updated, err := env.DB.GetSessionFull(
 		t.Context(), "continuation-late-prompt",
 	)
 	require.NoError(t, err, "GetSessionFull after prompt append")
@@ -17319,24 +16880,24 @@ func TestIncrementalSync_ClaudeEmptyPreviewRepairedOnLaterPrompt(t *testing.T) {
 // is_automated classification, resurfacing in the viewer.
 func TestIncrementalSync_CodexReemittedPromptDedupedOnAppend(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
 	uuid := "c3d4e5f6-3456-789a-bcde-f01234567890"
 	prompt := "You are a code reviewer. Review the code changes shown below."
 
 	initial := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", prompt).
-		AddCodexMessage(tsEarlyS5, "assistant", "Looks good.").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", prompt).
+		AddCodexMessage(syncenv.TsEarlyS5, "assistant", "Looks good.").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t, filepath.Join("2024", "01", "15"),
 		"rollout-20240115-"+uuid+".jsonl", initial,
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	sessionID := "codex:" + uuid
-	full, err := env.db.GetSessionFull(t.Context(), sessionID)
+	full, err := env.DB.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err, "GetSessionFull after initial sync")
 	require.Equal(t, 1, full.UserMessageCount,
 		"initial UserMessageCount = %d, want 1", full.UserMessageCount)
@@ -17358,9 +16919,9 @@ func TestIncrementalSync_CodexReemittedPromptDedupedOnAppend(t *testing.T) {
 	f.Close()
 	require.NoError(t, err, "append")
 
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
-	updated, err := env.db.GetSessionFull(t.Context(), sessionID)
+	updated, err := env.DB.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err, "GetSessionFull after append")
 	assert.Equal(t, 1, updated.UserMessageCount,
 		"UserMessageCount after re-emitted prompt = %d, want 1 (duplicate must be dropped)",
@@ -17381,10 +16942,10 @@ func testStringPtrValue(v *string) string {
 
 // parentSessionIDOf returns the stored parent_session_id of id, failing the
 // test when the session is missing or its parent is unset.
-func parentSessionIDOf(t *testing.T, env *testEnv, id string) string {
+func parentSessionIDOf(t *testing.T, env *syncenv.Env, id string) string {
 	t.Helper()
 
-	sess, err := env.db.GetSession(t.Context(), id)
+	sess, err := env.DB.GetSession(t.Context(), id)
 	require.NoError(t, err, "GetSession %s", id)
 	require.NotNil(t, sess, "session %s must exist", id)
 	require.NotNil(t, sess.ParentSessionID, "%s parent must be set", id)
@@ -17401,15 +16962,15 @@ func parentSessionIDOf(t *testing.T, env *testEnv, id string) string {
 // grandchild, whose path-derived parent also points at main.
 func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj-inc-link", "main-inc-link.jsonl", testjsonl.JoinJSONL(
 			`{"type":"user","timestamp":"2024-01-01T09:00:00Z","uuid":"m1","message":{"content":"root"},"cwd":"/tmp","sessionId":"main-inc-link"}`,
 		),
 	)
-	orchPath := env.writeSession(
-		t, env.claudeDir,
+	orchPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-inc-link", "main-inc-link", "subagents",
 			"agent-orch.jsonl",
@@ -17418,8 +16979,8 @@ func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"o1","message":{"content":"orchestrate"},"cwd":"/tmp","sessionId":"main-inc-link"}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-inc-link", "main-inc-link", "subagents",
 			"agent-kid.jsonl",
@@ -17429,7 +16990,7 @@ func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
 		),
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	// Path derivation pins every flat subagent to the main session.
 	require.Equal(t, "main-inc-link",
@@ -17439,7 +17000,7 @@ func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
 	// The stored orchestrator row id proves the append stayed on the
 	// incremental path: a full replacement would delete and reinsert it.
 	var orchMsgID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id FROM messages
 		WHERE session_id = ? AND ordinal = 0`,
 		"agent-orch",
@@ -17457,11 +17018,11 @@ func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
 	f.Close()
 	require.NoError(t, writeErr, "append spawn edge")
 
-	require.NoError(t, env.engine.SyncSingleSession("agent-orch"),
+	require.NoError(t, env.Engine.SyncSingleSession("agent-orch"),
 		"SyncSingleSession orchestrator")
 
 	var gotMsgID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id FROM messages
 		WHERE session_id = ? AND ordinal = 0`,
 		"agent-orch",
@@ -17487,15 +17048,15 @@ func TestSyncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T) {
 
 func syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T, watcher bool) {
 	t.Helper()
-	env := setupTestEnv(t)
-	env.writeClaudeSession(
+	env := syncenv.Setup(t)
+	env.WriteClaudeSession(
 		t, "changed-path-link", "main-changed-path.jsonl",
 		testjsonl.JoinJSONL(
 			`{"type":"user","timestamp":"2024-01-01T09:00:00Z","uuid":"m1","message":{"content":"root"},"cwd":"/tmp","sessionId":"main-changed-path"}`,
 		),
 	)
-	orchestratorPath := env.writeSession(
-		t, env.claudeDir,
+	orchestratorPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"changed-path-link", "main-changed-path", "subagents",
 			"agent-orchestrator.jsonl",
@@ -17504,8 +17065,8 @@ func syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T, watcher
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"o1","message":{"content":"orchestrate"},"cwd":"/tmp","sessionId":"main-changed-path"}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"changed-path-link", "main-changed-path", "subagents",
 			"agent-child.jsonl",
@@ -17514,12 +17075,12 @@ func syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T, watcher
 			`{"type":"user","timestamp":"2024-01-01T10:30:00Z","uuid":"c1","message":{"content":"child work"},"cwd":"/tmp","sessionId":"main-changed-path"}`,
 		),
 	)
-	require.Equal(t, 3, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 3, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, "main-changed-path",
 		parentSessionIDOf(t, env, "agent-child"))
 
 	var firstMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id FROM messages
 		WHERE session_id = ? AND ordinal = 0`,
 		"agent-orchestrator",
@@ -17535,17 +17096,17 @@ func syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T, watcher
 	require.NoError(t, writeErr)
 
 	if watcher {
-		require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{orchestratorPath}))
+		require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{orchestratorPath}))
 	} else {
-		plan, err := env.engine.PlanChangedPathsContext(t.Context(), []string{orchestratorPath})
+		plan, err := env.Engine.PlanChangedPathsContext(t.Context(), []string{orchestratorPath})
 		require.NoError(t, err)
-		result, err := env.engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+		result, err := env.Engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, result.Stats.Synced)
 	}
 
 	var gotFirstMessageID int64
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT id FROM messages
 		WHERE session_id = ? AND ordinal = 0`,
 		"agent-orchestrator",
@@ -17570,16 +17131,16 @@ func TestSyncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T) {
 // writeChangedPathLinkRetryFixture syncs a main session with an orchestrator
 // and a child subagent, then appends a spawn edge from the orchestrator to the
 // child so the next changed-path sync must relink the child.
-func writeChangedPathLinkRetryFixture(t *testing.T, env *testEnv) string {
+func writeChangedPathLinkRetryFixture(t *testing.T, env *syncenv.Env) string {
 	t.Helper()
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "changed-path-link-retry", "main-changed-path-retry.jsonl",
 		testjsonl.JoinJSONL(
 			`{"type":"user","timestamp":"2024-01-01T09:00:00Z","uuid":"m1","message":{"content":"root"},"cwd":"/tmp","sessionId":"main-changed-path-retry"}`,
 		),
 	)
-	orchestratorPath := env.writeSession(
-		t, env.claudeDir,
+	orchestratorPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"changed-path-link-retry", "main-changed-path-retry", "subagents",
 			"agent-orchestrator-retry.jsonl",
@@ -17588,8 +17149,8 @@ func writeChangedPathLinkRetryFixture(t *testing.T, env *testEnv) string {
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"o1","message":{"content":"orchestrate"},"cwd":"/tmp","sessionId":"main-changed-path-retry"}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"changed-path-link-retry", "main-changed-path-retry", "subagents",
 			"agent-child-retry.jsonl",
@@ -17598,7 +17159,7 @@ func writeChangedPathLinkRetryFixture(t *testing.T, env *testEnv) string {
 			`{"type":"user","timestamp":"2024-01-01T10:30:00Z","uuid":"c1","message":{"content":"child work"},"cwd":"/tmp","sessionId":"main-changed-path-retry"}`,
 		),
 	)
-	require.Equal(t, 3, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 3, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, "main-changed-path-retry",
 		parentSessionIDOf(t, env, "agent-child-retry"))
 
@@ -17616,10 +17177,10 @@ func writeChangedPathLinkRetryFixture(t *testing.T, env *testEnv) string {
 
 func syncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T, watcher bool) {
 	t.Helper()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	orchestratorPath := writeChangedPathLinkRetryFixture(t, env)
 
-	raw, err := sql.Open("sqlite3", env.db.Path())
+	raw, err := sql.Open("sqlite3", env.DB.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	_, err = raw.ExecContext(t.Context(), `
@@ -17633,17 +17194,17 @@ func syncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T, watcher boo
 	require.NoError(t, err)
 
 	if watcher {
-		err = env.engine.SyncPathsContext(t.Context(), []string{orchestratorPath})
+		err = env.Engine.SyncPathsContext(t.Context(), []string{orchestratorPath})
 	} else {
 		var plan sync.ChangedPathPlan
-		plan, err = env.engine.PlanChangedPathsContext(t.Context(), []string{orchestratorPath})
+		plan, err = env.Engine.PlanChangedPathsContext(t.Context(), []string{orchestratorPath})
 		require.NoError(t, err)
-		_, err = env.engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+		_, err = env.Engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
 	}
 	require.ErrorContains(t, err, "injected changed-path link failure")
 
 	var queued int
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM subagent_parent_repair_queue
 		WHERE session_id = 'agent-orchestrator-retry'`,
 	).Scan(&queued))
@@ -17652,7 +17213,7 @@ func syncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T, watcher boo
 
 	_, err = raw.ExecContext(t.Context(), "DROP TRIGGER fail_changed_path_child_link")
 	require.NoError(t, err)
-	require.NoError(t, env.db.RepairQueuedSubagentParents())
+	require.NoError(t, env.DB.RepairQueuedSubagentParents())
 	assert.Equal(t, "agent-orchestrator-retry",
 		parentSessionIDOf(t, env, "agent-child-retry"))
 }
@@ -17666,10 +17227,10 @@ func TestChangedPathLinkAndQueueFailureRetriesOnUnchangedPoll(t *testing.T) {
 	for _, watcher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("watcher=%t", watcher), func(t *testing.T) {
 			t.Parallel()
-			env := setupTestEnv(t)
+			env := syncenv.Setup(t)
 			orchestratorPath := writeChangedPathLinkRetryFixture(t, env)
 
-			raw, err := sql.Open("sqlite3", env.db.Path())
+			raw, err := sql.Open("sqlite3", env.DB.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, raw.Close()) })
 			_, err = raw.ExecContext(t.Context(), `
@@ -17690,14 +17251,14 @@ func TestChangedPathLinkAndQueueFailureRetriesOnUnchangedPoll(t *testing.T) {
 			require.NoError(t, err)
 
 			if watcher {
-				err = env.engine.SyncPathsContext(t.Context(), []string{orchestratorPath})
+				err = env.Engine.SyncPathsContext(t.Context(), []string{orchestratorPath})
 			} else {
 				var plan sync.ChangedPathPlan
-				plan, err = env.engine.PlanChangedPathsContext(
+				plan, err = env.Engine.PlanChangedPathsContext(
 					t.Context(), []string{orchestratorPath},
 				)
 				require.NoError(t, err)
-				_, err = env.engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+				_, err = env.Engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
 			}
 			require.ErrorContains(t, err, "injected repair queue failure")
 			require.Equal(t, "main-changed-path-retry",
@@ -17707,9 +17268,9 @@ func TestChangedPathLinkAndQueueFailureRetriesOnUnchangedPoll(t *testing.T) {
 			require.NoError(t, err)
 			_, err = raw.ExecContext(t.Context(), "DROP TRIGGER fail_changed_path_repair_queue")
 			require.NoError(t, err)
-			require.NoError(t, env.engine.ReconcileProviderRootsGrouped(
+			require.NoError(t, env.Engine.ReconcileProviderRootsGrouped(
 				t.Context(), []sync.ProviderRootsGroup{{
-					Agent: parser.AgentClaude, Roots: []string{env.claudeDir},
+					Agent: parser.AgentClaude, Roots: []string{env.ClaudeDir},
 				}},
 			))
 			assert.Equal(t, "agent-orchestrator-retry",
@@ -17728,16 +17289,16 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj-new-edge-retry", "main-new-edge-retry.jsonl",
 		testjsonl.JoinJSONL(
 			`{"type":"user","timestamp":"2024-01-01T09:00:00Z","uuid":"m1","message":{"content":"root"},"cwd":"/tmp","sessionId":"main-new-edge-retry"}`,
 		),
 	)
-	orchPath := env.writeSession(
-		t, env.claudeDir,
+	orchPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-new-edge-retry", "main-new-edge-retry", "subagents",
 			"agent-orch.jsonl",
@@ -17746,8 +17307,8 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"o1","message":{"content":"orchestrate"},"cwd":"/tmp","sessionId":"main-new-edge-retry"}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-new-edge-retry", "main-new-edge-retry", "subagents",
 			"agent-kid.jsonl",
@@ -17756,7 +17317,7 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 			`{"type":"user","timestamp":"2024-01-01T10:30:00Z","uuid":"k1","message":{"content":"child work"},"cwd":"/tmp","sessionId":"main-new-edge-retry"}`,
 		),
 	)
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, "main-new-edge-retry",
 		parentSessionIDOf(t, env, "agent-kid"))
 
@@ -17771,7 +17332,7 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 	require.NoError(t, writeErr)
 	require.NoError(t, closeErr)
 
-	raw, err := sql.Open("sqlite3", env.db.Path())
+	raw, err := sql.Open("sqlite3", env.DB.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	_, err = raw.ExecContext(t.Context(), `
@@ -17784,12 +17345,12 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 		END`)
 	require.NoError(t, err)
 
-	firstErr := env.engine.SyncSingleSession("agent-orch")
+	firstErr := env.Engine.SyncSingleSession("agent-orch")
 	require.ErrorContains(t, firstErr, "injected new child link failure")
 	assert.Equal(t, "main-new-edge-retry",
 		parentSessionIDOf(t, env, "agent-kid"))
 	var edgeCount int
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM tool_calls
 		WHERE session_id = 'agent-orch'
 		  AND subagent_session_id = 'agent-kid'`,
@@ -17797,7 +17358,7 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 	require.Equal(t, 1, edgeCount,
 		"the first sync must persist the new edge before linking fails")
 	var queuedRepairs int
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM subagent_parent_repair_queue
 		WHERE session_id = 'agent-kid'`,
 	).Scan(&queuedRepairs))
@@ -17806,7 +17367,7 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 
 	_, err = raw.ExecContext(t.Context(), "DROP TRIGGER fail_new_child_parent_link")
 	require.NoError(t, err)
-	require.NoError(t, env.engine.SyncSingleSession("agent-orch"),
+	require.NoError(t, env.Engine.SyncSingleSession("agent-orch"),
 		"freshness retry must consume the durable new-child repair")
 	assert.Equal(t, "agent-orch", parentSessionIDOf(t, env, "agent-kid"))
 }
@@ -17819,9 +17380,9 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 // in the same sync instead of keeping the deleted edge's stale parent.
 func TestSyncSingleSessionRewriteRemovingEdgeRelinksFormerChild(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj-edge-rm", "main-edge-rm.jsonl", testjsonl.JoinJSONL(
 			`{"type":"user","timestamp":"2024-01-01T09:00:00Z","uuid":"m1","message":{"content":"root"},"cwd":"/tmp","sessionId":"main-edge-rm"}`,
 		),
@@ -17833,16 +17394,16 @@ func TestSyncSingleSessionRewriteRemovingEdgeRelinksFormerChild(t *testing.T) {
 		`{"type":"assistant","timestamp":"2024-01-01T10:01:00Z","uuid":"a2","parentUuid":"a1","message":{"id":"msg_a","content":[{"type":"tool_use","id":"toolu_a","name":"Agent","input":{"description":"d","subagent_type":"Explore","prompt":"p"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
 		`{"type":"user","timestamp":"2024-01-01T10:02:00Z","uuid":"a3","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_a","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"kid"}}`,
 	)
-	orchaPath := env.writeSession(
-		t, env.claudeDir,
+	orchaPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-edge-rm", "main-edge-rm", "subagents",
 			"agent-orcha.jsonl",
 		),
 		orchaInitial,
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-edge-rm", "main-edge-rm", "subagents",
 			"agent-orchb.jsonl",
@@ -17853,8 +17414,8 @@ func TestSyncSingleSessionRewriteRemovingEdgeRelinksFormerChild(t *testing.T) {
 			`{"type":"user","timestamp":"2024-01-01T11:02:00Z","uuid":"b3","parentUuid":"b2","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_b","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"kid"}}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-edge-rm", "main-edge-rm", "subagents",
 			"agent-kid.jsonl",
@@ -17864,7 +17425,7 @@ func TestSyncSingleSessionRewriteRemovingEdgeRelinksFormerChild(t *testing.T) {
 		),
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	require.Equal(t, "agent-orcha",
 		parentSessionIDOf(t, env, "agent-kid"),
@@ -17877,7 +17438,7 @@ func TestSyncSingleSessionRewriteRemovingEdgeRelinksFormerChild(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"a1","message":{"content":"orchestrate a"},"cwd":"/tmp","sessionId":"main-edge-rm"}`,
 	)+"\n"), 0o644), "rewrite orcha without the spawn edge")
 
-	require.NoError(t, env.engine.SyncSingleSession("agent-orcha"),
+	require.NoError(t, env.Engine.SyncSingleSession("agent-orcha"),
 		"SyncSingleSession rewritten orchestrator")
 
 	assert.Equal(t, "agent-orchb", parentSessionIDOf(t, env, "agent-kid"),
@@ -17887,19 +17448,19 @@ func TestSyncSingleSessionRewriteRemovingEdgeRelinksFormerChild(t *testing.T) {
 
 func setupSingleSessionParentRepairRetry(
 	t *testing.T,
-) (*testEnv, string) {
+) (*syncenv.Env, string) {
 	t.Helper()
 
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj-repair-retry", "main-repair-retry.jsonl",
 		testjsonl.JoinJSONL(
 			`{"type":"user","timestamp":"2024-01-01T09:00:00Z","uuid":"m1","message":{"content":"root"},"cwd":"/tmp","sessionId":"main-repair-retry"}`,
 		),
 	)
-	orchaPath := env.writeSession(
-		t, env.claudeDir,
+	orchaPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-repair-retry", "main-repair-retry", "subagents",
 			"agent-orcha.jsonl",
@@ -17910,8 +17471,8 @@ func setupSingleSessionParentRepairRetry(
 			`{"type":"user","timestamp":"2024-01-01T10:02:00Z","uuid":"a3","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_a","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"kid"}}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-repair-retry", "main-repair-retry", "subagents",
 			"agent-orchb.jsonl",
@@ -17922,8 +17483,8 @@ func setupSingleSessionParentRepairRetry(
 			`{"type":"user","timestamp":"2024-01-01T11:02:00Z","uuid":"b3","parentUuid":"b2","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_b","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"kid"}}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-repair-retry", "main-repair-retry", "subagents",
 			"agent-kid.jsonl",
@@ -17933,9 +17494,9 @@ func setupSingleSessionParentRepairRetry(
 		),
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	var initialEdges int
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM tool_calls WHERE subagent_session_id = 'agent-kid'`,
 	).Scan(&initialEdges))
 	require.Equal(t, 2, initialEdges, "test setup requires both spawn edges")
@@ -17949,7 +17510,7 @@ func setupSingleSessionParentRepairRetry(
 func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 	t.Parallel()
 	env, _ := setupSingleSessionParentRepairRetry(t)
-	raw, err := sql.Open("sqlite3", env.db.Path())
+	raw, err := sql.Open("sqlite3", env.DB.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	_, err = raw.ExecContext(t.Context(), fmt.Sprintf(`
@@ -17961,7 +17522,7 @@ func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 		END`, db.CurrentDataVersion()))
 	require.NoError(t, err)
 
-	syncErr := env.engine.SyncSingleSession("agent-orcha")
+	syncErr := env.Engine.SyncSingleSession("agent-orcha")
 
 	require.ErrorContains(t, syncErr, "injected post-replacement failure")
 	assert.Equal(t, "agent-orcha", parentSessionIDOf(t, env, "agent-kid"),
@@ -17971,7 +17532,7 @@ func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T) {
 	t.Parallel()
 	env, _ := setupSingleSessionParentRepairRetry(t)
-	raw, err := sql.Open("sqlite3", env.db.Path())
+	raw, err := sql.Open("sqlite3", env.DB.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	_, err = raw.ExecContext(t.Context(), `
@@ -17983,12 +17544,12 @@ func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T)
 		END`)
 	require.NoError(t, err)
 
-	firstErr := env.engine.SyncSingleSession("agent-orcha")
+	firstErr := env.Engine.SyncSingleSession("agent-orcha")
 
 	require.ErrorContains(t, firstErr, "injected parent repair failure")
 	assert.Equal(t, "agent-orcha", parentSessionIDOf(t, env, "agent-kid"))
 	var edgeCount int
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM tool_calls
 		WHERE session_id = 'agent-orcha'
 		  AND subagent_session_id = 'agent-kid'`,
@@ -17997,7 +17558,7 @@ func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T)
 
 	_, err = raw.ExecContext(t.Context(), "DROP TRIGGER fail_parent_repair")
 	require.NoError(t, err)
-	require.NoError(t, env.engine.SyncSingleSession("agent-orcha"),
+	require.NoError(t, env.Engine.SyncSingleSession("agent-orcha"),
 		"retry must consume the durable repair queue")
 	assert.Equal(t, "agent-orchb", parentSessionIDOf(t, env, "agent-kid"),
 		"retry must repair a child no longer discoverable from the removed edge")
@@ -18010,16 +17571,16 @@ func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T)
 // to repair the hierarchy.
 func TestSyncSingleSessionPreWriteReadFailurePreservesEdges(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 
-	env.writeClaudeSession(
+	env.WriteClaudeSession(
 		t, "proj-capture-fail", "main-capture-fail.jsonl",
 		testjsonl.JoinJSONL(
 			`{"type":"user","timestamp":"2024-01-01T09:00:00Z","uuid":"m1","message":{"content":"root"},"cwd":"/tmp","sessionId":"main-capture-fail"}`,
 		),
 	)
-	spawnerPath := env.writeSession(
-		t, env.claudeDir,
+	spawnerPath := env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-capture-fail", "main-capture-fail", "subagents",
 			"agent-spawner.jsonl",
@@ -18030,8 +17591,8 @@ func TestSyncSingleSessionPreWriteReadFailurePreservesEdges(t *testing.T) {
 			`{"type":"user","timestamp":"2024-01-01T10:02:00Z","uuid":"s3","parentUuid":"s2","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_spawn","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"kid"}}`,
 		),
 	)
-	env.writeSession(
-		t, env.claudeDir,
+	env.WriteSession(
+		t, env.ClaudeDir,
 		filepath.Join(
 			"proj-capture-fail", "main-capture-fail", "subagents",
 			"agent-kid.jsonl",
@@ -18041,10 +17602,10 @@ func TestSyncSingleSessionPreWriteReadFailurePreservesEdges(t *testing.T) {
 		),
 	)
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	var edgeCount int
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM tool_calls
 		WHERE session_id = ? AND subagent_session_id = ?`,
 		"agent-spawner", "agent-kid",
@@ -18056,15 +17617,15 @@ func TestSyncSingleSessionPreWriteReadFailurePreservesEdges(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"s1","message":{"content":"orchestrate"},"cwd":"/tmp","sessionId":"main-capture-fail"}`,
 	)+"\n"), 0o644), "rewrite spawner without edge")
 
-	require.NoError(t, env.db.CloseConnections(t.Context()), "close database connections")
-	syncErr := env.engine.SyncSingleSession("agent-spawner")
-	require.NoError(t, env.db.Reopen(), "reopen database")
+	require.NoError(t, env.DB.CloseConnections(t.Context()), "close database connections")
+	syncErr := env.Engine.SyncSingleSession("agent-spawner")
+	require.NoError(t, env.DB.Reopen(), "reopen database")
 	require.ErrorContains(t, syncErr, "database is closed")
 
-	spawner, err := env.db.GetSession(t.Context(), "agent-spawner")
+	spawner, err := env.DB.GetSession(t.Context(), "agent-spawner")
 	require.NoError(t, err, "get spawner after failed sync")
 	assert.NotNil(t, spawner, "failed capture must not delete the spawner")
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(), `
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(), `
 		SELECT count(*) FROM tool_calls
 		WHERE session_id = ? AND subagent_session_id = ?`,
 		"agent-spawner", "agent-kid",
@@ -18078,16 +17639,16 @@ func TestSyncSingleSessionPreWriteReadFailurePreservesEdges(t *testing.T) {
 // transcript on its first pass without content-hashing it.
 func TestSyncAllPersistsClaudeStatDigestAcrossEngineRestart(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "digest me", "/workspace/api").
+		AddClaudeUser(syncenv.TsEarly, "digest me", "/workspace/api").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "-workspace-api", "digest-sess.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
-	digest, ok, err := env.db.GetProviderStatHash(
+	digest, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentClaude, path,
 	)
 	require.NoError(t, err)
@@ -18095,9 +17656,9 @@ func TestSyncAllPersistsClaudeStatDigestAcrossEngineRestart(t *testing.T) {
 		"successful write must stamp a provider_freshness digest")
 	require.NotZero(t, digest)
 
-	restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine: "local",
 	})
@@ -18131,8 +17692,8 @@ func TestPathRewriterEngineDoesNotStampCodexStatDigest(t *testing.T) {
 	)
 	path := filepath.Join(root, relPath)
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/tmp/proj", "codex_cli_rs").
-		AddCodexMessage(tsEarlyS1, "user", "remote request").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/tmp/proj", "codex_cli_rs").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "remote request").
 		String()
 	dbtest.WriteTestFile(t, path, []byte(content))
 
@@ -18174,21 +17735,21 @@ func TestPathRewriterEngineDoesNotStampCodexStatDigest(t *testing.T) {
 // writes and only writes stamped the digest.
 func TestRestartedEngineBackfillsClaudeStatDigestOnVerifiedSkip(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "backfill me", "/workspace/api").
+		AddClaudeUser(syncenv.TsEarly, "backfill me", "/workspace/api").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "-workspace-api", "backfill-sess.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	require.NoError(t, env.db.DeleteProviderStatHash(
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, env.DB.DeleteProviderStatHash(
 		t.Context(), parser.AgentClaude, path,
 	), "simulate a row written before the digest side-table existed")
 
-	restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {env.claudeDir},
+			parser.AgentClaude: {env.ClaudeDir},
 		},
 		Machine: "local",
 	})
@@ -18197,7 +17758,7 @@ func TestRestartedEngineBackfillsClaudeStatDigestOnVerifiedSkip(t *testing.T) {
 	require.Equal(t, 0, stats.Synced,
 		"unchanged transcript must skip, not rewrite")
 
-	digest, ok, err := env.db.GetProviderStatHash(
+	digest, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentClaude, path,
 	)
 	require.NoError(t, err)
@@ -18217,25 +17778,25 @@ func TestRestartedEngineBackfillsCodexStatDigestOnConfirmedSkip(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e4"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "backfill my digest").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "backfill my digest").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
 		content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	require.NoError(t, env.db.DeleteProviderStatHash(
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, env.DB.DeleteProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	), "simulate a row written before the digest side-table existed")
 
-	restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {codexDir},
 		},
@@ -18246,7 +17807,7 @@ func TestRestartedEngineBackfillsCodexStatDigestOnConfirmedSkip(t *testing.T) {
 	require.Equal(t, 0, stats.Synced,
 		"unchanged rollout must skip, not rewrite")
 
-	digest, ok, err := env.db.GetProviderStatHash(
+	digest, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	)
 	require.NoError(t, err)
@@ -18266,14 +17827,14 @@ func TestRestartedEngineCodexIndexTouchRefreshesStoredDigest(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "keep my title").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "keep my title").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -18290,8 +17851,8 @@ func TestRestartedEngineCodexIndexTouchRefreshesStoredDigest(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	staleDigest, ok, err := env.db.GetProviderStatHash(
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	staleDigest, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	)
 	require.NoError(t, err)
@@ -18303,7 +17864,7 @@ func TestRestartedEngineCodexIndexTouchRefreshesStoredDigest(t *testing.T) {
 	require.NoError(t, os.WriteFile(indexPath, indexContent, 0o644))
 	require.NoError(t, os.Chtimes(indexPath, touchedTime, touchedTime))
 
-	restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {codexDir},
 		},
@@ -18314,7 +17875,7 @@ func TestRestartedEngineCodexIndexTouchRefreshesStoredDigest(t *testing.T) {
 	require.Equal(t, 0, stats.Synced,
 		"an index touch without a title change must not rewrite the rollout")
 
-	refreshed, ok, err := env.db.GetProviderStatHash(
+	refreshed, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	)
 	require.NoError(t, err)
@@ -18336,14 +17897,14 @@ func TestSyncAllCodexUnreadableIndexDoesNotPersistStatDigest(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e7"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/workspace/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "sync without title metadata").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/workspace/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "sync without title metadata").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -18363,8 +17924,8 @@ func TestSyncAllCodexUnreadableIndexDoesNotPersistStatDigest(t *testing.T) {
 		t.Skip("test process can read mode-000 files")
 	}
 
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	_, ok, err := env.db.GetProviderStatHash(
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	_, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	)
 	require.NoError(t, err)
@@ -18387,14 +17948,14 @@ func TestRestartedEngineCodexIndexReadFailureDoesNotRefreshStoredDigest(
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e6"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/workspace/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "do not lose my title").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/workspace/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "do not lose my title").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -18411,8 +17972,8 @@ func TestRestartedEngineCodexIndexReadFailureDoesNotRefreshStoredDigest(
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	storedDigest, ok, err := env.db.GetProviderStatHash(
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	storedDigest, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	)
 	require.NoError(t, err)
@@ -18431,7 +17992,7 @@ func TestRestartedEngineCodexIndexReadFailureDoesNotRefreshStoredDigest(
 		t.Skip("test process can read mode-000 files")
 	}
 
-	restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {codexDir},
 		},
@@ -18442,7 +18003,7 @@ func TestRestartedEngineCodexIndexReadFailureDoesNotRefreshStoredDigest(
 	require.Equal(t, 0, stats.Synced,
 		"an unreadable title index does not change transcript content")
 
-	digestAfterFailure, ok, err := env.db.GetProviderStatHash(
+	digestAfterFailure, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	)
 	require.NoError(t, err)
@@ -18459,14 +18020,14 @@ func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
-	env := setupTestEnv(t, WithCodexDirs([]string{codexDir}))
+	env := syncenv.Setup(t, WithCodexDirs([]string{codexDir}))
 
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e3"
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/home/user/code/api", "user").
-		AddCodexMessage(tsEarlyS1, "user", "Rename me later").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/home/user/code/api", "user").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "Rename me later").
 		String()
-	path := env.writeCodexSession(
+	path := env.WriteCodexSession(
 		t,
 		filepath.Join("2026", "06", "11"),
 		"rollout-2026-06-11T12-44-06-"+uuid+".jsonl",
@@ -18485,8 +18046,8 @@ func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
 	require.NoError(t, os.Chtimes(path, transcriptTime, transcriptTime))
 	require.NoError(t, os.Chtimes(indexPath, indexTime, indexTime))
 
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	digest, ok, err := env.db.GetProviderStatHash(
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	digest, ok, err := env.DB.GetProviderStatHash(
 		t.Context(), parser.AgentCodex, path,
 	)
 	require.NoError(t, err)
@@ -18494,7 +18055,7 @@ func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
 		"successful write must stamp a provider_freshness digest")
 	require.NotZero(t, digest)
 
-	restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {codexDir},
 		},
@@ -18508,7 +18069,7 @@ func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
 
 	require.Equal(t, 1, restarted.SyncAll(t.Context(), nil).Synced,
 		"index rename must defeat the persisted digest")
-	sess, err := env.db.GetSessionFull(t.Context(), "codex:"+uuid)
+	sess, err := env.DB.GetSessionFull(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	if assert.NotNil(t, sess.SessionName) {
@@ -18525,18 +18086,18 @@ func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
 // the ID clears that source state.
 func TestSyncAllMarksStaleClaudeForkSourceMissing(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello there", "/workspace/api").
+		AddClaudeUser(syncenv.TsEarly, "hello there", "/workspace/api").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "-workspace-api", "main-sess.jsonl", content,
 	)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	staleID := "main-sess-11111111-2222-4333-8444-555555555555"
 	parentID := "main-sess"
-	result, err := env.db.WriteSessionBatch([]db.SessionBatchWrite{{
+	result, err := env.DB.WriteSessionBatch([]db.SessionBatchWrite{{
 		Session: db.Session{
 			ID:               staleID,
 			Project:          "api",
@@ -18551,10 +18112,10 @@ func TestSyncAllMarksStaleClaudeForkSourceMissing(t *testing.T) {
 	require.Equal(t, 1, result.WrittenSessions, "seed stale fork row")
 	// Zero data_version mirrors fork rows written before data-version
 	// stamping existed.
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
 	// Real fork rows carry a source-ownership baseline from earlier
 	// discovery passes; the tombstone requires that deletion authority.
-	require.NoError(t, env.db.BaselineActiveSessionSourcePaths(
+	require.NoError(t, env.DB.BaselineActiveSessionSourcePaths(
 		t.Context(), "local",
 		[]db.SessionSourcePath{{Agent: "claude", FilePath: path}},
 	))
@@ -18571,12 +18132,12 @@ func TestSyncAllMarksStaleClaudeForkSourceMissing(t *testing.T) {
 	// complete parse no longer emits the fork ID and must tombstone it.
 	appendLine(testjsonl.ClaudeAssistantJSON(
 		[]map[string]any{{"type": "text", "text": "first append"}},
-		tsEarlyS1,
+		syncenv.TsEarlyS1,
 	))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	var deletedAt, sourceMissingAt sql.NullString
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(),
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(),
 		`SELECT deleted_at, source_missing_at FROM sessions WHERE id = ?`,
 		staleID,
 	).Scan(&deletedAt, &sourceMissingAt), "query stale fork row")
@@ -18588,12 +18149,12 @@ func TestSyncAllMarksStaleClaudeForkSourceMissing(t *testing.T) {
 	// the whole file.
 	appendLine(testjsonl.ClaudeAssistantJSON(
 		[]map[string]any{{"type": "text", "text": "second append"}},
-		tsEarlyS5,
+		syncenv.TsEarlyS5,
 	))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 	var lastWriteIncremental bool
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(),
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(),
 		`SELECT last_write_incremental FROM sessions WHERE id = ?`,
 		"main-sess",
 	).Scan(&lastWriteIncremental), "query incremental marker")
@@ -18605,17 +18166,17 @@ func TestSyncAllRetriesStaleClaudeForkCleanupAfterEstablishingBaseline(
 	t *testing.T,
 ) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "hello there", "/workspace/api").
+		AddClaudeUser(syncenv.TsEarly, "hello there", "/workspace/api").
 		String()
-	path := env.writeClaudeSession(
+	path := env.WriteClaudeSession(
 		t, "-workspace-api", "upgrade-sess.jsonl", content,
 	)
 
 	staleID := "upgrade-sess-11111111-2222-4333-8444-555555555555"
 	parentID := "upgrade-sess"
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID:               staleID,
 		Project:          "api",
 		Machine:          "local",
@@ -18624,30 +18185,30 @@ func TestSyncAllRetriesStaleClaudeForkCleanupAfterEstablishingBaseline(
 		RelationshipType: "fork",
 		FilePath:         &path,
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
 
 	// An archive created before source baselines existed cannot authorize
 	// deletion on its first upgrade parse. That pass writes the current primary
 	// row and establishes the baseline needed by the next pass.
-	first := env.engine.SyncAll(t.Context(), nil)
+	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, first.Failed)
-	stale, err := env.db.GetSessionFull(t.Context(), staleID)
+	stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
 	require.NotNil(t, stale)
 	assert.Nil(t, stale.DeletedAt,
 		"the first pass must preserve a fork without deletion authority")
 
 	// The unchanged primary row must not hide the still-active stale fork.
-	second := env.engine.SyncAll(t.Context(), nil)
+	second := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, second.Failed)
-	stale, err = env.db.GetSessionFull(t.Context(), staleID)
+	stale, err = env.DB.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestSyncAllTombstonesStaleClaudeForkAfterZeroResultParse(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	original := strings.Join([]string{
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"orig-1111","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"orig-1111","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
@@ -18656,14 +18217,14 @@ func TestSyncAllTombstonesStaleClaudeForkAfterZeroResultParse(t *testing.T) {
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"fork-2222","sessionKind":"bg","message":{"content":"first question"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"fork-2222","sessionKind":"bg","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
 	}, "\n") + "\n"
-	env.writeClaudeSession(t, "project", "orig-1111.jsonl", original)
-	forkPath := env.writeClaudeSession(
+	env.WriteClaudeSession(t, "project", "orig-1111.jsonl", original)
+	forkPath := env.WriteClaudeSession(
 		t, "project", "fork-2222.jsonl", pureReplay,
 	)
 
 	legacyForkID := "fork-2222-11111111-2222-4333-8444-555555555555"
 	parentID := "fork-2222"
-	result, err := env.db.WriteSessionBatch([]db.SessionBatchWrite{{
+	result, err := env.DB.WriteSessionBatch([]db.SessionBatchWrite{{
 		Session: db.Session{
 			ID:               legacyForkID,
 			Project:          "project",
@@ -18676,25 +18237,25 @@ func TestSyncAllTombstonesStaleClaudeForkAfterZeroResultParse(t *testing.T) {
 	}})
 	require.NoError(t, err, "seed legacy fork row")
 	require.Equal(t, 1, result.WrittenSessions, "seed legacy fork row")
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), legacyForkID, 0))
-	require.NoError(t, env.db.BaselineActiveSessionSourcePaths(
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), legacyForkID, 0))
+	require.NoError(t, env.DB.BaselineActiveSessionSourcePaths(
 		t.Context(), "local",
 		[]db.SessionSourcePath{{Agent: "claude", FilePath: forkPath}},
 	))
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, stats.Synced,
 		"the original session should sync while the replay is excluded")
 
 	var deletedAt, sourceMissingAt sql.NullString
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(),
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(),
 		`SELECT deleted_at, source_missing_at FROM sessions WHERE id = ?`,
 		legacyForkID,
 	).Scan(&deletedAt, &sourceMissingAt), "query legacy fork row")
 	assert.False(t, deletedAt.Valid)
 	assert.True(t, sourceMissingAt.Valid)
 
-	steady := env.engine.SyncAll(t.Context(), nil)
+	steady := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, steady.Failed)
 	assert.Equal(t, 2, steady.Skipped,
 		"the unchanged original and rowless replay should both use source freshness")
@@ -18704,37 +18265,37 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
-		run  func(*testing.T, *testEnv, context.Context) sync.SyncStats
+		run  func(*testing.T, *syncenv.Env, context.Context) sync.SyncStats
 	}{
 		{
 			name: "SyncAll",
-			run: func(_ *testing.T, env *testEnv, ctx context.Context) sync.SyncStats {
-				return env.engine.SyncAll(ctx, nil)
+			run: func(_ *testing.T, env *syncenv.Env, ctx context.Context) sync.SyncStats {
+				return env.Engine.SyncAll(ctx, nil)
 			},
 		},
 		{
 			name: "SyncAllSince",
-			run: func(_ *testing.T, env *testEnv, ctx context.Context) sync.SyncStats {
-				return env.engine.SyncAllSince(ctx, time.Time{}, nil)
+			run: func(_ *testing.T, env *syncenv.Env, ctx context.Context) sync.SyncStats {
+				return env.Engine.SyncAllSince(ctx, time.Time{}, nil)
 			},
 		},
 		{
 			name: "SyncRootsSince",
-			run: func(_ *testing.T, env *testEnv, ctx context.Context) sync.SyncStats {
-				return env.engine.SyncRootsSince(
-					ctx, []string{env.claudeDir}, time.Time{}, nil,
+			run: func(_ *testing.T, env *syncenv.Env, ctx context.Context) sync.SyncStats {
+				return env.Engine.SyncRootsSince(
+					ctx, []string{env.ClaudeDir}, time.Time{}, nil,
 				)
 			},
 		},
 		{
 			name: "ReconcileWatchRoots",
-			run: func(t *testing.T, env *testEnv, ctx context.Context) sync.SyncStats {
+			run: func(t *testing.T, env *syncenv.Env, ctx context.Context) sync.SyncStats {
 				t.Helper()
-				stats, _, err := env.engine.ReconcileWatchRootsWithStats(
-					ctx, []string{env.claudeDir}, false, nil,
+				stats, _, err := env.Engine.ReconcileWatchRootsWithStats(
+					ctx, []string{env.ClaudeDir}, false, nil,
 				)
 				require.NoError(t, err)
-				assert.Zero(t, env.engine.LastReconciliationResult().Metrics.GlobalLinkPasses,
+				assert.Zero(t, env.Engine.LastReconciliationResult().Metrics.GlobalLinkPasses,
 					"source-missing metadata must not request global parent linking")
 				return stats
 			},
@@ -18743,8 +18304,8 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			emitter := &fakeEmitter{}
-			env := setupTestEnv(t, WithEmitter(emitter))
+			emitter := &syncfixture.Emitter{}
+			env := syncenv.Setup(t, WithEmitter(emitter))
 			original := strings.Join([]string{
 				`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"notify-original","message":{"content":"first question"}}`,
 				`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"notify-original","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
@@ -18753,20 +18314,18 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 				`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"notify-replay","sessionKind":"bg","message":{"content":"first question"}}`,
 				`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T10:00:05Z","sessionId":"notify-replay","sessionKind":"bg","message":{"id":"msg_01","content":[{"type":"text","text":"first answer"}]}}`,
 			}, "\n") + "\n"
-			env.writeClaudeSession(
+			env.WriteClaudeSession(
 				t, "project", "notify-original.jsonl", original,
 			)
-			forkPath := env.writeClaudeSession(
+			forkPath := env.WriteClaudeSession(
 				t, "project", "notify-replay.jsonl", pureReplay,
 			)
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
+			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+			emitter.Reset()
 
 			parentID := "notify-replay"
 			staleID := parentID + "-11111111-2222-4333-8444-555555555555"
-			require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+			require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 				ID:               staleID,
 				Project:          "project",
 				Machine:          "local",
@@ -18775,8 +18334,8 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 				RelationshipType: "fork",
 				FilePath:         &forkPath,
 			}))
-			require.NoError(t, env.db.SetSessionDataVersion(t.Context(), staleID, 0))
-			require.NoError(t, env.db.BaselineActiveSessionSourcePaths(
+			require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), staleID, 0))
+			require.NoError(t, env.DB.BaselineActiveSessionSourcePaths(
 				t.Context(), "local",
 				[]db.SessionSourcePath{{Agent: "claude", FilePath: forkPath}},
 			))
@@ -18784,11 +18343,11 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 			stats := tt.run(t, env, t.Context())
 			assert.Zero(t, stats.Synced,
 				"the replay tombstone must not count as an ordinary sync write")
-			assert.Equal(t, []string{"sessions"}, emitter.got(),
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 				"a member-only tombstone must notify connected clients")
-			stale, err := env.db.GetSessionFull(t.Context(), staleID)
+			stale, err := env.DB.GetSessionFull(t.Context(), staleID)
 			require.NoError(t, err)
-			assertSourceMissingState(t, stale)
+			syncfixture.AssertSourceMissingState(t, stale)
 		})
 	}
 }
@@ -18814,18 +18373,18 @@ func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			env := setupTestEnv(t)
+			env := syncenv.Setup(t)
 			content := testjsonl.NewSessionBuilder().
-				AddClaudeUser(tsEarly, "hello there", "/workspace/api").
+				AddClaudeUser(syncenv.TsEarly, "hello there", "/workspace/api").
 				String()
-			path := env.writeClaudeSession(
+			path := env.WriteClaudeSession(
 				t, "-workspace-api", "main-sess.jsonl", content,
 			)
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 			missingID := "missing-session"
 			parentID := "main-sess"
-			result, err := env.db.WriteSessionBatch([]db.SessionBatchWrite{{
+			result, err := env.DB.WriteSessionBatch([]db.SessionBatchWrite{{
 				Session: db.Session{
 					ID:               missingID,
 					Project:          "api",
@@ -18838,8 +18397,8 @@ func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
 			}})
 			require.NoError(t, err, "seed missing row")
 			require.Equal(t, 1, result.WrittenSessions, "seed missing row")
-			require.NoError(t, env.db.SetSessionDataVersion(t.Context(), missingID, tt.dataVersion))
-			require.NoError(t, env.db.BaselineActiveSessionSourcePaths(
+			require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), missingID, tt.dataVersion))
+			require.NoError(t, env.DB.BaselineActiveSessionSourcePaths(
 				t.Context(), "local",
 				[]db.SessionSourcePath{{Agent: "claude", FilePath: path}},
 			))
@@ -18848,14 +18407,14 @@ func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
 			require.NoError(t, err, "open transcript for append")
 			_, writeErr := f.WriteString(testjsonl.ClaudeAssistantJSON(
 				[]map[string]any{{"type": "text", "text": "append"}},
-				tsEarlyS1,
+				syncenv.TsEarlyS1,
 			) + "\n")
 			require.NoError(t, f.Close(), "close transcript")
 			require.NoError(t, writeErr, "append transcript line")
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 
 			var deletedAt, cause sql.NullString
-			require.NoError(t, env.db.Reader().QueryRow(t.Context(),
+			require.NoError(t, env.DB.Reader().QueryRow(t.Context(),
 				`SELECT deleted_at, deletion_cause FROM sessions WHERE id = ?`,
 				missingID,
 			).Scan(&deletedAt, &cause), "query preserved row")
@@ -18868,63 +18427,63 @@ func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
 
 func TestResyncAllPreservesFrictionDigests(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "Hello").
-		AddClaudeAssistant(tsEarlyS5, "Hi there!").
+		AddClaudeUser(syncenv.TsEarly, "Hello").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "Hi there!").
 		String()
-	env.writeClaudeSession(t, "test-proj", "friction-test.jsonl", content)
-	env.engine.SyncAll(t.Context(), nil)
-	before, err := env.db.FrictionSubjectsForDate(t.Context(), "2024-01-01", time.UTC, false)
+	env.WriteClaudeSession(t, "test-proj", "friction-test.jsonl", content)
+	env.Engine.SyncAll(t.Context(), nil)
+	before, err := env.DB.FrictionSubjectsForDate(t.Context(), "2024-01-01", time.UTC, false)
 	require.NoError(t, err)
 	require.Len(t, before, 1, "fixture session must be eligible before the digest")
 	assert.Equal(t, "friction-test", before[0].SubjectID)
 
-	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, env.DB.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"),
 		Markdown: []byte("# Friction Log — 2024-01-01\n"), MarkdownSHA256: "x", RunID: "r",
-	}, []db.FrictionDigestSubject{{SubjectID: "friction-test", Date: "2024-01-01", SubjectKind: friction.SubjectSession}}, nil))
+	}, []frictiondb.FrictionDigestSubject{{SubjectID: "friction-test", Date: "2024-01-01", SubjectKind: friction.SubjectSession}}, nil))
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced)
 
-	got, err := env.db.GetFrictionDigest(t.Context(), "2024-01-01")
+	got, err := env.DB.GetFrictionDigest(t.Context(), "2024-01-01")
 	require.NoError(t, err)
 	require.NotNil(t, got, "digest must survive a full resync")
 	assert.Equal(t, "# Friction Log — 2024-01-01\n", string(got.Markdown))
-	subjects, err := env.db.FrictionSubjectsForDate(t.Context(), "2024-01-01", time.UTC, false)
+	subjects, err := env.DB.FrictionSubjectsForDate(t.Context(), "2024-01-01", time.UTC, false)
 	require.NoError(t, err)
 	assert.Empty(t, subjects, "membership survives, so the session is not re-reviewed")
 }
 
 func TestResyncAllUsageOnlyDropsFrictionDigestText(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(tsEarly, "private prompt").
-		AddClaudeAssistant(tsEarlyS5, "private reply").
+		AddClaudeUser(syncenv.TsEarly, "private prompt").
+		AddClaudeAssistant(syncenv.TsEarlyS5, "private reply").
 		String()
-	env.writeClaudeSession(t, "test-proj", "friction-private.jsonl", content)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	env.WriteClaudeSession(t, "test-proj", "friction-private.jsonl", content)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, env.DB.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte(`{"prompt":"private prompt"}`), SummaryJSON: []byte("{}"),
 		Markdown: []byte("private reply"), MarkdownSHA256: "x", RunID: "r",
 	}, nil, nil))
 
-	env.engine.Close()
-	env.db.SetArchiveContent(config.ArchiveContentUsage)
-	usageEngine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+	env.Engine.Close()
+	env.DB.SetArchiveContent(config.ArchiveContentUsage)
+	usageEngine := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.ClaudeDir}},
 		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
 	})
 	t.Cleanup(usageEngine.Close)
 	stats := usageEngine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "resync aborted: %v", stats.Warnings)
-	got, err := env.db.GetFrictionDigest(t.Context(), "2024-01-01")
+	got, err := env.DB.GetFrictionDigest(t.Context(), "2024-01-01")
 	require.NoError(t, err)
 	assert.Nil(t, got, "usage-only archive must not retain digest text")
 }
@@ -18934,10 +18493,10 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 	for _, mode := range []string{"full", "transcripts"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			env := syncenv.SetupAgent(t, parser.AgentClaude)
 			ctx := t.Context()
-			env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
-			require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+			env.WriteClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "hello").AddClaudeAssistant(syncenv.TsEarlyS5, "answer").String())
+			require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Synced)
 			content := `![image](data:image/png;base64,AAEC)`
 			message := db.Message{SessionID: "orphan-image", Role: "user", Content: content}
 			hash := db.MarkdownAssetImages(content)[0].SHA256
@@ -18946,26 +18505,26 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 				message = db.Message{SessionID: "orphan-image", Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}
 				hash = db.RetainedToolResultImages(content)[0].SHA256
 			}
-			require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
-			require.NoError(t, env.db.InsertMessages(ctx, []db.Message{message}))
+			require.NoError(t, env.DB.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
+			require.NoError(t, env.DB.InsertMessages(ctx, []db.Message{message}))
 			identity, err := ocr.NewIdentity("test", "model", "revision")
 			require.NoError(t, err)
-			require.NoError(t, env.db.BackfillImageTextOccurrences(ctx))
-			require.NoError(t, env.db.SaveImageText(ctx, hash, identity, "invoice 42", false))
-			engine := env.engine
+			require.NoError(t, env.DB.BackfillImageTextOccurrences(ctx))
+			require.NoError(t, env.DB.SaveImageText(ctx, hash, identity, "invoice 42", false))
+			engine := env.Engine
 			if mode == "transcripts" {
-				env.engine.Close()
-				env.db.SetArchiveContent(config.ArchiveContentTranscripts)
-				engine = sync.NewEngine(ctx, env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ArchiveContent: config.ArchiveContentTranscripts})
+				env.Engine.Close()
+				env.DB.SetArchiveContent(config.ArchiveContentTranscripts)
+				engine = sync.NewEngine(ctx, env.DB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.ClaudeDir}}, Machine: "local", ArchiveContent: config.ArchiveContentTranscripts})
 				t.Cleanup(engine.Close)
 			}
 			stats := engine.ResyncAll(ctx, nil)
 			require.False(t, stats.Aborted, "%v", stats.Warnings)
 			require.Empty(t, stats.Warnings)
 			var count int
-			require.NoError(t, env.db.Reader().QueryRow(ctx, `SELECT count(*) FROM image_text_cache WHERE text='invoice 42'`).Scan(&count))
+			require.NoError(t, env.DB.Reader().QueryRow(ctx, `SELECT count(*) FROM image_text_cache WHERE text='invoice 42'`).Scan(&count))
 			require.Equal(t, 1, count)
-			after, err := env.db.Search(ctx, db.SearchFilter{Query: "invoice"})
+			after, err := env.DB.Search(ctx, db.SearchFilter{Query: "invoice"})
 			require.NoError(t, err)
 			require.Len(t, after.Results, 1)
 			require.Equal(t, "orphan-image", after.Results[0].SessionID)
@@ -18975,34 +18534,34 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 
 func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	ctx := t.Context()
-	env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
-	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+	env.WriteClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, "hello").AddClaudeAssistant(syncenv.TsEarlyS5, "answer").String())
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Synced)
 
 	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
 	prompt := "![image](data:image/png;base64,AAEC)\n\nmy key is " + key
-	require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
-	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "orphan-image", Role: "user", Content: prompt}}))
+	require.NoError(t, env.DB.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
+	require.NoError(t, env.DB.InsertMessages(ctx, []db.Message{{SessionID: "orphan-image", Role: "user", Content: prompt}}))
 
-	env.engine.Close()
-	env.db.SetToolResultImages(config.ToolResultImagesDrop)
-	engine := sync.NewEngine(ctx, env.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+	env.Engine.Close()
+	env.DB.SetToolResultImages(config.ToolResultImagesDrop)
+	engine := sync.NewEngine(ctx, env.DB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.ClaudeDir}},
 		Machine:   "local", ToolResultImages: config.ToolResultImagesDrop,
 	})
 	t.Cleanup(engine.Close)
 	stats := engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "%v", stats.Warnings)
 
-	messages, err := env.db.GetAllMessages(ctx, "orphan-image")
+	messages, err := env.DB.GetAllMessages(ctx, "orphan-image")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, prompt, messages[0].Content)
 
 	// A later signal recompute must locate findings in the saved text.
 	require.NoError(t, engine.BackfillSignalComputer()(ctx, "orphan-image"))
-	findings, err := env.db.SessionSecretFindings(ctx, "orphan-image")
+	findings, err := env.DB.SessionSecretFindings(ctx, "orphan-image")
 	require.NoError(t, err)
 	require.Len(t, findings, 1)
 	assert.Equal(t, key, prompt[findings[0].MatchStart:findings[0].MatchEnd])
@@ -19010,7 +18569,7 @@ func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
 
 func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 	t.Parallel()
-	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
+	smallStart := testjsonl.ClaudeUserJSON("start", syncenv.TsZero)
 	splitLines := append([]string(nil),
 		claudeSplitShapes["cumulative_text"].lines...,
 	)
@@ -19059,7 +18618,7 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 			env, dir := newClaudeSplitTestEnv(
 				t, counter, config.ArchiveContentFull,
 			)
-			sync.SetParseRetentionCapacity(env.engine, tt.capacity)
+			sync.SetParseRetentionCapacity(env.Engine, tt.capacity)
 			path := filepath.Join(dir, "proj", tt.sessionID+".jsonl")
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			if tt.sidecarSize > 0 {
@@ -19077,17 +18636,17 @@ func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 				}
 			}
 			require.NoError(t, os.WriteFile(path, []byte(strings.Join(tt.initial, "\n")+"\n"), 0o644))
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 			counter.full.Store(0)
 
 			syncAppendWhileRetentionIsHeld(
-				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
+				t, env.Engine, path, strings.Join(tt.append, "\n")+"\n",
 				tt.wantPressure, tt.checkLeaseRelease,
 			)
 			if tt.wantNoFullParse {
 				assert.Zero(t, counter.full.Load(),
 					"finishing the split response must not re-parse the transcript")
-				msgs := fetchMessages(t, env.db, tt.sessionID)
+				msgs := syncenv.FetchMessages(t, env.DB, tt.sessionID)
 				require.Len(t, msgs, 2)
 				assert.Equal(t, "Hello world", msgs[1].Content)
 			}
@@ -19150,15 +18709,15 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 		{"imported wrapper", "<system-reminder>context</system-reminder>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+			env := syncenv.SetupAgent(t, parser.AgentCodex)
 			initial := testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON("preview-restart", "/tmp/proj", "codex_cli_rs", tsEarly),
+				testjsonl.CodexSessionMetaJSON("preview-restart", "/tmp/proj", "codex_cli_rs", syncenv.TsEarly),
 				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
-				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", syncenv.TsEarlyS1),
 				`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
 			)
-			path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview-restart.jsonl", initial)
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			path := env.WriteCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview-restart.jsonl", initial)
+			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 			appendText := func(value string) {
 				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 				require.NoError(t, err)
@@ -19167,18 +18726,18 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 				require.NoError(t, f.Close())
 			}
 			appendText(testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-2"}}`))
-			env.engine.SyncPaths([]string{path})
-			before, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			env.Engine.SyncPaths([]string{path})
+			before, err := env.DB.GetSessionFull(t.Context(), "codex:preview-restart")
 			require.NoError(t, err)
 			require.NotNil(t, before)
 			assert.True(t, before.LastWriteIncremental)
 			assert.Nil(t, before.FirstMessage)
-			env.engine.Close()
-			restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.codexDir}}, Machine: "local"})
+			env.Engine.Close()
+			restarted := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.CodexDir}}, Machine: "local"})
 			t.Cleanup(restarted.Close)
-			appendText(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", tc.prompt, tsEarlyS5)))
+			appendText(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", tc.prompt, syncenv.TsEarlyS5)))
 			restarted.SyncPaths([]string{path})
-			after, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			after, err := env.DB.GetSessionFull(t.Context(), "codex:preview-restart")
 			require.NoError(t, err)
 			require.NotNil(t, after)
 			assert.Nil(t, after.FirstMessage)
@@ -19195,46 +18754,46 @@ func TestClaudeRewindPins(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			env := syncenv.SetupAgent(t, parser.AgentClaude)
 			base := testjsonl.NewSessionBuilder().
 				AddClaudeUserWithUUID("2024-01-01T00:00:00Z", "start", "u1", "").
 				AddClaudeAssistantWithUUID("2024-01-01T00:00:01Z", "early reply", "a1", "u1").
 				AddClaudeUserWithUUID("2024-01-01T00:00:02Z", "go left", "u2", "a1").
 				AddRaw(`{"type":"assistant","timestamp":"2024-01-01T00:00:03Z","uuid":"a2","parentUuid":"u2","message":{"content":[{"type":"tool_use","id":"task","name":"Task","input":{"prompt":"inspect"}}]}}`).
 				AddRaw(`{"type":"user","timestamp":"2024-01-01T00:00:03Z","uuid":"r2","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"task","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"child"}}`)
-			env.writeSession(t, env.claudeDir, filepath.Join("proj", "s1", "subagents", "agent-child.jsonl"), testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(tsEarly, "inspect", "s1").AddClaudeAssistant(tsEarlyS5, "done").String())
-			env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
-			require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-			old := fetchMessages(t, env.db, "s1")
+			env.WriteSession(t, env.ClaudeDir, filepath.Join("proj", "s1", "subagents", "agent-child.jsonl"), testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(syncenv.TsEarly, "inspect", "s1").AddClaudeAssistant(syncenv.TsEarlyS5, "done").String())
+			env.WriteClaudeSession(t, "proj", "s1.jsonl", base.String())
+			require.Zero(t, env.Engine.SyncAll(ctx, nil).Failed)
+			old := syncenv.FetchMessages(t, env.DB, "s1")
 			require.Len(t, old, 4)
 			require.Len(t, old[3].ToolCalls, 1)
 			require.Equal(t, "agent-child", old[3].ToolCalls[0].SubagentSessionID)
-			_, err := env.db.PinMessage(ctx, "s1", old[1].ID, new("keep"))
+			_, err := env.DB.PinMessage(ctx, "s1", old[1].ID, new("keep"))
 			require.NoError(t, err)
 			if mode != "retained only" {
-				_, err = env.db.PinMessage(ctx, "s1", old[3].ID, new("my note"))
+				_, err = env.DB.PinMessage(ctx, "s1", old[3].ID, new("my note"))
 				require.NoError(t, err)
 			}
 			base.AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "go right", "u3", "a1").
 				AddClaudeAssistantWithUUID("2024-01-01T00:00:05Z", "other reply", "a3", "u3")
 			syncFile := func() {
 				t.Helper()
-				env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+				env.WriteClaudeSession(t, "proj", "s1.jsonl", base.String())
 				switch mode {
 				case "rebuild":
-					stats := env.engine.ResyncAll(ctx, nil)
+					stats := env.Engine.ResyncAll(ctx, nil)
 					require.False(t, stats.Aborted, "%+v", stats)
 				case "single":
-					require.NoError(t, env.engine.SyncSingleSession("s1"))
+					require.NoError(t, env.Engine.SyncSingleSession("s1"))
 				default:
-					require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+					require.Zero(t, env.Engine.SyncAll(ctx, nil).Failed)
 				}
 			}
 			syncFile()
-			live := fetchMessages(t, env.db, "s1")
-			trash, err := env.db.ListTrashedSessions(ctx)
+			live := syncenv.FetchMessages(t, env.DB, "s1")
+			trash, err := env.DB.ListTrashedSessions(ctx)
 			require.NoError(t, err)
-			pins, err := env.db.ListPinnedMessages(ctx, "s1", "")
+			pins, err := env.DB.ListPinnedMessages(ctx, "s1", "")
 			require.NoError(t, err)
 			require.Len(t, live, 4)
 			assert.Equal(t, "other reply", live[3].Content)
@@ -19246,18 +18805,18 @@ func TestClaudeRewindPins(t *testing.T) {
 				return
 			}
 			require.Len(t, trash, 1)
-			saved := fetchMessages(t, env.db, trash[0].ID)
+			saved := syncenv.FetchMessages(t, env.DB, trash[0].ID)
 			require.Len(t, saved, len(old))
 			require.Len(t, saved[3].ToolCalls, 1)
 			assert.Empty(t, saved[3].ToolCalls[0].SubagentSessionID)
-			child, err := env.db.GetSession(ctx, "agent-child")
+			child, err := env.DB.GetSession(ctx, "agent-child")
 			require.NoError(t, err)
 			require.NotNil(t, child)
 			assert.NotEqual(t, &trash[0].ID, child.ParentSessionID)
 			for i, m := range old {
 				assert.Equal(t, m.Content, saved[i].Content)
 			}
-			pins, err = env.db.ListPinnedMessages(ctx, trash[0].ID, "")
+			pins, err = env.DB.ListPinnedMessages(ctx, trash[0].ID, "")
 			require.NoError(t, err)
 			require.Len(t, pins, 2)
 			notes := map[int]string{}
@@ -19269,8 +18828,8 @@ func TestClaudeRewindPins(t *testing.T) {
 			if mode == "rebuild" {
 				base.AddClaudeUserWithUUID("2024-01-01T00:00:06Z", "continue", "u4", "a3")
 				syncFile()
-				assert.Len(t, fetchMessages(t, env.db, "s1"), 5)
-				after, err := env.db.ListTrashedSessions(ctx)
+				assert.Len(t, syncenv.FetchMessages(t, env.DB, "s1"), 5)
+				after, err := env.DB.ListTrashedSessions(ctx)
 				require.NoError(t, err)
 				require.Len(t, after, 1)
 				assert.Equal(t, trash[0].ID, after[0].ID)
@@ -19281,16 +18840,16 @@ func TestClaudeRewindPins(t *testing.T) {
 
 func TestIncrementalSync_ClaudeRewindMarker(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","uuid":"first","parentUuid":null,"timestamp":"2026-06-01T00:00:00Z","message":{"content":"discard"}}`,
 		`{"type":"user","uuid":"next","parentUuid":null,"timestamp":"2026-06-01T00:00:01Z","message":{"content":"replacement"}}`,
 	)
 	const marker = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}`
-	path := env.writeClaudeSession(t, "proj", "rewind.jsonl", initial)
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 2, s.UserMessageCount) })
+	path := env.WriteClaudeSession(t, "proj", "rewind.jsonl", initial)
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionState(t, env.DB, "rewind", func(s *db.Session) { assert.Equal(t, 2, s.UserMessageCount) })
 	appendClaudeSplitLines(t, path, marker)
-	env.engine.SyncPaths([]string{path})
-	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
+	env.Engine.SyncPaths([]string{path})
+	syncenv.AssertSessionState(t, env.DB, "rewind", func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
 }

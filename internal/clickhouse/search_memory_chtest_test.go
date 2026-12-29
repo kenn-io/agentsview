@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func TestClickHouseSearchMemory(t *testing.T) {
@@ -66,7 +67,7 @@ func TestClickHouseSearchResultsAndPages(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	f := db.SearchFilter{Query: "context", Limit: 1}
 	var searchLoads atomic.Int32
-	store.searchReads.Size = func(db.SearchPage) int64 { searchLoads.Add(1); return 1 }
+	store.searchReads.Size = func(searchdb.SearchPage) int64 { searchLoads.Add(1); return 1 }
 	for range 2 {
 		page, err := store.Search(ctx, f)
 		require.NoError(t, err)

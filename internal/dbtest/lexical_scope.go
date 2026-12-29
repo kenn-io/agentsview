@@ -6,11 +6,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SeedLexicalScope writes each lineage and anchor class with searchable sources.
-func SeedLexicalScope(t *testing.T, d *db.DB) {
+func SeedLexicalScope(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	for _, tc := range []struct {
 		id, relationship   string
@@ -59,7 +60,7 @@ func SeedLexicalScope(t *testing.T, d *db.DB) {
 }
 
 // AssertLexicalScope checks scope before paging for every lexical source.
-func AssertLexicalScope(t *testing.T, store db.Store) {
+func AssertLexicalScope(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, mode := range []string{"substring", "regex"} {
 		for _, scope := range []string{"all", "top", "subordinate"} {
@@ -128,7 +129,7 @@ func AssertLexicalScope(t *testing.T, store db.Store) {
 }
 
 // AssertHybridKeywordOnlyScope checks archive scope and citations without a vector index.
-func AssertHybridKeywordOnlyScope(t *testing.T, store db.Store) {
+func AssertHybridKeywordOnlyScope(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct {
 		scope string

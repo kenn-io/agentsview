@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	syncengine "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func seedOpenCodeLayoutSQLite(tb testing.TB, dbPath, layout string, count int, walMode bool) *sql.DB {
@@ -27,7 +28,7 @@ func seedOpenCodeLayoutSQLite(tb testing.TB, dbPath, layout string, count int, w
 		_, err = conn.ExecContext(tb.Context(), "PRAGMA journal_mode=WAL")
 		require.NoError(tb, err)
 	}
-	_, err = conn.ExecContext(tb.Context(), openCodeLikeSchema)
+	_, err = conn.ExecContext(tb.Context(), syncenv.OpenCodeLikeSchema)
 	require.NoError(tb, err)
 	tx, err := conn.BeginTx(tb.Context(), nil)
 	require.NoError(tb, err)
@@ -237,10 +238,10 @@ func TestOpenCodeFamilySidecarDeletionReconciliation(t *testing.T) {
 				AgentDirs: map[parser.AgentType][]string{provider.agent: {root}}, Machine: "local",
 			})
 			t.Cleanup(engine.Close)
-			oc := createOpenCodeLikeDB(t, filepath.Join(root, provider.filename), string(provider.agent))
-			_, err := oc.db.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
+			oc := syncenv.CreateOpenCodeLikeDB(t, filepath.Join(root, provider.filename), string(provider.agent))
+			_, err := oc.DB.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
 			require.NoError(t, err)
-			oc.addProject(t, "project-a", "/workspace/project-a")
+			oc.AddProject(t, "project-a", "/workspace/project-a")
 			for i := range 2 {
 				seedOpenCodeSQLiteTextSession(t, oc, "project-a", fmt.Sprintf("ses%05d", i),
 					1779012000000, 1779012030000, "prompt", "answer")
@@ -248,10 +249,10 @@ func TestOpenCodeFamilySidecarDeletionReconciliation(t *testing.T) {
 			require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
 			// Deleting a member then checkpointing the writer does not make the
 			// surviving container disappear. The authoritative pass detects it.
-			_, err = oc.db.ExecContext(t.Context(), "DELETE FROM session WHERE id = 'ses00000'")
+			_, err = oc.DB.ExecContext(t.Context(), "DELETE FROM session WHERE id = 'ses00000'")
 			require.NoError(t, err)
-			require.NoError(t, oc.db.Close())
-			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{oc.path, oc.path + "-wal", oc.path + "-shm"}))
+			require.NoError(t, oc.DB.Close())
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{oc.Path, oc.Path + "-wal", oc.Path + "-shm"}))
 			id := string(provider.agent) + ":ses00000"
 			stored, err := archive.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
@@ -266,8 +267,8 @@ func TestOpenCodeFamilySidecarDeletionReconciliation(t *testing.T) {
 			assertMessageContent(t, archive, id, "prompt", "answer")
 			// Container removal still marks the surviving member missing, without
 			// removing its archived messages.
-			require.NoError(t, os.Rename(oc.path, oc.path+".removed"))
-			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{oc.path, oc.path + "-wal", oc.path + "-shm"}))
+			require.NoError(t, os.Rename(oc.Path, oc.Path+".removed"))
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{oc.Path, oc.Path + "-wal", oc.Path + "-shm"}))
 			other := string(provider.agent) + ":ses00001"
 			stored, err = archive.GetSessionFull(t.Context(), other)
 			require.NoError(t, err)

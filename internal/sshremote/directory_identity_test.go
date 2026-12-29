@@ -1,0 +1,371 @@
+//go:build unix
+
+package sshremote
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/remotesync"
+	"go.kenn.io/agentsview/internal/shellquote"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
+)
+
+const widgetsRemote = "https://example.com/acme/widgets.git"
+
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{
+		"-c", "user.name=Test User", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+	}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %v: %s", args, out)
+}
+
+// widgetsRepo creates a repository named widgets in the remote home.
+func widgetsRepo(t *testing.T, home string) string {
+	t.Helper()
+	repo := filepath.Join(home, "code", "widgets")
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "initial")
+	gitIn(t, repo, "remote", "add", "origin", widgetsRemote)
+	return repo
+}
+
+// t3Worktree adds a linked worktree where T3 Code puts them.
+func t3Worktree(t *testing.T, home, repo, name string) string {
+	t.Helper()
+	path := filepath.Join(home, ".t3", "worktrees", "widgets", name)
+	gitIn(t, repo, "worktree", "add", "-q", "-b", name, path)
+	return path
+}
+
+func writeClaudeSessionIn(t *testing.T, path, cwd string, prompts ...string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	builder := testjsonl.NewSessionBuilder()
+	for _, prompt := range prompts {
+		builder.AddClaudeUser("2026-12-01T10:00:00Z", prompt, cwd)
+	}
+	require.NoError(t, os.WriteFile(path, []byte(builder.String()), 0o644))
+}
+
+func (e sourceEnv) snapshotOf(t *testing.T, session db.Session) export.ProjectIdentityObservation {
+	t.Helper()
+	snapshots, err := e.database.ListSessionProjectIdentitySnapshotsByID(t.Context(), []string{session.ID})
+	require.NoError(t, err)
+	require.Contains(t, snapshots, session.ID)
+	return snapshots[session.ID]
+}
+
+// lookupCounter counts the directory lookups sent to the remote.
+type lookupCounter struct {
+	*Source
+	asked [][]string
+}
+
+func (s *lookupCounter) DirectoryIdentities(
+	ctx context.Context, dirs []string,
+) (map[string]db.RemoteOriginSessionIdentity, bool, error) {
+	s.asked = append(s.asked, dirs)
+	return s.Source.DirectoryIdentities(ctx, dirs)
+}
+
+func TestSSHSourceNamesProjectsAfterRemoteRepositories(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	repo := widgetsRepo(t, env.ssh.Home)
+	worktree := t3Worktree(t, env.ssh.Home, repo, "t3-0a1b2c3d-0123456789abcdef")
+	subdir := filepath.Join(worktree, "cmd")
+	require.NoError(t, os.MkdirAll(subdir, 0o755))
+	plain := filepath.Join(env.ssh.Home, "notes")
+	require.NoError(t, os.MkdirAll(plain, 0o755))
+
+	projects := filepath.Join(env.ssh.Home, ".claude", "projects")
+	worktreeSession := filepath.Join(projects, "worktree", "wt.jsonl")
+	plainSession := filepath.Join(projects, "plain", "notes.jsonl")
+	codexID := "0198c0de-0000-7000-8000-00000000c0de"
+	codexSession := filepath.Join(env.ssh.Home, ".codex", "sessions", "2026", "12", "01",
+		"rollout-2026-12-01T10-00-00-"+codexID+".jsonl")
+	writeClaudeSessionIn(t, worktreeSession, subdir, "fix the login page")
+	writeClaudeSessionIn(t, plainSession, plain, "write notes")
+	// Codex records the remote URL itself, which does not name the project.
+	writeRemoteFile(t, codexSession, testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaWithFieldsJSON(codexID, worktree, "codex_cli_rs", "2026-12-01T10:00:00Z",
+			map[string]any{"git": map[string]any{"repository_url": widgetsRemote, "branch": "recorded-branch"}}),
+		testjsonl.CodexMsgJSON("user", "fix the login page", "2026-12-01T10:00:01Z"),
+	))
+
+	source := &lookupCounter{Source: env.source()}
+	stats, err := env.run(t, source)
+	require.NoError(t, err)
+	assert.True(t, stats.ArchiveChanged)
+
+	claude := env.sessionAt(t, worktreeSession)
+	assert.Equal(t, "widgets", claude.Project)
+	snapshot := env.snapshotOf(t, claude)
+	assert.Equal(t, widgetsRemote, snapshot.GitRemote)
+	assert.Equal(t, repo, snapshot.RepositoryPath)
+	assert.Equal(t, worktree, snapshot.WorktreeRootPath)
+	assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship)
+	assert.Empty(t, snapshot.GitBranch, "the session recorded no branch")
+	env.requireProvenPath(t, worktreeSession)
+
+	codex := env.sessionAt(t, codexSession)
+	assert.Equal(t, "widgets", codex.Project)
+	codexSnapshot := env.snapshotOf(t, codex)
+	assert.Equal(t, "recorded-branch", codexSnapshot.GitBranch)
+	assert.Equal(t, repo, codexSnapshot.RepositoryPath)
+	assert.Equal(t, export.WorktreeLinked, codexSnapshot.WorktreeRelationship)
+
+	assert.Equal(t, "notes", env.sessionAt(t, plainSession).Project)
+	require.Len(t, source.asked, 1)
+
+	// The folder without a repository is not asked for on every sync.
+	stats, err = env.run(t, source)
+	require.NoError(t, err)
+	assert.False(t, stats.ArchiveChanged)
+	assert.Len(t, source.asked, 1)
+
+	// A session keeps its repository when it grows after the worktree is gone.
+	gitIn(t, repo, "worktree", "remove", "--force", worktree)
+	writeClaudeSessionIn(t, worktreeSession, subdir, "fix the login page", "and the logout page")
+	_, err = env.run(t, source)
+	require.NoError(t, err)
+	claude = env.sessionAt(t, worktreeSession)
+	assert.Equal(t, 2, claude.MessageCount)
+	env.requireOnlyFolder(t, "widgets", worktree, repo)
+	assert.Equal(t, "widgets", claude.Project)
+	assert.Equal(t, repo, env.snapshotOf(t, claude).RepositoryPath)
+	assert.Len(t, source.asked, 1)
+}
+
+// withoutLookup is a source that cannot look up directories, like the
+// collector before it could.
+type withoutLookup struct{ remotesync.Source }
+
+func TestSSHSourceCorrectsProjectsImportedWithoutRepositories(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	repo := widgetsRepo(t, env.ssh.Home)
+	const leaf = "t3-0a1b2c3d-0123456789abcdef"
+	worktree := t3Worktree(t, env.ssh.Home, repo, leaf)
+	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
+	writeClaudeSessionIn(t, path, worktree, "fix the login page")
+
+	_, err := env.run(t, withoutLookup{env.source()})
+	require.NoError(t, err)
+	require.Equal(t, strings.ReplaceAll(leaf, "-", "_"), env.sessionAt(t, path).Project)
+
+	stats, err := env.run(t, env.source())
+	require.NoError(t, err)
+	assert.True(t, stats.ArchiveChanged)
+	assert.Equal(t, "widgets", env.sessionAt(t, path).Project)
+}
+
+func TestSSHSourceLeavesDeletedFolderUnresolved(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	repo := widgetsRepo(t, env.ssh.Home)
+	t3Worktree(t, env.ssh.Home, repo, "t3-alive")
+	deleted := t3Worktree(t, env.ssh.Home, repo, "t3-deleted")
+	require.NoError(t, os.RemoveAll(deleted))
+	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
+	writeClaudeSessionIn(t, path, deleted, "fix the login page")
+
+	_, err := env.run(t, env.source())
+	require.NoError(t, err)
+	session := env.sessionAt(t, path)
+	assert.Equal(t, "t3_deleted", session.Project)
+	assert.Empty(t, env.snapshotOf(t, session).RepositoryPath)
+}
+
+func TestSSHSourceSkipsLookupOnOlderRemote(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	tools := remoteToolDir(t)
+	t.Setenv("FAKE_SSH_PATH", tools)
+	// An installed release that speaks the same protocol without the lookup.
+	writeExecutable(t, tools, "agentsview", fmt.Sprintf(`#!/bin/sh
+echo "$*" >> "$HOME/operations"
+case "$1 $2" in
+"version ") echo "agentsview v0.53.0 (commit 0123abc, built 2026-01-01T00:00:00Z)" ;;
+"remote-sync probe") printf '{"version":"0.53.0","protocol_version":%%d}\n' %d ;;
+*) exec %s "$@" ;;
+esac
+`, remotesync.ProtocolVersion, shellquote.POSIX(os.Args[0])))
+	repo := widgetsRepo(t, env.ssh.Home)
+	worktree := t3Worktree(t, env.ssh.Home, repo, "t3-old")
+	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
+	writeClaudeSessionIn(t, path, worktree, "fix the login page")
+
+	_, err := env.run(t, env.source())
+	require.NoError(t, err)
+	assert.Equal(t, "t3_old", env.sessionAt(t, path).Project)
+	operations, err := os.ReadFile(filepath.Join(env.ssh.Home, "operations"))
+	require.NoError(t, err)
+	assert.Contains(t, string(operations), "--op targets")
+	assert.NotContains(t, string(operations), string(OpDirectoryIdentities))
+
+	// Upgrading the remote is enough to correct the session.
+	require.NoError(t, os.Remove(filepath.Join(tools, "agentsview")))
+	_, err = env.run(t, env.source())
+	require.NoError(t, err)
+	assert.Equal(t, "widgets", env.sessionAt(t, path).Project)
+}
+
+func (e sourceEnv) rebuild(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	engine := syncpkg.NewEngine(ctx, e.database, syncpkg.EngineConfig{Machine: "local"})
+	defer engine.Close()
+	stats, err := engine.SyncThenRunWithRebuild(ctx, true, nil,
+		func() (syncpkg.RebuildOptions, syncpkg.RebuildCleanup, error) {
+			prepared, err := remotesync.PrepareRemoteSyncs(ctx, []remotesync.RemoteSync{{
+				Host: sourceTestHost, DataDir: e.dataDir, DB: e.database, Source: e.source(), Full: true,
+			}})
+			if err != nil {
+				return syncpkg.RebuildOptions{}, nil, err
+			}
+			options, release, err := prepared.BorrowRebuildOptions(ctx)
+			return options, rebuildLease{prepared, release}, err
+		}, nil, func(_, rebuilt bool) error {
+			assert.True(t, rebuilt)
+			return nil
+		})
+	require.NoError(t, err)
+	require.False(t, stats.Aborted, "%+v", stats)
+}
+
+type rebuildLease struct {
+	*remotesync.PreparedRemoteSyncs
+	release func()
+}
+
+func (l rebuildLease) Close() error {
+	l.release()
+	return l.PreparedRemoteSyncs.Close()
+}
+
+func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	repo := widgetsRepo(t, env.ssh.Home)
+	gitIn(t, repo, "remote", "remove", "origin")
+	worktree := t3Worktree(t, env.ssh.Home, repo, "t3-rebuild")
+	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
+	writeClaudeSessionIn(t, path, worktree, "fix the login page")
+	// Codex records a remote URL, which outranks an older path in a rebuild.
+	codexPath := writeCodexSessionIn(t, filepath.Join(env.ssh.Home, ".codex"), filepath.Join(worktree, "cmd"), widgetsRemote)
+	require.NoError(t, os.MkdirAll(filepath.Join(worktree, "cmd"), 0o755))
+	mainPath := filepath.Join(env.ssh.Home, ".claude", "projects", "main", "main.jsonl")
+	gadgets := filepath.Join(env.ssh.Home, "code", "gadgets")
+	gitIn(t, env.ssh.Home, "init", "-q", gadgets)
+	writeClaudeSessionIn(t, mainPath, gadgets, "tidy up")
+
+	env.rebuild(t)
+	session := env.sessionAt(t, path)
+	assert.Equal(t, "widgets", session.Project)
+	assert.Equal(t, repo, env.snapshotOf(t, session).RepositoryPath)
+
+	// With the worktree gone, only the archive still knows its repository.
+	gitIn(t, repo, "worktree", "remove", worktree)
+	env.rebuild(t)
+	for _, path := range []string{path, codexPath} {
+		session = env.sessionAt(t, path)
+		assert.Equal(t, "widgets", session.Project, path)
+		snapshot := env.snapshotOf(t, session)
+		assert.Equal(t, repo, snapshot.RepositoryPath, path)
+		assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship, path)
+	}
+	env.requireOnlyFolder(t, "widgets", worktree, repo)
+
+	// Exports rely on where the evidence came from, so it must survive too.
+	var recorded string
+	require.NoError(t, env.database.Reader().QueryRow(t.Context(),
+		`SELECT recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`,
+		env.sessionAt(t, codexPath).ID).Scan(&recorded))
+	assert.Equal(t, widgetsRemote, recorded)
+	// One session ran in a subfolder of the worktree, one in a main checkout.
+	env.requireProvenPath(t, codexPath)
+	env.requireProvenPath(t, mainPath)
+}
+
+// requireProvenPath checks that the transcript still counts as proof of the
+// session's checkout, without which exports leave out its paths.
+func (e sourceEnv) requireProvenPath(t *testing.T, path string) {
+	t.Helper()
+	var exact bool
+	require.NoError(t, e.database.Reader().QueryRow(t.Context(),
+		`SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`,
+		e.sessionAt(t, path).ID).Scan(&exact))
+	assert.True(t, exact, path)
+}
+
+// requireOnlyFolder checks the folders that exports and replica pushes read
+// instead of the sessions.
+func (e sourceEnv) requireOnlyFolder(t *testing.T, project, worktree, repository string) {
+	t.Helper()
+	folders, err := e.database.ListProjectIdentityObservations(t.Context(), []string{project})
+	require.NoError(t, err)
+	require.NotEmpty(t, folders)
+	for _, folder := range folders {
+		assert.Equal(t, worktree, folder.RootPath)
+		assert.Equal(t, repository, folder.RepositoryPath)
+		assert.Equal(t, export.WorktreeLinked, folder.WorktreeRelationship)
+	}
+}
+
+func TestSSHSourceRebuildUsesCurrentRunLabel(t *testing.T) {
+	for name, recorded := range map[string]string{"recorded remote": widgetsRemote, "no recorded remote": ""} {
+		t.Run(name, func(t *testing.T) {
+			testutil.IsolateGit(t)
+			env := newSourceEnv(t)
+			worktree := t3Worktree(t, env.ssh.Home, widgetsRepo(t, env.ssh.Home), "t3-label")
+			runHome := filepath.Join(env.ssh.Home, ".codex", "sessions", "runs", "case", ".codex-run-v1-test")
+			path := writeCodexSessionIn(t, runHome, worktree, recorded)
+			label := filepath.Join(runHome, parser.CodexRunMetadataFilename)
+			for _, name := range []string{"old-label", "new-label"} {
+				writeRemoteFile(t, label, `{"label":"`+name+`"}`)
+				env.rebuild(t)
+				assert.Equal(t, name, env.sessionAt(t, path).Project)
+			}
+		})
+	}
+}
+
+func writeCodexSessionIn(t *testing.T, codexHome, cwd, recordedRemote string) string {
+	t.Helper()
+	const id = "0198c0de-0000-7000-8000-00000000c0df"
+	path := filepath.Join(codexHome, "sessions", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+id+".jsonl")
+	fields := map[string]any{}
+	if recordedRemote != "" {
+		fields["git"] = map[string]any{"repository_url": recordedRemote}
+	}
+	writeRemoteFile(t, path, testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaWithFieldsJSON(id, cwd, "codex_cli_rs", "2026-12-01T10:00:00Z", fields),
+		testjsonl.CodexMsgJSON("user", "fix the login page", "2026-12-01T10:00:01Z"),
+	))
+	return path
+}
+
+func writeRemoteFile(t *testing.T, path, body string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
+}

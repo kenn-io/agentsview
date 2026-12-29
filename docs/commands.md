@@ -3002,6 +3002,9 @@ to replace a different MCP entry. Setup leaves other MCP entries intact.
 `--check` makes no changes, `--print`
 shows the MCP commands to run by hand, and `--mcp=false` installs or checks
 the skill without inspecting or changing the MCP entry.
+If a variable setup forwards to Codex is set, `--print` shows no Codex command,
+because Codex's CLI can't forward variables by name; run
+`agentsview agent setup --agent codex` instead.
 
 The SessionStart hook refreshes memory and links runs to their launching
 session on Linux and Windows. Parent linking on macOS is unverified. Codex
@@ -3030,6 +3033,22 @@ Codex then asks you to trust hooks again. To use a remote
 archive, set `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` where the
 agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
+
+For Codex, setup saves the data folder when `AGENTSVIEW_DATA_DIR` is set.
+Rerunning setup without it keeps the saved folder. To go back to the default,
+rerun setup with `AGENTSVIEW_DATA_DIR=~/.agentsview`.
+
+Codex forwards server, PostgreSQL, and embeddings settings even if you first
+set them after setup. Setup saves only their names, never their values.
+Rerun setup to forward new `PG_` variables set in your shell, such as
+`PG_PASSWORD`. If your PostgreSQL URL refers to a
+variable with another name, add that name to `env_vars` in the `agentsview`
+entry of Codex's `config.toml`; setup keeps it.
+
+Codex opened without a shell, such as from a desktop icon, has none of these
+variables. To use a server there, save it under
+[`[remote]`](/docs/configuration/#default-remote-reads) in AgentsView's
+`config.toml`.
 
 ______________________________________________________________________
 
@@ -3589,17 +3608,28 @@ AGENTSVIEW_DATA_DIR=/tmp/av-test agentsview serve
 
 ### Search text in images
 
-AgentsView can index text inside retained tool-result images using a local
-GLM-OCR service. Enable it in [configuration](configuration.md#image-text) and
-restart the daemon.
+AgentsView can find text inside pasted screenshots and retained tool-result
+images. Set `enabled = true` and `local = true` under
+[`[image_text]`](configuration.md#image-text) and restart the daemon. For
+example, this finds a pasted screenshot of a terminal showing that error:
 
-The endpoint must be an `http://` URL on a loopback host with an explicit port
-and the path `/glmocr/parse`. It defaults to
-`http://127.0.0.1:30004/glmocr/parse` and must serve the
+```bash
+agentsview session search 'connection refused' --in messages
+```
+
+The local reader needs no GPU. It reads PNG and JPEG images up to 20 MiB and
+8,192 pixels per side, and skips others.
+
+If you run a GLM-OCR service with vLLM, omit `local` and set `endpoint` if yours
+isn't the default, `http://127.0.0.1:30004/glmocr/parse`. The endpoint must be
+an `http://` URL on a loopback host with an explicit port and the path
+`/glmocr/parse`. It must serve the
 [Docbank v0.17.0 deployment](https://github.com/kenn-io/docbank/tree/v0.17.0/deploy/glmocr),
-which requires an NVIDIA GB10 host. AgentsView reads PNG, JPEG, and WebP
-images up to 64 MiB stored inline or in the asset directory. It skips and logs
-larger images, and it skips images in other formats. Indexing starts with the
+which requires an NVIDIA GB10 host. This service reads PNG, JPEG, and WebP
+images up to 64 MiB stored inline or in the asset directory. AgentsView skips and logs
+larger images, and it skips images in other formats.
+
+Indexing starts with the
 daemon and continues in the background, so searches can return partial results
 at first. AgentsView checks for new images every minute and retries missing or
 damaged assets and failed extractions with backoff. You can search image text

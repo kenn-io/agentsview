@@ -55,7 +55,7 @@ describe("Treemap", () => {
   });
   it("gives every tile in a theme the same ink at readable contrast", async () => {
     const startTheme = ui.theme;
-    if (ui.theme !== "light") ui.toggleTheme();
+    ui.theme = "light";
     document.documentElement.style.setProperty("--test-series-lime", "#a3e635");
     document.documentElement.style.setProperty("--test-series-navy", "#1f3a8a");
     const component = mount(Treemap, {
@@ -93,7 +93,7 @@ describe("Treemap", () => {
     }
 
     unmount(component);
-    if (ui.theme !== startTheme) ui.toggleTheme();
+    ui.theme = startTheme;
     document.documentElement.style.removeProperty("--test-series-lime");
     document.documentElement.style.removeProperty("--test-series-navy");
   });
@@ -107,7 +107,7 @@ describe("Treemap", () => {
     const startContrast = ui.highContrast;
     let component: ReturnType<typeof mount> | undefined;
     try {
-      if (ui.theme !== "light") ui.toggleTheme();
+      ui.theme = "light";
       root.style.setProperty("--test-series-swap", "#a3e635");
       component = mount(Treemap, {
         target: document.body,
@@ -127,7 +127,7 @@ describe("Treemap", () => {
       expect(tile().style.getPropertyValue("--tile-ink")).toBe("#ffffff");
 
       root.style.setProperty("--test-series-swap", "#1f3a8a");
-      ui.toggleTheme();
+      ui.theme = "dark";
       await tick();
       expect(tile().style.getPropertyValue("--tile-ink")).toBe("#ffffff");
       expect(tile().style.getPropertyValue("--tile-fill")).toBe("#1f3a8a");
@@ -149,7 +149,7 @@ describe("Treemap", () => {
     } finally {
       if (component) unmount(component);
       ui.highContrast = startContrast;
-      if (ui.theme !== startTheme) ui.toggleTheme();
+      ui.theme = startTheme;
       if (previousColor)
         root.style.setProperty("--test-series-swap", previousColor, previousPriority);
       else root.style.removeProperty("--test-series-swap");

@@ -18,11 +18,14 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -437,6 +440,10 @@ func (p *PreparedRemoteSyncs) Commit() error {
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
 		}
 		source.committed = true
+		if source.resolveAfterRebuild != nil {
+			source.resolveAfterRebuild()
+			source.resolveAfterRebuild = nil
+		}
 	}
 	return nil
 }
@@ -463,8 +470,9 @@ type PreparedRemote struct {
 	commitReady               bool
 	committed                 bool
 	recordRebuildOutcome      func(error)
+	resolveAfterRebuild       func()
 	originMetadata            *OriginMetadataResponse
-	originMetadataCursor      db.RemoteOriginMetadataCursor
+	originMetadataCursor      rebuilddb.RemoteOriginMetadataCursor
 	originTargetDirs          string
 }
 
@@ -744,7 +752,7 @@ func (p *PreparedRemote) RebuildContributor(
 	config.ArchiveContent = p.sync.DB.ArchiveContent()
 	config.CompleteSourceMirror = true
 	config.OriginMetadata = p.originMetadataProvider()
-	persistSkipCache := func(engine *syncpkg.Engine, database *db.DB) error {
+	persistSkipCache := func(engine *syncpkg.Engine, database *archivedb.DB) error {
 		var err error
 		if p.mirrorImport != nil {
 			err = p.mirrorImport.pending.persistSkipCache(ctx, database, engine)
@@ -757,7 +765,7 @@ func (p *PreparedRemote) RebuildContributor(
 		return nil
 	}
 	persistRetrySafeSkipCache := func(
-		engine *syncpkg.Engine, database *db.DB,
+		engine *syncpkg.Engine, database *archivedb.DB,
 	) error {
 		var err error
 		if p.mirrorImport != nil {
@@ -772,7 +780,7 @@ func (p *PreparedRemote) RebuildContributor(
 		return nil
 	}
 	persistSuccessfulImport := func(
-		engine *syncpkg.Engine, database *db.DB,
+		engine *syncpkg.Engine, database *archivedb.DB,
 	) error {
 		if err := persistSkipCache(engine, database); err != nil {
 			return err
@@ -830,6 +838,11 @@ func (p *PreparedRemote) RebuildContributor(
 			p.recordRebuildOutcome(outcome)
 		}
 		p.commitReady = err == nil && stats.ProcessingComplete()
+		// Copying historical metadata follows the import, so the lookup waits
+		// until the rebuilt archive is active.
+		if p.commitReady {
+			p.resolveAfterRebuild = func() { p.applyDirectoryIdentities(ctx) }
+		}
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats
 			pendingStats.SessionsSynced = stats.Synced
@@ -1429,7 +1442,7 @@ func (p *PreparedRemote) fetchOriginMetadata(ctx context.Context) {
 	p.originMetadata = &resp
 }
 
-func (p *PreparedRemote) originMetadataProvider() syncpkg.OriginMetadataProvider {
+func (p *PreparedRemote) originMetadataProvider() sessionwrite.OriginMetadataProvider {
 	if p == nil || p.originMetadata == nil || !p.originMetadata.Available {
 		return nil
 	}
@@ -1447,7 +1460,7 @@ func (p *PreparedRemote) applyActiveOriginMetadata(
 	if err != nil {
 		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, err)
 	}
-	if updated > 0 {
+	if p.applyDirectoryIdentities(ctx) || updated > 0 {
 		stats.ArchiveChanged = true
 	}
 }
@@ -1455,7 +1468,7 @@ func (p *PreparedRemote) applyActiveOriginMetadata(
 // applyOriginMetadata returns how many sessions' project details changed.
 func (p *PreparedRemote) applyOriginMetadata(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	advanceCursor bool,
 ) (int, error) {
 	if p == nil || p.originMetadata == nil || !p.originMetadata.Available || database == nil {
@@ -1469,7 +1482,7 @@ func (p *PreparedRemote) applyOriginMetadata(
 	if database == p.sync.DB && len(resp.Sessions) == 0 && (cursorUnchanged || !advanceCursor) {
 		return 0, nil
 	}
-	return database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, db.RemoteOriginMetadataSnapshot{
+	return database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, rebuilddb.RemoteOriginMetadataSnapshot{
 		Available:  resp.Available,
 		DatabaseID: resp.DatabaseID,
 		Revision:   resp.Revision,

@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/grokfixture"
@@ -95,7 +96,7 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	require.NotNil(t, sess1.DisplayName)
 	assert.Equal(t, "Usage only Grok 2.x", *sess1.DisplayName)
 
-	day1, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	day1, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-12-01", To: "2026-12-01", Agent: "grok",
 	})
 	require.NoError(t, err)
@@ -103,7 +104,7 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	assert.Equal(t, 800, day1.Totals.CacheReadTokens)
 	assert.Equal(t, 20, day1.Totals.OutputTokens)
 
-	day2, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	day2, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-12-02", To: "2026-12-02", Agent: "grok",
 	})
 	require.NoError(t, err)
@@ -554,7 +555,7 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 	assert.Equal(t, "Restored reply 1", restoredMsgs[1].Content)
 	assert.Equal(t, "Restored turn 2", restoredMsgs[2].Content)
 	assert.Equal(t, "Restored reply 2", restoredMsgs[3].Content)
-	day, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-12-01", To: "2026-12-01", Agent: "grok"})
+	day, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-12-01", To: "2026-12-01", Agent: "grok"})
 	require.NoError(t, err)
 	assert.Equal(t, 65, day.Totals.OutputTokens)
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -36,7 +37,7 @@ func runCapMessages(firstRunes int, uuid bool) []db.Message {
 	return messages
 }
 
-func seedRunCapArchive(t *testing.T, uuid bool) *db.DB {
+func seedRunCapArchive(t *testing.T, uuid bool) *archivedb.DB {
 	t.Helper()
 	archive := dbtest.OpenTestDB(t)
 	dbtest.SeedSessionWithMessages(t, archive, "session", "project", runCapMessages(2000, uuid),
@@ -106,7 +107,7 @@ func TestBuildRunCapAppendAndRewrite(t *testing.T) {
 // interruptedSource fails the scan after a few units, leaving a reshape
 // half-written.
 type interruptedSource struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (s interruptedSource) ScanEmbeddableUnits(
@@ -164,7 +165,7 @@ func TestBuildRunCapChangeResplitsIdleSession(t *testing.T) {
 }
 
 // legacyRunSource models the uncapped documents emitted by the version-3 reducer.
-func legacyRunSource(t *testing.T, archive *db.DB) *fakeUnitSource {
+func legacyRunSource(t *testing.T, archive *archivedb.DB) *fakeUnitSource {
 	t.Helper()
 	src := &fakeUnitSource{}
 	_, err := archive.ScanEmbeddableUnits(t.Context(), "", false, nil, math.MaxInt, func(u db.EmbeddableUnit) error {

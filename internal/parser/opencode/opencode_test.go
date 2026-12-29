@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +139,27 @@ func BenchmarkOpenCodeStorageSessionFingerprint(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestOpenCodePartsQueryDoesNotSortOnDisk(t *testing.T) {
+	t.Parallel()
+	_, _, db := opencodefixture.NewDB(t)
+	defer db.Close()
+
+	rows, err := db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+openCodePartsQuery, "session")
+	require.NoError(t, err)
+	defer rows.Close()
+	var details []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		details = append(details, detail)
+	}
+	require.NoError(t, rows.Err())
+	plan := strings.Join(details, "\n")
+	assert.Contains(t, plan, "part_session_idx")
+	assert.NotContains(t, plan, "USE TEMP B-TREE")
 }
 
 func TestParseOpenCodeDB_StandardSession(t *testing.T) {

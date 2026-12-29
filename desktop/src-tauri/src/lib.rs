@@ -26,6 +26,8 @@ use tauri::plugin::Builder as PluginBuilder;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::tray::TrayIconBuilder;
 use tauri::utils::config::BackgroundThrottlingPolicy;
+#[cfg(target_os = "linux")]
+use tauri::webview::PageLoadEvent;
 use tauri::{
     App, AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -416,6 +418,47 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or("missing main window configuration")?;
+            let mut window = WebviewWindowBuilder::from_config(app, config)?;
+            let startup_theme = desktop_settings::startup_theme(app.handle());
+            let dark_background = tauri::window::Color(12, 13, 16, 255);
+            if let Some(mode) = startup_theme.as_deref() {
+                if mode == "dark" {
+                    window = window.background_color(dark_background);
+                }
+                // Seed each loopback port once so reloads keep changes made since launch.
+                window = window.initialization_script(format!(
+                    r#"window.__AGENTSVIEW_THEME__ = "{mode}";
+                    try {{
+                        if (!sessionStorage.getItem("agentsview-theme-initialized")) {{
+                            localStorage.setItem("theme", window.__AGENTSVIEW_THEME__);
+                            sessionStorage.setItem("agentsview-theme-initialized", "1");
+                        }}
+                    }} catch {{}}"#
+                ));
+            }
+            // On Linux the window's color also sits behind the menu bar and hides its
+            // dark labels, so drop it once a page has loaded. The webview keeps its own.
+            #[cfg(target_os = "linux")]
+            {
+                window = window.on_page_load(|window, payload| {
+                    if payload.event() == PageLoadEvent::Finished {
+                        let _ = window.as_ref().window().set_background_color(None);
+                    }
+                });
+            }
+            let window = window.build()?;
+            if !matches!(startup_theme.as_deref(), Some("light" | "dark"))
+                && matches!(window.theme(), Ok(tauri::Theme::Dark))
+            {
+                let _ = window.set_background_color(Some(dark_background));
+            }
             setup_deep_link_handling(app);
             if let Err(err) = setup_menu(app) {
                 eprintln!("[agentsview] failed to set up desktop menu: {err}");
@@ -2114,7 +2157,7 @@ fn startup_error_script(title: &str, message: &str, detail: &str, footer: &str) 
                 status.insertAdjacentElement('afterend', detail);\
             }}\
             detail.textContent = {detail};\
-            detail.style.cssText = 'margin:14px 0 0;padding:12px;border:1px solid #f0b8b8;border-radius:8px;background:#fff7f7;color:#5f1f1f;font:12px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;max-height:280px;overflow:auto;';\
+            detail.style.cssText = 'margin:14px 0 0;padding:12px;border:1px solid var(--detail-border,#f0b8b8);border-radius:8px;background:var(--detail-bg,#fff7f7);color:var(--detail-ink,#5f1f1f);font:12px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;max-height:280px;overflow:auto;';\
             var meter = document.querySelector('.meter');\
             if (meter) meter.style.display = 'none';\
             var stages = document.querySelector('.stage-list');\

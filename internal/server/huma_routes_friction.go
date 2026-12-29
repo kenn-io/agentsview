@@ -15,7 +15,10 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -199,7 +202,7 @@ type frictionFindingItem struct {
 }
 
 type frictionErrorGroupsResponse struct {
-	Groups []db.FrictionErrorGroup `json:"groups"`
+	Groups []frictiondb.FrictionErrorGroup `json:"groups"`
 }
 
 type frictionPatternsResponse struct {
@@ -260,9 +263,9 @@ func validateFrictionEnum(field, value string, allowed []string) error {
 }
 
 func validateFrictionLimit(n int) error {
-	if n < 0 || n > db.MaxFrictionListLimit {
+	if n < 0 || n > frictiondb.MaxFrictionListLimit {
 		return apiError(http.StatusBadRequest,
-			fmt.Sprintf("limit must be between 1 and %d", db.MaxFrictionListLimit))
+			fmt.Sprintf("limit must be between 1 and %d", frictiondb.MaxFrictionListLimit))
 	}
 	return nil
 }
@@ -271,7 +274,7 @@ func frictionStoreError(logPrefix string, err error) error {
 	if handled := handleHumaReadOnly(err); handled != nil {
 		return handled
 	}
-	if errors.Is(err, db.ErrInvalidCursor) {
+	if errors.Is(err, listingdb.ErrInvalidCursor) {
 		return apiError(http.StatusBadRequest, "invalid cursor")
 	}
 	return internalError(logPrefix, err)
@@ -279,8 +282,8 @@ func frictionStoreError(logPrefix string, err error) error {
 
 // frictionReader returns the store's Friction Log reads. Mirrors that do not
 // store friction tables answer 501, like other remote-only gaps.
-func (s *Server) frictionReader() (db.FrictionReader, error) {
-	fr, ok := s.db.(db.FrictionReader)
+func (s *Server) frictionReader() (frictiondb.FrictionReader, error) {
+	fr, ok := s.db.(frictiondb.FrictionReader)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "the Friction Log is not available from this backend")
 	}
@@ -394,7 +397,7 @@ func decodeFrictionSummary(raw []byte) (frictionSummary, error) {
 	return out, nil
 }
 
-func (s *Server) frictionDigestByDate(ctx context.Context, date string) (*db.FrictionDigest, error) {
+func (s *Server) frictionDigestByDate(ctx context.Context, date string) (*frictiondb.FrictionDigest, error) {
 	if !timeutil.IsValidDate(date) {
 		return nil, apiError(http.StatusBadRequest, "invalid date format: use YYYY-MM-DD")
 	}
@@ -412,7 +415,7 @@ func (s *Server) frictionDigestByDate(ctx context.Context, date string) (*db.Fri
 	return d, nil
 }
 
-func frictionPatternItems(rows []db.FrictionPattern) []frictionPatternItem {
+func frictionPatternItems(rows []frictiondb.FrictionPattern) []frictionPatternItem {
 	out := make([]frictionPatternItem, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, frictionPatternItem{
@@ -429,8 +432,8 @@ func frictionPatternItems(rows []db.FrictionPattern) []frictionPatternItem {
 // frictionDigestPatterns returns the recurrence rows for the fingerprints in
 // a digest's signals, so readers need not page through every pattern.
 func frictionDigestPatterns(
-	ctx context.Context, fr db.FrictionReader, sigs []friction.Signal,
-) ([]db.FrictionPattern, error) {
+	ctx context.Context, fr frictiondb.FrictionReader, sigs []friction.Signal,
+) ([]frictiondb.FrictionPattern, error) {
 	seen := make(map[string]bool, len(sigs))
 	fingerprints := make([]string, 0, len(sigs))
 	for _, sig := range sigs {
@@ -439,9 +442,9 @@ func frictionDigestPatterns(
 			fingerprints = append(fingerprints, fp)
 		}
 	}
-	out := []db.FrictionPattern{}
-	for chunk := range slices.Chunk(fingerprints, db.MaxFrictionFingerprints) {
-		rows, _, err := fr.ListFrictionPatterns(ctx, db.FrictionPatternFilter{
+	out := []frictiondb.FrictionPattern{}
+	for chunk := range slices.Chunk(fingerprints, frictiondb.MaxFrictionFingerprints) {
+		rows, _, err := fr.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{
 			Fingerprints: chunk, Limit: len(chunk),
 		})
 		if err != nil {
@@ -527,7 +530,7 @@ func (s *Server) humaGetFrictionDigest(
 
 // maskedFrictionMarkdown is the digest text that readers get. Rendering masks
 // each text; this also covers digests saved before it did.
-func maskedFrictionMarkdown(d *db.FrictionDigest) []byte {
+func maskedFrictionMarkdown(d *frictiondb.FrictionDigest) []byte {
 	return []byte(secrets.Redact(string(d.Markdown)))
 }
 
@@ -562,7 +565,7 @@ func (s *Server) humaListFrictionFindings(
 	if err != nil {
 		return nil, err
 	}
-	rows, next, err := fr.ListFrictionFindings(ctx, db.FrictionFindingFilter{
+	rows, next, err := fr.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{
 		Date: in.Date, Kind: in.Kind, SessionID: in.SessionID,
 		Fingerprint: in.Fingerprint, Limit: in.Limit, Cursor: in.Cursor,
 	})
@@ -594,13 +597,13 @@ func (s *Server) humaListFrictionErrorGroups(
 	if s.rawSyncTenant != "" {
 		return nil, apiError(http.StatusNotImplemented, "friction groups does not support hosted PostgreSQL tenants")
 	}
-	reader, ok := s.db.(db.FrictionErrorGroupReader)
+	reader, ok := s.db.(frictiondb.FrictionErrorGroupReader)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "friction error groups are not available from this backend")
 	}
 	groups, err := reader.FrictionErrorGroups(ctx, in.SessionID, in.Limit)
-	if errors.Is(err, db.ErrFrictionGroupsUnavailable) {
-		return nil, apiError(http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error())
+	if errors.Is(err, frictiondb.ErrFrictionGroupsUnavailable) {
+		return nil, apiError(http.StatusNotImplemented, frictiondb.ErrFrictionGroupsUnavailable.Error())
 	}
 	if err != nil {
 		return nil, frictionStoreError("list friction error groups", err)
@@ -627,7 +630,7 @@ func (s *Server) humaListFrictionPatterns(
 	if err != nil {
 		return nil, err
 	}
-	rows, next, err := fr.ListFrictionPatterns(ctx, db.FrictionPatternFilter{
+	rows, next, err := fr.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{
 		Kind: in.Kind, Since: in.Since,
 		Limit: in.Limit, Cursor: in.Cursor,
 	})
@@ -660,7 +663,7 @@ func (s *Server) humaRunFrictionReview(
 		return nil, apiError(http.StatusServiceUnavailable, "Friction Log is off; "+how)
 	}
 	req := review.RunRequest{Date: in.Body.Date, Rebuild: in.Body.Rebuild, DryRun: in.Body.DryRun}
-	if local, ok := s.db.(*db.DB); ok && !local.ReadOnly() && !req.DryRun {
+	if local, ok := s.db.(*archivedb.DB); ok && !local.ReadOnly() && !req.DryRun {
 		req.ReviewSession = s.syncEngineForLocal(ctx, local).ReviewFrictionSession
 	}
 	out := []frictionRunReport{}

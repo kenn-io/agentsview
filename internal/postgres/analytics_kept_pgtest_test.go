@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 type analyticsReadCounter struct {
@@ -165,7 +166,7 @@ func TestAnalyticsKeptPushAndSelection(t *testing.T) {
 	velocity, err := store.GetAnalyticsVelocity(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, float64(60), velocity.Overall.FirstResponseSec.P50)
-	terms := []db.TrendTermInput{{Term: "answer", Variants: []string{"answer"}, Matchers: []string{"answer"}}}
+	terms := []analyticsdb.TrendTermInput{{Term: "answer", Variants: []string{"answer"}, Matchers: []string{"answer"}}}
 	trends, err := store.GetTrendsTerms(ctx, f, terms, "week")
 	require.NoError(t, err)
 	require.Equal(t, 1, trends.Series[0].Total)
@@ -268,7 +269,7 @@ func TestAnalyticsKeptAdvancingCutoff(t *testing.T) {
 	ctx := t.Context()
 	f := db.AnalyticsFilter{From: "2026-06-14", To: "2026-06-14", Timezone: "UTC", Termination: "active"}
 	var cutoff time.Time
-	var before db.VelocityResponse
+	var before analyticsdb.VelocityResponse
 	for window := 5 * time.Second; window <= 80*time.Second; window *= 2 {
 		cutoff = time.Now().Add(window)
 		_, err := syncer.pg.ExecContext(ctx, `UPDATE sessions SET ended_at = $1 WHERE id = 'session'`, cutoff.Add(-10*time.Minute))
@@ -450,18 +451,18 @@ func TestAnalyticsKeptRestart(t *testing.T) {
 	require.Equal(t, velocity, gotVelocity)
 	require.Equal(t, signals, gotSignals)
 	require.Zero(t, counter.count())
-	read := func(s *Store, counts *[3]int) db.SignalsAnalyticsResponse {
-		_, err := keptAnalytics(ctx, s, "tools", f, func(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error) {
+	read := func(s *Store, counts *[3]int) analyticsdb.SignalsAnalyticsResponse {
+		_, err := keptAnalytics(ctx, s, "tools", f, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ToolsAnalyticsResponse, error) {
 			counts[0]++
 			return s.loadAnalyticsTools(ctx, f)
 		})
 		require.NoError(t, err)
-		_, err = keptAnalytics(ctx, s, "velocity", f, func(ctx context.Context, f db.AnalyticsFilter) (db.VelocityResponse, error) {
+		_, err = keptAnalytics(ctx, s, "velocity", f, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.VelocityResponse, error) {
 			counts[1]++
 			return s.loadAnalyticsVelocity(ctx, f)
 		})
 		require.NoError(t, err)
-		signals, err := keptAnalytics(ctx, s, "signals", f, func(ctx context.Context, f db.AnalyticsFilter) (db.SignalsAnalyticsResponse, error) {
+		signals, err := keptAnalytics(ctx, s, "signals", f, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.SignalsAnalyticsResponse, error) {
 			counts[2]++
 			return s.loadAnalyticsSignals(ctx, f)
 		})
@@ -495,18 +496,18 @@ func TestAnalyticsKeptDirectSourceEvents(t *testing.T) {
 	require.NoError(t, store.ConfigureUsageCache(ctx, t.TempDir(), testPGURL(t), syncer.schema))
 	f := db.AnalyticsFilter{Timezone: "UTC"}
 	var loads [3]int
-	read := func() db.ToolsAnalyticsResponse {
-		tools, err := keptAnalytics(ctx, store, "tools", f, func(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error) {
+	read := func() analyticsdb.ToolsAnalyticsResponse {
+		tools, err := keptAnalytics(ctx, store, "tools", f, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ToolsAnalyticsResponse, error) {
 			loads[0]++
 			return store.loadAnalyticsTools(ctx, f)
 		})
 		require.NoError(t, err)
-		_, err = keptAnalytics(ctx, store, "velocity", f, func(ctx context.Context, f db.AnalyticsFilter) (db.VelocityResponse, error) {
+		_, err = keptAnalytics(ctx, store, "velocity", f, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.VelocityResponse, error) {
 			loads[1]++
 			return store.loadAnalyticsVelocity(ctx, f)
 		})
 		require.NoError(t, err)
-		_, err = keptAnalytics(ctx, store, "signals", f, func(ctx context.Context, f db.AnalyticsFilter) (db.SignalsAnalyticsResponse, error) {
+		_, err = keptAnalytics(ctx, store, "signals", f, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.SignalsAnalyticsResponse, error) {
 			loads[2]++
 			return store.loadAnalyticsSignals(ctx, f)
 		})
@@ -524,7 +525,7 @@ func TestAnalyticsKeptDirectSourceEvents(t *testing.T) {
 		loads  [3]int
 		calls  int
 		tool   string
-		check  func(*testing.T, db.ToolUsageAnalysis)
+		check  func(*testing.T, analyticsdb.ToolUsageAnalysis)
 		filter *db.AnalyticsFilter
 	}{
 		{`UPDATE messages SET role='assistant' WHERE session_id='session' AND ordinal=0`, [3]int{0, 1, 1}, 0, "", nil, nil},
@@ -534,10 +535,10 @@ func TestAnalyticsKeptDirectSourceEvents(t *testing.T) {
 		{`DELETE FROM messages WHERE session_id='session' AND ordinal=2`, [3]int{1, 1, 1}, 0, "", nil, nil},
 		{`INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category) VALUES('session',1,'Read','Read')`, [3]int{1, 1, 0}, 1, "Read", nil, nil},
 		{`UPDATE tool_calls SET tool_name='Grep' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", nil, nil},
-		{`UPDATE tool_calls SET category='Bash' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row db.ToolUsageAnalysis) { require.Equal(t, "Bash", row.Category) }, nil},
-		{`UPDATE tool_calls SET observed_outcome='empty' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row db.ToolUsageAnalysis) { require.Equal(t, 1, row.EmptyCalls) }, nil},
-		{`UPDATE tool_calls SET observed_repeat='identical' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row db.ToolUsageAnalysis) { require.Equal(t, 1, row.RepeatedCalls) }, nil},
-		{`UPDATE tool_calls SET sequence_ending='recovered' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row db.ToolUsageAnalysis) { require.Equal(t, 1, row.RecoveredSequences) }, nil},
+		{`UPDATE tool_calls SET category='Bash' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row analyticsdb.ToolUsageAnalysis) { require.Equal(t, "Bash", row.Category) }, nil},
+		{`UPDATE tool_calls SET observed_outcome='empty' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row analyticsdb.ToolUsageAnalysis) { require.Equal(t, 1, row.EmptyCalls) }, nil},
+		{`UPDATE tool_calls SET observed_repeat='identical' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row analyticsdb.ToolUsageAnalysis) { require.Equal(t, 1, row.RepeatedCalls) }, nil},
+		{`UPDATE tool_calls SET sequence_ending='recovered' WHERE session_id='session'`, [3]int{1, 0, 0}, 1, "Grep", func(t *testing.T, row analyticsdb.ToolUsageAnalysis) { require.Equal(t, 1, row.RecoveredSequences) }, nil},
 		{`UPDATE tool_calls SET tool_name='Grep' WHERE session_id='session'`, [3]int{}, 1, "Grep", nil, nil},
 		{`DELETE FROM tool_calls WHERE session_id='session'`, [3]int{1, 1, 0}, 0, "", nil, nil},
 		{`UPDATE messages SET model='model-b' WHERE session_id='session' AND ordinal=1`, [3]int{}, 0, "", nil, scope},

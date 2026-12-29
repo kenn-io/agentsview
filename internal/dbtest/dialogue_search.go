@@ -6,13 +6,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SeedDialogueSearch writes projected, legacy, empty, and content-copy
 // dialogue with a structured tool result. Backends store the content copy as
 // NULL dialogue (see db.StoredDialogue). Use AssertDialogueSearchParity after pushing it.
-func SeedDialogueSearch(t *testing.T, d *db.DB) {
+func SeedDialogueSearch(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const id = "dialogue-search"
 	SeedSession(t, d, id, "dialogue-search", func(s *db.Session) {
@@ -74,7 +75,7 @@ func SeedDialogueSearch(t *testing.T, d *db.DB) {
 // values and compares lexical pagination with SQLite.
 // Callers supply their supported modes. Substring and regex cover every source;
 // other modes search messages only.
-func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ...string) {
+func AssertDialogueSearchParity(t *testing.T, archive, mirror archivedb.Store, modes ...string) {
 	t.Helper()
 	type hit struct {
 		Session, Location string
@@ -140,7 +141,7 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 			// row's persisted is_system flag, and leaves ordinary rows unmarked.
 			for _, store := range []struct {
 				name string
-				db.Store
+				archivedb.Store
 			}{{"archive", archive}, {"mirror", mirror}} {
 				for _, tc := range []struct {
 					pattern string
@@ -244,7 +245,7 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 }
 
 // AssertPromptImageSearch checks both search entry points against stored typed text.
-func AssertPromptImageSearch(t *testing.T, store db.Store, sessionID string) {
+func AssertPromptImageSearch(t *testing.T, store archivedb.Store, sessionID string) {
 	t.Helper()
 	for _, query := range []string{"uniqueimagehash", "asset"} {
 		page, err := store.Search(t.Context(), db.SearchFilter{Query: query})

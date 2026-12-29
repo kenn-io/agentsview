@@ -2,13 +2,14 @@ package server
 
 import (
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 type searchResponse struct {
-	Query   string            `json:"query"`
-	Results []db.SearchResult `json:"results"`
-	Count   int               `json:"count"`
-	Next    int               `json:"next"`
+	Query   string                  `json:"query"`
+	Results []searchdb.SearchResult `json:"results"`
+	Count   int                     `json:"count"`
+	Next    int                     `json:"next"`
 }
 
 // prepareFTSQuery turns a raw search query into a well-formed FTS5 MATCH

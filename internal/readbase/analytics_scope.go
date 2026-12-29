@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // ResolveMessageScope returns nil without a model filter, preserving session-level reads.
@@ -14,29 +16,29 @@ func (s *Analytics) ResolveMessageScope(
 	sessionIDs []string,
 	f db.AnalyticsFilter,
 	includeContent bool,
-) (db.MessageScope, error) {
+) (analyticsdb.MessageScope, error) {
 	return s.readMessageScope(ctx, sessionIDs, f, includeContent, "content_length")
 }
 
-func (s *Analytics) readMessageScope(ctx context.Context, sessionIDs []string, f db.AnalyticsFilter, includeContent bool, lengthExpr string) (db.MessageScope, error) {
+func (s *Analytics) readMessageScope(ctx context.Context, sessionIDs []string, f db.AnalyticsFilter, includeContent bool, lengthExpr string) (analyticsdb.MessageScope, error) {
 	if strings.TrimSpace(f.Model) == "" {
 		return nil, nil
 	}
 
-	unique := db.UniqueAnalyticsIDs(sessionIDs)
+	unique := analyticsdb.UniqueAnalyticsIDs(sessionIDs)
 
 	flt := f.MessageScopeFilter()
 	loc := analyticsLocation(f.Timezone)
-	bySession := make(db.MessageScope, len(unique))
+	bySession := make(analyticsdb.MessageScope, len(unique))
 	if len(unique) == 0 {
 		return bySession, nil
 	}
-	emit := func(m db.ScopedMessage) {
+	emit := func(m searchdb.ScopedMessage) {
 		bySession[m.SessionID] = append(bySession[m.SessionID], m)
 	}
 
 	if err := s.backend.VisitSessionIDSets(ctx, unique, func(ctx context.Context, ph string, args []any) error {
-		reducer := db.NewScopeReducer(flt, emit)
+		reducer := searchdb.NewScopeReducer(flt, emit)
 		query := analyticsCandidateMessagesSQL(ph, includeContent, lengthExpr)
 		rows, err := s.backend.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -52,8 +54,8 @@ func (s *Analytics) readMessageScope(ctx context.Context, sessionIDs []string, f
 	return bySession, nil
 }
 
-func (s *Analytics) analyticsUsageOutput(ctx context.Context, scope db.MessageScope, f db.AnalyticsFilter) (db.UsageOutput, error) {
-	output := make(db.UsageOutput)
+func (s *Analytics) analyticsUsageOutput(ctx context.Context, scope analyticsdb.MessageScope, f db.AnalyticsFilter) (analyticsdb.UsageOutput, error) {
+	output := make(analyticsdb.UsageOutput)
 	flt := f.MessageScopeFilter()
 	loc := analyticsLocation(f.Timezone)
 	ids := db.SortedKeys(scope)
@@ -62,7 +64,7 @@ func (s *Analytics) analyticsUsageOutput(ctx context.Context, scope db.MessageSc
 	}
 	if err := s.backend.VisitSessionIDSets(ctx, ids, func(ctx context.Context, ph string, args []any) error {
 		rows, err := s.backend.QueryContext(ctx, `
-			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+db.UsageOutputSQL(ph), append(args, args...)...)
+			SELECT u.session_id, u.model, u.source, u.output_tokens, COALESCE(u.occurred_at, s.started_at)`+analyticsdb.UsageOutputSQL(ph), append(args, args...)...)
 		if err != nil {
 			return fmt.Errorf("querying analytics usage output: %w", err)
 		}

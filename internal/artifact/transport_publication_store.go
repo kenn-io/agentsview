@@ -9,20 +9,20 @@ import (
 	"strings"
 	"sync"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
 type artifactPublicationAuthority interface {
 	GetArtifactCheckpointHead(
 		context.Context,
 		string,
-	) (db.ArtifactCheckpointHead, bool, error)
+	) (artifactdb.ArtifactCheckpointHead, bool, error)
 	ArtifactPublicationPage(
 		context.Context,
 		string,
 		string,
 		int,
-	) ([]db.ArtifactPublication, int64, bool, error)
+	) ([]artifactdb.ArtifactPublication, int64, bool, error)
 }
 
 var errArtifactPublicationPageBoundary = errors.New(
@@ -37,7 +37,7 @@ type authoritativePublicationStore struct {
 
 	authority artifactPublicationAuthority
 	origin    string
-	head      db.ArtifactCheckpointHead
+	head      artifactdb.ArtifactCheckpointHead
 }
 
 func newAuthoritativePublicationStore(
@@ -204,7 +204,7 @@ func (s *authoritativePublicationStore) folderTransportPage(
 type folderTransportPageCache struct {
 	kindIndex        int
 	loaded           bool
-	publications     []db.ArtifactPublication
+	publications     []artifactdb.ArtifactPublication
 	publicationIndex int
 	more             bool
 	pageBoundary     bool
@@ -376,11 +376,11 @@ func (s *authoritativePublicationStore) currentFolderPublication(
 	ctx context.Context,
 	cursor folderPushCursor,
 	cache *folderTransportPageCache,
-) (db.ArtifactPublication, bool, error) {
+) (artifactdb.ArtifactPublication, bool, error) {
 	if !cache.loaded || cache.kindIndex != cursor.KindIndex {
 		if cache.pageBoundary && cache.kindIndex == cursor.KindIndex {
 			cache.pageBoundary = false
-			return db.ArtifactPublication{}, false,
+			return artifactdb.ArtifactPublication{}, false,
 				errArtifactPublicationPageBoundary
 		}
 		page, revision, more, err := s.authority.ArtifactPublicationPage(
@@ -390,7 +390,7 @@ func (s *authoritativePublicationStore) currentFolderPublication(
 			transportStorePageSize,
 		)
 		if err != nil {
-			return db.ArtifactPublication{}, false, err
+			return artifactdb.ArtifactPublication{}, false, err
 		}
 		if err := validateArtifactPublicationPage(
 			page,
@@ -399,10 +399,10 @@ func (s *authoritativePublicationStore) currentFolderPublication(
 			s.origin,
 			cursor.PublicationSessionID,
 		); err != nil {
-			return db.ArtifactPublication{}, false, err
+			return artifactdb.ArtifactPublication{}, false, err
 		}
 		if len(page) == 0 && more {
-			return db.ArtifactPublication{}, false, fmt.Errorf(
+			return artifactdb.ArtifactPublication{}, false, fmt.Errorf(
 				"%w: empty artifact publication page has continuation",
 				ErrArtifactConflict,
 			)
@@ -416,7 +416,7 @@ func (s *authoritativePublicationStore) currentFolderPublication(
 		cache.segments = nil
 	}
 	if cache.publicationIndex >= len(cache.publications) {
-		return db.ArtifactPublication{}, false, nil
+		return artifactdb.ArtifactPublication{}, false, nil
 	}
 	return cache.publications[cache.publicationIndex], true, nil
 }
@@ -497,7 +497,7 @@ type publicationPageCursor struct {
 	origin           string
 	expectedRevision int64
 	afterSessionID   string
-	page             []db.ArtifactPublication
+	page             []artifactdb.ArtifactPublication
 	index            int
 	more             bool
 	pageBoundary     bool
@@ -506,16 +506,16 @@ type publicationPageCursor struct {
 
 func (c *publicationPageCursor) current(
 	ctx context.Context,
-) (db.ArtifactPublication, bool, error) {
+) (artifactdb.ArtifactPublication, bool, error) {
 	if c.index < len(c.page) {
 		return c.page[c.index], true, nil
 	}
 	if c.exhausted {
-		return db.ArtifactPublication{}, false, nil
+		return artifactdb.ArtifactPublication{}, false, nil
 	}
 	if c.pageBoundary {
 		c.pageBoundary = false
-		return db.ArtifactPublication{}, false,
+		return artifactdb.ArtifactPublication{}, false,
 			errArtifactPublicationPageBoundary
 	}
 	page, revision, more, err := c.authority.ArtifactPublicationPage(
@@ -525,7 +525,7 @@ func (c *publicationPageCursor) current(
 		transportStorePageSize,
 	)
 	if err != nil {
-		return db.ArtifactPublication{}, false, err
+		return artifactdb.ArtifactPublication{}, false, err
 	}
 	if err := validateArtifactPublicationPage(
 		page,
@@ -534,17 +534,17 @@ func (c *publicationPageCursor) current(
 		c.origin,
 		c.afterSessionID,
 	); err != nil {
-		return db.ArtifactPublication{}, false, err
+		return artifactdb.ArtifactPublication{}, false, err
 	}
 	if len(page) == 0 {
 		if more {
-			return db.ArtifactPublication{}, false, fmt.Errorf(
+			return artifactdb.ArtifactPublication{}, false, fmt.Errorf(
 				"%w: empty artifact publication page has continuation",
 				ErrArtifactConflict,
 			)
 		}
 		c.exhausted = true
-		return db.ArtifactPublication{}, false, nil
+		return artifactdb.ArtifactPublication{}, false, nil
 	}
 	c.page = page
 	c.index = 0
@@ -713,7 +713,7 @@ func (i *publicationSegmentIterator) Close() error {
 }
 
 func validateArtifactPublicationPage(
-	publications []db.ArtifactPublication,
+	publications []artifactdb.ArtifactPublication,
 	revision int64,
 	expectedRevision int64,
 	origin string,

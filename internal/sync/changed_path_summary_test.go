@@ -1,39 +1,19 @@
 package sync
 
 import (
-	"bytes"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
-	gosync "sync"
 	"testing"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type summaryLogBuffer struct {
-	mu  gosync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *summaryLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *summaryLogBuffer) take() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	out := b.buf.String()
-	b.buf.Reset()
-	return out
-}
 
 // summaryStep is one changed-path event: an optional file change, then a sync
 // of the session path, then the summary the pass must log.
@@ -84,7 +64,7 @@ func TestChangedPathPassLogsSummary(t *testing.T) {
 					"rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 				require.NoError(t, os.WriteFile(
-					path, []byte(codexParityTranscript(uuid)), 0o644,
+					path, []byte(syncfixture.CodexParityTranscript(uuid)), 0o644,
 				))
 				return path
 			},
@@ -197,13 +177,10 @@ func TestChangedPathPassLogsSummary(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 
-			var logs summaryLogBuffer
-			previous := log.Writer()
-			log.SetOutput(&logs)
-			t.Cleanup(func() { log.SetOutput(previous) })
+			logs := testutil.CaptureLog(t)
 
 			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{otherPath}))
-			assert.Contains(t, logs.take(),
+			assert.Contains(t, logs.Take(),
 				"sync: changed paths: 1 path(s) matched 0 source(s): "+
 					"0 updated, 0 unchanged, 0 with errors; "+
 					"0 source(s) read to check their content (0 B)",
@@ -214,7 +191,7 @@ func TestChangedPathPassLogsSummary(t *testing.T) {
 					require.NoError(t, os.Chmod(sessionPath, 0o444))
 					t.Cleanup(func() { _ = os.Chmod(sessionPath, 0o644) })
 				}
-				logs.take()
+				logs.Take()
 				require.NoError(t, engine.SyncPathsContext(
 					t.Context(), []string{sessionPath},
 				), step.name)
@@ -222,7 +199,7 @@ func TestChangedPathPassLogsSummary(t *testing.T) {
 				if step.updated {
 					updated, unchanged = 1, 0
 				}
-				assert.Contains(t, logs.take(), fmt.Sprintf(
+				assert.Contains(t, logs.Take(), fmt.Sprintf(
 					"sync: changed paths: 1 path(s) matched 1 source(s): "+
 						"%d updated, %d unchanged, 0 with errors; "+
 						"%d source(s) read to check their content (%s)",

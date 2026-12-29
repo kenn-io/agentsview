@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-28
+last_edited: 2026-12-29
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -157,6 +157,10 @@ The latest release is
 
 **Bug fixes**
 
+- Keep saved chats, pins, stars, and names while a transcript holds no messages.
+  New messages Claude or Codex later write to that file can replace the saved
+  ones. Factory, CodeBuddy, Grok, Junie, Tau, and the Hermes and Augure Desktop
+  databases still follow their own rules.
 - Hosted raw upload no longer recopies unchanged Goose, Crush, or other
   SQLite-backed databases every two seconds while the agent is closed.
 - Claude fast mode requests now cost what fast mode charges, including in

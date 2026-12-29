@@ -9,7 +9,8 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -26,10 +27,10 @@ func newFrictionGroupsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return cliValidationError(errors.New("--format must be table or json"), "")
+				return cli.ValidationError(errors.New("--format must be table or json"), "")
 			}
-			if limit < 1 || limit > db.MaxFrictionListLimit {
-				return cliValidationError(fmt.Errorf("--limit must be between 1 and %d", db.MaxFrictionListLimit), "")
+			if limit < 1 || limit > frictiondb.MaxFrictionListLimit {
+				return cli.ValidationError(fmt.Errorf("--limit must be between 1 and %d", frictiondb.MaxFrictionListLimit), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {
@@ -47,13 +48,13 @@ func newFrictionGroupsCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&sessionID, "session", "", "Only calls in this session ID")
-	cmd.Flags().IntVar(&limit, "limit", db.DefaultFrictionListLimit, "Maximum groups to display (1–1000)")
+	cmd.Flags().IntVar(&limit, "limit", frictiondb.DefaultFrictionListLimit, "Maximum groups to display (1–1000)")
 	cmd.Flags().StringVar(&format, "format", "table", "Output format: table or json")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON (alias for --format json)")
 	return cmd
 }
 
-func printFrictionGroups(out io.Writer, groups []db.FrictionErrorGroup) error {
+func printFrictionGroups(out io.Writer, groups []frictiondb.FrictionErrorGroup) error {
 	if len(groups) == 0 {
 		_, err := fmt.Fprintln(out, "(no current friction error groups)")
 		return err

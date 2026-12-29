@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -59,7 +60,7 @@ func TestCheckDeploymentSessionAccess(t *testing.T) {
 			}
 			require.ErrorIs(t, err, fs.ErrPermission)
 			require.ErrorContains(t, err, "cannot read any claude sessions in "+root)
-			assert.Contains(t, deploymentPermissionHint(err), "--user UID:GID")
+			assert.Contains(t, cli.DeploymentPermissionHint(err), "--user UID:GID")
 		})
 	}
 }
@@ -82,7 +83,7 @@ func TestDeploymentDataDirPermissionHint(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		err := executeCLIWithLegacyFlagCompat([]string{"session", "list"}, &stdout, &stderr)
 		require.ErrorIs(t, err, fs.ErrPermission)
-		reportCLIError(err, &stderr)
+		cli.ReportError(err, &stderr)
 		assert.Contains(t, stderr.String(), tc.want)
 	}
 }

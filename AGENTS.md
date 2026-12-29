@@ -16,8 +16,14 @@ service.
   disposable cache. Schema and parser changes must migrate in place and resync
   selectively—never delete, drop, truncate, or recreate SQLite to handle
   data-version changes.
+- **Archive packages (`internal/archivedb/`, `internal/db/`):** `archivedb.DB`
+  is the open archive that the daemon and CLI pass around. It combines the
+  core in `internal/db` with query areas such as `internal/db/usagedb` and
+  `internal/db/searchdb`. Put a query in its area, and only connections,
+  schema, and session writes in the core; see
+  [Archive packages](docs/agents/storage.md#archive-packages).
 - **Single-process daemon (`cmd/agentsview/`, `internal/sync/`,
-  `internal/parser/`, `internal/server/`):** Session discovery, file watching,
+  `internal/filewatch/`, `internal/parser/`, `internal/server/`):** Session discovery, file watching,
   fallback polling, incremental parsing, usage-cache backfill, and the
   HTTP/SSE API share one process. The embedded Svelte 5 UI (`frontend/`), CLI
   commands, MCP tools, and Tauri desktop app (`desktop/`) talk to this daemon
@@ -29,9 +35,10 @@ service.
   read-only serving. Shared replica catalog, analytics, and transcript read
   contracts live in `internal/readbase/` so mirror backends stay aligned with
   SQLite behavior.
-- **Full-text and semantic search (`internal/db/`, `internal/vector/`):**
-  Full-text search relies on SQLite FTS5 (`-tags fts5`), with optional local
-  embeddings for semantic and hybrid search.
+- **Full-text and semantic search (`internal/db/searchdb/`,
+  `internal/vector/`):** Full-text search relies on SQLite FTS5
+  (`-tags fts5`), with optional local embeddings for semantic and hybrid
+  search.
 - **Local-first trust and privacy:** The daemon binds loopback by default and
   validates `Host` headers against DNS rebinding. Because real archives hold
   private codebases, prompts, and credentials, tracked code, tests, fixtures,

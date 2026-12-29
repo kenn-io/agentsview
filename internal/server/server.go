@@ -23,13 +23,15 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/httputil"
@@ -142,7 +144,7 @@ type Server struct {
 	onDemandReconfigureMu gosync.Mutex
 	// pushTurn lets one archive push run at a time.
 	pushTurn              pushTurn
-	db                    db.Store
+	db                    archivedb.Store
 	activityReports       *activityReportCache
 	assetCache            *assetCache
 	activityReportFlights *kept.Flights[activity.CandidateArtifacts]
@@ -152,7 +154,7 @@ type Server struct {
 	onDemandClosed        bool
 	sessions              service.SessionService
 	broadcaster           *Broadcaster
-	syncInterval          *sync.IntervalOverride
+	syncInterval          *filewatch.IntervalOverride
 	mux                   *http.ServeMux
 	api                   huma.API
 	httpSrv               *http.Server
@@ -278,7 +280,7 @@ type Server struct {
 	rawSyncUploads    RawSyncUploads
 	rawSyncJobHealth  RawSyncJobHealth
 
-	ensurePricing func(context.Context, *db.DB) error
+	ensurePricing func(context.Context, *archivedb.DB) error
 }
 
 type insightGenerationOptionsContextKey struct{}
@@ -305,7 +307,7 @@ func (s *Server) defaultInsightGenerateStream(
 
 // New creates a new Server.
 func New(
-	cfg config.Config, database db.Store, engine *sync.Engine,
+	cfg config.Config, database archivedb.Store, engine *sync.Engine,
 	opts ...Option,
 ) *Server {
 	dist, err := web.Assets()
@@ -313,7 +315,7 @@ func New(
 		log.Fatalf("embedded frontend not found: %v", err)
 	}
 
-	// Pick the backend that matches the concrete store. A local *db.DB uses
+	// Pick the backend that matches the concrete store. A local *archivedb.DB uses
 	// the direct backend even when the sync engine is nil; direct Sync already
 	// returns db.ErrReadOnly without an engine, while read APIs such as stats
 	// still need the local handle. Non-SQLite stores use the generic read-only
@@ -324,7 +326,7 @@ func New(
 		service.WithLocalMachine(cfg.LocalSessionMachine()),
 	}
 	var sessions service.SessionService
-	if local, ok := database.(*db.DB); ok {
+	if local, ok := database.(*archivedb.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
 		sessions = service.NewDirectBackend(
 			local, engine, append(backendOptions, service.WithT3Code(cfg.T3StateDB))...,
@@ -365,7 +367,7 @@ func New(
 	if s.kata == nil {
 		// Only a local SQLite archive with no PG push target is its own hub.
 		// pg serve passes its own hub Conn; read-only replicas are not hubs.
-		_, local := database.(*db.DB)
+		_, local := database.(*archivedb.DB)
 		hub := local && filing.EligibleHost(false, cfg.HasPGPushTarget())
 		s.kata = kata.NewConn(kata.ConfigFrom(cfg.Kata, hub))
 	}
@@ -622,12 +624,12 @@ func WithBroadcaster(b *Broadcaster) Option {
 // WithSyncIntervalOverride lets connected change-stream subscribers and open
 // web UIs shorten the minimum interval between watcher-triggered syncs that
 // share override.
-func WithSyncIntervalOverride(override *sync.IntervalOverride) Option {
+func WithSyncIntervalOverride(override *filewatch.IntervalOverride) Option {
 	return func(s *Server) { s.syncInterval = override }
 }
 
 // holdSyncInterval keeps watcher-triggered syncs at most d apart until the
-// returned release runs; sync.LiveInterval asks for each watcher's live
+// returned release runs; filewatch.LiveInterval asks for each watcher's live
 // interval. A server without a shared override holds nothing.
 func (s *Server) holdSyncInterval(d time.Duration) (release func()) {
 	if s.syncInterval == nil {
@@ -852,8 +854,8 @@ func WithMemoryRefreshRequester(fn func()) Option {
 // The daemon injects this runner so the command shares the archive-wide
 // maintenance barrier with sync and resync.
 type LocalCompactRunner func(
-	ctx context.Context, options db.CompactOptions,
-) (db.CompactResult, error)
+	ctx context.Context, options rebuilddb.CompactOptions,
+) (rebuilddb.CompactResult, error)
 
 // WithLocalCompactRunner injects the daemon-managed compact runner.
 func WithLocalCompactRunner(r LocalCompactRunner) Option {
@@ -1170,7 +1172,7 @@ func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 				w.Header().Set(apiclient.ArchiveStaleHeader, "true")
 				// Session sync returns its stale-archive conflict through the route.
 				if archiveWriteRequest(r) && (s.archiveStale() && r.URL.Path != "/api/v1/sessions/sync" || scopedPending && !s.archiveStale()) {
-					if local, ok := s.db.(*db.DB); ok && local.WriterClosed() {
+					if local, ok := s.db.(*archivedb.DB); ok && local.WriterClosed() {
 						response := writerClosedResponse(w.Header().Add, true)
 						writeError(w, response.Status, response.Message)
 						return

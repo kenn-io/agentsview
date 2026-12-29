@@ -10,13 +10,13 @@ import (
 const claudeFastStatsKey = "claude_fast_pricing_v1"
 
 // Source files may have expired, so recover speed directly from archived usage.
-func restoreClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error {
+func restoreClaudeFastPricingLocked(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	version, _, err := readUserVersion(ctx, tx)
+	version, _, err := ReadUserVersion(ctx, tx)
 	if err != nil || version >= 277 {
 		return err
 	}
@@ -37,7 +37,7 @@ func restoreClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error 
 	if err != nil {
 		return fmt.Errorf("restoring Claude fast pricing: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func restoreClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error 
 		if changed[id] {
 			continue
 		}
-		if err := bumpTranscriptRevisionTx(tx, id); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, id); err != nil {
 			return err
 		}
 		changed[id] = true

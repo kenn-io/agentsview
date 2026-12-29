@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // insertRetiredPrices adds price records under digests no read prices with,
@@ -43,7 +43,7 @@ func TestUsageVersionIgnoresOtherDigestsPrices(t *testing.T) {
 	_, syncer, store := newPreparedUsageStore(t)
 	require.NoError(t, syncer.syncModelPricing(t.Context()))
 	runPreparedUsageRefresh(t, store)
-	f := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	f := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	before := readPreparedUsage(t, store, f)
 	_, results := usageQueryCounts(t, store)
 

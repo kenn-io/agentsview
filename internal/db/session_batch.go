@@ -21,7 +21,7 @@ import (
 // complete message set to store, the computed signal values,
 // and the data version to stamp after messages are written.
 type SessionBatchWrite struct {
-	artifactImport          bool
+	ArtifactImport          bool
 	ExternalParentSessionID *string
 	CodexForkState          *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
@@ -113,7 +113,7 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 		write.Signals.ToolObservations = []ToolObservation{}
 	}
 	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages)
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		write.Signals = usageOnlySignalUpdate()
 		write.Findings = nil
 		write.SkipSignalUpdates = false
@@ -121,15 +121,15 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 	return write
 }
 
-func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
+func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
 	write = db.storageSessionBatchWrite(write)
-	if !db.usageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
+	if !db.UsageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
 		// The sender's signals were computed from content this archive discards.
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
 		write.SkipSignalUpdates = false
 	}
-	if !db.usageOnlyStorage() && db.importedSignals != nil {
+	if !db.UsageOnlyStorage() && db.importedSignals != nil {
 		signals, findings := db.importedSignals(write.Session, write.Messages)
 		if db.ArchiveContent().OmitsToolContent() {
 			signals = SessionSignalUpdate{SecretLeakCount: signals.SecretLeakCount, SecretsRulesVersion: signals.SecretsRulesVersion}
@@ -236,27 +236,27 @@ type SessionBatchResult struct {
 	Errors          []error
 }
 
-type contextTransaction struct {
-	ctx context.Context
-	tx  *sql.Tx
+type ContextTransaction struct {
+	Ctx context.Context
+	Tx  *sql.Tx
 }
 
-func (tx contextTransaction) Exec(
+func (tx ContextTransaction) Exec(
 	query string, args ...any,
 ) (sql.Result, error) {
-	return tx.tx.ExecContext(tx.ctx, query, args...)
+	return tx.Tx.ExecContext(tx.Ctx, query, args...)
 }
 
-func (tx contextTransaction) Query(
+func (tx ContextTransaction) Query(
 	query string, args ...any,
 ) (*sql.Rows, error) {
-	return tx.tx.QueryContext(tx.ctx, query, args...)
+	return tx.Tx.QueryContext(tx.Ctx, query, args...)
 }
 
-func (tx contextTransaction) QueryRow(
+func (tx ContextTransaction) QueryRow(
 	query string, args ...any,
 ) *sql.Row {
-	return tx.tx.QueryRowContext(tx.ctx, query, args...)
+	return tx.Tx.QueryRowContext(tx.Ctx, query, args...)
 }
 
 type transactionQueries interface {
@@ -286,27 +286,27 @@ func (db *DB) WriteSessionBatchContext(
 	writes []SessionBatchWrite,
 ) (SessionBatchResult, error) {
 	var result SessionBatchResult
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return result, err
 	}
 	if len(writes) == 0 {
 		return result, nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return result, fmt.Errorf("beginning batch tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	ctxTx := contextTransaction{ctx: ctx, tx: tx}
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	ctxTx := ContextTransaction{Ctx: ctx, Tx: tx}
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
 	for i, write := range writes {
-		write, err = sanitizeSessionBatchWriteContext(ctx, write)
+		write, err = SanitizeSessionBatchWriteContext(ctx, write)
 		if err != nil {
 			return result, err
 		}
@@ -318,8 +318,8 @@ func (db *DB) WriteSessionBatchContext(
 			)
 		}
 
-		var sessionRecallRevocations recallEvidenceRevocationEvents
-		messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
+		var sessionRecallRevocations RecallEvidenceRevocationEvents
+		messagesWritten, copyID, err := db.WriteSessionBatchPreservingPinsTx(ctx, tx, ctxTx, write, &sessionRecallRevocations)
 		switch {
 		case err == nil:
 			if _, err := ctxTx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
@@ -367,12 +367,12 @@ func (db *DB) WriteSessionBatchContext(
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("committing batch tx: %w", err)
 	}
-	db.notifyUsageSessions(writtenUsageIDs)
-	pendingRecallRevocations.flush()
+	db.NotifyUsageSessions(writtenUsageIDs)
+	pendingRecallRevocations.Flush()
 	return result, nil
 }
 
-func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents) (int, string, error) {
+func (db *DB) WriteSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, write SessionBatchWrite, pending *RecallEvidenceRevocationEvents) (int, string, error) {
 	var count int
 	if write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
@@ -380,11 +380,11 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	if count == 0 {
-		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil)
+		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), nil)
 		return n, "", err
 	}
 	var prior sessionCopyData
-	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &prior)
+	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), &prior)
 	if err != nil || len(prior.pins) == 0 {
 		return n, "", err
 	}
@@ -405,7 +405,7 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	}
 	copyID, err := db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, prior, pending)
 	if err == nil {
-		_, err = linkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID, copyID})
+		_, err = LinkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID, copyID})
 	}
 	return n, copyID, err
 }
@@ -418,22 +418,22 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	beforeCommit ...func() error,
 ) (SessionBatchResult, error) {
 	var result SessionBatchResult
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return result, err
 	}
 	if len(writes) == 0 {
 		return result, nil
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return result, fmt.Errorf("beginning batch tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
 	// First for all sessions, because a write also saves images to disk, which a
@@ -446,12 +446,12 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		}
 	}
 	for i, write := range writes {
-		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
+		sanitized, err := SanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
 		var copyID string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -482,7 +482,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		}
 	}
 
-	if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
+	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
 		return result, err
 	}
 
@@ -498,12 +498,12 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("committing batch tx: %w", err)
 	}
-	db.notifyUsageSessions(writtenUsageIDs)
-	pendingRecallRevocations.flush()
+	db.NotifyUsageSessions(writtenUsageIDs)
+	pendingRecallRevocations.Flush()
 	return result, nil
 }
 
-func sanitizeSessionBatchWriteContext(
+func SanitizeSessionBatchWriteContext(
 	ctx context.Context, write SessionBatchWrite,
 ) (SessionBatchWrite, error) {
 	messages := write.Messages
@@ -647,7 +647,7 @@ func (db *DB) writeOneSessionBatchTx(
 	tx *sql.Tx,
 	queries transactionQueries,
 	write SessionBatchWrite,
-	pendingRecallRevocations *recallEvidenceRevocationEvents,
+	pendingRecallRevocations *RecallEvidenceRevocationEvents,
 	usageOnly bool,
 	prior *sessionCopyData,
 ) (int, error) {
@@ -656,15 +656,15 @@ func (db *DB) writeOneSessionBatchTx(
 		return 0, err
 	}
 	replaceMessages := write.ReplaceMessages ||
-		upsertResult.sourceMissing ||
+		upsertResult.SourceMissing ||
 		(write.ReplaceIfStale && upsertResult.stale)
-	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
+	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
 		queries, write.Session.ID,
 	)
 	if err != nil {
 		return 0, err
 	}
-	sessionExists := !upsertResult.inserted
+	sessionExists := !upsertResult.Inserted
 	replacementTranscriptChanged := false
 	var stored []Message
 	if replaceMessages && sessionExists {
@@ -700,8 +700,8 @@ func (db *DB) writeOneSessionBatchTx(
 			ApplyToolObservations(msgs, write.Signals.ToolObservations)
 		}
 		carry := carryRepositoryTouches
-		if write.artifactImport {
-			carry = saveObservedRepositoryTouches
+		if write.ArtifactImport {
+			carry = SaveObservedRepositoryTouches
 		}
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
@@ -772,7 +772,7 @@ func (db *DB) writeOneSessionBatchTx(
 			}
 		}
 		msgs = messagesAfterOrdinal(msgs, maxOrd)
-		if err := reconcileConversationMessagesTx(queries, write.Session.ID, msgs, false, usageOnly); err != nil {
+		if err := ReconcileConversationMessagesTx(queries, write.Session.ID, msgs, false, usageOnly); err != nil {
 			return 0, err
 		}
 	}
@@ -800,7 +800,7 @@ func (db *DB) writeOneSessionBatchTx(
 		}
 	}
 	if completed > 0 {
-		active, err := conversationExportActiveTx(queries)
+		active, err := ConversationExportActiveTx(queries)
 		if err != nil {
 			return 0, err
 		}
@@ -808,7 +808,7 @@ func (db *DB) writeOneSessionBatchTx(
 			if err := withdrawConversationRowsTx(ctx, tx, "session_id = ?", write.Session.ID); err != nil {
 				return 0, err
 			}
-			if err := refreshConversationMessagesFromArchiveTx(
+			if err := RefreshConversationMessagesFromArchiveTx(
 				ctx, tx, "session_id = ?", write.Session.ID,
 			); err != nil {
 				return 0, err
@@ -820,7 +820,7 @@ func (db *DB) writeOneSessionBatchTx(
 		return 0, err
 	}
 	if transcriptChanged {
-		bump := bumpTranscriptRevisionTx
+		bump := BumpTranscriptRevisionTx
 		if !sessionExists {
 			bump = bumpInsertedTranscriptRevisionTx
 		}
@@ -837,8 +837,8 @@ func (db *DB) writeOneSessionBatchTx(
 			if err := refreshSessionPromptPRLinksFromMessagesTx(ctx, queries, write.Session.ID, write.Messages); err != nil {
 				return 0, err
 			}
-		} else if completed > 0 || upsertResult.structuredPRLinksChanged {
-			if err := refreshSessionPromptPRLinksTx(ctx, queries, write.Session.ID); err != nil {
+		} else if completed > 0 || upsertResult.StructuredPRLinksChanged {
+			if err := RefreshSessionPromptPRLinksTx(ctx, queries, write.Session.ID); err != nil {
 				return 0, err
 			}
 		} else if err := appendSessionPromptPRLinksTx(ctx, queries, write.Session.ID, msgs); err != nil {
@@ -848,7 +848,7 @@ func (db *DB) writeOneSessionBatchTx(
 	if imageDiff != nil {
 		err = refreshMessageDiffImageTextTx(queries, write.Session.ID, *imageDiff, true)
 	} else if !sessionExists || replaceMessages || filled > 0 || completed > 0 {
-		err = refreshImageTextOccurrencesTx(queries, write.Session.ID)
+		err = RefreshImageTextOccurrencesTx(queries, write.Session.ID)
 	} else {
 		err = refreshIncrementalImageTextOccurrencesTx(queries, write.Session.ID, msgs, nil)
 	}
@@ -857,7 +857,7 @@ func (db *DB) writeOneSessionBatchTx(
 	}
 	_, diffWrites := diffPlan.firstWrittenOrdinal()
 	if (replaceMessages && sessionExists && (!useDiff || diffWrites)) || filled > 0 || completed > 0 {
-		if err := reconcileRecallEvidenceForSessionTx(
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx,
 			tx,
 			write.Session.ID,
@@ -867,7 +867,7 @@ func (db *DB) writeOneSessionBatchTx(
 		}
 	}
 	if replaceMessages {
-		if err := restorePinsTx(
+		if err := RestorePinsTx(
 			queries, write.Session.ID, pins,
 		); err != nil {
 			return 0, err
@@ -876,7 +876,7 @@ func (db *DB) writeOneSessionBatchTx(
 		// no longer incremental-append skew. The append-only branch
 		// (ReplaceMessages=false) deliberately leaves the marker untouched so
 		// earlier incrementally written rows stay flagged for parse-diff.
-		if err := resetIncrementalMarkerTx(queries, write.Session.ID); err != nil {
+		if err := ResetIncrementalMarkerTx(queries, write.Session.ID); err != nil {
 			return 0, err
 		}
 	}
@@ -884,7 +884,7 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := clearUsageOnlyTextTx(queries, write.Session.ID); err != nil {
 			return 0, err
 		}
-	} else if err := updateSessionAutomationFromMessagesTx(
+	} else if err := UpdateSessionAutomationFromMessagesTx(
 		queries, write.Session.ID,
 	); err != nil {
 		return 0, err
@@ -909,7 +909,7 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := updateSessionSignalsTx(queries, write.Session.ID, write.Signals); err != nil {
 			return 0, err
 		}
-		if err := replaceSecretFindingsTx(queries, write.Session.ID, write.Findings,
+		if err := ReplaceSecretFindingsTx(queries, write.Session.ID, write.Findings,
 			write.Signals.SecretLeakCount, write.Signals.SecretsRulesVersion); err != nil {
 			return 0, err
 		}
@@ -929,7 +929,7 @@ func (db *DB) writeOneSessionBatchTx(
 			}
 		}
 	}
-	if err := enqueueArtifactExportIfGenerationUnchangedTx(
+	if err := EnqueueArtifactExportIfGenerationUnchangedTx(
 		queries, write.Session.ID, queueGenerationBefore, queueExistedBefore,
 	); err != nil {
 		return 0, err
@@ -970,7 +970,7 @@ func sessionMessageRowsTx(
 		)
 	}
 	defer rows.Close()
-	msgs, scanErr := scanMessages(rows)
+	msgs, scanErr := ScanMessages(rows)
 	closeErr := rows.Close()
 	if scanErr != nil {
 		return nil, scanErr
@@ -1213,9 +1213,9 @@ func messagesAfterOrdinal(msgs []Message, maxOrd int) []Message {
 	return nil
 }
 
-func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) (sessionUpsertResult, error) {
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
-		return sessionUpsertResult{}, err
+func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) (SessionUpsertResult, error) {
+	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
+		return SessionUpsertResult{}, err
 	}
 
 	if strings.TrimSpace(write.Session.GitBranch) == "" {
@@ -1225,27 +1225,27 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 			fallbackBranch = strings.TrimSpace(write.IdentityObservation.GitBranch)
 		}
 		var err error
-		if write.Session.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, write.Session.ID, write.Session.Agent, fallbackBranch); err != nil {
-			return sessionUpsertResult{}, err
+		if write.Session.GitBranch, err = ResolveSessionGitBranchTx(ctx, tx, write.Session.ID, write.Session.Agent, fallbackBranch); err != nil {
+			return SessionUpsertResult{}, err
 		}
 	}
 
-	upsertResult, err := upsertSessionExec(ctx, tx,
+	upsertResult, err := UpsertSessionExec(ctx, tx,
 		write.Session,
 		true,
 	)
 	if err != nil {
-		return sessionUpsertResult{}, err
+		return SessionUpsertResult{}, err
 	}
 	if err := recordArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
-		return sessionUpsertResult{}, err
+		return SessionUpsertResult{}, err
 	}
 	return upsertResult, nil
 }
 
-func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult sessionUpsertResult) error {
+func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queries transactionQueries, write SessionBatchWrite, upsertResult SessionUpsertResult) error {
 	if write.IdentityObservation.Project != "" {
-		normalized, err := normalizeProjectIdentityObservation(
+		normalized, err := NormalizeProjectIdentityObservation(
 			write.IdentityObservation,
 		)
 		if err != nil {
@@ -1269,15 +1269,15 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			snapshotProject = *write.IdentitySnapshotProject
 			allowCorrection = true
 		}
-		_, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+		_, err := db.UpsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			ctx, tx, write.IdentityObservation, snapshotProject,
-			upsertResult.inserted, allowCorrection, write.Session.RecordedProject,
+			upsertResult.Inserted, allowCorrection, write.Session.RecordedProject,
 		)
 		if err != nil {
 			return err
 		}
 	}
-	if err := upsertResult.reconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
+	if err := upsertResult.ReconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
 		return err
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {
@@ -1290,18 +1290,18 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			return fmt.Errorf("recording Codex cloud account: %w", err)
 		}
 	}
-	if err := replaceSessionUsageEventsTx(
+	if err := ReplaceSessionUsageEventsTx(
 		queries, write.Session.ID, write.UsageEvents, false,
 	); err != nil {
 		return err
 	}
-	if err := replaceSessionPlanUsageTx(
+	if err := ReplaceSessionPlanUsageTx(
 		queries, write.Session.ID, write.PlanUsage, false,
 	); err != nil {
 		return err
 	}
 	if write.ReplaceSessionTotal {
-		if err := replaceSessionUsageTotalTx(
+		if err := ReplaceSessionUsageTotalTx(
 			queries, write.Session.ID, write.SessionTotal, false,
 		); err != nil {
 			return err

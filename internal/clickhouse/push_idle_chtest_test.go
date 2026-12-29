@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -81,11 +82,11 @@ func TestChangeTriggeredPushWritesNothingWhenArchiveUnchanged(t *testing.T) {
 func TestChangeTriggeredPushWritesLocalChanges(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		change func(t *testing.T, local *db.DB)
+		change func(t *testing.T, local *archivedb.DB)
 		landed func(t *testing.T, conn *sql.DB) bool
 	}{
 		"new message": {
-			change: func(t *testing.T, local *db.DB) {
+			change: func(t *testing.T, local *archivedb.DB) {
 				appendMessage(t, local, fixtureBetaID, "beta again", "2026-01-11T00:01:00.000Z")
 			},
 			landed: func(t *testing.T, conn *sql.DB) bool {
@@ -96,7 +97,7 @@ func TestChangeTriggeredPushWritesLocalChanges(t *testing.T) {
 			},
 		},
 		"star": {
-			change: func(t *testing.T, local *db.DB) {
+			change: func(t *testing.T, local *archivedb.DB) {
 				ok, err := local.StarSession(t.Context(), fixtureBetaID)
 				require.NoError(t, err)
 				require.True(t, ok)
@@ -109,7 +110,7 @@ func TestChangeTriggeredPushWritesLocalChanges(t *testing.T) {
 			},
 		},
 		"deleted session": {
-			change: func(t *testing.T, local *db.DB) {
+			change: func(t *testing.T, local *archivedb.DB) {
 				require.NoError(t, local.DeleteSession(t.Context(), fixtureBetaID))
 			},
 			landed: func(t *testing.T, conn *sql.DB) bool {

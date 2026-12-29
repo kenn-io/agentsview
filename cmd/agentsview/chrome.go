@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,6 +18,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/chromehost"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/web"
@@ -29,7 +30,7 @@ import (
 const chromeNativeHost = chromehost.NativeHost
 
 func newChromeCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "chrome", Short: "Set up browser Sync in Chrome", GroupID: groupData}
+	cmd := &cobra.Command{Use: "chrome", Short: "Set up browser Sync in Chrome", GroupID: cli.GroupData}
 	cmd.Long = "Set up the Chrome native-host integration used by browser Sync. " +
 		"Then import conversations with import --type <platform> --sync (" + browserSyncNames() + ")."
 	cmd.AddCommand(&cobra.Command{Use: "setup", Short: "Install the Chrome native host", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -55,7 +56,7 @@ func chromeSetupServing(ctx context.Context, dataDir string, srv func() *server.
 		if err != nil {
 			return "", err
 		}
-		return folder, startChromeHost(ctx, dataDir, srv())
+		return folder, daemonctl.StartChromeHost(ctx, dataDir, srv())
 	}
 }
 
@@ -316,25 +317,4 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 		return "", err
 	}
 	return folder, nil
-}
-
-// warnStaleChromeLauncher logs when chrome setup wrote a launcher that relays
-// to a different socket than this server listens on, such as the
-// ~/av-chrome-<hash> fallback that earlier builds used.
-func warnStaleChromeLauncher(dataDir, socket string) {
-	path := chromehost.LauncherPath(dataDir)
-	launcher, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		log.Printf("Chrome host launcher: %v", err)
-		return
-	}
-	if !chromehost.LauncherTargets(string(launcher), socket, runtime.GOOS) {
-		log.Printf("Chrome sync will not connect: %s points to a different socket than %s. Run `agentsview source chrome setup`, then reload the extension at chrome://extensions", path, socket)
-	}
-	if program := chromehost.MissingLauncherProgram(string(launcher)); program != "" {
-		log.Printf("Chrome launcher %s points to %s, which no longer exists. If Chrome sync won't connect, run `agentsview source chrome setup`, or click Set up Chrome in Import conversations, from the install you want to keep.", path, program)
-	}
 }

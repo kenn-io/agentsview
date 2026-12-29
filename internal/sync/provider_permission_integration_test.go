@@ -13,9 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions reproduces
@@ -28,7 +30,7 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	ctx := t.Context()
@@ -36,13 +38,13 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	// Seed two real Warp DBs: one will become unreadable, and the sibling stays
 	// readable (serving as a positive control for baseline admission + removal).
 	deniedRoot := t.TempDir()
-	deniedWarp := createWarpDB(t, deniedRoot)
-	deniedWarp.addConversation(t, "conv-denied", "2026-06-01 12:00:00", "hello from denied db")
+	deniedWarp := syncenv.CreateWarpDB(t, deniedRoot)
+	deniedWarp.AddConversation(t, "conv-denied", "2026-06-01 12:00:00", "hello from denied db")
 
 	healthyRoot := t.TempDir()
-	healthyWarp := createWarpDB(t, healthyRoot)
-	healthyWarp.addConversation(t, "conv-keep", "2026-06-01 12:00:00", "stay in healthy db")
-	healthyWarp.addConversation(t, "conv-removed", "2026-06-01 12:00:00", "will be deleted from healthy db")
+	healthyWarp := syncenv.CreateWarpDB(t, healthyRoot)
+	healthyWarp.AddConversation(t, "conv-keep", "2026-06-01 12:00:00", "stay in healthy db")
+	healthyWarp.AddConversation(t, "conv-removed", "2026-06-01 12:00:00", "will be deleted from healthy db")
 
 	// Set up healthy Claude sessions alongside the Warp roots (one stays, one
 	// will be removed as a positive control for tombstone reconciliation).
@@ -74,11 +76,11 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	seedStats := seedEngine.SyncAll(ctx, nil)
 	seedEngine.Close()
 	require.True(t, seedStats.ProcessingComplete())
-	require.NoError(t, deniedWarp.db.Close())
+	require.NoError(t, deniedWarp.DB.Close())
 
 	// Deny reads on the first Warp DB and remove the control Claude file.
-	require.NoError(t, os.Chmod(deniedWarp.path, 0o000))
-	t.Cleanup(func() { _ = os.Chmod(deniedWarp.path, 0o600) })
+	require.NoError(t, os.Chmod(deniedWarp.Path, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(deniedWarp.Path, 0o600) })
 	require.NoError(t, os.Remove(removedClaudeFile))
 
 	// Seed a pending scoped upgrade (simulating 0.48 -> 0.50).
@@ -114,7 +116,7 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	assert.True(t, engine.StartupReconciled(), "startup_pending must clear")
 	require.NotEmpty(t, stats.Warnings)
 	assert.Contains(t, strings.Join(stats.Warnings, "\n"), "warp")
-	assert.Contains(t, strings.Join(stats.Warnings, "\n"), deniedWarp.path)
+	assert.Contains(t, strings.Join(stats.Warnings, "\n"), deniedWarp.Path)
 	assert.Contains(t, strings.Join(stats.Warnings, "\n"), "disabled_agents")
 
 	pending, err = database.ScopedUpgradePending(ctx)
@@ -144,7 +146,7 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 	// has finished, import it via a plain SyncAll while deniedRoot is still
 	// unreadable, and verify its ownership baseline is flushed immediately
 	// before any ReconcileWatchRoots runs.
-	healthyWarp.addConversation(t, "conv-added-while-denied", "2026-06-01 12:05:00", "added while sibling denied")
+	healthyWarp.AddConversation(t, "conv-added-while-denied", "2026-06-01 12:05:00", "added while sibling denied")
 	repeatStats := engine.SyncAll(ctx, nil)
 	assert.Zero(t, repeatStats.Failed)
 	assert.True(t, repeatStats.ProcessingComplete())
@@ -158,7 +160,7 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 		db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
-	expectedAddedPath := parser.VirtualSourcePath(healthyWarp.path, "conv-added-while-denied")
+	expectedAddedPath := parser.VirtualSourcePath(healthyWarp.Path, "conv-added-while-denied")
 	foundBaseline := false
 	for _, row := range ownership {
 		if row.FilePath == expectedAddedPath {
@@ -175,10 +177,10 @@ func TestPermissionDeniedWarpRootCompletesUpgradeAndPreservesSessions(t *testing
 
 	// Restore read permissions on deniedRoot and delete the conversation that
 	// was synced while deniedRoot was unreadable: removal now marks source_missing_at.
-	require.NoError(t, os.Chmod(deniedWarp.path, 0o600))
-	_, err = healthyWarp.db.ExecContext(ctx, `DELETE FROM ai_queries WHERE conversation_id = 'conv-added-while-denied'`)
+	require.NoError(t, os.Chmod(deniedWarp.Path, 0o600))
+	_, err = healthyWarp.DB.ExecContext(ctx, `DELETE FROM ai_queries WHERE conversation_id = 'conv-added-while-denied'`)
 	require.NoError(t, err)
-	_, err = healthyWarp.db.ExecContext(ctx, `DELETE FROM agent_conversations WHERE conversation_id = 'conv-added-while-denied'`)
+	_, err = healthyWarp.DB.ExecContext(ctx, `DELETE FROM agent_conversations WHERE conversation_id = 'conv-added-while-denied'`)
 	require.NoError(t, err)
 	require.NoError(t, engine.ReconcileWatchRoots(ctx, []string{deniedRoot, healthyRoot, claudeRoot}, false))
 
@@ -197,27 +199,27 @@ func TestPermissionDeniedOpenCodeWALReconciliationPreservesMembers(t *testing.T)
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "proj", "/work/opencode-app")
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "proj", "/work/opencode-app")
 	seedOpenCodeSQLiteTextSession(t, oc, "proj", "sess-1", 1779012000000, 1779012030000, "p1", "a1")
 	seedOpenCodeSQLiteTextSession(t, oc, "proj", "sess-2", 1779012040000, 1779012070000, "p2", "a2")
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.True(t, stats.ProcessingComplete())
 	require.Equal(t, 2, stats.Synced)
-	require.NoError(t, oc.db.Close())
+	require.NoError(t, oc.DB.Close())
 
-	dbPath := filepath.Join(env.opencodeDir, "opencode.db")
+	dbPath := filepath.Join(env.OpencodeDir, "opencode.db")
 	walPath := dbPath + "-wal"
 	require.NoError(t, os.WriteFile(walPath, []byte("wal"), 0o600))
 	require.NoError(t, os.Chmod(dbPath, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
 
-	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), []string{walPath}, false))
+	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), []string{walPath}, false))
 
 	for _, id := range []string{"opencode:sess-1", "opencode:sess-2"} {
-		sess, err := env.db.GetSessionFull(t.Context(), id)
+		sess, err := env.DB.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, sess)
 		assert.Nil(t, sess.SourceMissingAt, "unreadable OpenCode DB must not tombstone %s on WAL reconciliation", id)
@@ -267,7 +269,7 @@ func TestPermissionDeniedFileProviderRootsDegradeGracefully(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			database, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			cfg := sync.EngineConfig{
@@ -322,7 +324,7 @@ func TestPermissionDeniedKiroRootDoesNotHideCorruptSibling(t *testing.T) {
 	corruptRoot := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(corruptRoot, "data.sqlite3"), []byte("not a sqlite database"), 0o600))
 
-	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {

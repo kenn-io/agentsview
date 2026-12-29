@@ -16,20 +16,25 @@ import (
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
 	"golang.org/x/sync/singleflight"
 )
 
-// Compile-time check: *Store satisfies db.Store.
-var _ db.Store = (*Store)(nil)
+// Compile-time check: *Store satisfies archivedb.Store.
+var _ archivedb.Store = (*Store)(nil)
 
 func (s *Store) MemoryBackendName() string { return "clickhouse" }
 
-// errNotImplemented marks db.Store methods the ClickHouse reader does not
+// errNotImplemented marks archivedb.Store methods the ClickHouse reader does not
 // serve yet. The HTTP layer surfaces it as a server error; later tasks
 // replace each stub with a real query.
 var errNotImplemented = errors.New("not implemented for the ClickHouse backend")
@@ -99,12 +104,12 @@ type Store struct {
 	sessionAggregateRows kept.Memo[CHUsageAggregateRow]
 	usageSessionRows     kept.Memo[chUsageSessionRow]
 	// topSessionTotals keeps each session's totals per top-sessions read.
-	topSessionTotals kept.Memo[db.TopSessionEntry]
+	topSessionTotals kept.Memo[usagedb.TopSessionEntry]
 	// analyticsSessionRows keeps recent analytics session listings.
 	analyticsSessionRows kept.Memo[readbase.AnalyticsSession]
 	// trendsReads keeps finished Trends reports by selection and parts fingerprint.
-	trendsReads kept.Reads[db.TrendsTermsResponse]
-	searchReads kept.Reads[db.SearchPage]
+	trendsReads kept.Reads[analyticsdb.TrendsTermsResponse]
+	searchReads kept.Reads[searchdb.SearchPage]
 	// analyticsListings shares one listing read among concurrent requests.
 	analyticsListings singleflight.Group
 	// activitySessions keeps activity pairing inputs per session version.
@@ -208,7 +213,7 @@ func NewStoreFromDB(conn *sql.DB, bulk chdriver.Conn) *Store {
 	s.dailyUsageRows.Size, s.dailyUsageRows.MaxBytes = dailyUsageRowBytes, dailyUsageRowsBytes
 	s.sessionAggregateRows.Size = aggregateRowBytes
 	s.usageSessionRows.Size = usageSessionRowBytes
-	s.topSessionTotals.Size = db.TopSessionBytes
+	s.topSessionTotals.Size = usagedb.TopSessionBytes
 	s.analyticsSessionRows.Size = analyticsSessionBytes
 	s.activityUsageSums.Size = (*readbase.ActivityUsageSums).Bytes
 	s.activitySessionListings.Size = sessionListingBytes
@@ -262,8 +267,11 @@ func (s *Store) SetCursorSecret(secret []byte) {
 	s.cursorSecret = append([]byte(nil), secret...)
 }
 
-func (s *Store) EncodeCursor(c db.SessionCursor) string {
-	data, _ := json.Marshal(c)
+func (s *Store) EncodeCursor(c db.SessionCursor) (string, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("encode session cursor: %w", err)
+	}
 	s.cursorMu.RLock()
 	secret := append([]byte(nil), s.cursorSecret...)
 	s.cursorMu.RUnlock()
@@ -271,7 +279,7 @@ func (s *Store) EncodeCursor(c db.SessionCursor) string {
 	mac.Write(data)
 	sig := mac.Sum(nil)
 	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
+		base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 func (s *Store) DecodeCursor(raw string) (db.SessionCursor, error) {
@@ -279,25 +287,25 @@ func (s *Store) DecodeCursor(raw string) (db.SessionCursor, error) {
 	if len(parts) == 1 {
 		data, err := base64.RawURLEncoding.DecodeString(parts[0])
 		if err != nil {
-			return db.SessionCursor{}, fmt.Errorf("%w: %w", db.ErrInvalidCursor, err)
+			return db.SessionCursor{}, fmt.Errorf("%w: %w", listingdb.ErrInvalidCursor, err)
 		}
 		var c db.SessionCursor
 		if err := json.Unmarshal(data, &c); err != nil {
-			return db.SessionCursor{}, fmt.Errorf("%w: %w", db.ErrInvalidCursor, err)
+			return db.SessionCursor{}, fmt.Errorf("%w: %w", listingdb.ErrInvalidCursor, err)
 		}
 		c.Total = 0
 		return c, nil
 	}
 	if len(parts) != 2 {
-		return db.SessionCursor{}, fmt.Errorf("%w: invalid format", db.ErrInvalidCursor)
+		return db.SessionCursor{}, fmt.Errorf("%w: invalid format", listingdb.ErrInvalidCursor)
 	}
 	data, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return db.SessionCursor{}, fmt.Errorf("%w: invalid payload: %w", db.ErrInvalidCursor, err)
+		return db.SessionCursor{}, fmt.Errorf("%w: invalid payload: %w", listingdb.ErrInvalidCursor, err)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return db.SessionCursor{}, fmt.Errorf("%w: invalid signature: %w", db.ErrInvalidCursor, err)
+		return db.SessionCursor{}, fmt.Errorf("%w: invalid signature: %w", listingdb.ErrInvalidCursor, err)
 	}
 	s.cursorMu.RLock()
 	secret := append([]byte(nil), s.cursorSecret...)
@@ -305,11 +313,11 @@ func (s *Store) DecodeCursor(raw string) (db.SessionCursor, error) {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write(data)
 	if !hmac.Equal(sig, mac.Sum(nil)) {
-		return db.SessionCursor{}, fmt.Errorf("%w: signature mismatch", db.ErrInvalidCursor)
+		return db.SessionCursor{}, fmt.Errorf("%w: signature mismatch", listingdb.ErrInvalidCursor)
 	}
 	var c db.SessionCursor
 	if err := json.Unmarshal(data, &c); err != nil {
-		return db.SessionCursor{}, fmt.Errorf("%w: invalid json: %w", db.ErrInvalidCursor, err)
+		return db.SessionCursor{}, fmt.Errorf("%w: invalid json: %w", listingdb.ErrInvalidCursor, err)
 	}
 	return c, nil
 }

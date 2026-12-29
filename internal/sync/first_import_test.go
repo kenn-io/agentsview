@@ -15,11 +15,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -60,17 +63,19 @@ func TestFirstImportStagedFailureLeavesNoSession(t *testing.T) {
 }
 
 func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
-	t.Parallel()
+	// The import publishes one wave of the newest sessions first, then writes
+	// batches; make both the same size, so the pauses below fall on batch ends.
+	useSmallImportWave(t)
+	wave := firstImportWaveSize
 	for _, tc := range []struct {
 		name           string
 		count, pauseAt int
 		cancel         bool
 	}{
-		{"resume", 250, 200, false},
-		{"cancel", 350, 200, true},
+		{"resume", 5 * wave / 2, 2 * wave, false},
+		{"cancel", 7 * wave / 2, 2 * wave, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			root := t.TempDir()
 			project := filepath.Join(root, "project")
 			require.NoError(t, os.MkdirAll(project, 0o755))
@@ -99,14 +104,15 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 							}
 						} else {
 							page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
-							if err == nil && len(page.Sessions) > 100 && events.CompareAndSwap(0, 1) {
+							if err == nil && len(page.Sessions) > wave && events.CompareAndSwap(0, 1) {
 								refresh <- struct{}{}
 							}
 						}
 					}),
 				})
 				t.Cleanup(engine.Close)
-				engine.workerCountOverride = 1
+				engine.writer.WorkerCountOverride = 1
+				engine.pendingBatchOverride = wave
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				done := make(chan error, 1)
@@ -119,7 +125,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 							paused <- progress.SessionsDone
 							<-resumeFirst
 						}
-						if tc.cancel && progress.Phase == PhaseSyncing && progress.SessionsDone == tc.pauseAt+batchSize {
+						if tc.cancel && progress.Phase == PhaseSyncing && progress.SessionsDone == tc.pauseAt+wave {
 							paused <- progress.SessionsDone
 							<-resumeSecond
 						}
@@ -156,7 +162,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 					unblockFirst()
 					select {
 					case got := <-paused:
-						require.Equal(t, tc.pauseAt+batchSize, got)
+						require.Equal(t, tc.pauseAt+wave, got)
 					case <-time.After(30 * time.Second):
 						require.FailNow(t, "import did not reach the second pause")
 					}
@@ -184,9 +190,9 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 				} else {
 					page, err := archive.ListSessions(t.Context(), db.SessionFilter{Limit: 300})
 					require.NoError(t, err)
-					assert.Greater(t, len(page.Sessions), 100)
+					assert.Greater(t, len(page.Sessions), wave)
 					assert.Less(t, len(page.Sessions), tc.count)
-					newer, err := archive.GetSession(t.Context(), "session-149")
+					newer, err := archive.GetSession(t.Context(), fmt.Sprintf("session-%03d", tc.count-wave-1))
 					require.NoError(t, err)
 					older, err := archive.GetSession(t.Context(), "session-000")
 					require.NoError(t, err)
@@ -219,11 +225,11 @@ func TestEmitFirstImportRefreshesSkipsEmitAfterCancel(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var emitted atomic.Int32
-		engine := &Engine{
+		engine := bareEngine(&Engine{
 			emitter: emitterFunc(func(string) {
 				emitted.Add(1)
 			}),
-		}
+		})
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
@@ -486,7 +492,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
 	}
 	forgeRoot := t.TempDir()
-	forgePath := writeProcessProviderForgeDB(t, forgeRoot)
+	forgePath := syncfixture.WriteForgeDB(t, forgeRoot)
 	forge, err := sql.Open("sqlite3", forgePath)
 	require.NoError(t, err)
 	forgeTx, err := forge.BeginTx(t.Context(), nil)
@@ -508,7 +514,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
 	})
 	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
 	require.Equal(t, count+forgeCount, initial.Synced)
@@ -548,7 +554,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		}),
 	})
 	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	paused := make(chan struct{})
@@ -606,7 +612,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	stats := <-done
 	finished = true
 	assert.True(t, stats.Aborted)
-	engine.workerCountOverride = 4
+	engine.writer.WorkerCountOverride = 4
 	var finalProgress Progress
 	retry := engine.SyncAll(t.Context(), func(p Progress) {
 		if p.Phase == PhaseDone {
@@ -627,7 +633,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	path := writeProcessProviderForgeDB(t, root)
+	path := syncfixture.WriteForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer source.Close()
@@ -642,7 +648,7 @@ func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{firstImportBrokenFactory{countingDBFactory{ProviderFactory: factory, discovered: &discovered}, &broken}}})
 	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
 	discovered.Store(0)
@@ -743,7 +749,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := tc.files(t)
-			sortDiscoveredFilesByMtime(t.Context(), files)
+			SortDiscoveredFilesByMtime(t.Context(), files)
 			tc.check(t, files)
 		})
 	}
@@ -752,7 +758,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	path := writeProcessProviderForgeDB(t, root)
+	path := syncfixture.WriteForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer source.Close()
@@ -771,7 +777,7 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	archive := openTestDB(t)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}, parser.AgentZCode: {zcodeRoot}}, Machine: "local", DeferStartupMaintenance: true}
 	engine := NewEngine(t.Context(), archive, cfg)
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
 	require.Equal(t, 26, initial.Synced)
@@ -818,7 +824,7 @@ func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	})
 	engine = NewEngine(t.Context(), archive, cfg)
 	defer engine.Close()
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	result := engine.SyncAll(ctx, func(p Progress) {
@@ -867,21 +873,21 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer engine.Close()
 	const total = 252
-	results := make(chan syncJob, total)
+	results := make(chan FileResult, total)
 	for i := range total {
-		job := syncJob{skip: true}
+		job := FileResult{Skip: true}
 		if i == 0 || i == 100 || i == 200 {
 			path := filepath.Join(t.TempDir(), fmt.Sprintf("%d.jsonl", i))
-			job = syncJob{results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, path: path, machine: "local"}
+			job = FileResult{Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, Path: path, machine: "local"}
 		}
 		results <- job
 	}
 	close(results)
 	seen := 0
 	var commits []int
-	engine.collectAndBatchWithOptions(t.Context(), results, total, total, nil, syncWriteDefault, collectAndBatchOptions{
+	engine.collectAndBatchWithOptions(t.Context(), results, total, total, nil, sessionwrite.ModeDefault, collectAndBatchOptions{
 		flushOnNoWrite: true,
-		observeResult:  func(syncJob) { seen++ },
+		observeResult:  func(FileResult) { seen++ },
 		afterWrite:     func() { commits = append(commits, seen) },
 	})
 	require.GreaterOrEqual(t, len(commits), 2)
@@ -918,8 +924,8 @@ func TestFirstImportTextIndexes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			open := func() *db.DB {
-				archive, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			open := func() *archivedb.DB {
+				archive, err := archivedb.Wrap(db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil))
 				require.NoError(t, err)
 				return archive
 			}
@@ -931,7 +937,7 @@ func TestFirstImportTextIndexes(t *testing.T) {
 			run := func(c context.Context, progress ProgressFunc) error {
 				engine := NewEngine(c, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true})
 				defer engine.Close()
-				engine.workerCountOverride = 1
+				engine.writer.WorkerCountOverride = 1
 				_, _, err := engine.RunFirstImport(c, progress)
 				return err
 			}

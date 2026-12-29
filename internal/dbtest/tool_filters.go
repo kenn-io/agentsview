@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -19,7 +20,7 @@ const toolFilterProject = "tool-filters"
 
 // SeedToolFilters writes failed, successful, and statusless tool results from
 // several tools for AssertToolFilters.
-func SeedToolFilters(t *testing.T, d *db.DB) {
+func SeedToolFilters(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const id = "tool-filters"
 	SeedSession(t, d, id, toolFilterProject, func(s *db.Session) {
@@ -71,7 +72,7 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 }
 
 // AssertToolFilters checks the failed and tool content-search filters.
-func AssertToolFilters(t *testing.T, store db.Store) {
+func AssertToolFilters(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, mode := range []string{"substring", "regex"} {
 		for _, session := range []string{"", "tool-filters"} {
@@ -137,7 +138,7 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 }
 
 // SeedOperationFilters records reads, writes, and shell calls with the same text.
-func SeedOperationFilters(t *testing.T, d *db.DB) {
+func SeedOperationFilters(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	SeedSession(t, d, "operation-escapes", "operation-escapes", WithMessageCount(1), func(s *db.Session) { s.UserMessageCount = 2 })
 	escapeCalls := []db.ToolCall{
@@ -173,7 +174,7 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 }
 
 // AssertOperationFilters exercises category filtering before pagination.
-func AssertOperationFilters(t *testing.T, store db.Store) {
+func AssertOperationFilters(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct {
 		pattern, mode string
@@ -241,7 +242,7 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 }
 
 // Seed full recorded inputs without source transcripts, as in retained archives.
-func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
+func seedArchivedOperationFilters(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	SeedSession(t, d, "quoted-operations", "quoted-operations", WithMessageCount(2), func(s *db.Session) { s.UserMessageCount = 2 })
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "quoted-operations", []db.Message{
@@ -271,7 +272,7 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 	}
 }
 
-func assertArchivedOperationFilters(t *testing.T, store db.Store) {
+func assertArchivedOperationFilters(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct{ operation, pattern string }{
 		{"write", `"alpha beta"`},
@@ -331,7 +332,7 @@ func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 }
 
 // seedOperationSession records one assistant turn of tool calls after a prompt.
-func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Message) {
+func seedOperationSession(t *testing.T, d *archivedb.DB, id string, assistant ...db.Message) {
 	t.Helper()
 	SeedSession(t, d, id, id, func(s *db.Session) {
 		s.UserMessageCount = 2
@@ -349,7 +350,7 @@ func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Mes
 
 // seedCodeModePatches records the patch event Codex writes after a code-mode
 // exec script applies a patch.
-func seedCodeModePatches(t *testing.T, d *db.DB) {
+func seedCodeModePatches(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	script := "await tools.apply_patch(`*** Begin Patch\n*** Update File: event.txt\n@@\n+shared-value event-only\n*** End Patch`)"
 	exec := db.Message{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script, ObservedOutcome: new("success")}}}
@@ -358,7 +359,7 @@ func seedCodeModePatches(t *testing.T, d *db.DB) {
 	seedOperationSession(t, d, "escaped-slash", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\/path\/file.go"}`}}})
 }
 
-func assertCodeModePatches(t *testing.T, store db.Store) {
+func assertCodeModePatches(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	search := func(session, pattern string) db.ContentSearchPage {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: session, Operation: "write", Pattern: pattern, Limit: 10})

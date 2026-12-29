@@ -588,8 +588,9 @@ func TestParseCodexSession_MtimeIncludesSessionIndex(t *testing.T) {
 	assert.Equal(t, "Renamed", sess2.SessionName)
 }
 
+// This test empties the cache that all tests of this package share, so it must
+// not run in parallel with them.
 func TestEvictCodexSessionIndexCache(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	indexPath := filepath.Join(root, "session_index.jsonl")
 	index := `{"id":"abc-123","thread_name":"Cached title","updated_at":"2026-06-11T17:34:20Z"}` + "\n"
@@ -5047,4 +5048,20 @@ func TestCodexDeepArguments(t *testing.T) {
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.False(t, parser.ValidJSONText(msgs[1].ToolCalls[0].InputJSON))
 	assert.Equal(t, "after", msgs[2].Content)
+}
+
+func TestCodexHeaderlessRolloutID(t *testing.T) {
+	const prefix = "rollout-2026-09-01T11-00-00-"
+	const page = revertThread + "_" + revertRollout
+	for _, key := range []string{revertThread, page} {
+		sess, msgs := runCodexParserTest(t, prefix+key+".jsonl", "", false)
+		require.NotNil(t, sess)
+		assert.Empty(t, msgs)
+		assert.Equal(t, "codex:"+key, sess.ID)
+	}
+	line := testjsonl.CodexMsgJSON("user", "hello", "2026-09-01T11:00:00Z")
+	sess, msgs := runCodexParserTest(t, prefix+revertThread+".jsonl", line+"\n", false)
+	require.NotNil(t, sess)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "codex:"+revertThread, sess.ID)
 }

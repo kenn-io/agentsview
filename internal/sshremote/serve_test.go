@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -162,7 +163,7 @@ func TestServeRefusesAnArchiveOnlyDatabase(t *testing.T) {
 	// An archive-only database holds another machine's sessions. HTTP refuses
 	// to publish from it, and so must SSH.
 	cfg.DBPath = filepath.Join(t.TempDir(), "sessions.db")
-	archive, err := db.Open(t.Context(), cfg.DBPath)
+	archive, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, archive.EnableArchiveOnly(t.Context()))
 	require.NoError(t, archive.Close())
@@ -178,6 +179,7 @@ func TestServeRefusesAnArchiveOnlyDatabase(t *testing.T) {
 		{OpManifest, serveRequest{Targets: &allowed}},
 		{OpOriginMetadata, serveRequest{OriginMetadata: &remotesync.OriginMetadataRequest{}}},
 		{OpArchive, serveRequest{Archive: &remotesync.ArchiveRequest{TargetSet: allowed}}},
+		{OpDirectoryIdentities, serveRequest{Directories: []string{claudeDir}}},
 	} {
 		t.Run(string(tt.op), func(t *testing.T) {
 			tt.request.ProtocolVersion = remotesync.ProtocolVersion

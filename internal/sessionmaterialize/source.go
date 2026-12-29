@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/capture"
 	"go.kenn.io/agentsview/internal/config"
@@ -60,7 +61,7 @@ type Result struct {
 // archive when called with (database, session, cwd). The four-argument form
 // (session, cwd) remains supported for callers without the local archive DB.
 func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, error) {
-	var database *db.DB
+	var database *archivedb.DB
 	var session *db.Session
 	var cwd string
 	switch len(args) {
@@ -68,7 +69,7 @@ func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, e
 		session, _ = args[0].(*db.Session)
 		cwd, _ = args[1].(string)
 	case 3:
-		database, _ = args[0].(*db.DB)
+		database, _ = args[0].(*archivedb.DB)
 		session, _ = args[1].(*db.Session)
 		cwd, _ = args[2].(string)
 	default:
@@ -82,7 +83,7 @@ func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, e
 
 // MaterializeWithDB also recognizes sessions imported from an attached raw
 // archive and reconstructs their selected transcript snapshot before install.
-func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
+func MaterializeWithDB(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, cwd string) (Result, error) {
 	if session == nil || (session.Agent != "claude" && session.Agent != "pi" && session.Agent != "codex") {
 		return Result{}, errors.New("only Claude, Pi and Codex sessions can currently be installed")
 	}
@@ -617,7 +618,7 @@ func hasDirectoryOwner(owners []db.ArchiveSessionProvenance) bool {
 	})
 }
 
-func readRetainedSource(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, owners []db.ArchiveSessionProvenance, native string) (_ []sourceFile, source string, retErr error) {
+func readRetainedSource(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, owners []db.ArchiveSessionProvenance, native string) (_ []sourceFile, source string, retErr error) {
 	stored, _ := storedSource(session, "")
 	tree, primary, source, err := archivesource.Retained(ctx, cfg, database, session.ID, session.Machine, native, "claude", stored, owners, maxSourceBytes, nil)
 	if err != nil {

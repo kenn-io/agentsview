@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -239,8 +240,8 @@ func SummarizeCalls(dir, from, to string) ([]CallSummary, error) {
 		}
 		sort.Ints(g.bytes)
 		sort.Ints(g.ms)
-		g.row.MedianBytes = db.MedianInt(g.bytes, len(g.bytes))
-		g.row.MedianMs = db.MedianInt(g.ms, len(g.ms))
+		g.row.MedianBytes = analyticsdb.MedianInt(g.bytes, len(g.bytes))
+		g.row.MedianMs = analyticsdb.MedianInt(g.ms, len(g.ms))
 		rows = append(rows, g.row)
 	}
 	sort.Slice(rows, func(i, j int) bool {

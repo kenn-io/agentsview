@@ -3,6 +3,7 @@ package pricingrefresh
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -13,7 +14,7 @@ import (
 )
 
 func upsertPricingForTest(
-	t *testing.T, database *db.DB, prices []pricing.ModelPricing,
+	t *testing.T, database *archivedb.DB, prices []pricing.ModelPricing,
 ) {
 	t.Helper()
 	rows := make([]db.ModelPricing, len(prices))

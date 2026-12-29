@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -17,7 +18,7 @@ import (
 
 // seedSearchSession creates a non-one-shot session with a user message
 // whose content is FTS-indexed, so Search can find it by a term.
-func seedSearchSession(t *testing.T, d *db.DB, id, project, content string) {
+func seedSearchSession(t *testing.T, d *archivedb.DB, id, project, content string) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
 		s.MessageCount = 3
@@ -116,6 +117,18 @@ func TestDirectBackend_Search_MasksAroundHighlights(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, res.Results, 1, tt.id)
 		assert.Equal(t, tt.want, res.Results[0].Snippet, tt.id)
+	}
+}
+
+func TestDirectBackend_SearchPhraseQuotes(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"fts", "hybrid"} {
+		store := &fakeContentStore{}
+		_, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
+			Pattern: "«login page»", Mode: mode,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, `"login page"`, store.lastFilter.Pattern)
 	}
 }
 
