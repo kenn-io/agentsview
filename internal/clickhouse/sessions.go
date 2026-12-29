@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 const sessionCols = `id, project, project_assigned, machine, agent,
@@ -207,9 +209,9 @@ const chChildUsageCols = `id, ifNull(parent_session_id, ''), relationship_type, 
 // against the current row version.
 func (s *Store) GetChildSessionsForUsage(
 	ctx context.Context, parentIDs []string,
-) (map[string][]db.UsageDescendant, error) {
-	unique := db.UniqueNonEmptyStrings(parentIDs)
-	out := make(map[string][]db.UsageDescendant, len(unique))
+) (map[string][]listingdb.UsageDescendant, error) {
+	unique := listingdb.UniqueNonEmptyStrings(parentIDs)
+	out := make(map[string][]listingdb.UsageDescendant, len(unique))
 	if len(unique) == 0 {
 		return out, ctx.Err()
 	}
@@ -233,7 +235,7 @@ func (s *Store) GetChildSessionsForUsage(
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var child db.UsageDescendant
+			var child listingdb.UsageDescendant
 			if err := rows.Scan(
 				&child.ID,
 				&child.ParentSessionID,
@@ -269,7 +271,7 @@ func scanIDs(rows *sql.Rows) ([]string, error) {
 	return ids, rows.Err()
 }
 
-func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error) {
+func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (analyticsdb.Stats, error) {
 	count, args := db.StatsRootCountSQL(db.ClickHouseQueryDialect(), excludeOneShot, excludeAutomated)
 	filter := sessionWhere(db.StatsTotalsRootWhere(db.ClickHouseQueryDialect()), excludeOneShot, excludeAutomated)
 	query := `
@@ -282,14 +284,14 @@ func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated b
 			(SELECT MIN(occurred_at) FROM cursor_usage_events)
 		FROM sessions
 		WHERE ` + filter
-	var stats db.Stats
+	var stats analyticsdb.Stats
 	var earliest any
 	var earliestAccount any
 	if err := s.pageQueryRowContext(ctx, query, args...).Scan(
 		&stats.SessionCount, &stats.MessageCount,
 		&stats.ProjectCount, &stats.MachineCount, &earliest, &earliestAccount,
 	); err != nil {
-		return db.Stats{}, fmt.Errorf("fetching clickhouse stats: %w", err)
+		return analyticsdb.Stats{}, fmt.Errorf("fetching clickhouse stats: %w", err)
 	}
 	if v := formatDBTime(earliest); v != "" {
 		stats.EarliestSession = &v
@@ -300,7 +302,7 @@ func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated b
 	return stats, nil
 }
 
-func (s *Store) GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.ProjectInfo, error) {
+func (s *Store) GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]listingdb.ProjectInfo, error) {
 	rows, err := s.pageQueryContext(ctx,
 		`SELECT project, toInt64(COUNT(*)) FROM sessions WHERE `+
 			rootSessionWhere(excludeOneShot, excludeAutomated)+
@@ -309,9 +311,9 @@ func (s *Store) GetProjects(ctx context.Context, excludeOneShot, excludeAutomate
 		return nil, fmt.Errorf("querying clickhouse projects: %w", err)
 	}
 	defer rows.Close()
-	var out []db.ProjectInfo
+	var out []listingdb.ProjectInfo
 	for rows.Next() {
-		var p db.ProjectInfo
+		var p listingdb.ProjectInfo
 		if err := rows.Scan(&p.Name, &p.SessionCount); err != nil {
 			return nil, err
 		}
@@ -330,7 +332,7 @@ func (s *Store) GetActiveProjectLabels(ctx context.Context) ([]string, error) {
 	return scanIDs(rows)
 }
 
-func (s *Store) GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.AgentInfo, error) {
+func (s *Store) GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]listingdb.AgentInfo, error) {
 	rows, err := s.pageQueryContext(ctx,
 		`SELECT agent, toInt64(COUNT(*)) FROM sessions WHERE agent <> '' AND `+
 			rootSessionWhere(excludeOneShot, excludeAutomated)+
@@ -339,9 +341,9 @@ func (s *Store) GetAgents(ctx context.Context, excludeOneShot, excludeAutomated 
 		return nil, fmt.Errorf("querying clickhouse agents: %w", err)
 	}
 	defer rows.Close()
-	var out []db.AgentInfo
+	var out []listingdb.AgentInfo
 	for rows.Next() {
-		var a db.AgentInfo
+		var a listingdb.AgentInfo
 		if err := rows.Scan(&a.Name, &a.SessionCount); err != nil {
 			return nil, err
 		}
@@ -384,8 +386,8 @@ func (s *Store) GetBranches(ctx context.Context, excludeOneShot, excludeAutomate
 }
 
 // SearchBranchNames mirrors db.DB.SearchBranchNames for ClickHouse.
-func (s *Store) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db.BranchResult, error) {
-	query = db.NormalizeBranchQuery(query)
+func (s *Store) SearchBranchNames(ctx context.Context, query listingdb.BranchQuery) (listingdb.BranchResult, error) {
+	query = listingdb.NormalizeBranchQuery(query)
 	q := `SELECT git_branch FROM sessions
 		WHERE message_count > 0
 		  AND deleted_at IS NULL`
@@ -425,10 +427,10 @@ func (s *Store) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db
 	// does not wait behind usage or dashboard scans.
 	rows, err := s.pageQueryContext(ctx, q, args...)
 	if err != nil {
-		return db.BranchResult{}, fmt.Errorf("querying clickhouse branch names: %w", err)
+		return listingdb.BranchResult{}, fmt.Errorf("querying clickhouse branch names: %w", err)
 	}
 	defer rows.Close()
-	return db.ScanBranchResult(rows, query)
+	return listingdb.ScanBranchResult(rows, query)
 }
 
 func rootSessionWhere(excludeOneShot, excludeAutomated bool) string {

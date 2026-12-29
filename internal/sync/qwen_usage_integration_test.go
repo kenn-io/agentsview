@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -27,7 +29,7 @@ const qwenThirdRequest = `{"uuid":"u5","sessionId":"turn","timestamp":"2026-12-1
 `
 
 // syncQwenTurn syncs transcript as the session "qwen:turn".
-func syncQwenTurn(t *testing.T, transcript string) (*sync.Engine, *db.DB, string) {
+func syncQwenTurn(t *testing.T, transcript string) (*sync.Engine, *archivedb.DB, string) {
 	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
@@ -42,10 +44,10 @@ func syncQwenTurn(t *testing.T, transcript string) (*sync.Engine, *db.DB, string
 	return engine, d, path
 }
 
-func assertQwenDailyCosts(t *testing.T, d *db.DB, costs map[string]int) {
+func assertQwenDailyCosts(t *testing.T, d *archivedb.DB, costs map[string]int) {
 	t.Helper()
 	for day, cost := range costs {
-		daily, err := d.GetDailyUsage(t.Context(), db.UsageFilter{From: day, To: day, Timezone: "UTC"})
+		daily, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: day, To: day, Timezone: "UTC"})
 		require.NoError(t, err)
 		assert.EqualValues(t, cost, daily.Totals.TotalCost.Microdollars, day)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -86,7 +87,7 @@ func TestStoreActivityReportAndRecentEdits(t *testing.T) {
 	assert.Equal(t, 2, report.Totals.Sessions,
 		"alpha root and its subagent child on 2026-01-10")
 
-	edits, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
+	edits, err := store.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, edits.Files, 1)
 	assert.Equal(t, "alpha", edits.Files[0].Project)
@@ -443,7 +444,7 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	_, err = syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
-	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Project: "project"})
+	res, err := store.RecentFileActivity(t.Context(), analyticsdb.RecentFileActivityParams{Project: "project"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, "/project/sub/a.go", res.Files[0].FilePath)
@@ -480,7 +481,7 @@ func TestRecentFileActivityPagePaths(t *testing.T) {
 	require.NoError(t, err)
 
 	var paths []string
-	offset, hasMore, err := db.ResolveActivityPaths(ctx, db.RecentFileActivityParams{Limit: 1}, db.ClickHouseQueryDialect(), store.queryContext, func(_, _, recorded, _, _ string) error {
+	offset, hasMore, err := analyticsdb.ResolveActivityPaths(ctx, analyticsdb.RecentFileActivityParams{Limit: 1}, db.ClickHouseQueryDialect(), store.queryContext, func(_, _, recorded, _, _ string) error {
 		paths = append(paths, recorded)
 		return nil
 	})
@@ -489,7 +490,7 @@ func TestRecentFileActivityPagePaths(t *testing.T) {
 	assert.Zero(t, offset)
 	assert.ElementsMatch(t, []string{"../a.go", "/proj/a.go"}, paths)
 
-	p := db.RecentFileActivityParams{Project: "proj", Limit: 200, Search: "../"}
+	p := analyticsdb.RecentFileActivityParams{Project: "proj", Limit: 200, Search: "../"}
 	all, err := store.RecentFileActivity(ctx, p)
 	require.NoError(t, err)
 	require.Len(t, all.Files, 4)
@@ -498,7 +499,7 @@ func TestRecentFileActivityPagePaths(t *testing.T) {
 	assert.Equal(t, "/proj/e.go", all.Files[3].FilePath)
 
 	p.Limit = 2
-	var files []db.FileActivity
+	var files []analyticsdb.FileActivity
 	for p.Offset = 0; p.Offset < len(all.Files); p.Offset += p.Limit {
 		page, err := store.RecentFileActivity(ctx, p)
 		require.NoError(t, err)

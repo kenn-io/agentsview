@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -39,7 +40,7 @@ func TestStoreGetTrendsTerms(t *testing.T) {
 			('trends-pg-001', 2, 'user', 'seam system',
 			 '2024-06-08T09:00:00Z'::timestamptz, 11, TRUE)`)
 	require.NoError(t, err, "insert messages")
-	terms, err := db.ParseTrendTerms([]string{"load bearing | load-bearing", "seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"load bearing | load-bearing", "seam"})
 	require.NoError(t, err, "ParseTrendTerms")
 	got, err := store.GetTrendsTerms(ctx, db.AnalyticsFilter{
 		From: "2024-06-01", To: "2024-06-09", Timezone: "UTC",
@@ -83,7 +84,7 @@ func TestStoreGetTrendsTermsUsesMessageTimestampFilters(t *testing.T) {
 			('trends-pg-message-filters-001', 1, 'user', 'seam',
 			 '2024-06-05T10:00:00Z'::timestamptz, 4, FALSE)`)
 	require.NoError(t, err, "insert messages")
-	terms, err := db.ParseTrendTerms([]string{"seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err, "ParseTrendTerms")
 	dow := 2
 	hour := 9
@@ -127,7 +128,7 @@ func TestStoreGetTrendsTermsModelFilterStaysOnMatchingMessages(
 			('trends-pg-model-messages-001', 2, 'assistant', 'seam seam',
 			 '2024-06-01T09:05:00Z'::timestamptz, 9, FALSE, 'claude-3-5-sonnet')`)
 	require.NoError(t, err, "insert messages")
-	terms, err := db.ParseTrendTerms([]string{"seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err, "ParseTrendTerms")
 	got, err := store.GetTrendsTerms(ctx, db.AnalyticsFilter{
 		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
@@ -138,7 +139,7 @@ func TestStoreGetTrendsTermsModelFilterStaysOnMatchingMessages(
 	assert.Equal(t, 1, trendSeriesByTerm(got.Series)["seam"].Total)
 }
 
-func trendBucketDates(buckets []db.TrendBucket) []string {
+func trendBucketDates(buckets []analyticsdb.TrendBucket) []string {
 	dates := make([]string, len(buckets))
 	for i, bucket := range buckets {
 		dates[i] = bucket.Date
@@ -146,7 +147,7 @@ func trendBucketDates(buckets []db.TrendBucket) []string {
 	return dates
 }
 
-func trendBucketMessageCounts(buckets []db.TrendBucket) []int {
+func trendBucketMessageCounts(buckets []analyticsdb.TrendBucket) []int {
 	counts := make([]int, len(buckets))
 	for i, bucket := range buckets {
 		counts[i] = bucket.MessageCount
@@ -154,15 +155,15 @@ func trendBucketMessageCounts(buckets []db.TrendBucket) []int {
 	return counts
 }
 
-func trendSeriesByTerm(series []db.TrendSeries) map[string]db.TrendSeries {
-	byTerm := make(map[string]db.TrendSeries, len(series))
+func trendSeriesByTerm(series []analyticsdb.TrendSeries) map[string]analyticsdb.TrendSeries {
+	byTerm := make(map[string]analyticsdb.TrendSeries, len(series))
 	for _, entry := range series {
 		byTerm[entry.Term] = entry
 	}
 	return byTerm
 }
 
-func trendPointCounts(points []db.TrendPoint) []int {
+func trendPointCounts(points []analyticsdb.TrendPoint) []int {
 	counts := make([]int, len(points))
 	for i, point := range points {
 		counts[i] = point.Count
@@ -187,7 +188,7 @@ func TestStoreGetTrendsTermsSessionWindow(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	terms, err := db.ParseTrendTerms([]string{"seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err)
 	for _, tc := range cases {
 		t.Run(tc.Project, func(t *testing.T) {

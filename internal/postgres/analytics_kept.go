@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func keptAnalytics[T any](ctx context.Context, s *Store, panel string, f db.AnalyticsFilter, load func(context.Context, db.AnalyticsFilter) (T, error)) (T, error) {
@@ -50,7 +51,7 @@ func keptAnalyticsWithLoads[T any](ctx context.Context, s *Store, panel string, 
 	}
 	var savedVersion string
 	if panelVersion := s.keptDashboardVersion(ctx, panel, f); panelVersion != "" {
-		version, savedVersion = panelVersion, db.SavedPanelVersion(panelVersion, panel, f)
+		version, savedVersion = panelVersion, analyticsdb.SavedPanelVersion(panelVersion, panel, f)
 	}
 	encoded, err := s.runtimeState().analytics.DoSaved(ctx, &s.trendsDisk, slot, version, savedVersion, func(b []byte) ([]byte, error) { return b, nil }, func(b []byte) ([]byte, error) {
 		var result T
@@ -75,7 +76,7 @@ func keptAnalyticsWithLoads[T any](ctx context.Context, s *Store, panel string, 
 // keptDashboardVersion names a saved Dashboard panel by the random tokens its
 // inputs rotate, so unrelated writes leave it reusable.
 func (s *Store) keptDashboardVersion(ctx context.Context, panel string, f db.AnalyticsFilter) string {
-	if !db.SavedPanel(panel) {
+	if !analyticsdb.SavedPanel(panel) {
 		return ""
 	}
 	var common, token, scope string
@@ -88,7 +89,7 @@ func (s *Store) keptDashboardVersion(ctx context.Context, panel string, f db.Ana
 		return ""
 	}
 	tokens := []string{common, token}
-	if db.DashboardUsesMessageScope(f) {
+	if analyticsdb.DashboardUsesMessageScope(f) {
 		tokens = append(tokens, scope)
 	}
 	if slices.Contains(tokens, "") {

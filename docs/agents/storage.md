@@ -3,6 +3,41 @@
 Read this file before changing SQLite, PostgreSQL, CockroachDB, ClickHouse,
 archive resync, or storage queries.
 
+## Archive Packages
+
+`internal/db` is the core of the SQLite archive: connections, schema and
+migrations, session writes, and the helpers that several areas share. Every
+other query lives in an area package below it, so an edit to one area does not
+rebuild the core and its tests.
+
+| Package          | Holds                                                        |
+| ---------------- | ------------------------------------------------------------ |
+| `usagedb`        | Token usage, cost, pricing, and the usage cache              |
+| `analyticsdb`    | Activity reports, dashboards, trends, tools, and skills      |
+| `exportdb`       | Session and daily reporting exports                          |
+| `searchdb`       | Transcript, tool output, and session name search             |
+| `listingdb`      | The session list and sidebar: filters, sorting, and paging   |
+| `sourcedb`       | Source files of sessions, their freshness, and skipped files |
+| `projectdb`      | Worktree mappings, project identities, and assignments       |
+| `conversationdb` | The conversation change stream and its pruning               |
+| `recalldb`       | Recall entries, evidence, and extraction progress            |
+| `annotationdb`   | Pins, stars, insights, secret findings, and commit links     |
+| `artifactdb`     | Artifact publication, import, and checkpoints                |
+| `frictiondb`     | Friction findings, digests, and diagnostics                  |
+| `rebuilddb`      | Copies into a rebuilt archive, compaction, and image upkeep  |
+
+- `archivedb.DB` embeds the core and every area. Call `archivedb.Wrap` once per
+  open archive, because `usagedb`, `analyticsdb`, and `searchdb` keep results
+  in memory. An area registers for reopens and closes through `db.Follow`.
+- The core never imports an area. An area may use another one: `analyticsdb`
+  builds on `usagedb`, and `exportdb` on `analyticsdb`.
+- Code that changes rows in the same transaction as a session write stays in the
+  core, even when an area reads those rows.
+- Tests of the core and of an area open archives with `internal/db/coretest`.
+  Package `db` cannot import it, so a core test that needs it belongs in
+  package `db_test`. Tests that need the whole archive or the sync engine
+  belong in `internal/archivedb`. `internal/dbtest` serves packages above it.
+
 ## SQLite Archive
 
 SQLite is the persistent archive. Never delete, drop, truncate, or recreate it
@@ -13,7 +48,7 @@ Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 Dashboard analytics and report scans, change stream reads, and other
 multi-second scans over message or usage rows use the bulk lane. Page-level
 reads such as session lists, stats, project lists, and sidebar reads stay
-outside it, as do reads scoped to one session. The lane uses `acquireBulkRead`
+outside it, as do reads scoped to one session. The lane uses `AcquireBulkRead`
 and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.
@@ -82,7 +117,7 @@ Parser behavior outside that corpus is unguarded. Add a representative input for
 each new stored-output behavior.
 
 A parser upgrade can instead reparse only the affected providers in place.
-Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
+Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
 
 - Declare a version only when the reparse keeps source and session identities.
   Add a regression test that proves it.
@@ -90,14 +125,14 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
   shares the changed parser. A provider left out keeps stale output marked as
   current.
 - To reparse only some sessions, add a SQL condition over stored rows to
-  `dataVersionSessionScopes`. Add a regression test proving sessions outside
+  `DataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
   condition out and give the reason in the pull request description. Reviewers
   ask for one or the other.
-- Use `transcriptContains(text)` only when the text must appear in the session's
+- Use `TranscriptContains(text)` only when the text must appear in the session's
   own transcript file. Sources the scanner cannot cover remain eligible for
   reparse. Codex transcripts naming a parent remain eligible because their
   output can depend on the parent file. Codex sessions also stay eligible when
@@ -425,7 +460,7 @@ content still contains the thinking.
 
 - SQLite sets `messages.dialogue_is_content` on those rows, and message readers
   restore the projection from `content`. SQL that needs the full projection
-  outside search reads `sqliteDialogueExprM` or `sqliteDialogueExprBare`. The
+  outside search reads `SQLiteDialogueExprM` or `sqliteDialogueExprBare`. The
   writable open that adds the column moves existing copies in the same
   transaction; it leaves the full-text update triggers out of that UPDATE,
   because the indexed text does not change.
@@ -799,7 +834,7 @@ written.
 - Route any new session, message, tool call, signal, or finding write through
   the existing projection helpers instead of checking the policy inline.
 - Resync copies archived rows with `ATTACH`, which bypasses the write path.
-  `applyArchiveContentToCopiedSessionsTx` mirrors the Go projection in SQL for
+  `ApplyArchiveContentToCopiedSessionsTx` mirrors the Go projection in SQL for
   the orphan and trash copies. Keep the two in step when either changes.
 - Copied tool renderings use exact reconstructed text where possible. When
   stored inputs cannot reconstruct a recognizable tool rendering, transcript
@@ -859,10 +894,10 @@ PostgreSQL command, config, push, and serve code. `internal/storage` names the
 two roles and holds the contract; `internal/backendcontract` asserts every
 backend at compile time, so a missing method fails `go build`.
 
-| Role    | Today                  | Contract                                   |
-| ------- | ---------------------- | ------------------------------------------ |
-| Archive | SQLite `*db.DB`        | `db.Store`; the only writable ingest store |
-| Replica | PostgreSQL, ClickHouse | `db.Store` plus `storage.Replica`          |
+| Role    | Today                  | Contract                                          |
+| ------- | ---------------------- | ------------------------------------------------- |
+| Archive | SQLite `*archivedb.DB` | `archivedb.Store`; the only writable ingest store |
+| Replica | PostgreSQL, ClickHouse | `archivedb.Store` plus `storage.Replica`          |
 
 `internal/db` owns shared result processing: `NormalizeSessionLimit` and
 `BuildSessionPage` for pagination, `BuildHeatmapResponse` for daily levels,
@@ -884,24 +919,24 @@ their backend.
 
 ### How to add a replica backend
 
-1. Create `internal/<name>` with a `Store` that implements `db.Store` with
-   `ReadOnly() bool` returning true, a `Sync` (or similar) that implements
-   `storage.Pusher`, and a `Backend` struct that implements `storage.Replica`.
-   `ValidateTarget` runs before any local work; put connection rules the
-   backend enforces up front there (ClickHouse rejects plaintext remote URLs
-   without `allow_insecure`), and return nil when there are none. Use
-   `internal/postgres/backend.go` and `internal/clickhouse/backend.go` as the
-   two worked examples. The push returns `storage.PushResult` and reports
-   progress as `storage.PushProgress`; a backend without a vector phase sets
-   `Vectors.Skipped`. Route catalog reads through `readbase.NewCatalog` with
-   an adapter implementing every `readbase.CatalogBackend` method; route
-   ClickHouse-style analytics through `readbase.NewAnalytics`. Route
-   ClickHouse-style session and transcript reads through
-   `readbase.NewSessions`, with every `readbase.SessionsBackend` SQL method
-   explicitly forwarding to shared `readbase.SessionQueries` builders or
-   supplying specialized SQL. ClickHouse embeds `readbase.MirrorStubs`;
-   PostgreSQL uses `readbase.ReadOnlyStubs`. Keep typed loaders in the
-   backend.
+1. Create `internal/<name>` with a `Store` that implements `archivedb.Store`
+   with `ReadOnly() bool` returning true, a `Sync` (or similar) that
+   implements `storage.Pusher`, and a `Backend` struct that implements
+   `storage.Replica`. `ValidateTarget` runs before any local work; put
+   connection rules the backend enforces up front there (ClickHouse rejects
+   plaintext remote URLs without `allow_insecure`), and return nil when there
+   are none. Use `internal/postgres/backend.go` and
+   `internal/clickhouse/backend.go` as the two worked examples. The push
+   returns `storage.PushResult` and reports progress as `storage.PushProgress`;
+   a backend without a vector phase sets `Vectors.Skipped`. Route catalog
+   reads through `readbase.NewCatalog` with an adapter implementing every
+   `readbase.CatalogBackend` method; route ClickHouse-style analytics through
+   `readbase.NewAnalytics`. Route ClickHouse-style session and transcript
+   reads through `readbase.NewSessions`, with every `readbase.SessionsBackend`
+   SQL method explicitly forwarding to shared `readbase.SessionQueries`
+   builders or supplying specialized SQL. ClickHouse embeds
+   `readbase.MirrorStubs`; PostgreSQL uses `readbase.ReadOnlyStubs`. Keep
+   typed loaders in the backend.
 1. Add the config section and its resolvers in `internal/config` the way
    `[pg]`/`[pg.NAME]` and `[clickhouse]` work: a struct, `Resolve<Name>`,
    `Resolve<Name>Target`, and `<Name>TargetNames`. `Backend.Targets` and
@@ -918,7 +953,7 @@ their backend.
 1. Regenerate the OpenAPI document and clients with
    `cd frontend && bun run generate:api`, then add the backend's generated
    daemon operation to `replicaPushOperations` in
-   `cmd/agentsview/daemon_push.go`. The daemon route `/api/v1/push/<name>`
+   `internal/cli/query/daemon_push.go`. The daemon route `/api/v1/push/<name>`
    comes from the registry; `internal/server` needs no change.
    `TestReplicaBackendsHaveDaemonPushOperations` fails until the entry exists.
 1. Add tests: a `Backend` unit test for target mapping (no database), the
@@ -943,11 +978,11 @@ The push side needs no new interface: `storage.PusherOptions.VectorSource` is
 non-nil when the archive has an active generation and the target accepts vectors
 (`push_vectors`), and the pusher replicates what the export hands it.
 
-`cmd/agentsview/replica_vector_search.go` is the one serve-side gate. It runs
-for every replica in `prepareReplicaServeImpl` and on the CLI direct-read path,
-handles usage-only archives, `[vector]` disabled, fingerprint lookup, encoder
-construction, and the miss notice, then installs the searcher. A replica that
-implements neither interface gets a plain unsupported reason. PostgreSQL
+`internal/cli/vectors/replica_vector_search.go` is the one serve-side gate. It
+runs for every replica in `prepareReplicaServeImpl` and on the CLI direct-read
+path, handles usage-only archives, `[vector]` disabled, fingerprint lookup,
+encoder construction, and the miss notice, then installs the searcher. A replica
+that implements neither interface gets a plain unsupported reason. PostgreSQL
 (`internal/postgres/backend.go`, `vector_search.go`) and ClickHouse
 (`internal/clickhouse/backend.go`, `vector_search.go`, `vector_push.go`) are the
 two implementations; `internal/backendcontract` asserts both.
@@ -1162,13 +1197,14 @@ owners. Termination and `active_since` filters still use the archive snapshot.
 Do not widen or narrow this live/baked boundary implicitly.
 
 The cache format version is also the extractor compatibility version. Bump
-`usageCacheFormatVersion` whenever fact extraction, `priceUsageFact`, web-search
+`UsageCacheFormatVersion` whenever fact extraction, `priceUsageFact`, web-search
 fees, deduplication, rollup semantics, or query-time model canonicalization
-change. Add a record in `internal/db/testdata/usage-cache-format-digests` for
-each format bump. If this PR added the record, replace it when its output
-changes; otherwise bump the format and record the new digest. The digest covers
-stored facts and daily rollups for the fixture; add a case when new usage
-behavior needs another input. Each rollup install records the distinct
+change. Add a record in
+`internal/db/usagedb/testdata/usage-cache-format-digests` for each format bump.
+If this PR added the record, replace it when its output changes; otherwise bump
+the format and record the new digest. The digest covers stored facts and daily
+rollups for the fixture; add a case when new usage behavior needs another input.
+Each rollup install records the distinct
 `(provider, reported model, canonical model)` lookups its daily rows used, and a
 full-path read re-resolves only those against the current catalog. A catalog
 digest change sends reads through that path until a coverage pass claims the

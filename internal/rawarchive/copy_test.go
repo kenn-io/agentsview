@@ -9,9 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestCopyDetachedArchive(t *testing.T) {
@@ -22,7 +24,7 @@ func TestCopyDetachedArchive(t *testing.T) {
 	ref, _, err := assets.Put(assetDir, "image/png", []byte("canonical image"))
 	require.NoError(t, err)
 	path := filepath.Join(source, "sessions.db")
-	database, err := db.OpenIsolatedContext(ctx, path)
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 	require.NoError(t, err)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO sessions(id,project,cwd,file_path) VALUES('session',?,?,?)`, source, source, path)
@@ -43,7 +45,7 @@ func TestCopyDetachedArchive(t *testing.T) {
 	cfg, err := config.LoadCapture()
 	require.NoError(t, err)
 	assert.Equal(t, prices, cfg.CustomModelPricing)
-	copyDB, err := db.OpenIsolatedContext(ctx, filepath.Join(dest, "sessions.db"))
+	copyDB, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(dest, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, copyDB.Close()) })
 	require.ErrorIs(t, copyDB.RequireSourceSync(ctx), db.ErrArchiveOnly)
@@ -56,7 +58,7 @@ func TestCopyDetachedArchive(t *testing.T) {
 	assert.True(t, detached)
 	_, err = os.Stat(filepath.Join(source, "sessions.db"))
 	require.NoError(t, err)
-	original, err := db.OpenIsolatedContext(ctx, path)
+	original, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, original.Close()) })
 	var project, cwd string
@@ -82,7 +84,7 @@ func TestCopyDetachedArchive(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, foreign.Close())
 			case "existing destination":
-				database, err := db.OpenIsolatedContext(ctx, path)
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 				require.NoError(t, err)
 				require.NoError(t, database.Close())
 				require.NoError(t, os.Mkdir(dest, 0o700))
@@ -117,19 +119,19 @@ func TestCopyUsageCache(t *testing.T) {
 		ctx := t.Context()
 		source := t.TempDir()
 		path := filepath.Join(source, "sessions.db")
-		database, err := db.OpenIsolatedContext(ctx, path)
+		database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 		require.NoError(t, err)
 		started := "2026-08-10T09:00:00Z"
 		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "session", Agent: "claude", Project: "/work/api", StartedAt: &started}))
 		require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "session", Role: "assistant", Timestamp: started, Model: "model-a", TokenUsage: []byte(`{"input_tokens":330,"output_tokens":100}`)}}))
-		_, err = database.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+		_, err = database.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 		require.NoError(t, err)
-		_, err = database.GetDailyUsage(ctx, db.UsageFilter{Timezone: "America/New_York"})
+		_, err = database.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "America/New_York"})
 		require.NoError(t, err)
 		id, err := database.GetDatabaseID(ctx)
 		require.NoError(t, err)
 		require.NoError(t, database.Close())
-		caches := db.UsageCacheFiles(path, id)
+		caches := usagedb.UsageCacheFiles(path, id)
 		require.Greater(t, len(caches), 1)
 		cache, err := sql.Open("sqlite3", caches[len(caches)-1])
 		require.NoError(t, err)
@@ -155,12 +157,12 @@ func TestCopyUsageCache(t *testing.T) {
 		ctx := t.Context()
 		source := t.TempDir()
 		path := filepath.Join(source, "sessions.db")
-		database, err := db.OpenIsolatedContext(ctx, path)
+		database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, path))
 		require.NoError(t, err)
 		id, err := database.GetDatabaseID(ctx)
 		require.NoError(t, err)
 		require.NoError(t, database.Close())
-		caches := db.UsageCacheFiles(path, id)
+		caches := usagedb.UsageCacheFiles(path, id)
 		cache := caches[len(caches)-1]
 		require.NoError(t, os.WriteFile(cache, []byte("corrupt cache"), 0o600))
 		destination := filepath.Join(t.TempDir(), "copy")

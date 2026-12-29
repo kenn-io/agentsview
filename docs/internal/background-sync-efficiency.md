@@ -2,9 +2,9 @@
 
 This document records the runtime and cost-model contracts that keep active
 session writers from turning into unbounded background work. The implementation
-lives primarily in `internal/sync/watcher.go`,
+lives primarily in `internal/filewatch/watcher.go`,
 `internal/parser/codex_cursor_state.go`, and the provider incremental path in
-`internal/sync/engine_incremental.go`.
+`internal/sync/sourcefile/incremental.go`.
 
 ## Startup memory
 
@@ -217,7 +217,7 @@ instead of discarding it. Before this, a daemon-delegated push always ran an
 unscoped sync first, rediscovering every configured session provider and walking
 the existing archive even when only a few sessions changed.
 
-- `WatchBatchAccumulator` (`internal/sync/watch_batch_accumulator.go`) coalesces
+- `WatchBatchAccumulator` (`internal/filewatch/batch_accumulator.go`) coalesces
   public watcher work — paths, renames, reconciliation roots, `LostEvents`,
   and `FullSync` — under the same entry-count and byte bounds as the watcher
   itself. Backend lifecycle tokens never enter the accumulated or transported

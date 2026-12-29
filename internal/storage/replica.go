@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 // ReplicaTarget identifies one remote replica database. The daemon push
@@ -107,7 +107,7 @@ type Pusher interface {
 // ReplicaStore is a replica opened for reading. ReadOnly reports true; local
 // writes return db.ErrReadOnly.
 type ReplicaStore interface {
-	db.Store
+	archivedb.Store
 	// SetCursorSecret installs the HMAC key that signs pagination cursors.
 	SetCursorSecret(secret []byte)
 	// SetCustomPricing installs operator-supplied model rates.
@@ -128,7 +128,7 @@ type StatusRow struct {
 }
 
 // SyncStateStore is the archive-side key/value store that holds push
-// watermarks. *db.DB implements it.
+// watermarks. *archivedb.DB implements it.
 type SyncStateStore interface {
 	GetSyncState(ctx context.Context, key string) (string, error)
 	SetSyncState(ctx context.Context, key, value string) error
@@ -166,7 +166,7 @@ type Replica interface {
 	// validates the target and connects to verify reachability; EnsureSchema
 	// must run before the first push.
 	NewPusher(
-		ctx context.Context, target ReplicaTarget, local *db.DB,
+		ctx context.Context, target ReplicaTarget, local *archivedb.DB,
 		opts PusherOptions,
 	) (Pusher, error)
 	// OpenStore connects for CLI reads without touching the schema.
@@ -180,13 +180,13 @@ type Replica interface {
 	// opened read-only, else nil; a backend that keeps its watermark in
 	// the archive reads it from there.
 	Status(
-		ctx context.Context, local *db.DB, target ConfiguredReplica,
+		ctx context.Context, local *archivedb.DB, target ConfiguredReplica,
 		projects, excludeProjects []string,
 	) (ReplicaStatus, error)
 	// LastPushAt reads the last push watermark for target under the
 	// effective project filters, from wherever the backend keeps it.
 	LastPushAt(
-		ctx context.Context, local *db.DB, target ConfiguredReplica,
+		ctx context.Context, local *archivedb.DB, target ConfiguredReplica,
 		projects, excludeProjects []string,
 	) (string, error)
 }

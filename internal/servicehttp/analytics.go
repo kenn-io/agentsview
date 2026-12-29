@@ -11,7 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -66,7 +66,7 @@ func newAnalyticsQuery(req service.AnalyticsRequest) (analyticsQuery, error) {
 
 func (b *httpBackend) ToolAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.ToolsAnalyticsResponse, error) {
+) (*analyticsdb.ToolsAnalyticsResponse, error) {
 	f, err := newAnalyticsQuery(req)
 	if err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ func (b *httpBackend) ToolAnalytics(
 
 func (b *httpBackend) SkillAnalytics(
 	ctx context.Context, req service.SkillAnalyticsRequest,
-) (*db.SkillsAnalyticsResponse, error) {
+) (*analyticsdb.SkillsAnalyticsResponse, error) {
 	granularity, err := service.NormalizeTrendGranularity(req.Granularity)
 	if err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func (b *httpBackend) SkillAnalytics(
 
 func (b *httpBackend) SignalAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.SignalsAnalyticsResponse, error) {
+) (*analyticsdb.SignalsAnalyticsResponse, error) {
 	f, err := newAnalyticsQuery(req)
 	if err != nil {
 		return nil, err
@@ -144,8 +144,8 @@ func (b *httpBackend) SignalAnalytics(
 
 func (b *httpBackend) SignalSessions(
 	ctx context.Context, req service.SignalSessionsRequest,
-) (*db.SignalSessionsResponse, error) {
-	if !db.IsSupportedAnalyticsSignal(req.Signal) {
+) (*analyticsdb.SignalSessionsResponse, error) {
+	if !analyticsdb.IsSupportedAnalyticsSignal(req.Signal) {
 		return nil, &service.AnalyticsInputError{Msg: "unsupported signal"}
 	}
 	f, err := newAnalyticsQuery(req.AnalyticsRequest)
@@ -264,7 +264,7 @@ func (b *httpBackend) ActivityReport(
 
 func (b *httpBackend) TermTrends(
 	ctx context.Context, req service.TermTrendsRequest,
-) (*db.TrendsTermsResponse, error) {
+) (*analyticsdb.TrendsTermsResponse, error) {
 	// Validate terms and granularity locally so both backends reject bad
 	// input with the same message.
 	if _, _, _, err := service.BuildTermTrendsQuery(req, time.Now()); err != nil {

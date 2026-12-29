@@ -48,7 +48,7 @@ func (e *Engine) syncSessionWithSubagentsContext(ctx context.Context, sessionID 
 	if def, ok := parser.AgentByPrefix(sessionID); ok {
 		parentAgent = def.Type
 	}
-	sourcePath := e.db.GetSessionFilePath(ctx, sessionID)
+	sourcePath := e.writer.DB.GetSessionFilePath(ctx, sessionID)
 	if sourcePath == "" {
 		sourcePath = e.FindSourceFile(ctx, sessionID)
 	}

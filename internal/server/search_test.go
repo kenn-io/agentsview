@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,8 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -44,7 +47,7 @@ func TestPrepareFTSQuery(t *testing.T) {
 
 // searchSpy captures the SearchFilter passed to Search.
 type searchSpy struct {
-	db.Store
+	archivedb.Store
 	filter db.SearchFilter
 }
 
@@ -52,9 +55,9 @@ func (s *searchSpy) HasFTS(ctx context.Context) bool { return true }
 
 func (s *searchSpy) Search(
 	_ context.Context, f db.SearchFilter,
-) (db.SearchPage, error) {
+) (searchdb.SearchPage, error) {
 	s.filter = f
-	return db.SearchPage{}, nil
+	return searchdb.SearchPage{}, nil
 }
 
 func TestHandleSearchSortParam(t *testing.T) {
@@ -87,6 +90,38 @@ func TestHandleSearchSortParam(t *testing.T) {
 			srv.mux.ServeHTTP(w, req)
 			require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 			assert.Equal(t, tt.wantSort, spy.filter.Sort)
+		})
+	}
+}
+
+func TestHandleSearchLimitParam(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		queryVal string
+		want     int
+	}{
+		{"DefaultLimit", "", searchdb.DefaultSearchLimit},
+		{"ExplicitLimit", "limit=10", 10},
+		{"ZeroLimit", "limit=0", searchdb.DefaultSearchLimit},
+		{"LargeLimit", "limit=1000", searchdb.MaxSearchLimit},
+		{"ExactMax", fmt.Sprintf("limit=%d", searchdb.MaxSearchLimit), searchdb.MaxSearchLimit},
+		{"JustOver", fmt.Sprintf("limit=%d", searchdb.MaxSearchLimit+1), searchdb.MaxSearchLimit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			spy := &searchSpy{}
+			srv := &Server{
+				cfg: config.Config{Host: "127.0.0.1"}, db: spy,
+				sessions: service.NewReadOnlyBackend(spy), mux: http.NewServeMux(),
+			}
+			srv.routes()
+			w := httptest.NewRecorder()
+			srv.mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(),
+				http.MethodGet, "/api/v1/search?q=common&"+tt.queryVal, nil))
+			require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+			assert.Equal(t, tt.want, spy.filter.Limit)
 		})
 	}
 }

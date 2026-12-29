@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -76,7 +77,7 @@ func TestAnalyticsActivityRoleSplitParity(t *testing.T) {
 	}
 	filter := db.AnalyticsFilter{From: "2026-02-01", To: "2026-02-03", Timezone: "UTC"}
 	for name, backend := range map[string]interface {
-		GetAnalyticsActivity(context.Context, db.AnalyticsFilter, string) (db.ActivityResponse, error)
+		GetAnalyticsActivity(context.Context, db.AnalyticsFilter, string) (analyticsdb.ActivityResponse, error)
 	}{"sqlite": local, "postgres": store} {
 		t.Run(name, func(t *testing.T) {
 			report, err := backend.GetAnalyticsActivity(ctx, filter, "day")

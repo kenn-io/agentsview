@@ -17,17 +17,17 @@ import (
 )
 
 const (
-	repositoryTouchKeyPrefix     = "touch:"
-	usageRebuildReadOnlyCategory = "read_only_rebuild_touch"
+	RepositoryTouchKeyPrefix     = "touch:"
+	UsageRebuildReadOnlyCategory = "read_only_rebuild_touch"
 )
 
 // PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
 // archive-scoped key before the usage-only storage projection.
 func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
-	if call.usageTouchCandidate || usageOnlySubagentCallRequired(*call) {
+	if call.usageTouchCandidate || UsageOnlySubagentCallRequired(*call) {
 		return
 	}
-	call.ToolUseID = usageRepositoryTouchKey(call.ToolUseID, sessionID, salt)
+	call.ToolUseID = UsageRepositoryTouchKey(call.ToolUseID, sessionID, salt)
 	call.usageTouchCandidate = true
 }
 
@@ -43,13 +43,13 @@ func MarkUsageRepositoryTouchReadOnly(call *ToolCall) {
 	call.usageTouchReadOnly = true
 }
 
-func usageRepositoryTouchKey(id, sessionID, salt string) string {
+func UsageRepositoryTouchKey(id, sessionID, salt string) string {
 	if id == "" {
 		return ""
 	}
 	hash := hmac.New(sha256.New, []byte(salt))
 	hash.Write([]byte("repository-touch\x00" + sessionID + "\x00" + id))
-	return fmt.Sprintf("%s%x", repositoryTouchKeyPrefix, hash.Sum(nil))
+	return fmt.Sprintf("%s%x", RepositoryTouchKeyPrefix, hash.Sum(nil))
 }
 
 // archiveContentRanks orders policies from least to most restrictive. The
@@ -92,7 +92,7 @@ func (db *DB) ArchiveContent() config.ArchiveContent {
 	return archiveContentRanks[db.archiveContent.Load()]
 }
 
-func (db *DB) usageOnlyStorage() bool {
+func (db *DB) UsageOnlyStorage() bool {
 	return db.ArchiveContent().UsageOnly()
 }
 
@@ -102,12 +102,12 @@ var ErrArchiveContentExcluded = errors.New(
 	"archive content policy excludes this data",
 )
 
-// requireDerivedTextStorage rejects insights and recall entries on a usage
+// RequireDerivedTextStorage rejects insights and recall entries on a usage
 // archive. Both hold transcript-derived text, a rebuild under that policy
 // leaves them behind, and accepting them only to lose them later would be
 // worse than refusing up front.
-func (db *DB) requireDerivedTextStorage(kind string) error {
-	if !db.usageOnlyStorage() {
+func (db *DB) RequireDerivedTextStorage(kind string) error {
+	if !db.UsageOnlyStorage() {
 		return nil
 	}
 	return fmt.Errorf(
@@ -116,7 +116,7 @@ func (db *DB) requireDerivedTextStorage(kind string) error {
 	)
 }
 
-func (db *DB) sessionForStorage(session Session) Session {
+func (db *DB) SessionForStorage(session Session) Session {
 	return sessionForStoragePolicy(session, db.ArchiveContent())
 }
 
@@ -144,7 +144,7 @@ func ProjectSessionForStoragePolicy(
 			IsAutomatedTranscript(
 				session.UserMessageCount, messages, session.FirstMessage,
 			)
-		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, session.Agent, false)
+		return sessionForStoragePolicy(session, policy), UsageOnlyMessages(messages, session.Agent, false)
 	case config.ArchiveContentTranscripts:
 		return session, transcriptMessages(messages)
 	default:
@@ -212,10 +212,10 @@ func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) [
 		return messages
 	}
 	var agent string
-	err := db.getReader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
+	err := db.Reader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
 	// Preserve attribution if the session cannot yet be read; the write still
 	// validates its context and session in its own transaction.
-	return usageOnlyMessages(messages, agent, err != nil)
+	return UsageOnlyMessages(messages, agent, err != nil)
 }
 
 func (db *DB) subagentLinksForStorage(
@@ -291,7 +291,7 @@ func transcriptMessages(messages []Message) []Message {
 func redactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 	var pairs []parser.ToolUseRenderingPair
 	for _, call := range calls {
-		full, redacted := toolUseRenderingToReplace(content, call)
+		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full == "" || full == redacted {
 			continue
 		}
@@ -316,10 +316,10 @@ func redactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 	return redacted, redacted != content
 }
 
-// toolUseRenderingToReplace finds the text a parser inlined for call inside
+// ToolUseRenderingToReplace finds the text a parser inlined for call inside
 // content. A freshly parsed call carries the exact text; a copied row only
 // has the call's name and input, so every renderer's output is tried.
-func toolUseRenderingToReplace(content string, call ToolCall) (string, string) {
+func ToolUseRenderingToReplace(content string, call ToolCall) (string, string) {
 	if call.Rendering != "" && strings.Contains(content, call.Rendering) {
 		return call.Rendering, parser.RedactToolUseRendering(
 			call.Rendering, call.Category, call.ToolName, call.InputJSON,
@@ -383,7 +383,7 @@ func transcriptSubagentLinks(
 	return stored
 }
 
-func usageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Message {
+func UsageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Message {
 	if messages == nil {
 		return nil
 	}
@@ -402,7 +402,7 @@ func usageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Me
 	return stored
 }
 
-const usageReplyBoundarySource = "usage_reply_boundary"
+const UsageReplyBoundarySource = "usage_reply_boundary"
 
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
 func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob, forgeBoundary bool) (Message, bool) {
@@ -410,7 +410,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob, 
 		return Message{}, false
 	}
 	if (keepBoundaries || grokBlob) && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
-		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}
+		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: UsageReplyBoundarySource}
 		if grokBlob {
 			boundary.SourceUUID = message.SourceUUID
 		}
@@ -446,8 +446,8 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob, 
 	return message, true
 }
 
-func isUsageReplyBoundary(message Message) bool {
-	return message.Role == "user" && message.Content == "" && message.Model == "" && (message.SourceType == usageReplyBoundarySource || (message.SourceUUID == "" && message.Timestamp == ""))
+func IsUsageReplyBoundary(message Message) bool {
+	return message.Role == "user" && message.Content == "" && message.Model == "" && (message.SourceType == UsageReplyBoundarySource || (message.SourceUUID == "" && message.Timestamp == ""))
 }
 
 func usageOnlyMessageRequired(message Message) bool {
@@ -461,11 +461,11 @@ func usageOnlyMessageRequired(message Message) bool {
 
 func usageOnlyMessageHasSubagentCall(message Message) bool {
 	return slices.ContainsFunc(
-		message.ToolCalls, usageOnlySubagentCallRequired,
+		message.ToolCalls, UsageOnlySubagentCallRequired,
 	)
 }
 
-func usageOnlySubagentCallRequired(call ToolCall) bool {
+func UsageOnlySubagentCallRequired(call ToolCall) bool {
 	return call.SubagentSessionID != "" || call.Category == "Task" ||
 		strings.Contains(call.ToolName, "subagent")
 }
@@ -484,7 +484,7 @@ func usageOnlyToolCalls(calls []ToolCall) []ToolCall {
 }
 
 func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
-	subagent := usageOnlySubagentCallRequired(call)
+	subagent := UsageOnlySubagentCallRequired(call)
 	opaque := call.usageTouchCandidate
 	if !subagent && len(call.RepositoryTouches) == 0 && !opaque {
 		return ToolCall{}, false
@@ -492,7 +492,7 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	readOnly := call.usageTouchReadOnly || IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
 	touches := call.RepositoryTouches
 	if len(touches) > 0 && readOnly {
-		touches = markRepositoryTouchesReadOnly(touches)
+		touches = MarkRepositoryTouchesReadOnly(touches)
 	}
 	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: touches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch, usageTouchReadOnly: readOnly}
 	if opaque || subagent {
@@ -501,7 +501,7 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	if subagent {
 		item.ToolName, item.Category, item.SubagentSessionID = "subagent", "Task", call.SubagentSessionID
 	} else if call.usageRebuildTouch && readOnly {
-		item.Category = usageRebuildReadOnlyCategory
+		item.Category = UsageRebuildReadOnlyCategory
 	}
 	return item, true
 }
@@ -570,17 +570,17 @@ func clearUsageOnlyTextTx(
 		}
 	}
 
-	return clearUsageOnlyConversationTx(tx, sessionID)
+	return ClearUsageOnlyConversationTx(tx, sessionID)
 }
 
-// settleUsageOnlySessionTx brings an existing session row that predates the
+// SettleUsageOnlySessionTx brings an existing session row that predates the
 // usage policy in line with it: titles and pin notes go, and transcript-
 // derived signals and secret findings are cleared and marked settled.
-func settleUsageOnlySessionTx(tx transactionQueries, sessionID string) error {
+func SettleUsageOnlySessionTx(tx transactionQueries, sessionID string) error {
 	if err := clearUsageOnlyTextTx(tx, sessionID); err != nil {
 		return err
 	}
-	return settleUsageOnlySignalsTx(tx, sessionID)
+	return SettleUsageOnlySignalsTx(tx, sessionID)
 }
 
 func updateUsageOnlyAutomationTx(
@@ -631,17 +631,17 @@ func messagesForSession(messages []Message, sessionID string) []Message {
 	return selected
 }
 
-// applyArchiveContentToCopiedSessionsTx projects sessions copied verbatim
+// ApplyArchiveContentToCopiedSessionsTx projects sessions copied verbatim
 // from another archive onto this database's storage policy. Resync copies
 // archived rows with ATTACH, so the write-time projection never sees them.
-// The SQL mirrors usageOnlyMessages and transcriptMessages column for column.
-func applyArchiveContentToCopiedSessionsTx(
+// The SQL mirrors UsageOnlyMessages and transcriptMessages column for column.
+func ApplyArchiveContentToCopiedSessionsTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 	policy config.ArchiveContent, sourceVersion int,
 ) error {
 	var err error
 	if policy.UsageOnly() {
-		owners, err := resolveTrailerOwners(ctx, tx, "1=1")
+		owners, err := ResolveTrailerOwners(ctx, tx, "1=1")
 		if err != nil {
 			return err
 		}
@@ -654,7 +654,7 @@ func applyArchiveContentToCopiedSessionsTx(
 	case config.ArchiveContentFull:
 		// Skip unchanged projections only when the source already carries
 		// visible metadata. Older indexes must derive it from copied dialogue.
-		if sourceVersion >= sanitizedSourceDataVersion && oldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
+		if sourceVersion >= SanitizedSourceDataVersion && OldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
 			return nil
 		}
 	case config.ArchiveContentTranscripts:
@@ -680,21 +680,21 @@ func applyArchiveContentToCopiedSessionsTx(
 	if err := refreshCopiedCodexForkDigestsTx(ctx, tx, tempIDsTable, policy == config.ArchiveContentUsage); err != nil {
 		return err
 	}
-	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || !active {
+	if active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx}); err != nil || !active {
 		return err
 	}
 	where := "session_id IN (SELECT id FROM " + tempIDsTable + ")"
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, where); err != nil {
+	if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, where); err != nil {
 		return err
 	}
-	return applyConversationPolicyGapsTx(ctx, tx, where)
+	return ApplyConversationPolicyGapsTx(ctx, tx, where)
 }
 
-// toolOutputMarkerDataVersion is the first data version whose parsers mark
+// ToolOutputMarkerDataVersion is the first data version whose parsers mark
 // tool output stored as ordinary message text (see the data version notes
 // in db.go). Sessions parsed earlier and never re-parsed, because their
 // source files are gone, carry no marker.
-const toolOutputMarkerDataVersion = 105
+const ToolOutputMarkerDataVersion = 105
 
 func dropCopiedToolContentTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
@@ -709,7 +709,7 @@ func dropCopiedToolContentTx(
 		return ` IN (SELECT s.id FROM sessions s
 			WHERE s.id` + inCopied + `
 			  AND s.data_version < ` +
-			strconv.Itoa(toolOutputMarkerDataVersion) + `
+			strconv.Itoa(ToolOutputMarkerDataVersion) + `
 			  AND s.agent IN (` + agents + `))`
 	}
 	statements := []struct {
@@ -788,7 +788,7 @@ func dropCopiedToolContentTx(
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
@@ -798,7 +798,7 @@ func dropCopiedToolContentTx(
 		); err != nil {
 			return fmt.Errorf("clearing copied signals for %s: %w", id, err)
 		}
-		if err := replaceSecretFindingsTx(tx, id, nil, 0, ""); err != nil {
+		if err := ReplaceSecretFindingsTx(tx, id, nil, 0, ""); err != nil {
 			return fmt.Errorf("clearing copied findings for %s: %w", id, err)
 		}
 		if err := clearSessionFrictionTx(tx, id); err != nil {
@@ -832,18 +832,18 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(calls) == 0 {
 		return err
 	}
-	scope, err := loadExportArchiveScope(ctx, tx)
+	scope, err := LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
 	for _, call := range calls {
-		key := nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, scope.ArchiveSalt))
+		key := nilIfEmpty(UsageRepositoryTouchKey(call.callID, call.sessionID, scope.ArchiveSalt))
 		if IsReadOnlyRepositoryTouchCall(call.category, call.toolName) {
-			refs, err := decodeRepositoryTouches(call.raw)
+			refs, err := DecodeRepositoryTouches(call.raw)
 			if err != nil {
 				return err
 			}
-			encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: markRepositoryTouchesReadOnly(refs)})
+			encoded, err := EncodeRepositoryTouches(ToolCall{RepositoryTouches: MarkRepositoryTouchesReadOnly(refs)})
 			if err != nil {
 				return err
 			}
@@ -943,22 +943,22 @@ func compactCopiedSessionsForUsageTx(
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil {
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
 	for _, id := range ids {
-		if err := clearUsageOnlyConversationTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+		if err := ClearUsageOnlyConversationTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 			return err
 		}
-		if err := settleUsageOnlySignalsTx(tx, id); err != nil {
+		if err := SettleUsageOnlySignalsTx(tx, id); err != nil {
 			return fmt.Errorf("settling copied signals for %s: %w", id, err)
 		}
 	}
 	return nil
 }
 
-func scanStrings(rows *sql.Rows) ([]string, error) {
+func ScanStrings(rows *sql.Rows) ([]string, error) {
 	defer rows.Close()
 	var values []string
 	for rows.Next() {
@@ -975,7 +975,7 @@ func redactCopiedToolUseRenderingsTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT m.id, m.content, m.thinking_text, `+sqliteDialogueExprM+`, tc.tool_name, tc.category,
+		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
 		       COALESCE(tc.input_json, '')
 		  FROM messages m
 		  JOIN tool_calls tc ON tc.message_id = m.id
@@ -1061,7 +1061,7 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 		if call.Category == "Read" {
 			known = append(known, knownRendering{full: "[Read: ]", complete: true})
 		}
-		full, redacted := toolUseRenderingToReplace(content, call)
+		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full != "" {
 			path := parser.ResolveFilePathFromJSON(call.InputJSON)
 			known = append(known, knownRendering{
@@ -1117,7 +1117,7 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 // toolCallResultUpdatesForStorage applies the same projection to late results
 // as to result events carried by newly inserted messages.
 func (db *DB) toolCallResultUpdatesForStorage(updates []ToolCallResultUpdate) []ToolCallResultUpdate {
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		return nil
 	}
 	if !db.ArchiveContent().OmitsToolContent() {

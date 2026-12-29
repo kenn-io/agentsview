@@ -13,7 +13,3 @@ var (
 	DashboardToolsCallInputs       = []string{"session_id", "category", "tool_name", "observed_outcome", "observed_repeat", "sequence_ending"}
 	DashboardVelocityCallInputs    = []string{"session_id"}
 )
-
-func DashboardUsesMessageScope(f AnalyticsFilter) bool {
-	return f.Model != "" || f.HasTimeFilter() || f.From != "" || f.To != ""
-}

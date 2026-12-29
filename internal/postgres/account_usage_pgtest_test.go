@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -54,7 +55,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 		{name: "exclude unknown model", agent: "grok,grok-bot,cursor", excludeModel: "<unknown>", input: 9, output: 3, models: []string{"model-priced"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			filter := db.UsageFilter{
+			filter := usagedb.UsageFilter{
 				From: "2026-08-12", To: "2026-08-12", Timezone: "America/New_York",
 				Agent: tc.agent, ExcludeAgent: tc.excludeAgent,
 				Model: tc.model, ExcludeModel: tc.excludeModel, Breakdowns: true,
@@ -74,7 +75,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 			assert.Empty(t, got.Projects)
 		})
 	}
-	requireCompleteUsageParity(t, local, remote, db.UsageFilter{
+	requireCompleteUsageParity(t, local, remote, usagedb.UsageFilter{
 		From: "2026-08-12", To: "2026-08-12", Timezone: "America/New_York", Breakdowns: true,
 	})
 
@@ -93,7 +94,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 		}}))
 		_, err := syncer.Push(t.Context(), false, nil)
 		require.NoError(t, err)
-		filter := db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC", Agent: "grok", Model: "billing-banded"}
+		filter := usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC", Agent: "grok", Model: "billing-banded"}
 		requireCompleteUsageParity(t, local, remote, filter)
 		got, err := remote.GetDailyUsage(t.Context(), filter)
 		require.NoError(t, err)
@@ -173,7 +174,7 @@ func TestHostedTenantUpgradePreservesAccountUsage(t *testing.T) {
 	store, err := NewHostedStore(t.Context(), f.dsn, f.schema, f.tenant, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, store.Close()) })
-	filter := db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
 	got, err := store.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, 12, got.Totals.InputTokens)
@@ -221,7 +222,7 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	store, err := NewStore(t.Context(), pgURL, usageTestSchema, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
+	result, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 40, result.Totals.InputTokens)
 	var keys []string

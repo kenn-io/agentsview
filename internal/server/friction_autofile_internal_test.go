@@ -13,7 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/kata"
@@ -63,7 +64,7 @@ func TestAutomaticFilingHoldsAWorkLease(t *testing.T) {
 			s.cfg.Friction.Kata.MinSessions = 1
 			s.cfg.Friction.BackfillDays = 7
 			s.mu.Unlock()
-			d, ok := s.db.(*db.DB)
+			d, ok := s.db.(*archivedb.DB)
 			require.True(t, ok)
 			runner.Store = d
 			seedAutoFileDigest(t, d)
@@ -91,7 +92,7 @@ func TestAutomaticFilingHoldsAWorkLease(t *testing.T) {
 	}
 }
 
-func seedAutoFileDigest(t *testing.T, d *db.DB) {
+func seedAutoFileDigest(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const date = "2026-09-14"
 	sig := friction.Signal{
@@ -104,12 +105,12 @@ func seedAutoFileDigest(t *testing.T, d *db.DB) {
 	}
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
 		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "s", RunID: "r",
-	}, nil, []db.FrictionPatternUpdate{{
+	}, nil, []frictiondb.FrictionPatternUpdate{{
 		Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
 		Date: date, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
 	}}))

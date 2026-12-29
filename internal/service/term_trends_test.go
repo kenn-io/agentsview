@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -15,7 +16,7 @@ import (
 // proj-b, and a one-shot session in proj-a, all on 2024-06-03 and all
 // mentioning "seam", so project filtering and the one-shot default show up
 // in the totals.
-func seedTermTrendSessions(t *testing.T, d *db.DB) {
+func seedTermTrendSessions(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const start = "2024-06-03T09:00:00Z"
 	seed := func(id, project string, userMessages int, texts ...string) {

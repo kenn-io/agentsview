@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -18,7 +19,7 @@ import (
 func TestGenerateInsightRejectsWriterClosedBeforeStream(t *testing.T) {
 	t.Parallel()
 	srv := testServer(t, 5*time.Second)
-	local, ok := srv.db.(*db.DB)
+	local, ok := srv.db.(*archivedb.DB)
 	require.True(t, ok)
 	require.NoError(t, local.CloseWriter())
 	t.Cleanup(func() { require.NoError(t, local.ReopenWriter()) })

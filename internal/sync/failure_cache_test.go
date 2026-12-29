@@ -3,9 +3,7 @@ package sync
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,9 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -32,40 +34,40 @@ func TestProviderParseFailureIsCachedUntilSourceChanges(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 	file := parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.Error(t, first.err)
-	assert.True(t, first.cacheFailure)
-	engine.failures.Record(first.failureCacheKey, first.failureIdentity)
+	first := engine.files.Process(t.Context(), file)
+	require.Error(t, first.Err)
+	assert.True(t, first.CacheFailure)
+	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
 
-	second := engine.processFile(t.Context(), file)
-	require.NoError(t, second.err)
-	assert.True(t, second.skip)
-	assert.True(t, second.cachedFailure)
-	assert.Equal(t, int32(1), provider.parseCalls.Load())
+	second := engine.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
+	assert.True(t, second.Skip)
+	assert.True(t, second.CachedFailure)
+	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 
 	updated := info.ModTime().Add(time.Second)
 	require.NoError(t, os.Chtimes(path, updated, updated))
-	provider.fingerprint.MTimeNS = updated.UnixNano()
-	third := engine.processFile(t.Context(), file)
-	require.Error(t, third.err)
-	assert.False(t, third.cachedFailure)
-	assert.Equal(t, int32(2), provider.parseCalls.Load())
+	provider.SourceFingerprint.MTimeNS = updated.UnixNano()
+	third := engine.files.Process(t.Context(), file)
+	require.Error(t, third.Err)
+	assert.False(t, third.CachedFailure)
+	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 
-	engine.failures.Record(third.failureCacheKey, third.failureIdentity)
+	engine.files.Failures.Record(third.FailureCacheKey, third.FailureIdentity)
 	file.ForceParse = true
-	forced := engine.processFile(t.Context(), file)
-	require.Error(t, forced.err)
-	assert.False(t, forced.cachedFailure)
-	assert.Equal(t, int32(3), provider.parseCalls.Load())
+	forced := engine.files.Process(t.Context(), file)
+	require.Error(t, forced.Err)
+	assert.False(t, forced.CachedFailure)
+	assert.Equal(t, int32(3), provider.ParseCalls.Load())
 }
 
 func TestAiderParseFailureDoesNotUseMtimeFailureCache(t *testing.T) {
@@ -77,30 +79,30 @@ func TestAiderParseFailureDoesNotUseMtimeFailureCache(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 	file := parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.Error(t, first.err)
-	assert.False(t, first.cacheFailure)
-	if first.cacheFailure {
-		engine.failures.Record(first.failureCacheKey, first.failureIdentity)
+	first := engine.files.Process(t.Context(), file)
+	require.Error(t, first.Err)
+	assert.False(t, first.CacheFailure)
+	if first.CacheFailure {
+		engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
 	}
 
 	mtime := info.ModTime()
-	provider.parseErr = nil
+	provider.ParseErr = nil
 	require.NoError(t, os.WriteFile(path, []byte("rewritten"), 0o600))
 	require.NoError(t, os.Chtimes(path, mtime, mtime))
-	second := engine.processFile(t.Context(), file)
-	require.NoError(t, second.err)
-	assert.False(t, second.cachedFailure)
-	assert.Equal(t, int32(2), provider.parseCalls.Load())
+	second := engine.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
+	assert.False(t, second.CachedFailure)
+	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 }
 
 func TestChangedPathSyncPersistsProviderFailure(t *testing.T) {
@@ -112,16 +114,16 @@ func TestChangedPathSyncPersistsProviderFailure(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 
 	require.Error(t, engine.SyncPathsContext(t.Context(), []string{path}))
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
-		persisted[providerAgentSkipCacheKey(path, agent)])
+		persisted[sessionwrite.ProviderAgentSkipCacheKey(path, agent)])
 }
 
 func TestFailedReconciliationPersistsProviderFailure(t *testing.T) {
@@ -133,18 +135,18 @@ func TestFailedReconciliationPersistsProviderFailure(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 
 	require.Error(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
-	assert.Equal(t, int32(1), provider.parseCalls.Load())
+	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
-		persisted[providerAgentSkipCacheKey(path, agent)])
+		persisted[sessionwrite.ProviderAgentSkipCacheKey(path, agent)])
 }
 
 func TestSyncSingleSessionPersistsProviderFailure(t *testing.T) {
@@ -156,20 +158,20 @@ func TestSyncSingleSessionPersistsProviderFailure(t *testing.T) {
 			return parser.ParseOutcome{}
 		},
 	)
-	provider.allowFindSource = true
-	seedActiveBaselineSource(t, database, parser.AgentClaude, sessionID, path)
+	provider.AllowFindSource = true
+	syncfixture.SeedActiveBaselineSource(t, database, parser.AgentClaude, sessionID, path)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 
 	require.Error(t, engine.SyncSingleSessionContext(t.Context(), sessionID))
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
-		persisted[providerAgentSkipCacheKey(path, parser.AgentClaude)])
+		persisted[sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentClaude)])
 }
 
 func TestCanceledSyncSingleSessionDoesNotPersistProviderFailure(t *testing.T) {
@@ -181,23 +183,23 @@ func TestCanceledSyncSingleSessionDoesNotPersistProviderFailure(t *testing.T) {
 			return parser.ParseOutcome{}
 		},
 	)
-	provider.allowFindSource = true
-	seedActiveBaselineSource(t, database, parser.AgentClaude, sessionID, path)
+	provider.AllowFindSource = true
+	syncfixture.SeedActiveBaselineSource(t, database, parser.AgentClaude, sessionID, path)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 
 	ctx, cancel := context.WithCancel(t.Context())
-	provider.parseCancel = cancel
+	provider.ParseCancel = cancel
 	require.Error(t, engine.SyncSingleSessionContext(ctx, sessionID))
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, persisted)
-	assert.False(t, engine.failures.Check(
-		providerAgentSkipCacheKey(path, parser.AgentClaude),
+	assert.False(t, engine.files.Failures.Check(
+		sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentClaude),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	), "a canceled pass must not record a failure")
 }
@@ -212,40 +214,40 @@ func TestMissingSourceFailureIsCachedUntilSourceAppears(t *testing.T) {
 		},
 	)
 	require.NoError(t, os.Remove(path))
-	provider.fingerprintErr = os.ErrNotExist
+	provider.FingerprintErr = os.ErrNotExist
 	file := parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.Error(t, first.err)
-	assert.True(t, first.failureIdentity.Missing)
-	engine.failures.Record(first.failureCacheKey, first.failureIdentity)
+	first := engine.files.Process(t.Context(), file)
+	require.Error(t, first.Err)
+	assert.True(t, first.FailureIdentity.Missing)
+	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
 
-	second := engine.processFile(t.Context(), file)
-	require.NoError(t, second.err)
-	assert.True(t, second.skip)
-	assert.True(t, second.cachedFailure)
-	assert.Equal(t, int32(0), provider.parseCalls.Load())
+	second := engine.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
+	assert.True(t, second.Skip)
+	assert.True(t, second.CachedFailure)
+	assert.Equal(t, int32(0), provider.ParseCalls.Load())
 
 	file.ForceParse = true
-	forced := engine.processFile(t.Context(), file)
-	require.Error(t, forced.err)
-	assert.False(t, forced.cachedFailure)
+	forced := engine.files.Process(t.Context(), file)
+	require.Error(t, forced.Err)
+	assert.False(t, forced.CachedFailure)
 	file.ForceParse = false
 
 	require.NoError(t, os.WriteFile(path, []byte("source"), 0o600))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprintErr = nil
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.FingerprintErr = nil
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	third := engine.processFile(t.Context(), file)
-	require.NoError(t, third.err)
-	assert.False(t, third.cachedFailure)
-	assert.Equal(t, int32(1), provider.parseCalls.Load())
+	third := engine.files.Process(t.Context(), file)
+	require.NoError(t, third.Err)
+	assert.False(t, third.CachedFailure)
+	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 }
 
 func TestPersistedSourceFailureSuppressesParseAfterRestart(t *testing.T) {
@@ -257,25 +259,25 @@ func TestPersistedSourceFailureSuppressesParseAfterRestart(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("persistent malformed source")
+	provider.ParseErr = errors.New("persistent malformed source")
 	file := parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.Error(t, first.err)
-	engine.failures.Record(first.failureCacheKey, first.failureIdentity)
-	engine.flushFailureCache(t.Context())
+	first := engine.files.Process(t.Context(), file)
+	require.Error(t, first.Err)
+	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
+	engine.files.FlushFailureCache(t.Context())
 
 	restarted := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{agent: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: provider},
+			syncfixture.StreamingFactory{Provider: provider},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			agent: parser.ProviderMigrationProviderAuthoritative,
@@ -283,11 +285,11 @@ func TestPersistedSourceFailureSuppressesParseAfterRestart(t *testing.T) {
 	})
 	t.Cleanup(restarted.Close)
 
-	second := restarted.processFile(t.Context(), file)
-	require.NoError(t, second.err)
-	assert.True(t, second.skip)
-	assert.True(t, second.cachedFailure)
-	assert.Equal(t, int32(1), provider.parseCalls.Load())
+	second := restarted.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
+	assert.True(t, second.Skip)
+	assert.True(t, second.CachedFailure)
+	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 }
 
 func TestTransientProviderFailureDoesNotUseFailureCache(t *testing.T) {
@@ -299,22 +301,22 @@ func TestTransientProviderFailureDoesNotUseFailureCache(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("temporary scan failure")
+	provider.ParseErr = errors.New("temporary scan failure")
 	file := parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.Error(t, first.err)
-	assert.False(t, first.cacheFailure)
-	second := engine.processFile(t.Context(), file)
-	require.Error(t, second.err)
-	assert.False(t, second.cachedFailure)
-	assert.Equal(t, int32(2), provider.parseCalls.Load())
+	first := engine.files.Process(t.Context(), file)
+	require.Error(t, first.Err)
+	assert.False(t, first.CacheFailure)
+	second := engine.files.Process(t.Context(), file)
+	require.Error(t, second.Err)
+	assert.False(t, second.CachedFailure)
+	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 }
 
 func TestCompositeProviderFailureBypassesFailureCache(t *testing.T) {
@@ -327,22 +329,22 @@ func TestCompositeProviderFailureBypassesFailureCache(t *testing.T) {
 	provider.Caps.Source.CompositeFingerprint = parser.CapabilitySupported
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 	file := parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.Error(t, first.err)
-	assert.False(t, first.cacheFailure)
-	second := engine.processFile(t.Context(), file)
-	require.Error(t, second.err)
-	assert.False(t, second.cachedFailure)
-	assert.Equal(t, int32(2), provider.parseCalls.Load())
+	first := engine.files.Process(t.Context(), file)
+	require.Error(t, first.Err)
+	assert.False(t, first.CacheFailure)
+	second := engine.files.Process(t.Context(), file)
+	require.Error(t, second.Err)
+	assert.False(t, second.CachedFailure)
+	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 }
 
 func TestFailureCacheBypassesStaleDataVersion(t *testing.T) {
@@ -352,49 +354,30 @@ func TestFailureCacheBypassesStaleDataVersion(t *testing.T) {
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(
 		t, agent, func(string) parser.ParseOutcome { return parser.ParseOutcome{} },
 	)
-	seedActiveBaselineSource(t, database, agent, "stale-failure", path)
+	syncfixture.SeedActiveBaselineSource(t, database, agent, "stale-failure", path)
 	require.NoError(t, database.SetSessionDataVersion(
 		t.Context(), "stale-failure", db.CurrentDataVersion()-1,
 	))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 	file := parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.Error(t, first.err)
-	require.True(t, first.cacheFailure)
-	engine.failures.Record(first.failureCacheKey, first.failureIdentity)
+	first := engine.files.Process(t.Context(), file)
+	require.Error(t, first.Err)
+	require.True(t, first.CacheFailure)
+	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
 
-	second := engine.processFile(t.Context(), file)
-	require.Error(t, second.err)
-	assert.False(t, second.cachedFailure)
-	assert.Equal(t, int32(2), provider.parseCalls.Load())
-}
-
-func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{name: "malformed", err: errors.New("malformed source"), want: true},
-		{name: "permission", err: errors.New("permission denied"), want: false},
-		{name: "scan", err: errors.New("temporary scan failure"), want: false},
-		{name: "locked", err: errors.New("database is locked"), want: false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, test.want, sourceParseFailureCacheable(test.err))
-		})
-	}
+	second := engine.files.Process(t.Context(), file)
+	require.Error(t, second.Err)
+	assert.False(t, second.CachedFailure)
+	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 }
 
 // A resync is how a parser upgrade reaches sources that never produced a
@@ -404,16 +387,16 @@ func TestResyncRetriesCachedSourceFailure(t *testing.T) {
 	engine, database, provider, _, path := newResyncFailureEngine(t)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	engine.failures.Record(
-		providerAgentSkipCacheKey(path, provider.Def.Type),
+	engine.files.Failures.Record(
+		sessionwrite.ProviderAgentSkipCacheKey(path, provider.Def.Type),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	)
-	engine.flushFailureCache(t.Context())
-	parsed := provider.parseCalls.Load()
+	engine.files.FlushFailureCache(t.Context())
+	parsed := provider.ParseCalls.Load()
 
 	stats := engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
-	assert.Equal(t, parsed+1, provider.parseCalls.Load())
+	assert.Equal(t, parsed+1, provider.ParseCalls.Load())
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, persisted)
@@ -433,23 +416,23 @@ func TestResetFailureCacheRetriesCachedSourceFailure(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	engine.failures.Record(
-		providerAgentSkipCacheKey(path, agent),
+	engine.files.Failures.Record(
+		sessionwrite.ProviderAgentSkipCacheKey(path, agent),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	)
-	engine.flushFailureCache(t.Context())
+	engine.files.FlushFailureCache(t.Context())
 
 	engine.ResetFailureCache(t.Context())
 
-	retried := engine.processFile(t.Context(), parser.DiscoveredFile{
+	retried := engine.files.Process(t.Context(), parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	})
-	require.NoError(t, retried.err)
-	assert.Equal(t, int32(1), provider.parseCalls.Load())
+	require.NoError(t, retried.Err)
+	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, persisted)
@@ -458,20 +441,20 @@ func TestResetFailureCacheRetriesCachedSourceFailure(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{agent: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: provider},
+			syncfixture.StreamingFactory{Provider: provider},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			agent: parser.ProviderMigrationProviderAuthoritative,
 		},
 	})
 	t.Cleanup(restarted.Close)
-	afterRestart := restarted.processFile(t.Context(), parser.DiscoveredFile{
+	afterRestart := restarted.files.Process(t.Context(), parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	})
-	require.NoError(t, afterRestart.err)
-	assert.False(t, afterRestart.cachedFailure)
-	assert.Equal(t, int32(2), provider.parseCalls.Load())
+	require.NoError(t, afterRestart.Err)
+	assert.False(t, afterRestart.CachedFailure)
+	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 }
 
 func TestWatcherOverflowRetriesCachedSourceFailure(t *testing.T) {
@@ -485,23 +468,23 @@ func TestWatcherOverflowRetriesCachedSourceFailure(t *testing.T) {
 	)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	engine.failures.Record(
-		providerAgentSkipCacheKey(path, agent),
+	engine.files.Failures.Record(
+		sessionwrite.ProviderAgentSkipCacheKey(path, agent),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	)
-	engine.flushFailureCache(t.Context())
+	engine.files.FlushFailureCache(t.Context())
 
 	engine.clearWatcherOverflowCaches(t.Context())
 
-	retried := engine.processFile(t.Context(), parser.DiscoveredFile{
+	retried := engine.files.Process(t.Context(), parser.DiscoveredFile{
 		Path: path, Agent: agent,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	})
-	require.NoError(t, retried.err)
-	assert.Equal(t, int32(1), provider.parseCalls.Load())
+	require.NoError(t, retried.Err)
+	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, persisted)
@@ -516,20 +499,20 @@ func TestSuccessfulSingleSessionRefreshForgetsFailureDurably(t *testing.T) {
 			return parser.ParseOutcome{ResultSetComplete: true}
 		},
 	)
-	provider.allowFindSource = true
-	seedActiveBaselineSource(t, database, parser.AgentClaude, sessionID, path)
+	provider.AllowFindSource = true
+	syncfixture.SeedActiveBaselineSource(t, database, parser.AgentClaude, sessionID, path)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{
+	provider.SourceFingerprint = parser.SourceFingerprint{
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 	require.Error(t, engine.SyncSingleSessionContext(t.Context(), sessionID))
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	require.Len(t, persisted, 1)
 
-	provider.parseErr = nil
+	provider.ParseErr = nil
 	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), sessionID))
 	persisted, err = database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
@@ -544,7 +527,7 @@ func TestClaudeRowlessFreshnessRequiresMarkerForEpochMtime(t *testing.T) {
 			return parser.ParseOutcome{}
 		},
 	)
-	assert.False(t, engine.claudeRowlessFreshnessMarked(path, path, "hash", 0))
+	assert.False(t, engine.files.ClaudeRowlessFreshnessMarked(path, path, "hash", 0))
 }
 
 func TestFailureCacheRealProviders(t *testing.T) {
@@ -586,14 +569,14 @@ func TestSingleSessionTransientFailureForgetsCachedFailure(t *testing.T) {
 	t.Parallel()
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(t, parser.AgentClaude,
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
-	provider.allowFindSource = true
-	seedActiveBaselineSource(t, database, parser.AgentClaude, "refresh-failure", path)
+	provider.AllowFindSource = true
+	syncfixture.SeedActiveBaselineSource(t, database, parser.AgentClaude, "refresh-failure", path)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
-	provider.parseErr = errors.New("malformed source")
+	provider.SourceFingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
+	provider.ParseErr = errors.New("malformed source")
 	require.Error(t, engine.SyncSingleSessionContext(t.Context(), "refresh-failure"))
-	provider.parseErr = errors.New("temporary read failure")
+	provider.ParseErr = errors.New("temporary read failure")
 	require.Error(t, engine.SyncSingleSessionContext(t.Context(), "refresh-failure"))
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
@@ -604,15 +587,15 @@ func TestChangedPathTombstoneForgetsCachedFailure(t *testing.T) {
 	t.Parallel()
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(t, parser.AgentClaude,
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
-	seedActiveBaselineSource(t, database, parser.AgentClaude, "deleted-failure", path)
+	syncfixture.SeedActiveBaselineSource(t, database, parser.AgentClaude, "deleted-failure", path)
 	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", []db.SessionSourcePath{{Agent: string(parser.AgentClaude), FilePath: path}}))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
-	provider.parseErr = errors.New("malformed source")
+	provider.SourceFingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
+	provider.ParseErr = errors.New("malformed source")
 	require.Error(t, engine.SyncPathsContext(t.Context(), []string{path}))
 	require.NoError(t, os.Remove(path))
-	provider.source = nil
+	provider.Source = nil
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
@@ -635,16 +618,16 @@ func TestFailureCacheClearAcceptsPathAndProcessKey(t *testing.T) {
 				func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			provider.fingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
-			provider.parseErr = errors.New("malformed source")
-			first := engine.processFile(t.Context(), parser.DiscoveredFile{Path: path, Agent: "clear-failure", ProviderSource: provider.source, ProviderProcess: true})
-			require.Error(t, first.err)
-			require.True(t, first.cacheFailure)
-			engine.failures.Record(first.failureCacheKey, first.failureIdentity)
-			engine.clearSkipInMemory(path + test.suffix)
-			second := engine.processFile(t.Context(), parser.DiscoveredFile{Path: path, Agent: "clear-failure", ProviderSource: provider.source, ProviderProcess: true})
-			require.Error(t, second.err)
-			assert.Equal(t, int32(2), provider.parseCalls.Load())
+			provider.SourceFingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
+			provider.ParseErr = errors.New("malformed source")
+			first := engine.files.Process(t.Context(), parser.DiscoveredFile{Path: path, Agent: "clear-failure", ProviderSource: provider.Source, ProviderProcess: true})
+			require.Error(t, first.Err)
+			require.True(t, first.CacheFailure)
+			engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
+			engine.files.ClearSkipInMemory(path + test.suffix)
+			second := engine.files.Process(t.Context(), parser.DiscoveredFile{Path: path, Agent: "clear-failure", ProviderSource: provider.Source, ProviderProcess: true})
+			require.Error(t, second.Err)
+			assert.Equal(t, int32(2), provider.ParseCalls.Load())
 		})
 	}
 }
@@ -655,41 +638,24 @@ func TestFailureCacheKeepsPreParseIdentity(t *testing.T) {
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
-	provider.parseErr = errors.New("malformed source")
+	provider.SourceFingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
+	provider.ParseErr = errors.New("malformed source")
 	started, release := make(chan struct{}, 1), make(chan struct{})
-	provider.parseStarted, provider.parseRelease = started, release
-	result := make(chan processResult, 1)
-	file := parser.DiscoveredFile{Path: path, Agent: "append-failure", ProviderSource: provider.source, ProviderProcess: true}
-	go func() { result <- engine.processFile(t.Context(), file) }()
+	provider.ParseStarted, provider.ParseRelease = started, release
+	result := make(chan sourcefile.Result, 1)
+	file := parser.DiscoveredFile{Path: path, Agent: "append-failure", ProviderSource: provider.Source, ProviderProcess: true}
+	go func() { result <- engine.files.Process(t.Context(), file) }()
 	<-started
 	updated := info.ModTime().Add(time.Second)
 	require.NoError(t, os.Chtimes(path, updated, updated))
 	close(release)
 	first := <-result
-	require.Error(t, first.err)
-	engine.failures.Record(first.failureCacheKey, first.failureIdentity)
-	provider.fingerprint.MTimeNS = updated.UnixNano()
-	second := engine.processFile(t.Context(), file)
-	require.Error(t, second.err)
-	assert.Equal(t, int32(2), provider.parseCalls.Load())
-}
-
-func TestFailureClassifierIgnoresSourcePath(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		path, message string
-		want          bool
-	}{
-		{"/code/api/orders/session.json", "malformed source", true},
-		{"/code/decode/session.json", "failed", false},
-		{"/code/parse/session.json", "permission denied", false},
-	} {
-		t.Run(test.path, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, test.want, sourceParseFailureCacheable(fmt.Errorf("%s: %s", test.path, test.message), test.path))
-		})
-	}
+	require.Error(t, first.Err)
+	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
+	provider.SourceFingerprint.MTimeNS = updated.UnixNano()
+	second := engine.files.Process(t.Context(), file)
+	require.Error(t, second.Err)
+	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 }
 
 // Schema repair must invalidate a cached failure even without a chat timestamp change.
@@ -746,12 +712,12 @@ func TestAbortedContributorKeepsSourceFailures(t *testing.T) {
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	provider.fingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
-	provider.allowDiscover = true
-	provider.parseErr = errors.New("malformed source")
+	provider.SourceFingerprint = parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()}
+	provider.AllowDiscover = true
+	provider.ParseErr = errors.New("malformed source")
 	cfg := EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{provider.Def.Type: {contributorRoot}}, Machine: "remote",
-		ProviderFactories:      []parser.ProviderFactory{directStreamingFactory{provider: provider}},
+		ProviderFactories:      []parser.ProviderFactory{syncfixture.StreamingFactory{Provider: provider}},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{provider.Def.Type: parser.ProviderMigrationProviderAuthoritative},
 	}
 	stats, err := parent.ResyncAllWithOptions(t.Context(), nil, RebuildOptions{
@@ -761,24 +727,13 @@ func TestAbortedContributorKeepsSourceFailures(t *testing.T) {
 	require.True(t, stats.Aborted)
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
-	require.Contains(t, persisted, providerAgentSkipCacheKey(path, provider.Def.Type))
+	require.Contains(t, persisted, sessionwrite.ProviderAgentSkipCacheKey(path, provider.Def.Type))
 	restarted := NewEngine(t.Context(), database, cfg)
 	t.Cleanup(restarted.Close)
-	parsed := provider.parseCalls.Load()
+	parsed := provider.ParseCalls.Load()
 	next := restarted.SyncAll(t.Context(), nil)
 	require.True(t, next.ProcessingComplete())
-	assert.Equal(t, parsed, provider.parseCalls.Load())
-}
-
-func TestFailureClassifierIgnoresCompanionPath(t *testing.T) {
-	t.Parallel()
-	var value struct{}
-	err := json.Unmarshal([]byte(`{"broken":?}`), &value)
-	require.Error(t, err)
-	assert.True(t, sourceParseFailureCacheable(
-		fmt.Errorf("decode metadata /data/incomplete/session.json: %w", err),
-		"/data/incomplete/session.jsonl",
-	))
+	assert.Equal(t, parsed, provider.ParseCalls.Load())
 }
 
 func TestFailureCacheMissingGrokSummary(t *testing.T) {
@@ -797,7 +752,7 @@ func TestFailureCacheMissingGrokSummary(t *testing.T) {
 	require.NoError(t, os.Remove(path))
 	run := func() SyncStats {
 		return engine.collectAndBatch(t.Context(), engine.startWorkers(t.Context(), files),
-			len(files), len(files), nil, syncWriteDefault)
+			len(files), len(files), nil, sessionwrite.ModeDefault)
 	}
 	first := run()
 	require.Equal(t, 1, first.Failed)
@@ -835,7 +790,7 @@ func TestCachedOpenCodeFailureDoesNotVerifyContainer(t *testing.T) {
 		`UPDATE session_message SET data = '!', time_updated = 1900000000000 WHERE session_id = ? AND type = 'user'`, sessionID)
 	require.NoError(t, err)
 	// Clear recent verification so the corrupt child exercises failure caching.
-	require.NoError(t, archive.DeleteSyncStateByPrefix(t.Context(), sqliteContainerSyncStatePrefix))
+	require.NoError(t, archive.DeleteSyncStateByPrefix(t.Context(), sourcefile.SqliteContainerSyncStatePrefix))
 	engine := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(engine.Close)
 	failed := engine.SyncAll(t.Context(), nil)
@@ -1246,7 +1201,7 @@ func (f *rebuildVanishingFactory) NewProvider(cfg parser.ProviderConfig) parser.
 
 type startupRebuildFixture struct {
 	root     string
-	database *db.DB
+	database *archivedb.DB
 	config   EngineConfig
 }
 

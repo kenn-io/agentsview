@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -26,13 +28,13 @@ func reportDates(reps []review.Report) []string {
 func TestCatchUp(t *testing.T) {
 	tests := []struct {
 		name     string
-		seed     func(t *testing.T, d *db.DB, r *review.Runner)
+		seed     func(t *testing.T, d *archivedb.DB, r *review.Runner)
 		backfill int
 		want     []string
 	}{
 		{
 			name: "builds_exactly_the_missing_complete_dates_within_backfill",
-			seed: func(t *testing.T, d *db.DB, _ *review.Runner) {
+			seed: func(t *testing.T, d *archivedb.DB, _ *review.Runner) {
 				t.Helper()
 				seed(t, d, subject{id: "old", ended: "2026-09-01T10:00:00Z"},
 					subject{id: "today", ended: "2026-09-22T09:00:00Z"})
@@ -42,7 +44,7 @@ func TestCatchUp(t *testing.T) {
 		},
 		{
 			name: "fills_gaps_before_and_after_latest_digest",
-			seed: func(t *testing.T, d *db.DB, r *review.Runner) {
+			seed: func(t *testing.T, d *archivedb.DB, r *review.Runner) {
 				t.Helper()
 				seed(t, d, subject{id: "old", ended: "2026-09-01T10:00:00Z"})
 				_, err := r.BuildDate(t.Context(), "2026-09-18", review.BuildOptions{})
@@ -53,7 +55,7 @@ func TestCatchUp(t *testing.T) {
 		},
 		{
 			name: "completes_window_even_when_archive_started_recently",
-			seed: func(t *testing.T, d *db.DB, _ *review.Runner) {
+			seed: func(t *testing.T, d *archivedb.DB, _ *review.Runner) {
 				t.Helper()
 				seed(t, d, subject{id: "new", ended: "2026-09-20T10:00:00Z"})
 			},
@@ -62,13 +64,13 @@ func TestCatchUp(t *testing.T) {
 		},
 		{
 			name:     "empty_archive_builds_nothing",
-			seed:     func(*testing.T, *db.DB, *review.Runner) {},
+			seed:     func(*testing.T, *archivedb.DB, *review.Runner) {},
 			backfill: 7,
 			want:     []string{},
 		},
 		{
 			name: "never_today",
-			seed: func(t *testing.T, d *db.DB, _ *review.Runner) {
+			seed: func(t *testing.T, d *archivedb.DB, _ *review.Runner) {
 				t.Helper()
 				seed(t, d, subject{id: "today", ended: "2026-09-22T09:00:00Z"})
 			},
@@ -77,7 +79,7 @@ func TestCatchUp(t *testing.T) {
 		},
 		{
 			name: "backfill_of_one_builds_yesterday_only",
-			seed: func(t *testing.T, d *db.DB, _ *review.Runner) {
+			seed: func(t *testing.T, d *archivedb.DB, _ *review.Runner) {
 				t.Helper()
 				seed(t, d, subject{id: "old", ended: "2026-09-01T10:00:00Z"})
 			},
@@ -254,7 +256,7 @@ func (s *countingReviewStore) FrictionPendingDates(ctx context.Context, first, l
 	return s.Store.FrictionPendingDates(ctx, first, last, loc)
 }
 
-func (s *countingReviewStore) FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]db.FrictionSubject, error) {
+func (s *countingReviewStore) FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]frictiondb.FrictionSubject, error) {
 	s.subjectReads++
 	return s.Store.FrictionSubjectsForDate(ctx, date, loc, includeDigested)
 }

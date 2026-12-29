@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -57,10 +58,10 @@ func TestGetSessionActivityCountsVisibleMessages(t *testing.T) {
 
 	activity, err := store.GetSessionActivity(ctx, sessionID)
 	require.NoError(t, err)
-	assert.Equal(t, &db.SessionActivityResponse{
+	assert.Equal(t, &analyticsdb.SessionActivityResponse{
 		IntervalSeconds: 60,
 		TotalMessages:   8,
-		Buckets: []db.SessionActivityBucket{
+		Buckets: []analyticsdb.SessionActivityBucket{
 			{
 				StartTime: "2026-01-01T10:00:00Z", EndTime: "2026-01-01T10:01:00Z",
 				UserCount: 1, AssistantCount: 1, FirstOrdinal: new(0),

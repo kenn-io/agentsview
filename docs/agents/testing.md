@@ -18,9 +18,14 @@ Read this file before adding or changing tests.
 - Use `assert.X` for independent checks that can continue after failure.
 - Do not add `if got != want { t.Fatalf(...) }` comparisons.
 - Test helpers must use testify for their own assertions.
-- Use the existing `testDB(t)` helper for database tests.
-- Write property tests with Hegel (`hegel.dev/go/hegel`), not `testing/quick`
-  or another library. Hegel has no engine for macOS amd64, so put them in a
+- Open a test archive with `testDB(t)` in the area packages below `internal/db`,
+  and with `coretest.Open(t)` in the tests of `internal/db` itself.
+- Keep a helper that several `internal/db` packages use in
+  `internal/db/coretest`, once. Package `db` cannot import `coretest`, so a
+  core test that needs a helper belongs in package `db_test` and reaches
+  private names through `internal/db/export_test.go`.
+- Write property tests with Hegel (`hegel.dev/go/hegel`), not `testing/quick` or
+  another library. Hegel has no engine for macOS amd64, so put them in a
   `*_property_test.go` file with the build constraint the existing ones use,
   and keep deterministic tests in files that build on every platform.
 - Use `t.TempDir()` for temporary directories.
@@ -70,12 +75,12 @@ variables, so tests that use it can run in parallel.
 
 ### testpool
 
-Most `cmd/agentsview` tests still change the environment or package variables,
-so they cannot run in parallel. CI runs that package with
-`internal/testutil/cmd/testpool`, which builds the test binary once and runs
-batches of tests in several processes at a time. The other large packages share
-the pool, because the CLI tests spend much of their time waiting and leave CPUs
-idle when they run alone:
+Most tests in `cmd/agentsview` and below `internal/cli` still change the
+environment or package variables, so they cannot run in parallel. CI runs those
+packages with `internal/testutil/cmd/testpool`, which builds the test binary
+once and runs batches of tests in several processes at a time. The other large
+packages share the pool, because the CLI tests spend much of their time waiting
+and leave CPUs idle when they run alone:
 
 ```bash
 go run ./internal/testutil/cmd/testpool -tags fts5 ./cmd/agentsview ./internal/db

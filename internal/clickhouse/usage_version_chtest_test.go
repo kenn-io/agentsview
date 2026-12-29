@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -72,7 +73,7 @@ func TestUsageRowsVersionProbeFailure(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, ok)
 			require.Equal(t, kept, store.usageVersions.tables)
-			slot, version, err := store.usageRowMemoKey(failingContext(), preparedUsageState{ready: true}, "daily", db.UsageFilter{}, "", "", nil)
+			slot, version, err := store.usageRowMemoKey(failingContext(), preparedUsageState{ready: true}, "daily", usagedb.UsageFilter{}, "", "", nil)
 			require.NoError(t, err)
 			require.Empty(t, slot)
 			require.Empty(t, version)
@@ -104,7 +105,7 @@ func TestUsageMemosSurviveMerges(t *testing.T) {
 		require.NoError(t, store.DB().QueryRowContext(ctx, "SELECT count() FROM "+table).Scan(&count))
 		require.NotZero(t, count, table)
 	}
-	f := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	f := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	read := func() preparedUsageRead {
 		t.Helper()
 		return readPreparedUsage(t, store, f)
@@ -163,8 +164,10 @@ func TestUsageMemosSurviveMerges(t *testing.T) {
 		pushPreparedUsage(t, syncer)
 	})
 	requireMiss(func() {
-		require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "round-test",
-			InputPerMTok: money.MustParseDollars("2"), OutputPerMTok: money.MustParseDollars("3")}}))
+		require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
+			ModelPattern: "round-test",
+			InputPerMTok: money.MustParseDollars("2"), OutputPerMTok: money.MustParseDollars("3"),
+		}}))
 		require.NoError(t, syncer.syncModelPricing(ctx))
 	})
 	state, err := store.preparedUsageState(ctx)
@@ -177,7 +180,7 @@ func TestUsageMemosSurviveMerges(t *testing.T) {
 
 // A push during either identity probe must leave subsequent usage reads fresh.
 func TestUsageReadsStayFreshAfterPushDuringIdentityProbe(t *testing.T) {
-	f := db.UsageFilter{Timezone: "UTC"}
+	f := usagedb.UsageFilter{Timezone: "UTC"}
 	for _, table := range []string{"model_pricing", "sessions"} {
 		for kind, read := range map[string]func(context.Context, *Store) (any, error){
 			"counts": func(ctx context.Context, s *Store) (any, error) { return s.GetUsageSessionCounts(ctx, f) },

@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -147,7 +148,7 @@ func TestAttachedDirectorySidecarSourceStillDiscovered(t *testing.T) {
 	_, inputs := archiveFixture(t)
 	directory := filepath.Join(inputs, "seed")
 	saved := filepath.Join(directory, "sessions.db")
-	writer, err := db.OpenIsolatedContext(t.Context(), saved)
+	writer, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), saved))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = writer.Close() })
 	before, err := os.ReadFile(saved)
@@ -209,7 +210,7 @@ func TestAttachedDirectoryPendingCompactionRefused(t *testing.T) {
 func TestAttachedDirectoryMachineNameRequiresOneMachine(t *testing.T) {
 	_, inputs := archiveFixture(t)
 	directory := filepath.Join(inputs, "seed")
-	saved, err := db.OpenIsolatedContext(t.Context(), filepath.Join(directory, "sessions.db"))
+	saved, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(directory, "sessions.db")))
 	require.NoError(t, err)
 	const otherDevice = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	require.NoError(t, saved.RegisterRawArchiveDevice(t.Context(), otherDevice, "other-desktop", nil))

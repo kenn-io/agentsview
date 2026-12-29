@@ -588,8 +588,9 @@ func TestParseCodexSession_MtimeIncludesSessionIndex(t *testing.T) {
 	assert.Equal(t, "Renamed", sess2.SessionName)
 }
 
+// This test empties the cache that all tests of this package share, so it must
+// not run in parallel with them.
 func TestEvictCodexSessionIndexCache(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	indexPath := filepath.Join(root, "session_index.jsonl")
 	index := `{"id":"abc-123","thread_name":"Cached title","updated_at":"2026-06-11T17:34:20Z"}` + "\n"

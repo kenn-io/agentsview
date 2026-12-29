@@ -4,12 +4,12 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -72,54 +72,6 @@ func TestSyncPathsAttributesFilesystemSessionFromChangedRoot(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, "archivebox", sess.Machine)
-}
-
-func TestMachineForPathUsesNormalizedRootSpecificity(t *testing.T) {
-	t.Parallel()
-	parent := t.TempDir()
-	nested := filepath.Join(parent, "nested")
-	var legacyParent strings.Builder
-	legacyParent.Grow(len(parent) + 20)
-	legacyParent.WriteString(parent)
-	for range 10 {
-		legacyParent.WriteByte(byte(filepath.Separator))
-		legacyParent.WriteByte('.')
-	}
-	legacyParentPath := legacyParent.String()
-	require.Greater(t, len(legacyParentPath), len(nested))
-	engine := withTestSources(&Engine{
-		machine: "localbox",
-	}, &engineSources{
-		sourceMachines: map[parser.AgentType]map[string]string{
-			parser.AgentClaude: {
-				legacyParentPath: "parentbox",
-				nested:           "nestedbox",
-			},
-		},
-	})
-
-	assert.Equal(t, "nestedbox", engine.machineForPath(
-		parser.AgentClaude, filepath.Join(nested, "session.jsonl"),
-	))
-}
-
-func TestMachineForPathMatchesAbsolutePathToRelativeRoot(t *testing.T) {
-	t.Parallel()
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
-	relativeRoot := filepath.Join("testdata", "relative-session-source")
-	engine := withTestSources(&Engine{
-		machine: "localbox",
-	}, &engineSources{
-		sourceMachines: map[parser.AgentType]map[string]string{
-			parser.AgentClaude: {relativeRoot: "archivebox"},
-		},
-	})
-
-	assert.Equal(t, "archivebox", engine.machineForPath(
-		parser.AgentClaude,
-		filepath.Join(cwd, relativeRoot, "session.jsonl"),
-	))
 }
 
 func TestReconcileWatchRootsTombstonesMissingLabeledFilesystemSession(
@@ -624,7 +576,7 @@ func TestReconcileTombstonesLegacyEmptyMachineSession(t *testing.T) {
 
 // activeSessionMachines returns the stored machine of every active session,
 // keyed by session ID.
-func activeSessionMachines(t *testing.T, database *db.DB) map[string]string {
+func activeSessionMachines(t *testing.T, database *archivedb.DB) map[string]string {
 	t.Helper()
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{
 		Limit: 100,
@@ -638,7 +590,7 @@ func activeSessionMachines(t *testing.T, database *db.DB) map[string]string {
 }
 
 // TestBaselineFollowsPersistedMachineAfterRelabel pins the ownership baseline
-// to the machine a session was actually written under. prepareSessionWrite
+// to the machine a session was actually written under. PrepareSessionWrite
 // preserves the original label, so keying the baseline off the freshly parsed
 // (configured) machine strands it under a machine no session row holds, and the
 // source can never be tombstoned once it disappears.

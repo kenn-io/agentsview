@@ -9,7 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/pricing"
 )
 
@@ -27,12 +29,12 @@ type refreshGate struct {
 
 var currentRefreshGates = struct {
 	sync.Mutex
-	byDatabase map[*db.DB]*refreshGate
+	byDatabase map[*archivedb.DB]*refreshGate
 }{
-	byDatabase: make(map[*db.DB]*refreshGate),
+	byDatabase: make(map[*archivedb.DB]*refreshGate),
 }
 
-func retainRefreshGate(database *db.DB) *refreshGate {
+func retainRefreshGate(database *archivedb.DB) *refreshGate {
 	currentRefreshGates.Lock()
 	defer currentRefreshGates.Unlock()
 
@@ -46,7 +48,7 @@ func retainRefreshGate(database *db.DB) *refreshGate {
 	return gate
 }
 
-func releaseRefreshGateReference(database *db.DB, gate *refreshGate) {
+func releaseRefreshGateReference(database *archivedb.DB, gate *refreshGate) {
 	currentRefreshGates.Lock()
 	defer currentRefreshGates.Unlock()
 
@@ -61,7 +63,7 @@ type Store interface {
 	GetPricingMetaContext(context.Context, string) (string, error)
 	SetPricingMetaContext(context.Context, string, string) error
 	ListModelPricing(context.Context) ([]db.ModelPricing, error)
-	ReconcileModelPricingContext(context.Context, []db.ModelPricing, []string, db.PricingMeta) error
+	ReconcileModelPricingContext(context.Context, []db.ModelPricing, []string, usagedb.PricingMeta) error
 	UpsertGenAIPricing(context.Context, db.GenAIPricingDocument) error
 	InsertMissingGenAIPricing(context.Context, db.GenAIPricingDocument) error
 	InsertMissingModelPricing(context.Context, []db.ModelPricing) error
@@ -116,13 +118,13 @@ const cancelRestoreTimeout = 5 * time.Second
 // On reseed it also deletes flat-rate rows for date-ambiguous Kimi
 // aliases so they cannot shadow the date-based CanonicalModelForDate
 // pricing path.
-func SeedFallback(database *db.DB) error {
+func SeedFallback(database *archivedb.DB) error {
 	return SeedFallbackContext(context.Background(), database)
 }
 
 // SeedFallbackContext is SeedFallback with cancellation checks between each
 // catalog operation. It is intended for bounded, short-lived workflows.
-func SeedFallbackContext(ctx context.Context, database *db.DB) error {
+func SeedFallbackContext(ctx context.Context, database *archivedb.DB) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -180,7 +182,7 @@ func SeedFallbackContext(ctx context.Context, database *db.DB) error {
 // reports true, and the error describes the degradation.
 func RefreshIfStale(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	fetch func(context.Context) (pricing.Catalog, error),
 	cooldown time.Duration,
 	now time.Time,
@@ -190,7 +192,7 @@ func RefreshIfStale(
 
 func refreshIfStale(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	fetch func(context.Context) (pricing.Catalog, error),
 	cooldown time.Duration,
 	now time.Time,
@@ -213,7 +215,7 @@ func refreshIfStale(
 // the fetch did not fail, so the next refresh should retry at once.
 func refreshAt(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 ) (bool, error) {
@@ -313,7 +315,7 @@ func refreshAtWithWriteLock(
 // Ensure seeds fallback pricing and refreshes online catalogs when due.
 func Ensure(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	offline bool,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
@@ -323,7 +325,7 @@ func Ensure(
 
 func ensure(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	offline bool,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
@@ -341,7 +343,7 @@ func ensure(
 }
 
 // EnsureCurrent applies the standard online pricing lifecycle.
-func EnsureCurrent(ctx context.Context, database *db.DB) error {
+func EnsureCurrent(ctx context.Context, database *archivedb.DB) error {
 	return ensureCurrent(
 		ctx, database, pricing.FetchCatalogContext, time.Now(),
 	)
@@ -353,7 +355,7 @@ func EnsureCurrent(ctx context.Context, database *db.DB) error {
 // unlocked so local syncs do not block behind slow catalog downloads.
 func RefreshCurrent(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	withWriteLock func(context.Context, func() error) error,
 ) error {
 	return refreshCurrent(
@@ -363,7 +365,7 @@ func RefreshCurrent(
 
 func refreshCurrent(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 	withWriteLock func(context.Context, func() error) error,
@@ -373,7 +375,7 @@ func refreshCurrent(
 
 func ensureCurrent(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 ) error {
@@ -382,7 +384,7 @@ func ensureCurrent(
 
 func runCurrent(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 	force bool,
@@ -457,22 +459,22 @@ func storeCatalogGenAI(ctx context.Context, database Store, catalog pricing.Cata
 	}
 	return database.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
 		Version: catalog.GenAI.Version, SourceRef: catalog.GenAI.SourceRef,
-		Source: db.GenAIPricingSourceFetched, Data: catalog.GenAI.RawJSON(),
+		Source: usagedb.GenAIPricingSourceFetched, Data: catalog.GenAI.RawJSON(),
 	})
 }
 
 // PlanCatalog reconciles a fetched catalog against stored prices and ownership.
-func PlanCatalog(catalog pricing.Catalog, existing []db.ModelPricing, value string) ([]db.ModelPricing, []string, db.PricingMeta, error) {
+func PlanCatalog(catalog pricing.Catalog, existing []db.ModelPricing, value string) ([]db.ModelPricing, []string, usagedb.PricingMeta, error) {
 	previous, err := pricing.DecodeOpenRouterModels(value)
 	if err != nil {
-		return nil, nil, db.PricingMeta{}, err
+		return nil, nil, usagedb.PricingMeta{}, err
 	}
 	stored := make([]string, len(existing))
 	for i, row := range existing {
 		stored[i] = row.ModelPattern
 	}
 	prices, owned, retired := catalog.Reconcile(stored, previous)
-	return dbModelPricing(prices), retired, db.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: pricing.EncodeOpenRouterModels(owned)}, nil
+	return dbModelPricing(prices), retired, usagedb.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: pricing.EncodeOpenRouterModels(owned)}, nil
 }
 
 func seedEmbeddedGenAI(ctx context.Context, database Store) error {
@@ -490,7 +492,7 @@ func seedEmbeddedGenAI(ctx context.Context, database Store) error {
 // never leaves an OpenRouter row beside or under an embedded one while
 // the ownership list still claims it. Databases that never stored the
 // list keep none.
-func storeFallbackContext(ctx context.Context, database *db.DB) error {
+func storeFallbackContext(ctx context.Context, database *archivedb.DB) error {
 	value, err := database.GetPricingMetaContext(
 		ctx, pricing.OpenRouterModelsMetaKey,
 	)
@@ -514,9 +516,9 @@ func storeFallbackContext(ctx context.Context, database *db.DB) error {
 			owned = append(owned, pattern)
 		}
 	}
-	var meta db.PricingMeta
+	var meta usagedb.PricingMeta
 	if value != "" {
-		meta = db.PricingMeta{
+		meta = usagedb.PricingMeta{
 			Key:   pricing.OpenRouterModelsMetaKey,
 			Value: pricing.EncodeOpenRouterModels(owned),
 		}

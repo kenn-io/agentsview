@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const archiveMetadataSessionDeletionRevisionKey = "session_deletion_publication_revision"
+const ArchiveMetadataSessionDeletionRevisionKey = "session_deletion_publication_revision"
 
 // Install after column migrations so older archives gain the referenced columns first.
 const sessionClassificationJournalTriggerSQL = `
@@ -33,17 +33,17 @@ END;`
 // SessionDeletionPublicationRevision is an O(1) change token for hard
 // session deletions and repairs, advanced by triggers.
 func (db *DB) SessionDeletionPublicationRevision(ctx context.Context) (int64, error) {
-	return db.archiveJournalRevision(ctx, archiveMetadataSessionDeletionRevisionKey, "session deletion publication")
+	return db.ArchiveJournalRevision(ctx, ArchiveMetadataSessionDeletionRevisionKey, "session deletion publication")
 }
 
-func (db *DB) archiveJournalRevision(ctx context.Context, key, description string) (int64, error) {
+func (db *DB) ArchiveJournalRevision(ctx context.Context, key, description string) (int64, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return archiveJournalRevision(ctx, db.getReader(), key, description)
+	return ArchiveJournalRevision(ctx, db.Reader(), key, description)
 }
 
-func archiveJournalRevision(ctx context.Context, q sessionExportQuerier, key, description string) (int64, error) {
+func ArchiveJournalRevision(ctx context.Context, q SessionExportQuerier, key, description string) (int64, error) {
 	var raw string
 	err := q.QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
@@ -92,7 +92,7 @@ func (db *DB) LoadSessionDeletionDelta(
 	where, args := sessionDeletionPublicationChangeWhere(
 		"c", afterRevision, throughRevision, projects, excludeProjects,
 	)
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT c.session_id, c.project
 		FROM session_deletion_changes c
 		`+where+` AND c.deleted = 1
@@ -121,11 +121,11 @@ func (db *DB) LoadSessionDeletionDelta(
 func (db *DB) LoadSessionDeletionChanges(
 	ctx context.Context, afterRevision, throughRevision int64,
 ) ([]string, error) {
-	return db.loadSessionJournalChanges(ctx, "session_deletion_changes", "session deletion", afterRevision, throughRevision)
+	return db.LoadSessionJournalChanges(ctx, "session_deletion_changes", "session deletion", afterRevision, throughRevision)
 }
 
 // table is an internal schema name, never caller-supplied input.
-func (db *DB) loadSessionJournalChanges(
+func (db *DB) LoadSessionJournalChanges(
 	ctx context.Context, table, description string, afterRevision, throughRevision int64,
 ) ([]string, error) {
 	if ctx == nil {
@@ -137,10 +137,10 @@ func (db *DB) loadSessionJournalChanges(
 			description, afterRevision, throughRevision,
 		)
 	}
-	return loadSessionJournalChanges(ctx, db.getReader(), table, description, afterRevision, throughRevision)
+	return LoadSessionJournalChanges(ctx, db.Reader(), table, description, afterRevision, throughRevision)
 }
 
-func loadSessionJournalChanges(ctx context.Context, q sessionExportQuerier, table, description string, afterRevision, throughRevision int64) ([]string, error) {
+func LoadSessionJournalChanges(ctx context.Context, q SessionExportQuerier, table, description string, afterRevision, throughRevision int64) ([]string, error) {
 	if afterRevision == throughRevision {
 		return nil, nil
 	}

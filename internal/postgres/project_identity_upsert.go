@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -17,8 +17,8 @@ func deleteProjectIdentityDelta(
 	ctx context.Context,
 	q pgProjectIdentityExecer,
 	archiveID, databaseGeneration string,
-	observationKeys []db.ProjectIdentityObservationKey,
-	snapshotKeys []db.SessionProjectIdentitySnapshotKey,
+	observationKeys []projectdb.ProjectIdentityObservationKey,
+	snapshotKeys []projectdb.SessionProjectIdentitySnapshotKey,
 ) error {
 	for start := 0; start < len(observationKeys); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(observationKeys))
@@ -87,8 +87,8 @@ func prepareFilteredProjectIdentityPublication(
 	archiveID, databaseGeneration, publicationScope string,
 	full, adoptLegacyScope bool,
 	projects, excludeProjects []string,
-	observationKeys []db.ProjectIdentityObservationKey,
-	snapshotKeys []db.SessionProjectIdentitySnapshotKey,
+	observationKeys []projectdb.ProjectIdentityObservationKey,
+	snapshotKeys []projectdb.SessionProjectIdentitySnapshotKey,
 	refreshSessionIDs []string,
 ) error {
 	if full {
@@ -268,8 +268,8 @@ func deleteFilteredProjectIdentityDeltaOwnership(
 	ctx context.Context,
 	q pgProjectIdentityExecer,
 	archiveID, databaseGeneration, publicationScope string,
-	observationKeys []db.ProjectIdentityObservationKey,
-	snapshotKeys []db.SessionProjectIdentitySnapshotKey,
+	observationKeys []projectdb.ProjectIdentityObservationKey,
+	snapshotKeys []projectdb.SessionProjectIdentitySnapshotKey,
 ) error {
 	for start := 0; start < len(observationKeys); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(observationKeys))
@@ -658,7 +658,7 @@ func syncProjectIdentityObservationsBatch(
 	tx *sql.Tx,
 	observations []export.ProjectIdentityObservation,
 ) error {
-	plan := db.PlanProjectIdentityObservationSync(observations)
+	plan := projectdb.PlanProjectIdentityObservationSync(observations)
 	if err := deleteProjectIdentityFallbackRows(
 		ctx, tx, plan.RealRoots,
 	); err != nil {
@@ -690,7 +690,7 @@ const projectIdentityInsertBatchSize = 500
 
 const projectIdentitySnapshotInsertBatchSize = 500
 
-func rootKeyTupleArgs(keys []db.ProjectIdentityRootKey) (string, []any) {
+func rootKeyTupleArgs(keys []projectdb.ProjectIdentityRootKey) (string, []any) {
 	tuples := make([]string, len(keys))
 	args := make([]any, 0, len(keys)*4)
 	for i, key := range keys {
@@ -705,7 +705,7 @@ func rootKeyTupleArgs(keys []db.ProjectIdentityRootKey) (string, []any) {
 func deleteProjectIdentityFallbackRows(
 	ctx context.Context,
 	tx *sql.Tx,
-	roots []db.ProjectIdentityRootKey,
+	roots []projectdb.ProjectIdentityRootKey,
 ) error {
 	for start := 0; start < len(roots); start += projectIdentityRootKeyBatchSize {
 		end := min(start+projectIdentityRootKeyBatchSize, len(roots))
@@ -738,13 +738,13 @@ func projectIdentityFallbacksWithoutRealRemote(
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	shadowed := make(map[db.ProjectIdentityRootKey]bool)
+	shadowed := make(map[projectdb.ProjectIdentityRootKey]bool)
 	for start := 0; start < len(candidates); start += projectIdentityRootKeyBatchSize {
 		if err := func() error {
 			end := min(start+projectIdentityRootKeyBatchSize, len(candidates))
-			keys := make([]db.ProjectIdentityRootKey, 0, end-start)
+			keys := make([]projectdb.ProjectIdentityRootKey, 0, end-start)
 			for _, obs := range candidates[start:end] {
-				keys = append(keys, db.ObservationRootKey(obs))
+				keys = append(keys, projectdb.ObservationRootKey(obs))
 			}
 			tuples, args := rootKeyTupleArgs(keys)
 			ambiguousParam := len(args) + 1
@@ -774,7 +774,7 @@ func projectIdentityFallbacksWithoutRealRemote(
 	}
 	out := make([]export.ProjectIdentityObservation, 0, len(candidates))
 	for _, obs := range candidates {
-		if !shadowed[db.ObservationRootKey(obs)] {
+		if !shadowed[projectdb.ObservationRootKey(obs)] {
 			out = append(out, obs)
 		}
 	}
@@ -782,11 +782,11 @@ func projectIdentityFallbacksWithoutRealRemote(
 }
 
 func scanProjectIdentityRootKeys(
-	rows *sql.Rows, out map[db.ProjectIdentityRootKey]bool,
+	rows *sql.Rows, out map[projectdb.ProjectIdentityRootKey]bool,
 ) error {
 	defer rows.Close()
 	for rows.Next() {
-		var key db.ProjectIdentityRootKey
+		var key projectdb.ProjectIdentityRootKey
 		if err := rows.Scan(
 			&key.ArchiveID, &key.Project, &key.Machine, &key.RootPath,
 		); err != nil {

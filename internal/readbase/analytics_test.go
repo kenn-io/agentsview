@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 type analyticsFixtureBackend struct {
@@ -79,14 +80,14 @@ func TestAnalyticsModelSummaryUsesScopedCounts(t *testing.T) {
 	assert.Equal(t, "project", result.MostActive)
 	assert.InDelta(t, 0.667, result.Concentration, 0)
 	assert.Equal(t, []string{"selected"}, result.Models)
-	assert.Equal(t, &db.AgentSummary{Sessions: 1, Messages: 2}, result.Agents["claude"])
+	assert.Equal(t, &analyticsdb.AgentSummary{Sessions: 1, Messages: 2}, result.Agents["claude"])
 	t.Run("empty summary", func(t *testing.T) {
 		pool := sql.OpenDB(&analyticsFixtureDriver{rows: []driver.Rows{summaryErrorRows{empty: true}}})
 		t.Cleanup(func() { require.NoError(t, pool.Close()) })
 		analytics := NewAnalytics(analyticsFixtureBackend{pool: pool}, "fixture")
 		result, err := analytics.GetAnalyticsSummary(t.Context(), db.AnalyticsFilter{})
 		require.NoError(t, err)
-		assert.Equal(t, db.AnalyticsSummary{Agents: map[string]*db.AgentSummary{}}, result)
+		assert.Equal(t, analyticsdb.AnalyticsSummary{Agents: map[string]*analyticsdb.AgentSummary{}}, result)
 	})
 }
 
@@ -199,8 +200,8 @@ func (analyticsFixtureBackend) TopSessionsSQL(db.AnalyticsFilter, string) (strin
 	return "SELECT id FROM sessions", nil
 }
 
-func (analyticsFixtureBackend) ScanTopSession(rows *sql.Rows) (db.TopSession, error) {
-	var row db.TopSession
+func (analyticsFixtureBackend) ScanTopSession(rows *sql.Rows) (analyticsdb.TopSession, error) {
+	var row analyticsdb.TopSession
 	err := rows.Scan(&row.ID)
 	return row, err
 }

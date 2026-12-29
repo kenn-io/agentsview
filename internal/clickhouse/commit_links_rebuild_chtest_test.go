@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -19,7 +20,7 @@ func TestClickHouseRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 		for _, full := range []bool{false, true} {
 			t.Run(string(policy)+map[bool]string{false: "/generation", true: "/full"}[full], func(t *testing.T) {
 				a, target := seedFixture(t)
-				b, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "b.db"))
+				b, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "b.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, b.Close()) })
 				dbtest.SeedRetainedCommitLink(t, a, "shared", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -32,7 +33,7 @@ func TestClickHouseRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 				require.NoError(t, err)
 				_, err = sb.Push(t.Context(), true, nil)
 				require.NoError(t, err)
-				resident, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "resident.db"))
+				resident, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "resident.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, resident.Close()) })
 				dbtest.SeedSession(t, resident, "shared", "commit-project")

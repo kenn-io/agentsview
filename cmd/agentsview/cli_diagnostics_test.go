@@ -12,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
 
 func TestCLIRecoveryUsage(t *testing.T) {
@@ -32,7 +35,7 @@ func TestCLIRecoveryUsage(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, tc.code, reportCLIError(err, &stderr))
+			assert.Equal(t, tc.code, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), "fatal:")
 			assert.Contains(t, stderr.String(), "\nhint:")
@@ -42,8 +45,8 @@ func TestCLIRecoveryUsage(t *testing.T) {
 }
 
 func TestCLIArgumentDiagnostics(t *testing.T) {
-	isolateDirectCLISources(t)
-	newAgentDataDir(t)
+	clitest.IsolateDirectCLISources(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	for _, tc := range []struct {
 		args    string
@@ -79,7 +82,7 @@ func TestCLIArgumentDiagnostics(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(strings.Fields(tc.args), &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, tc.code, reportCLIError(err, &stderr))
+			assert.Equal(t, tc.code, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), tc.message)
 			if strings.HasSuffix(tc.args, "--json") {
@@ -96,7 +99,7 @@ func TestCLIRecoveryJSON(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "list", "--bogus", "--json"}, &stdout, &stderr)
 	require.Error(t, err)
-	reportCLIError(err, &stderr)
+	cli.ReportError(err, &stderr)
 	assert.Empty(t, stdout.String())
 	var diagnostic struct {
 		Error   string `json:"error"`
@@ -110,8 +113,8 @@ func TestCLIRecoveryJSON(t *testing.T) {
 }
 
 func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
-	isolateDirectCLISources(t)
-	dataDir := newAgentDataDir(t)
+	clitest.IsolateDirectCLISources(t)
+	dataDir := clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	var requests atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +122,7 @@ func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(ts.Close)
-	registerTestRuntime(t, dataDir, ts.URL, false)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, false)
 	for _, args := range [][]string{{"session", "list"}, {"stats"}} {
 		var stdout, stderr bytes.Buffer
 		_ = executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
@@ -138,7 +141,7 @@ func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Contains(t, err.Error(), tc.message)
 			assert.Contains(t, stderr.String(), "\nhint:")
 			assert.Empty(t, stdout.String())
@@ -148,8 +151,8 @@ func TestCLIRecoveryValidationBeforeTransport(t *testing.T) {
 }
 
 func TestCLIRecoveryFlagConflicts(t *testing.T) {
-	isolateDirectCLISources(t)
-	newAgentDataDir(t)
+	clitest.IsolateDirectCLISources(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	for _, tc := range []struct {
 		args    []string
@@ -167,7 +170,7 @@ func TestCLIRecoveryFlagConflicts(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 64, reportCLIError(err, &stderr))
+			assert.Equal(t, 64, cli.ReportError(err, &stderr))
 			assert.Contains(t, err.Error(), tc.message)
 			assert.Empty(t, stdout.String())
 		})
@@ -187,7 +190,7 @@ func TestCLIRecoveryConfig(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := legacyRecoveryEnv(t)
-			writeTestConfig(t, dataDir, "invalid = [")
+			clitest.WriteTestConfig(t, dataDir, "invalid = [")
 			var stdout, stderr string
 			var code int
 			if tc.process {
@@ -196,7 +199,7 @@ func TestCLIRecoveryConfig(t *testing.T) {
 				var stdoutBuf, stderrBuf bytes.Buffer
 				err := executeCLIWithLegacyFlagCompat(tc.args, &stdoutBuf, &stderrBuf)
 				require.Error(t, err)
-				code, stdout, stderr = reportCLIError(err, &stderrBuf), stdoutBuf.String(), stderrBuf.String()
+				code, stdout, stderr = cli.ReportError(err, &stderrBuf), stdoutBuf.String(), stderrBuf.String()
 			}
 			assert.Equal(t, 1, code)
 			assert.Empty(t, stdout)
@@ -226,7 +229,7 @@ func TestCLIRecoveryInvalidFormatRetainsJSON(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			var diagnostic struct {
 				Error   string `json:"error"`
@@ -263,7 +266,7 @@ func TestCLIInvalidSessionFilters(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), args[2])
 		})
@@ -271,8 +274,8 @@ func TestCLIInvalidSessionFilters(t *testing.T) {
 }
 
 func TestCLIPruneBeforeDiagnosticHint(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
+	clitest.SetTestHome(t, t.TempDir())
+	dataDir := clitest.DataDir(t)
 
 	for _, tc := range []struct {
 		args  []string
@@ -288,7 +291,7 @@ func TestCLIPruneBeforeDiagnosticHint(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 			require.Error(t, err)
-			assert.Equal(t, 65, reportCLIError(err, &stderr))
+			assert.Equal(t, 65, cli.ReportError(err, &stderr))
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), tc.fatal)
 			assert.Contains(t, stderr.String(), "hint: use a valid calendar date as YYYY-MM-DD")

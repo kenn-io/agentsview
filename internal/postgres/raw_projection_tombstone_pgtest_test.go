@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -131,7 +132,7 @@ func TestFrictionObservedRetryIgnoresLegacyTombstoneReplay(t *testing.T) {
 	f.tombstone(t, m, "tombstone", accepted.Receipt)
 
 	store := &Store{pg: f.runtime}
-	findings, _, err := store.ListFrictionFindings(ctx, db.FrictionFindingFilter{SessionID: resolved.SessionID, Kind: "error"})
+	findings, _, err := store.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{SessionID: resolved.SessionID, Kind: "error"})
 	require.NoError(t, err)
 	require.Len(t, findings, 1)
 	assert.Equal(t, new(1), findings[0].MessageOrdinal)

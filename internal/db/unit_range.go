@@ -506,9 +506,9 @@ func ScanRunExtentRows(rows *sql.Rows, probes []ExtentProbe, out [][2]int) error
 var _ UnitBoundsQuerier = (*DB)(nil)
 
 // unitSessionChunk caps sessions per NearestUserBoundaries statement so the
-// VALUES CTE stays inside SQLite's bind-variable limit (see maxSQLVars): a
+// VALUES CTE stays inside SQLite's bind-variable limit (see MaxSQLVars): a
 // session binds 2 variables (idx, session_id).
-const unitSessionChunk = maxSQLVars / 2
+const unitSessionChunk = MaxSQLVars / 2
 
 // embeddableUserSQL is the SQL predicate matching an embeddable user row
 // under the messages alias: user role, is_system = 0, and the SQLite dialect
@@ -557,7 +557,7 @@ func (db *DB) scanUserBoundaryOrdinals(
 		WHERE %s`,
 		strings.Join(values, ", "), embeddableUserSQL("m"))
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying nearest user boundaries: %w", err)
 	}
@@ -567,7 +567,7 @@ func (db *DB) scanUserBoundaryOrdinals(
 
 // unitExtentChunk caps extent probes per statement: a probe binds 6
 // variables (idx, session_id, o, lo, hi, sc).
-const unitExtentChunk = maxSQLVars / 6
+const unitExtentChunk = MaxSQLVars / 6
 
 // RunExtents returns, per probe, the first and last member ordinals of the
 // anchor's same-sidechain run: the nearest embeddable assistant rows of the
@@ -657,7 +657,7 @@ func (db *DB) lookupRunExtentChunk(
 	query := "WITH probes(idx, session_id, o, lo, hi, sc) AS (VALUES " +
 		strings.Join(values, ", ") + ")" + runExtentSelectSQL()
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying run extents: %w", err)
 	}

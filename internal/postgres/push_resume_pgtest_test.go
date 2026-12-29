@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -23,7 +24,7 @@ import (
 // an empty PG schema to push them to.
 type resumeFixture struct {
 	pg     *sql.DB
-	local  *db.DB
+	local  *archivedb.DB
 	schema string
 }
 
@@ -46,9 +47,9 @@ func newResumeFixture(t *testing.T) resumeFixture {
 
 // openResumeArchive opens a local archive holding three sessions that end a
 // month apart.
-func openResumeArchive(t *testing.T) *db.DB {
+func openResumeArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	for id, ended := range map[string]string{

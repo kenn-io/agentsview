@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -66,7 +67,7 @@ func TestProjectKeyHTTPRefusesServersThatWouldIgnoreIt(t *testing.T) {
 }
 
 func TestProjectResolveOverHTTPNeedsSourceArchive(t *testing.T) {
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return readOnlyHTTPStore{d}
 	}))
 	_, err := service.ResolveProject(t.Context(), env.Backend("", true), t.TempDir())

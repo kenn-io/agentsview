@@ -7,11 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 func TestStubEmptyResults(t *testing.T) {
 	store := MirrorStubs{}
-	insights, err := store.ListInsights(t.Context(), db.InsightFilter{})
+	insights, err := store.ListInsights(t.Context(), annotationdb.InsightFilter{})
 	require.NoError(t, err)
 	assert.NotNil(t, insights)
 	assert.Empty(t, insights)
@@ -32,7 +34,7 @@ func TestUnsupportedStubs(t *testing.T) {
 		run  func() (any, error)
 		want any
 	}{
-		{"InsertInsight", func() (any, error) { return store.InsertInsight(ctx, db.Insight{}) }, int64(0)},
+		{"InsertInsight", func() (any, error) { return store.InsertInsight(ctx, annotationdb.Insight{}) }, int64(0)},
 		{"DeleteInsight", func() (any, error) { return nil, store.DeleteInsight(ctx, 1) }, nil},
 		{"RenameSession", func() (any, error) { return nil, store.RenameSession(ctx, "missing", nil) }, nil},
 		{"SoftDeleteSession", func() (any, error) { return nil, store.SoftDeleteSession(ctx, "missing") }, nil},
@@ -65,17 +67,17 @@ func TestReadOnlyStubs(t *testing.T) {
 		run  func() (any, error)
 		want any
 	}{
-		{"ListRecallEntries", func() (any, error) { return store.ListRecallEntries(ctx, db.RecallQuery{}) }, ([]db.RecallEntry)(nil)},
-		{"GetRecallEntry", func() (any, error) { return store.GetRecallEntry(ctx, "missing") }, (*db.RecallEntry)(nil)},
-		{"ReviewRecallEntry", func() (any, error) { return store.ReviewRecallEntry(ctx, "missing", db.RecallReviewAction("")) }, db.RecallEntry{}},
-		{"QueryRecallEntries", func() (any, error) { return store.QueryRecallEntries(ctx, db.RecallQuery{}) }, db.RecallPage{}},
-		{"RecordRecallQueryEvent", func() (any, error) { return store.RecordRecallQueryEvent(ctx, db.RecallQueryEvent{}) }, ""},
-		{"InsertRecallEntry", func() (any, error) { return store.InsertRecallEntry(ctx, db.RecallEntry{}) }, ""},
-		{"ImportAcceptedRecallEntriesJSONL", func() (any, error) { return store.ImportAcceptedRecallEntriesJSONL(ctx, nil) }, db.RecallImportResult{}},
+		{"ListRecallEntries", func() (any, error) { return store.ListRecallEntries(ctx, recalldb.RecallQuery{}) }, ([]recalldb.RecallEntry)(nil)},
+		{"GetRecallEntry", func() (any, error) { return store.GetRecallEntry(ctx, "missing") }, (*recalldb.RecallEntry)(nil)},
+		{"ReviewRecallEntry", func() (any, error) { return store.ReviewRecallEntry(ctx, "missing", recalldb.RecallReviewAction("")) }, recalldb.RecallEntry{}},
+		{"QueryRecallEntries", func() (any, error) { return store.QueryRecallEntries(ctx, recalldb.RecallQuery{}) }, recalldb.RecallPage{}},
+		{"RecordRecallQueryEvent", func() (any, error) { return store.RecordRecallQueryEvent(ctx, recalldb.RecallQueryEvent{}) }, ""},
+		{"InsertRecallEntry", func() (any, error) { return store.InsertRecallEntry(ctx, recalldb.RecallEntry{}) }, ""},
+		{"ImportAcceptedRecallEntriesJSONL", func() (any, error) { return store.ImportAcceptedRecallEntriesJSONL(ctx, nil) }, recalldb.RecallImportResult{}},
 		{"ImportAcceptedRecallEntriesJSONLWithOptions", func() (any, error) {
-			return store.ImportAcceptedRecallEntriesJSONLWithOptions(ctx, nil, db.RecallImportOptions{})
-		}, db.RecallImportResult{}},
-		{"IngestEvalTrajectory", func() (any, error) { return store.IngestEvalTrajectory(ctx, db.EvalTrajectoryIngest{}) }, db.EvalTrajectoryIngestResult{}},
+			return store.ImportAcceptedRecallEntriesJSONLWithOptions(ctx, nil, recalldb.RecallImportOptions{})
+		}, recalldb.RecallImportResult{}},
+		{"IngestEvalTrajectory", func() (any, error) { return store.IngestEvalTrajectory(ctx, recalldb.EvalTrajectoryIngest{}) }, recalldb.EvalTrajectoryIngestResult{}},
 		{"UpsertSession", func() (any, error) { return nil, store.UpsertSession(ctx, db.Session{}) }, nil},
 		{"UpsertSessionWithMessages", func() (any, error) { return nil, store.UpsertSessionWithMessages(ctx, db.Session{}, nil) }, nil},
 		{"ReplaceSessionMessages", func() (any, error) { return nil, store.ReplaceSessionMessages(ctx, "missing", nil) }, nil},

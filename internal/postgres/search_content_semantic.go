@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // searchContentSemanticPG runs mode "semantic" on the PostgreSQL store,
@@ -13,13 +14,13 @@ import (
 // over-fetches ranked hits from the wired VectorSearcher, keeps hits whose
 // session passes the filter's metadata scope (the sidebar-child exclusion is
 // lifted -- f.Scope governs subordinate-unit visibility instead, dropping hits
-// db.ScopeExcludes rules out), routes the survivors through the same RRF merge
-// hybrid uses as a one-leg fusion (db.ApplySubordinatePenalty, so subordinate
+// searchdb.ScopeExcludes rules out), routes the survivors through the same RRF merge
+// hybrid uses as a one-leg fusion (searchdb.ApplySubordinatePenalty, so subordinate
 // units are penalized identically while matches keep the searcher's own
 // scores), enriches surviving anchor (session_id, ordinal) pairs with
 // session/message metadata in one query, and returns them in the fused order,
 // truncated to f.Limit. The caller (SearchContent) has already run
-// db.ValidateSemanticFilter and confirmed a searcher is wired.
+// searchdb.ValidateSemanticFilter and confirmed a searcher is wired.
 func (s *Store) searchContentSemanticPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
@@ -28,7 +29,7 @@ func (s *Store) searchContentSemanticPG(
 		return db.ContentSearchPage{}, s.semanticUnavailableError()
 	}
 
-	k := max(f.Limit*4, db.SemanticOverfetchMin)
+	k := max(f.Limit*4, searchdb.SemanticOverfetchMin)
 	surviving, err := s.survivingVectorHitsPG(ctx, f, searcher, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -36,7 +37,7 @@ func (s *Store) searchContentSemanticPG(
 	if len(surviving) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
-	surviving = db.ApplySubordinatePenalty(surviving)
+	surviving = searchdb.ApplySubordinatePenalty(surviving)
 
 	meta, err := s.enrichSemanticHitsPG(ctx, surviving)
 	if err != nil {
@@ -85,7 +86,7 @@ func (s *Store) searchContentSemanticPG(
 func (s *Store) survivingVectorHitsPG(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) ([]db.VectorHit, error) {
-	return db.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDsPG)
+	return searchdb.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDsPG)
 }
 
 // semanticAllowedSessionIDsPG returns activity eligibility for ids passing

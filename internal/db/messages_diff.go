@@ -182,8 +182,8 @@ func messageToolObservationsEqual(a, b Message) bool {
 func retainedToolObservationsMatch(
 	stored, incoming []Message, plan messageDiffPlan,
 ) bool {
-	rebuilt := make(map[int]bool, len(plan.updates))
-	for _, u := range plan.updates {
+	rebuilt := make(map[int]bool, len(plan.Updates))
+	for _, u := range plan.Updates {
 		if u.toolsChanged || !u.rowChanged {
 			rebuilt[u.msg.Ordinal] = true
 		}
@@ -228,14 +228,14 @@ type messageDiffUpdate struct {
 }
 
 type messageDiffPlan struct {
-	updates []messageDiffUpdate
+	Updates []messageDiffUpdate
 	inserts []Message
 	// replaceFrom, when set, is the first ordinal whose stored rows the plan
 	// deletes before it applies inserts. Updates all sit below it.
 	replaceFrom *int
-	// unsafePinUpdateIDs lists stored rows that cannot keep a pin under the
+	// UnsafePinUpdateIDs lists stored rows that cannot keep a pin under the
 	// plan: updated rows with an ambiguous identity and every deleted row.
-	unsafePinUpdateIDs []int64
+	UnsafePinUpdateIDs []int64
 	// replacesMessage reports an update that puts a different message, not a
 	// completed one, on a stored row.
 	replacesMessage bool
@@ -253,7 +253,7 @@ func (p messageDiffPlan) firstWrittenOrdinal() (int, bool) {
 	if p.replaceFrom != nil {
 		from, ok = *p.replaceFrom, true
 	}
-	for _, u := range p.updates {
+	for _, u := range p.Updates {
 		if !ok || u.msg.Ordinal < from {
 			from, ok = u.msg.Ordinal, true
 		}
@@ -293,7 +293,7 @@ func reconcileReplacedConversationTx(
 		}
 		return reconcileConversationRangeTx(tx, sessionID, tail, true, usageOnly, from)
 	}
-	return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
+	return ReconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
 }
 
 // reconcileRewrittenConversationTx reconciles the conversation index for a
@@ -315,7 +315,7 @@ func reconcileRewrittenConversationTx(
 		}
 		return out
 	}
-	plan, ok := planSessionMessageDiff(withoutToolCalls(stored), withoutToolCalls(msgs))
+	plan, ok := PlanSessionMessageDiff(withoutToolCalls(stored), withoutToolCalls(msgs))
 	return reconcileReplacedConversationTx(tx, sessionID, msgs, plan, ok, usageOnly)
 }
 
@@ -330,7 +330,7 @@ func (db *DB) planStoredMessageDiff(
 	if err != nil {
 		return messageDiffPlan{}, nil, false, false
 	}
-	plan, useDiff := planSessionMessageDiff(stored, msgs)
+	plan, useDiff := PlanSessionMessageDiff(stored, msgs)
 	return plan, stored, useDiff, true
 }
 
@@ -444,7 +444,7 @@ func transcriptMessageEqual(a, b Message) bool {
 	)
 }
 
-// planSessionMessageDiff classifies incoming messages against stored
+// PlanSessionMessageDiff classifies incoming messages against stored
 // rows by ordinal. It refuses (ok=false) when the diff cannot be
 // applied safely or profitably:
 //   - a stored ordinal is absent from the incoming set (truncation
@@ -459,7 +459,7 @@ func transcriptMessageEqual(a, b Message) bool {
 //     rewrite, where full replace's source_uuid pin re-matching and
 //     bulk FTS handling are the right tool). Rows that only gain a
 //     source_uuid do not count: they cannot shift.
-func planSessionMessageDiff(
+func PlanSessionMessageDiff(
 	stored, incoming []Message,
 ) (messageDiffPlan, bool) {
 	if len(stored) == 0 {
@@ -538,7 +538,7 @@ func planSessionMessageDiff(
 					updateKind = messageUpdateTokenUsageOnly
 				}
 			}
-			plan.updates = append(plan.updates, messageDiffUpdate{
+			plan.Updates = append(plan.Updates, messageDiffUpdate{
 				id:           old.ID,
 				msg:          m,
 				rowChanged:   rowChanged,
@@ -551,8 +551,8 @@ func planSessionMessageDiff(
 			if !messagePinIdentityStable(
 				old, m, storedUUIDCounts, incomingUUIDCounts,
 			) {
-				plan.unsafePinUpdateIDs = append(
-					plan.unsafePinUpdateIDs, old.ID,
+				plan.UnsafePinUpdateIDs = append(
+					plan.UnsafePinUpdateIDs, old.ID,
 				)
 			}
 		}
@@ -582,9 +582,9 @@ func planSessionMessageRewrite(
 	stored, incoming []Message,
 ) (messageDiffPlan, bool) {
 	plan, ok := planLeadingMessagesInPlace(stored, incoming)
-	for _, u := range plan.updates {
+	for _, u := range plan.Updates {
 		if u.mayMovePin {
-			plan.unsafePinUpdateIDs = append(plan.unsafePinUpdateIDs, u.id)
+			plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, u.id)
 		}
 	}
 	return plan, ok
@@ -593,7 +593,7 @@ func planSessionMessageRewrite(
 func planLeadingMessagesInPlace(
 	stored, incoming []Message,
 ) (messageDiffPlan, bool) {
-	if plan, ok := planSessionMessageDiff(stored, incoming); ok && !plan.replacesMessage {
+	if plan, ok := PlanSessionMessageDiff(stored, incoming); ok && !plan.replacesMessage {
 		return plan, true
 	}
 	if len(stored) == 0 || !ordinalsAscend(stored) || !ordinalsAscend(incoming) {
@@ -607,7 +607,7 @@ func planLeadingMessagesInPlace(
 	if keep == 0 {
 		return messageDiffPlan{}, false
 	}
-	plan, ok := planSessionMessageDiff(stored[:keep], incoming[:keep])
+	plan, ok := PlanSessionMessageDiff(stored[:keep], incoming[:keep])
 	if !ok {
 		return messageDiffPlan{}, false
 	}
@@ -615,7 +615,7 @@ func planLeadingMessagesInPlace(
 	plan.replaceFrom = &from
 	plan.inserts = incoming[keep:]
 	for _, old := range stored[keep:] {
-		plan.unsafePinUpdateIDs = append(plan.unsafePinUpdateIDs, old.ID)
+		plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, old.ID)
 	}
 	return plan, true
 }
@@ -747,16 +747,16 @@ func messagePinIdentityStable(
 func messageDiffNeedsPinRemapTx(ctx context.Context,
 	tx *sql.Tx, plan messageDiffPlan,
 ) (bool, error) {
-	for start := 0; start < len(plan.unsafePinUpdateIDs); start += diffDeleteChunkSize {
-		end := min(start+diffDeleteChunkSize, len(plan.unsafePinUpdateIDs))
+	for start := 0; start < len(plan.UnsafePinUpdateIDs); start += diffDeleteChunkSize {
+		end := min(start+diffDeleteChunkSize, len(plan.UnsafePinUpdateIDs))
 		args := make([]any, 0, end-start)
-		for _, id := range plan.unsafePinUpdateIDs[start:end] {
+		for _, id := range plan.UnsafePinUpdateIDs[start:end] {
 			args = append(args, id)
 		}
 		var exists int
 		if err := tx.QueryRowContext(ctx,
 			"SELECT EXISTS (SELECT 1 FROM pinned_messages "+
-				"WHERE message_id IN ("+placeholderList(len(args))+"))",
+				"WHERE message_id IN ("+PlaceholderList(len(args))+"))",
 			args...,
 		).Scan(&exists); err != nil {
 			return false, fmt.Errorf("checking diff pins: %w", err)
@@ -776,7 +776,7 @@ func messageDiffNeedsPinRemapTx(ctx context.Context,
 func applySessionMessageDiffTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, plan messageDiffPlan,
 ) error {
-	if len(plan.updates) > 0 {
+	if len(plan.Updates) > 0 {
 		const (
 			updateDialogueOnlySQL          = "UPDATE messages SET dialogue_text = ?, dialogue_is_content = ? WHERE id = ?"
 			updateTokenUsageOnlySQL        = "UPDATE messages SET token_usage = ?, usage_output_tokens = ?, usage_web_search_requests = ? WHERE id = ?"
@@ -787,7 +787,7 @@ func applySessionMessageDiffTx(ctx context.Context,
 		toolIDs := make([]int64, 0)
 		toolOrdinals := make([]int, 0)
 		toolMsgs := make([]Message, 0)
-		for _, u := range plan.updates {
+		for _, u := range plan.Updates {
 			updateRow := u.rowChanged || !u.toolsChanged
 			if updateRow {
 				var err error
@@ -886,7 +886,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 			"DELETE FROM tool_call_occurrence_agent_state WHERE session_id = ?"+
 				" AND message_ordinal IN ("+
 				"SELECT ordinal FROM messages WHERE id IN ("+
-				placeholderList(len(idArgs))+"))",
+				PlaceholderList(len(idArgs))+"))",
 			append([]any{sessionID}, idArgs...)...,
 		); err != nil {
 			return fmt.Errorf(
@@ -895,7 +895,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 		}
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM tool_calls WHERE message_id IN ("+
-				placeholderList(len(idArgs))+")",
+				PlaceholderList(len(idArgs))+")",
 			idArgs...,
 		); err != nil {
 			return fmt.Errorf("deleting stale tool_calls: %w", err)
@@ -909,7 +909,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM tool_result_events WHERE session_id = ?"+
 				" AND tool_call_message_ordinal IN ("+
-				placeholderList(len(ordArgs)-1)+")",
+				PlaceholderList(len(ordArgs)-1)+")",
 			ordArgs...,
 		); err != nil {
 			return fmt.Errorf(
@@ -920,7 +920,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 	return nil
 }
 
-func placeholderList(n int) string {
+func PlaceholderList(n int) string {
 	return strings.TrimSuffix(
 		strings.Repeat("?,", n), ",",
 	)

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // PostgreSQL implementation of the conversation-unit seam. Orchestration —
@@ -34,7 +35,7 @@ const pgUnitExtentChunk = maxPGVars / 6
 // check: SystemPrefixSQL constrains user rows only.)
 func pgEmbeddableUserSQL(alias string) string {
 	return db.DialoguePredicate(alias) + " AND " + fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = FALSE AND %[2]s",
-		alias, db.PostgresSystemPrefixSQL(alias+".content", alias+".role"))
+		alias, searchdb.PostgresSystemPrefixSQL(alias+".content", alias+".role"))
 }
 
 // NearestUserBoundaries returns, per probe, the nearest embeddable user
@@ -287,7 +288,7 @@ func (s *Store) lookupAnchorMetaChunkPG(
 		"s.relationship_type, COALESCE(s.parent_session_id,''), s.machine, COALESCE(s.display_name, s.session_name), " +
 		"m.role, m.is_sidechain, m.is_system, " +
 		"CASE WHEN m.is_system = FALSE AND " + db.DialoguePredicate("m") + " AND " +
-		db.PostgresSystemPrefixSQL("m.content", "m.role") +
+		searchdb.PostgresSystemPrefixSQL("m.content", "m.role") +
 		" THEN TRUE ELSE FALSE END " +
 		"FROM refs r " +
 		"JOIN sessions s ON s.id = r.session_id " +
