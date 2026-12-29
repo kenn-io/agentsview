@@ -2271,7 +2271,9 @@ caches normalized text by decoded image hash and processor identity, and tracks
 current occurrences in the same transaction as messages and tool results. The
 first enabled pass scans one session per transaction so sync can write between
 sessions. A restart resumes the scan after the last saved session. A full rebuild
-starts an unfinished scan over. Image reading starts when the scan finishes.
+starts an unfinished scan over. If the rebuild carries saved text or a completed
+scan, it indexes images in one transaction before the swap. Image reading starts
+when the scan finishes.
 Extraction passes start requests for two minutes; each request stops after
 Docbank's timeout. Each image is read from a copy whose bytes match its hash,
 and its type is detected from those bytes.

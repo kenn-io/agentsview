@@ -48,20 +48,36 @@ func TestImageTextBackfillAndCopy(t *testing.T) {
 	require.Equal(t, []string{db.RetainedToolResultImages(content)[0].SHA256}, pending)
 }
 
+func TestImageTextRebuildRollsBackInterruptedScan(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	source, dest := coretest.Open(t), coretest.Open(t)
+	require.NoError(t, source.BackfillImageTextOccurrences(ctx))
+	for _, id := range []string{"first", "last"} {
+		coretest.InsertSession(t, dest, id, "demo")
+		coretest.InsertMessages(t, dest, coretest.TestImageMessage(id))
+	}
+	_, err := dest.Writer().ExecContext(ctx, `CREATE TRIGGER interrupt_rebuild BEFORE INSERT ON image_text_occurrences
+		WHEN NEW.session_id='first' BEGIN SELECT RAISE(ABORT,'rebuild interrupted'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, dest.CopyImageTextWithOccurrencesFrom(ctx, source.Path()), "rebuild interrupted")
+	var count int
+	require.NoError(t, dest.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_occurrences").Scan(&count))
+	require.Zero(t, count)
+}
+
+func insertDistinctImage(t *testing.T, d *db.DB, id string, ordinal int) string {
+	t.Helper()
+	data := fmt.Appendf(nil, "\x89PNG\r\n\x1a\n%s:%d", id, ordinal)
+	content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(data))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: id, Ordinal: ordinal, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+	return db.RetainedToolResultImages(content)[0].SHA256
+}
+
 func TestImageTextBackfillResume(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := coretest.Open(t)
-	insertImage := func(id string, ordinal int) string {
-		t.Helper()
-		if ordinal == 0 {
-			coretest.InsertSession(t, d, id, "demo")
-		}
-		data := fmt.Appendf(nil, "\x89PNG\r\n\x1a\n%s:%d", id, ordinal)
-		content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(data))
-		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: id, Ordinal: ordinal, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-		return db.RetainedToolResultImages(content)[0].SHA256
-	}
 	checkImages := func(want ...string) {
 		t.Helper()
 		rows, err := d.Reader().Query(ctx, "SELECT image_hash FROM image_text_occurrences")
@@ -71,23 +87,26 @@ func TestImageTextBackfillResume(t *testing.T) {
 		require.ElementsMatch(t, want, got)
 	}
 
-	first, second, third := insertImage("01", 0), insertImage("02", 0), insertImage("03", 0)
-	fourth, fifth := insertImage("04", 0), insertImage("05", 0)
+	var images []string
+	for _, id := range []string{"01", "02", "03", "04", "05"} {
+		coretest.InsertSession(t, d, id, "demo")
+		images = append(images, insertDistinctImage(t, d, id, 0))
+	}
 	_, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_image_backfill BEFORE INSERT ON image_text_occurrences
 		WHEN NEW.session_id='03' BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.BackfillImageTextOccurrences(ctx), "backfill interrupted")
-	checkImages(fourth, fifth)
+	checkImages(images[3:]...)
 
-	newest := insertImage("06", 0)
-	extra := insertImage("04", 1)
-	checkImages(fourth, fifth, newest, extra)
+	coretest.InsertSession(t, d, "06", "demo")
+	images = append(images, insertDistinctImage(t, d, "06", 0), insertDistinctImage(t, d, "04", 1))
+	checkImages(images[3:]...)
 	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER fail_image_backfill;
 		CREATE TRIGGER reject_rescan BEFORE INSERT ON image_text_occurrences
 		WHEN NEW.session_id IN ('04','05') BEGIN SELECT RAISE(ABORT,'rescanned session'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	checkImages(first, second, third, fourth, extra, fifth, newest)
+	checkImages(images...)
 	var state int
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ImageTextBackfillKey).Scan(&state))
 	require.Equal(t, 2, state)
@@ -144,9 +163,7 @@ func TestImageTextPendingPrefersUnattempted(t *testing.T) {
 	coretest.InsertSession(t, d, "image", "demo")
 	var hashes []string
 	for i := range 3 {
-		content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\n%d", i)))
-		hashes = append(hashes, db.RetainedToolResultImages(content)[0].SHA256)
-		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "image", Ordinal: i, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+		hashes = append(hashes, insertDistinctImage(t, d, "image", i))
 	}
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)

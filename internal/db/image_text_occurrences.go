@@ -202,7 +202,16 @@ func (db *DB) CopyImageTextWithOccurrencesFrom(ctx context.Context, sourcePath s
 	if err != nil || !enabled {
 		return err
 	}
-	return db.BackfillImageTextOccurrences(ctx)
+	// Sync never writes to the replacement archive, and a failed rebuild
+	// discards it, so the scan needs only one commit.
+	return db.Update(ctx, func(tx *sql.Tx) error {
+		for {
+			done, err := backfillImageTextSession(ctx, tx)
+			if err != nil || done {
+				return err
+			}
+		}
+	})
 }
 
 // refreshPromptImageOccurrencesTx replaces prompt image locations after message writes.
