@@ -12,12 +12,19 @@ import (
 )
 
 func TestCodexThreadCompletionPortDoesNotThrottlePollingThreads(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	workers := runtime.NumCPU()
 	previous := runtime.GOMAXPROCS(workers + 2)
 	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	port, err := createCodexThreadCompletionPort()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, windows.CloseHandle(port)) })
+	var bytes uint32
+	var key uintptr
+	var completed *windows.Overlapped
+	// Keep this caller associated with the port across the setup waits below.
+	require.ErrorIs(t, windows.GetQueuedCompletionStatus(port, &bytes, &key, &completed, 0), windows.WAIT_TIMEOUT)
 	var release atomic.Bool
 	var done sync.WaitGroup
 	t.Cleanup(func() { release.Store(true); done.Wait() })
@@ -53,9 +60,6 @@ func TestCodexThreadCompletionPortDoesNotThrottlePollingThreads(t *testing.T) {
 
 	var notification windows.Overlapped
 	require.NoError(t, windows.PostQueuedCompletionStatus(port, 0, 0, &notification))
-	var bytes uint32
-	var key uintptr
-	var completed *windows.Overlapped
 	require.NoError(t, windows.GetQueuedCompletionStatus(port, &bytes, &key, &completed, 0))
 	require.Same(t, &notification, completed)
 }
