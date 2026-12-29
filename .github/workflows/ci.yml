@@ -1274,7 +1274,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        port: [default, unlimited]
+        port: [default, fixed]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1295,13 +1295,13 @@ jobs:
           path-type: inherit
       - name: Restore pricing snapshot
         run: go run ./internal/pricing/cmd/litellm-snapshot -restore
-      - name: Remove the completion port thread limit
-        if: matrix.port == 'unlimited'
+      - name: Restore the original completion port thread limit
+        if: matrix.port == 'default'
         shell: pwsh
         run: |
           $path = 'internal/parser/codex/codex_thread_watch_windows.go'
           $source = Get-Content -Raw $path
-          $source.Replace('windows.InvalidHandle, 0, 0, 0)', 'windows.InvalidHandle, 0, 0, ^uint32(0))') | Set-Content $path
+          $source.Replace('windows.InvalidHandle, 0, 0, ^uint32(0))', 'windows.InvalidHandle, 0, 0, 0)') | Set-Content $path
       - name: Reproduce with active polling threads
         continue-on-error: true
         shell: pwsh
@@ -1314,7 +1314,7 @@ jobs:
       - name: Exercise the existing directory cache tests
         shell: pwsh
         run: |
-          go test -tags fts5 ./internal/parser/codex -run 'TestCodex(ThreadWatch|ForkInventory)' -json -count=1 -timeout=20m | Tee-Object -FilePath inventory.json
+          go test -tags fts5 ./internal/parser/codex -run 'TestCodex(ThreadWatch|ThreadCompletionPort|ForkInventory)' -json -count=1 -timeout=20m | Tee-Object -FilePath inventory.json
           exit $LASTEXITCODE
         env:
           CGO_ENABLED: "1"
