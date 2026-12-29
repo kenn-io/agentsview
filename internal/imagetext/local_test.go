@@ -91,6 +91,7 @@ func TestLocalImageTextSearch(t *testing.T) {
 	}
 	r.endpoint = func(ctx context.Context, opts embedlocal.Options) (string, error) {
 		require.Equal(t, 1, installs)
+		require.True(t, opts.EphemeralPort, "leave the configured port for meaning search")
 		if a.Load() > 0 {
 			return second.URL + "/v1", nil
 		}

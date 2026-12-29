@@ -82,7 +82,7 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 	}
 	// The port can change between images when the server restarts.
 	endpoint, err := r.endpoint(ctx, embedlocal.Options{
-		DataDir: r.installed.DataDir, Executable: r.installed.Executable, Model: embedlocal.OCRModel,
+		DataDir: r.installed.DataDir, Executable: r.installed.Executable, Model: embedlocal.OCRModel, EphemeralPort: true,
 	})
 	if err != nil {
 		return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "endpoint", err)
