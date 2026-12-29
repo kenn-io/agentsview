@@ -416,6 +416,30 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or("missing main window configuration")?;
+            let mut window = WebviewWindowBuilder::from_config(app, config)?;
+            if let Some(mode) = desktop_settings::startup_theme(app.handle()) {
+                if mode == "dark" {
+                    window = window.background_color(tauri::window::Color(12, 13, 16, 255));
+                }
+                // Seed each loopback port once so reloads keep changes made since launch.
+                window = window.initialization_script(format!(
+                    r#"window.__AGENTSVIEW_THEME__ = "{mode}";
+                    try {{
+                        if (!sessionStorage.getItem("agentsview-theme-initialized")) {{
+                            localStorage.setItem("theme", window.__AGENTSVIEW_THEME__);
+                            sessionStorage.setItem("agentsview-theme-initialized", "1");
+                        }}
+                    }} catch {{}}"#
+                ));
+            }
+            window.build()?;
             setup_deep_link_handling(app);
             if let Err(err) = setup_menu(app) {
                 eprintln!("[agentsview] failed to set up desktop menu: {err}");

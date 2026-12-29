@@ -94,6 +94,44 @@ async function resolvedColor(
 }
 
 test.describe("Appearance accessibility", () => {
+  test("paints the saved dark theme before the app loads", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+    const entry = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/assets/index-*.js", async (route) => {
+      entry.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await entry.promise;
+      // The hidden document can have a dark background while the browser still paints white.
+      await expect
+        .poll(
+          async () => {
+            const pixel = await page.screenshot({ clip: { x: 0, y: 0, width: 1, height: 1 } });
+            return page.evaluate(
+              async (source) => {
+                const image = new Image();
+                image.src = source;
+                await image.decode();
+                const context = document.createElement("canvas").getContext("2d")!;
+                context.drawImage(image, 0, 0);
+                return Math.max(...context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+              },
+              `data:image/png;base64,${pixel.toString("base64")}`,
+            );
+          },
+          { timeout: 2000 },
+        )
+        .toBeLessThan(32);
+    } finally {
+      release.resolve();
+    }
+  });
+
   test("keeps Quality semantic wrappers as rendered layout boxes", async ({ page }) => {
     let failSignals = false;
     await page.route("**/api/v1/analytics/signals*", (route) => {
