@@ -4823,6 +4823,46 @@ schemas keep their existing ordering behavior.
   that folder is added. Other Pi-family agents are unaffected. Data version
   252 reparses existing Pi sessions.
 
+## Pi Roam (`pi-roam`)
+
+- **Format:** One SQLite database per session at
+  `<root>/<pi>/workers/<session>/store.sqlite`, in WAL mode while the session
+  runs. `pi.harness.durable:conversations` holds the main conversation (ID 1)
+  and one per subagent, whose `owner_conversation_id` names its parent. A
+  forked conversation refers to its parent's entries and does not copy them.
+  `pi.harness.durable:entries` is append-only and ordered by `id`; compaction
+  (`pi.compaction`) and reset (`pi.reset`) keep earlier entries. Entry IDs are
+  unique only within one store. `record.model` holds messages in the shape of
+  Pi's session messages. An input's `data.author.kind` says who wrote it. Its
+  first content block is the `<sender>` tag Pi Roam adds for the model,
+  followed by a digest of people's chat when `data.chat` is set. The `$v` and
+  `record$v` columns carry the row and record versions.
+- **Evidence:** `source`.
+- **Upstream:** Clone `https://github.com/earendil-works/pi.git` at
+  `a6f957f279b5ae6285b0e72070719d962ba17c20`.
+    - [Data directory](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/packages/env/src/paths.ts)
+    - [Session directory](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/apps/roam/plugins/runner/local-runner.ts)
+    - [Tables](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/packages/durable/src/storage/store/tables.ts)
+    - [Input entries](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/apps/roam/plugins/harness/contract.ts)
+    - [Version policy](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/apps/roam/docs/data.md)
+- **Fixture:** The store in
+  `internal/parser/testdata/data-version-corpus/pi-roam` was written by that
+  revision with a scripted model, then reduced to these two tables with
+  synthetic text.
+- **Usage and cost:** Assistant messages carry Pi's `usage` object, including
+  `cost.total` in USD, and follow the Pi rules above. Compaction requests,
+  failed ones included, and cache refreshes are recorded only in the
+  [`pi.usage` totals](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/packages/durable/src/harness/usage.ts),
+  which have no request times. AgentsView reads neither these totals nor the
+  optional `usage` of tool results, so its costs can be lower than Pi Roam's.
+- **Agentsview:** `internal/parser/pi/pi_roam.go` and
+  `internal/parser/pi/pi_roam_provider.go`. Any row or record version other
+  than 1 fails the parse and preserves the stored session. Names, folders, and
+  archive state live in `<root>/<pi>/server/store.sqlite`, which also holds
+  credentials; AgentsView never opens it, and Pi Roam roots stay out of remote
+  sync. The text of mentioned files and things stays at the end of a user
+  message. A reset without handoff text adds no boundary.
+
 ## Prime Agent (`prime-agent`)
 
 - **Raw capture (2026-12-09):** Reverified for flat session roots and

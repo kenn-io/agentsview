@@ -52,6 +52,7 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
     label: "Visual Studio Copilot",
   },
   { name: "pi", color: "var(--accent-indigo)", label: "Pi" },
+  { name: "pi-roam", color: "var(--accent-indigo)", label: "Pi Roam" },
   { name: "stepcode", color: "var(--accent-indigo)", label: "StepCode" },
   { name: "direct-api", color: "var(--accent-indigo)", label: "Direct API" },
   { name: "fx", color: "var(--accent-sky)", label: "fx" },

@@ -349,6 +349,12 @@ func TestAgentByPrefix(t *testing.T) {
 			true,
 		},
 		{
+			"pi roam prefix",
+			"pi-roam:01a2-session",
+			AgentPiRoam,
+			true,
+		},
+		{
 			"prime agent prefix",
 			"prime-agent:019c1234-session",
 			AgentPrimeAgent,
@@ -556,6 +562,7 @@ func TestRemoteSyncExcludedAgent(t *testing.T) {
 	assert.True(t, RemoteSyncExcludedAgent(AgentOmnigent))
 	assert.True(t, RemoteSyncExcludedAgent(AgentOctop))
 	assert.True(t, RemoteSyncExcludedAgent(AgentAugureDesktop))
+	assert.True(t, RemoteSyncExcludedAgent(AgentPiRoam))
 	assert.False(t, RemoteSyncExcludedAgent(AgentClaude))
 	assert.False(t, RemoteSyncExcludedAgent(AgentType("unknown-agent")))
 }

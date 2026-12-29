@@ -895,6 +895,7 @@ keeps the default directories.
 | OpenHands CLI         | `~/.openhands/conversations/`                                                                                                                                    | Per-conversation `base_state.json` + `events/*.json`                                                                                                          |
 | Omnigent              | `~/.omnigent/`                                                                                                                                                   | SQLite `chat.db`, one session per conversation                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                          | JSONL per session                                                                                                                                             |
+| Pi Roam               | `~/Library/Application Support/Pi/pis/` (macOS), `~/.local/share/pi/pis/` (Linux), `~/AppData/Local/Pi/pis/` (Windows)                                           | One SQLite database per session (`<pi>/workers/<session>/store.sqlite`)                                                                                       |
 | fx                    | `~/.fx/sessions/`                                                                                                                                                | `v2/<id>/log.jsonl`, or schema 4 folders with `events.jsonl`, `session.json`, and optional `usage-v2.json`                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                               | JSONL transcripts under `<project>/`, with metadata `index.jsonl` excluded                                                                                    |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                       | Flat Pi-family JSONL sessions                                                                                                                                 |
@@ -1007,6 +1008,20 @@ supported.
 v0.7.0. That release migrates the older per-project layout when Prime Agent
 opens its session store, so open the current Prime Agent once before you sync a
 legacy archive with AgentsView.
+
+**Pi Roam.** Each Pi Roam session appears under its opening message, with its
+subagents as child sessions. All sessions are in the `pi_roam` project: Pi Roam
+keeps their names, folders, and archive state in `server/store.sqlite`, which
+also holds credentials, so AgentsView never opens it. For the same reason, Pi
+Roam is excluded from remote source-file sync. Costs cover the agents' replies,
+not the requests Pi Roam makes to compact a conversation or that tools make
+themselves. If you set `XDG_DATA_HOME`, set `PI_ROAM_DIR` or
+`agents.pi-roam.dirs` to its `pi/pis` folder. For a Pi started with `--dir`, add
+the folder that contains that directory.
+
+On macOS, new messages in a session that Pi Roam keeps open appear with the next
+[scheduled reconciliation](#sync-behavior), about every 15 minutes. To see them
+sooner, run `agentsview session sync <id>`.
 
 **fx.** fx sessions appear from `~/.fx/sessions/v2/<id>/log.jsonl` or schema 4
 folders under `~/.fx/sessions/`. Subagent runs appear as children of their parent
@@ -1580,6 +1595,7 @@ export OPENHANDS_CONVERSATIONS_DIR=~/custom/openhands
 export PI_DIR=~/custom/pi
 export PI_CODING_AGENT_DIR=~/custom/pi-home # sessions are under this home
 export PI_CODING_AGENT_SESSION_DIR=~/custom/pi-sessions # direct session directory
+export PI_ROAM_DIR=~/custom/pi-roam/pis
 export FX_SESSIONS_DIR=~/custom/fx/sessions
 export TAU_SESSIONS_DIR=~/custom/tau/sessions
 export PIEBALD_DIR=~/custom/piebald
