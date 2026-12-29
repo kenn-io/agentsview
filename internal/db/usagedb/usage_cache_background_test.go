@@ -834,107 +834,73 @@ func TestUsagePricingDigestChangesWithCommittedPricing(t *testing.T) {
 	assert.NotEqual(t, before, after)
 }
 
-func TestUsageBackfillJournalCapture(t *testing.T) {
+func TestUsageBackfillRefreshesOnlyChangedAndInvalidatedSessions(t *testing.T) {
 	t.Parallel()
+	ctx := t.Context()
 	database := testDB(t)
-	for _, id := range []string{"one", "two", "three"} {
-		coretest.InsertSession(t, database.DB, id, "project")
-		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
-			SessionID: id, Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T09:00:00Z", Model: "model",
-			TokenUsage: json.RawMessage(`{"input_tokens":1}`),
-		}}))
+	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
+	for _, id := range []string{"changed", "lost", "trash", "unchanged"} {
+		seedJournaledUsage(t, database, id)
 	}
-	_, err := database.GetDailyUsage(t.Context(), UsageFilter{Timezone: "Etc/GMT+3"})
+	require.NoError(t, database.runUsageCacheBackfill(ctx))
+	id, err := database.GetDatabaseID(ctx)
 	require.NoError(t, err)
-	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-	id, err := database.GetDatabaseID(t.Context())
+	cache, err := database.UsageCache.Generation(ctx, id)
 	require.NoError(t, err)
-	cache, err := database.UsageCache.Generation(t.Context(), id)
-	require.NoError(t, err)
-	capture := func() (usageQuerySnapshot, bool) {
-		var seq int64
-		require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`, usageCacheMetadataNextRollupRevision).Scan(&seq))
-		snapshot, locations, _, delta, err := database.captureUsageBackfill(t.Context(), cache, id, seq)
-		require.NoError(t, err)
-		require.Len(t, locations, 2)
-		return snapshot, delta
-	}
-	snapshot, delta := capture()
-	require.True(t, delta)
-	require.Empty(t, snapshot.Sessions)
-	_, err = cache.DB.ExecContext(t.Context(), `INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES ('marker', NULL, '1')`)
-	require.NoError(t, err)
-	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-	var markers int
-	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'marker'`).Scan(&markers))
-	assert.Equal(t, 1, markers)
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
-		SessionID: "two", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T09:00:00Z", Model: "model",
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{{
+		SessionID: "changed", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T09:00:00Z", Model: "journal-model",
 		TokenUsage: json.RawMessage(`{"input_tokens":2}`),
 	}}))
-	current, err := database.CaptureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindActivity)
+	_, err = cache.DB.ExecContext(ctx, `DELETE FROM usage_rollup_installs WHERE session_id = 'lost'`)
 	require.NoError(t, err)
-	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = ? WHERE timezone_key = ?`, current.ChangeRevision, UsageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
-	require.NoError(t, err)
-	snapshot, delta = capture()
-	require.False(t, delta)
-	require.Len(t, snapshot.Sessions, 3)
-	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'marker'`).Scan(&markers))
-	assert.Zero(t, markers)
-	snapshot, delta = capture()
-	require.True(t, delta)
-	require.Empty(t, snapshot.Sessions)
-	_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'one'`)
-	require.NoError(t, err)
-	snapshot, delta = capture()
-	require.False(t, delta)
-	require.Len(t, snapshot.Sessions, 3)
-	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-	require.NoError(t, database.DeleteSession(t.Context(), "three"))
-	snapshot, delta = capture()
-	require.False(t, delta)
-	require.Len(t, snapshot.Sessions, 2)
-	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = NULL`)
-	require.NoError(t, err)
-	snapshot, delta = capture()
-	require.False(t, delta)
-	assert.Len(t, snapshot.Sessions, 2)
-}
+	require.NoError(t, database.SoftDeleteSession(ctx, "trash"))
+	require.NoError(t, database.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{{
+		OccurredAt: "2026-08-04T09:00:00Z", Model: "journal-model", InputTokens: 11, Charged: money.MustParseDollars("0.10"), DedupKey: "interactive",
+	}}))
 
-func TestUsageBackfillCaptureStopsAfterFirstPendingSession(t *testing.T) {
-	t.Run("invalidations", func(t *testing.T) {
-		database := testDB(t)
-		for _, id := range []string{"one", "two", "three"} {
-			coretest.InsertSession(t, database.DB, id, "project")
+	// Only a full pass runs ANALYZE, which removes the marker.
+	_, err = cache.DB.ExecContext(ctx, `INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES ('marker', NULL, '1')`)
+	require.NoError(t, err)
+	markers := func() int {
+		t.Helper()
+		var n int
+		require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'marker'`).Scan(&n))
+		return n
+	}
+	checked := make(map[string]bool)
+	cache.Rollup.observer.beforeAttempt = func(fills map[string]usageFillResult) {
+		for id, fill := range fills {
+			if !fill.Deleted {
+				checked[id] = true
+			}
 		}
-		require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-		id, err := database.GetDatabaseID(t.Context())
-		require.NoError(t, err)
-		cache, err := database.UsageCache.Generation(t.Context(), id)
-		require.NoError(t, err)
+	}
+	require.NoError(t, database.runUsageCacheBackfill(ctx))
+	assert.Equal(t, 1, markers())
+	assert.Equal(t, map[string]bool{"changed": true, "lost": true}, checked)
+	cache.Rollup.observer = usageRollupObserver{}
+	var remaining, tokens int
+	require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT count(*) FROM usage_cached_sessions WHERE session_id = 'trash'`).Scan(&remaining))
+	assert.Zero(t, remaining)
+	require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT sum(r.input_tokens)
+		FROM usage_rollup_exceptions r JOIN usage_rollup_installs i ON i.id = r.rollup_install_id
+		WHERE i.session_id = ?`, usageRollupCursorSessionID).Scan(&tokens))
+	assert.Equal(t, 11, tokens)
+	current, err := database.CaptureUsageQuery(ctx, UsageFilter{}, usageQueryKindActivity)
+	require.NoError(t, err)
+	zone, err := readUsageZoneCoverage(ctx, cache.DB, UsageTimezoneIdentityFor(current.location, nil).Key)
+	require.NoError(t, err)
+	assert.True(t, zone.revision.Valid)
+	assert.Equal(t, current.ChangeRevision, zone.revision.Int64)
+	partial, err := database.GetDailyUsage(ctx, UsageFilter{Partial: true})
+	require.NoError(t, err)
+	assert.False(t, partial.CatchingUp)
+	assert.Equal(t, 313, partial.Totals.InputTokens)
 
-		var reads int
-		register := func(raw any) error {
-			return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("count_pending", func(id string) string {
-				reads++
-				return id
-			}, false)
-		}
-		_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id IN ('one', 'two');
-					ALTER TABLE usage_rollup_invalidations RENAME TO counted_invalidations;
-					CREATE VIEW usage_rollup_invalidations AS SELECT timezone_id, count_pending(session_id) AS session_id FROM counted_invalidations`)
-		require.NoError(t, err)
-		conn, err := cache.DB.Conn(t.Context())
-		require.NoError(t, err)
-		require.NoError(t, conn.Raw(register))
-		require.NoError(t, conn.Close())
-		_, _, _, delta, err := database.captureUsageBackfill(t.Context(), cache, id, 0)
-		require.NoError(t, err)
-		assert.False(t, delta)
-		assert.LessOrEqual(t, reads, 1, "capture should stop after finding a pending session")
-	})
+	_, err = cache.DB.ExecContext(ctx, `UPDATE usage_rollup_timezones SET change_revision = NULL`)
+	require.NoError(t, err)
+	require.NoError(t, database.runUsageCacheBackfill(ctx))
+	assert.Zero(t, markers())
 }
 
 func TestUsageBackfillCaptureExternalSource(t *testing.T) {
@@ -954,9 +920,8 @@ func TestUsageBackfillCaptureExternalSource(t *testing.T) {
 	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, UsageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
 	require.NoError(t, err)
 	require.True(t, zone.revision.Valid)
-	snapshot, _, _, delta, err := reader.engine.captureUsageBackfill(t.Context(), cache, id, 0)
+	snapshot, _, _, err := reader.engine.captureUsageBackfill(t.Context(), cache, id, 0)
 	require.NoError(t, err)
-	assert.False(t, delta)
 	require.Len(t, snapshot.Sessions, 1)
 	assert.Equal(t, "rollup-race", snapshot.Sessions[0].ID)
 }
@@ -980,7 +945,7 @@ func capturedUsageBackfillCoverage(t *testing.T, database *Usage, snapshot usage
 func runCapturedUsageBackfill(t *testing.T, database *Usage, snapshot usageQuerySnapshot, installSeq int64) error {
 	t.Helper()
 	locations, zones := capturedUsageBackfillCoverage(t, database, snapshot, installSeq)
-	return database.runUsageCacheBackfillWithCoverage(t.Context(), time.Now(), snapshot, installSeq, locations, zones, false)
+	return database.runUsageCacheBackfillWithCoverage(t.Context(), time.Now(), snapshot, installSeq, locations, zones)
 }
 
 func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
@@ -1010,6 +975,8 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 		TokenUsage: json.RawMessage(`{"input_tokens":20}`), ClaudeMessageID: "shared", ClaudeRequestID: "request",
 	}}))
 	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
+	// The next journal check repairs the invalidated peer without notifications.
+	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
 	// Read the installed rows before a foreground query can repair the cache.
 	rows, err := cache.DB.QueryContext(t.Context(), `SELECT i.session_id, e.input_tokens
 		FROM usage_rollup_exceptions e JOIN usage_rollup_installs i ON i.id = e.rollup_install_id
@@ -1033,4 +1000,96 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 	var invalidations int
 	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_rollup_invalidations`).Scan(&invalidations))
 	assert.Zero(t, invalidations)
+}
+
+func TestUsageBackfillClaimsNewerInstallAfterPriceChange(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := testDB(t)
+	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
+	seedJournaledUsage(t, database, "session")
+	setUsageModelPrice(t, database, "journal-model", 1_000_000)
+	require.NoError(t, database.runUsageCacheBackfill(ctx))
+	id, err := database.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	cache, err := database.UsageCache.Generation(ctx, id)
+	require.NoError(t, err)
+	setUsageModelPrice(t, database, "journal-model", 2_000_000)
+
+	// Force a final deletion sweep so the notification can replace the
+	// checked install between the rollup build and the coverage claim.
+	var published, replaced atomic.Bool
+	cache.Rollup.observer.beforeInstall = func([]usageRollupBuild) {
+		if published.CompareAndSwap(false, true) {
+			coretest.InsertSession(t, database.DB, "tombstone", "project")
+			require.NoError(t, database.DeleteSession(ctx, "tombstone"))
+		}
+	}
+	cache.Fill.observer.beforeDeletionSweep = func() {
+		if !published.Load() || !replaced.CompareAndSwap(false, true) {
+			return
+		}
+		require.NoError(t, database.InsertMessages(ctx, []db.Message{{
+			SessionID: "session", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T01:00:00Z",
+			Model: "journal-model", TokenUsage: []byte(`{"input_tokens":50}`),
+		}}))
+		database.usageBackfillMu.Lock()
+		database.usageBackfillEnabled = true
+		database.usageBackfillMu.Unlock()
+		cache.Fill.processNotificationBatch(map[string]bool{"session": true}, false)
+		database.usageBackfillMu.Lock()
+		database.usageBackfillEnabled = false
+		database.usageBackfillMu.Unlock()
+	}
+	require.NoError(t, database.runUsageCacheBackfill(ctx))
+	require.True(t, replaced.Load())
+	snapshot, err := database.CaptureUsageQuery(ctx, UsageFilter{}, usageQueryKindActivity)
+	require.NoError(t, err)
+	zone, err := readUsageZoneCoverage(ctx, cache.DB, UsageTimezoneIdentityFor(snapshot.location, nil).Key)
+	require.NoError(t, err)
+	assert.True(t, usageZoneTrusted(zone, &snapshot))
+	var tokens int
+	require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT sum(input_tokens) FROM usage_daily_rollups`).Scan(&tokens))
+	assert.Equal(t, 150, tokens)
+}
+
+func TestUsageBackfillSharedResponseAfterTrashAndRestore(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := testDB(t)
+	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
+	for _, id := range []string{"live", "trash"} {
+		coretest.InsertSession(t, database.DB, id, "project", func(session *db.Session) {
+			session.Agent = "claude"
+		})
+		require.NoError(t, database.InsertMessages(ctx, []db.Message{{
+			SessionID: id, Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T09:00:00Z", Model: "model",
+			TokenUsage: json.RawMessage(`{"input_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "request",
+		}}))
+	}
+	require.NoError(t, database.runUsageCacheBackfill(ctx))
+	require.NoError(t, database.SoftDeleteSession(ctx, "trash"))
+	require.NoError(t, database.CloseConnections(ctx))
+	require.NoError(t, database.Reopen())
+	id, err := database.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	cache, err := database.UsageCache.Generation(ctx, id)
+	require.NoError(t, err)
+	check := func(sessions, daily, exceptions int) {
+		t.Helper()
+		// With notifications disabled the next pass repairs the dedup peer.
+		require.NoError(t, database.runUsageCacheBackfill(ctx))
+		require.NoError(t, database.runUsageCacheBackfill(ctx))
+		assert.Equal(t, sessions, usageCacheCount(t, cache, "usage_cached_sessions"))
+		assert.Equal(t, daily, usageCacheCount(t, cache, "usage_daily_rollups"))
+		assert.Equal(t, exceptions, usageCacheCount(t, cache, "usage_rollup_exceptions"))
+		assert.Zero(t, usageCacheCount(t, cache, "usage_rollup_invalidations"))
+		got, err := database.GetDailyUsage(ctx, UsageFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, 10, got.Totals.InputTokens)
+	}
+	check(1, 1, 0)
+	_, err = database.RestoreSession(ctx, "trash")
+	require.NoError(t, err)
+	check(2, 0, 2)
 }
