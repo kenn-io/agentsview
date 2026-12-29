@@ -480,16 +480,15 @@ func FTSTerms(v string) []string {
 	for i := 0; i < len(v); i++ {
 		c := v[i]
 		switch {
+		case c == '"' && inQuote && i+1 < len(v) && v[i+1] == '"':
+			cur.WriteByte('"')
+			i++
 		case c == '"':
-			if inQuote && i+1 < len(v) && v[i+1] == '"' {
-				// Doubled quote inside a quoted term is a literal quote.
-				cur.WriteByte('"')
-				hasTerm = true
-				i++
-				continue
-			}
 			inQuote = !inQuote
 			hasTerm = true
+			if !inQuote && (i+1 == len(v) || v[i+1] != '*') {
+				flush()
+			}
 		case !inQuote && (c == ' ' || c == '\t' || c == '\n' || c == '\r'):
 			flush()
 		default:

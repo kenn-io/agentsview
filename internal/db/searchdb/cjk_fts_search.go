@@ -30,44 +30,42 @@ func (store *Searcher) prepareMessageFTSQuery(
 }
 
 func (store *Searcher) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
-	trimmed := db.StraightSearchQuotes(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	trimmed := db.StraightSearchQuotes(raw)
 	typed := db.PrepareFTSQuery(trimmed)
-	prepared := messageFTSFold(ctx, store.Reader().QueryRowContext)(typed)
-	// plain and literals are matched against stored text, so they stay as typed.
 	query := messageFTSQuery{
 		table: "messages_fts",
-		match: prepared,
+		match: messageFTSFold(ctx, store.Reader().QueryRowContext)(typed),
 		plain: StripFTSQuotes(typed),
 	}
 	if !cjk && store.SearchIndexRepairPending.Load() && db.SimpleFTSRuntimeConfig.Available() && containsCJK(raw) {
 		return messageFTSQuery{}, ErrSearchRebuilding
 	}
-	if operators, _ := ftsSyntax(trimmed); !cjk && !operators && lexical.ContainsUnspaced(trimmed) {
-		// unicode61 indexes an unspaced sentence as one token. Match each
-		// literal within the same message when the character index is absent.
-		query.literals = cjkContentTerms(trimmed)
+	quotedWord := strings.Count(raw, `"`) == 2 && strings.HasSuffix(raw, `"`) && !strings.ContainsFunc(raw, unicode.IsSpace)
+	if !cjk && lexical.ContainsUnspaced(trimmed) && (!strings.HasPrefix(raw, `"`) || quotedWord) {
+		// unicode61 indexes an unspaced sentence as one token.
+		if strings.HasPrefix(trimmed, `"`) {
+			query.literals = cjkContentTerms(trimmed)
+		} else {
+			query.literals = parseContentSearchTerms(query.plain, true)
+		}
 		if len(query.literals) > 0 {
 			query.snippetTerm = query.literals[0]
 		}
 	}
-	if prepared == "" || !cjk {
+	if query.match == "" || !cjk {
 		return query, nil
 	}
 
 	query.table = "messages_cjk_fts"
 	if strings.HasPrefix(trimmed, `"`) {
-		// A leading quote is the established opt-in for an explicit FTS5
-		// expression. Preserve phrases, operators, and grouping verbatim.
-		query.match = prepared
+		// Preserve explicit FTS5 expressions verbatim.
 		return query, nil
 	}
 	if strings.ContainsFunc(trimmed, func(r rune) bool {
 		return unicode.In(r, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 	}) {
-		// Jieba turns kana and Hangul queries into independent character
-		// matches. Keep each whitespace-delimited term as a phrase in the
-		// character index instead. Han-only queries remain Chinese-segmented;
-		// callers can quote Japanese kanji phrases to preserve their order.
+		// Keep kana and Hangul terms intact instead of splitting them into characters with Jieba.
 		return query, nil
 	}
 

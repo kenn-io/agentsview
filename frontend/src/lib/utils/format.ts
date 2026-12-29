@@ -134,14 +134,14 @@ const searchPhrase = /"(?:[^"]|"")*"|[“„]([^“”„]*)[”“]|«([^«»]*
  * whitespace-separated words, quotes included.
  */
 export function searchTerms(raw: string): string[] {
-  let query = raw.trim();
-  if (query.search(searchPhrase) === 0) {
-    query = query.replace(searchPhrase, (phrase, curly?: string, angled?: string) => {
+  const trimmed = raw.trim();
+  if (trimmed.search(searchPhrase) !== 0) return trimmed.split(/\s+/).filter(Boolean);
+  const query = trimmed
+    .replace(searchPhrase, (phrase, curly?: string, angled?: string) => {
       const inner = curly ?? angled?.trim();
-      return inner === undefined ? phrase : `"${inner.replaceAll('"', '""')}"`;
-    });
-  }
-  if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
+      return inner === undefined ? phrase : ` "${inner.replaceAll('"', '""')}" `;
+    })
+    .trim();
   const terms: string[] = [];
   let current = "";
   let inQuote = false;

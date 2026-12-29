@@ -217,7 +217,7 @@ describe("highlightTerms", () => {
       { text: 'parser"', match: true },
       { text: " b", match: false },
     ]);
-    expect(searchTerms("“设置”页面 打不开")).toEqual(["设置页面", "打不开"]);
+    expect(searchTerms("“设置”页面 打不开")).toEqual(["设置", "页面", "打不开"]);
     expect(searchTerms("«say “hello” again»")).toEqual(["say “hello” again"]);
     expect(searchTerms("«\u202fgoldmark v2\u202f»")).toEqual(["goldmark v2"]);
     expect(highlightTerms("the goldmark v2 api", '"goldmark v2"')).toEqual([

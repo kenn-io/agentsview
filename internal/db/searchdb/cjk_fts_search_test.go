@@ -114,7 +114,7 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 	}
 	coretest.SeedSearchSession(t, d.DB, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。über 設定画面を開く。검색합니다. “设置”页面打不开"}})
 	coretest.SeedSearchSession(t, d.DB, "other", "proj", [][2]string{{"assistant", "登录失败"}})
-	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`, `"设置"页面`, `"设置" 打不开`, `"设置" "打不开"`} {
+	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`, "“设置”页面", "«设置» 打不开", "“设置” “打不开”"} {
 		for _, sort := range []string{"relevance", "recency"} {
 			page, err := d.Search(ctx, db.SearchFilter{Query: query, Sort: sort})
 			require.NoError(t, err)
@@ -131,6 +131,25 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
 		assert.Equal(t, "match", hits[0].sessionID)
+	}
+}
+
+func TestCJKLiteralQuotesWithoutExtension(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	if d.HasCJKFTS(ctx) {
+		t.Skip("requires default tokenizer")
+	}
+	coretest.SeedSearchSession(t, d.DB, "match", "proj", [][2]string{{"assistant", `请修复 登录页面崩溃。5" 手机屏幕和 27" 显示器。点击这里保存到按钮。`}})
+	for query, want := range map[string]int{
+		`"修复 登录页面"`: 0,
+		`5" 屏幕 27"`: 1,
+		"点击“保存”按钮":  0,
+	} {
+		page, err := d.Search(ctx, db.SearchFilter{Query: query})
+		require.NoError(t, err)
+		assert.Len(t, page.Results, want, query)
 	}
 }
 
