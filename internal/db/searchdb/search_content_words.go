@@ -152,13 +152,15 @@ func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR "
 
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
-	trimmed := strings.TrimSpace(pattern)
-	text, ok := db.SearchPhraseText(trimmed)
-	// Straight quotes around more straight quotes, as in a docstring, are literal.
-	if !ok || strings.TrimSpace(text) == "" || trimmed[0] == '"' && strings.Contains(text, `"`) {
+	if text, ok := db.SearchPhraseText(pattern); ok {
+		return text, true
+	}
+	inner, opened := strings.CutPrefix(strings.TrimSpace(pattern), `"`)
+	inner, closed := strings.CutSuffix(inner, `"`)
+	if !opened || !closed || strings.Contains(inner, `"`) || strings.TrimSpace(inner) == "" {
 		return pattern, false
 	}
-	return text, true
+	return inner, true
 }
 
 // explicitFTSExpression reports whether a leading-quote pattern uses FTS5 syntax.
@@ -172,12 +174,18 @@ func explicitFTSExpression(pattern string) bool {
 	}
 	natural := false
 	for _, token := range tokens {
-		quoted := strings.HasPrefix(token.Raw, `"`)
-		if token.Kind != "term" || strings.HasSuffix(token.Raw, "*") ||
-			!quoted && (token.Text == "NEAR" || strings.ContainsAny(token.Raw, "*+:^")) {
+		if token.Kind != "term" {
 			return true
 		}
-		natural = natural || !quoted
+		if strings.HasPrefix(token.Raw, `"`) {
+			if strings.HasSuffix(token.Raw, "*") {
+				return true
+			}
+		} else if token.Text == "NEAR" || strings.ContainsAny(token.Raw, "*+:^") {
+			return true
+		} else {
+			natural = true
+		}
 	}
 	return !natural
 }

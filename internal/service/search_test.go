@@ -122,12 +122,14 @@ func TestDirectBackend_Search_MasksAroundHighlights(t *testing.T) {
 
 func TestDirectBackend_SearchPhraseQuotes(t *testing.T) {
 	t.Parallel()
-	store := &fakeContentStore{}
-	_, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
-		Pattern: `“login page” OR “signup”`, Mode: "fts",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, `"login page" OR "signup"`, store.lastFilter.Pattern)
+	for _, mode := range []string{"fts", "hybrid"} {
+		store := &fakeContentStore{}
+		_, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
+			Pattern: "«\u00a0login page\u00a0»", Mode: mode,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, `"login page"`, store.lastFilter.Pattern)
+	}
 }
 
 func TestDirectBackend_SearchContent_MasksSessionName(t *testing.T) {

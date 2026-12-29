@@ -5,7 +5,6 @@ import {
   formatRelativeTime,
   formatTimestamp,
   sanitizeSnippet,
-  searchTerms,
   highlightTerms,
   shortenLeadIn,
   _resetNonceCounter,
@@ -217,14 +216,18 @@ describe("highlightTerms", () => {
       { text: 'parser"', match: true },
       { text: " b", match: false },
     ]);
-    expect(searchTerms("“设置”页面 打不开")).toEqual(["设置", "页面", "打不开"]);
-    expect(searchTerms("«say “hello” again»")).toEqual(["say “hello” again"]);
-    expect(searchTerms("«\u202fgoldmark v2\u202f»")).toEqual(["goldmark v2"]);
-    expect(highlightTerms("the goldmark v2 api", '"goldmark v2"')).toEqual([
-      { text: "the ", match: false },
-      { text: "goldmark v2", match: true },
-      { text: " api", match: false },
-    ]);
+    for (const query of [
+      '"goldmark v2"',
+      "“goldmark v2”",
+      "„goldmark v2“",
+      "«\u202fgoldmark v2\u202f»",
+    ]) {
+      expect(highlightTerms("the goldmark v2 api", query)).toEqual([
+        { text: "the ", match: false },
+        { text: "goldmark v2", match: true },
+        { text: " api", match: false },
+      ]);
+    }
   });
 
   it("uses phrase syntax only when the query starts with a quote, like the backend", () => {

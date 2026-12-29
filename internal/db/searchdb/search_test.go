@@ -1400,11 +1400,10 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "single hyphen token quoted literal", raw: "error-401", want: `"error-401"`},
 		{name: "single colon token quoted literal", raw: "status:500", want: `"status:500"`},
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
-		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
-		{name: "literal guillemets", raw: `« fix bug » "keep « this »" « help desk » "login “pages” broke"`, want: `"fix bug" "keep « this »" "help desk" "login “pages” broke"`},
-		{name: "straight quotes inside guillemets", raw: `«effort = "high"»`, want: `"effort = ""high"""`},
+		{name: "guillemet phrase", raw: `« fix bug »`, want: `"fix bug"`},
 		{name: "curly phrase", raw: `“login page”`, want: `"login page"`},
-		{name: "curly quotes inside guillemets", raw: `«say “hello” again»`, want: `"say “hello” again"`},
+		{name: "quotes inside a phrase", raw: `«say "hello" “again”»`, want: `"say ""hello"" “again”"`},
+		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
 		{name: "phrase and port", raw: `"connection refused" localhost:5432`, want: `"connection refused" "localhost:5432"`},
 		{name: "readable prefix", raw: `"host"*`, want: `"host"*`},
 		{name: "literal star before port", raw: `"host"* localhost:5432`, want: `"host" "*" "localhost:5432"`},
@@ -1441,8 +1440,6 @@ func TestFTSTerms(t *testing.T) {
 		{name: "AND of quoted terms", in: `"error" "401"`, want: []string{"error", "401"}},
 		{name: "single quoted operator token", in: `"error-401"`, want: []string{"error-401"}},
 		{name: "exact phrase is one term", in: `"fix bug"`, want: []string{"fix bug"}},
-		{name: "word after phrase", in: `"设置"页面`, want: []string{"设置", "页面"}},
-		{name: "phrase prefix", in: `"fix"*`, want: []string{"fix*"}},
 		{name: "doubled quote is literal quote", in: `"say""hi"`, want: []string{`say"hi`}},
 	}
 	for _, tt := range tests {

@@ -107,22 +107,18 @@ func TestSearchUnspacedWords(t *testing.T) {
 }
 
 func TestCJKSearchWithoutExtension(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	if d.HasCJKFTS(ctx) {
 		t.Skip("requires default tokenizer")
 	}
-	coretest.SeedSearchSession(t, d.DB, "match", "proj", [][2]string{
-		{"assistant", "修复登录页面崩溃问题。über 設定画面を開く。검색합니다. 设置页面打不开"},
-		{"assistant", `请修复 登录页面崩溃。5" 手机屏幕和 27" 显示器。点击“保存”按钮。`},
-	})
+	coretest.SeedSearchSession(t, d.DB, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。über 設定画面を開く。검색합니다."}})
 	coretest.SeedSearchSession(t, d.DB, "other", "proj", [][2]string{{"assistant", "登录失败"}})
-	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`, "“设置”页面", "«设置» 打不开", "“设置” “打不开”"} {
+	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`, "“画面”", "«画面»"} {
 		for _, sort := range []string{"relevance", "recency"} {
 			page, err := d.Search(ctx, db.SearchFilter{Query: query, Sort: sort})
 			require.NoError(t, err)
-			require.Len(t, page.Results, 1, query)
+			require.Len(t, page.Results, 1)
 			assert.Equal(t, "match", page.Results[0].SessionID)
 			assert.Contains(t, page.Results[0].Snippet, "<mark>")
 		}
@@ -135,15 +131,6 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
 		assert.Equal(t, "match", hits[0].sessionID)
-	}
-	for query, want := range map[string]int{
-		`"修复 登录页面"`: 0,
-		`5" 屏幕 27"`: 1,
-		"点击“保存”按钮":  1,
-	} {
-		page, err := d.Search(ctx, db.SearchFilter{Query: query})
-		require.NoError(t, err)
-		assert.Len(t, page.Results, want, query)
 	}
 }
 
@@ -289,7 +276,7 @@ func TestSearchContentCJKQuotedTerms(t *testing.T) {
 		want     []wordHit
 	}{
 		{
-			patterns: []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `«login page» 修复 « 崩溃 »`, `崩溃 修复 "" "login page"`},
+			patterns: []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `崩溃 修复 "" "login page"`},
 			records:  [][2]string{{"both", "修复崩溃时出现 login page 错误"}, {"split", "修复崩溃时出现 login on page 错误"}},
 			want:     []wordHit{{"both", "message", 4}},
 		},

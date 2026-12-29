@@ -3,6 +3,7 @@ package searchdb
 import (
 	"database/sql"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -21,11 +22,20 @@ func parseContentSearchTerms(pattern string, preferNonASCII bool) []string {
 	return uniqueContentTerms(strings.Fields(pattern), preferNonASCII)
 }
 
+var cjkQuotedPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]`)
+
+func cjkPhraseText(pattern string, span []int) string {
+	if span[2] >= 0 {
+		return strings.ReplaceAll(pattern[span[2]:span[3]], `""`, `"`)
+	}
+	return pattern[span[4]:span[5]]
+}
+
 func cjkContentTerms(pattern string) []string {
 	fields, start := []string{}, 0
-	for _, span := range db.SearchPhrase.FindAllStringIndex(pattern, -1) {
+	for _, span := range cjkQuotedPhrase.FindAllStringSubmatchIndex(pattern, -1) {
 		fields = append(fields, strings.Fields(pattern[start:span[0]])...)
-		if phrase, _ := db.SearchPhraseText(pattern[span[0]:span[1]]); phrase != "" {
+		if phrase := cjkPhraseText(pattern, span); phrase != "" {
 			fields = append(fields, phrase)
 		}
 		start = span[1]

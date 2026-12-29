@@ -352,35 +352,24 @@ func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
-// SearchPhrase matches a phrase in " ", “ ”, or « ». The first opening mark that
-// has a closer wins, so other marks inside the phrase are literal.
-var (
-	SearchPhrase  = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]|«[\s\p{Z}]*([^«»]*?)[\s\p{Z}]*»`)
-	rewritePhrase = regexp.MustCompile(SearchPhrase.String() + `|"[^"]*$`)
-)
+var angledOrCurlyPhrase = regexp.MustCompile(`^(?:[“„]([^“”„]*)[”“]|«([^«»]*)»)$`)
 
-// SearchPhraseText returns the text inside raw when raw is one quoted phrase.
+// SearchPhraseText returns the text inside raw when raw is one phrase in “ ” or « ».
 func SearchPhraseText(raw string) (string, bool) {
-	m := SearchPhrase.FindStringSubmatch(raw)
-	if m == nil || m[0] != raw {
+	m := angledOrCurlyPhrase.FindStringSubmatch(strings.TrimSpace(raw))
+	if m == nil {
 		return "", false
 	}
-	return strings.ReplaceAll(m[1], `""`, `"`) + m[2] + m[3], true
+	text := m[1] + strings.TrimSpace(m[2])
+	return text, strings.TrimSpace(text) != ""
 }
 
-// StraightSearchQuotes rewrites each phrase as "…" when raw starts with one.
+// StraightSearchQuotes puts raw in straight quotes when it is one phrase in “ ” or « ».
 func StraightSearchQuotes(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if at := SearchPhrase.FindStringIndex(trimmed); at == nil || at[0] != 0 {
-		return raw
-	}
-	return rewritePhrase.ReplaceAllStringFunc(trimmed, func(phrase string) string {
-		if phrase[0] == '"' {
-			return phrase
-		}
-		text, _ := SearchPhraseText(phrase)
+	if text, ok := SearchPhraseText(raw); ok {
 		return `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
-	})
+	}
+	return raw
 }
 
 // PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
@@ -480,15 +469,16 @@ func FTSTerms(v string) []string {
 	for i := 0; i < len(v); i++ {
 		c := v[i]
 		switch {
-		case c == '"' && inQuote && i+1 < len(v) && v[i+1] == '"':
-			cur.WriteByte('"')
-			i++
 		case c == '"':
+			if inQuote && i+1 < len(v) && v[i+1] == '"' {
+				// Doubled quote inside a quoted term is a literal quote.
+				cur.WriteByte('"')
+				hasTerm = true
+				i++
+				continue
+			}
 			inQuote = !inQuote
 			hasTerm = true
-			if !inQuote && (i+1 == len(v) || v[i+1] != '*') {
-				flush()
-			}
 		case !inQuote && (c == ' ' || c == '\t' || c == '\n' || c == '\r'):
 			flush()
 		default:
