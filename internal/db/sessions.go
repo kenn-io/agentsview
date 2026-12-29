@@ -3129,28 +3129,21 @@ func updateSessionIncrementalTx(ctx context.Context,
 
 // Each Claude record repeats the output so far. Only the part above the
 // previous maximum adds tokens, even when that maximum precedes this range.
-// Materialize matching responses once for all records in the changed suffix.
 func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int) (int64, error) {
+	if err := ensureClaudeOutputTx(ctx, tx, id, from); err != nil {
+		return 0, err
+	}
 	var repeated int64
 	err := tx.QueryRowContext(ctx, `
-		WITH snapshots AS MATERIALIZED (
-			SELECT ordinal, claude_message_id, claude_request_id, output_tokens
-			FROM messages
-			WHERE session_id = ?1 AND has_output_tokens != 0
-			  AND claude_message_id != ''
-			  AND (claude_message_id, claude_request_id) IN (
-				SELECT claude_message_id, claude_request_id FROM messages
-				WHERE session_id = ?1 AND ordinal >= ?2
-				  AND has_output_tokens != 0 AND claude_message_id != ''
-			  )
-		)
 		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
-			SELECT MAX(p.output_tokens) FROM snapshots p
-			WHERE p.ordinal < m.ordinal
+			SELECT MAX(p.output_tokens) FROM claude_output p
+			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
 			  AND p.claude_message_id = m.claude_message_id
 			  AND p.claude_request_id = m.claude_request_id
 		), 0))), 0)
-		FROM snapshots m WHERE m.ordinal >= ?2`,
+		FROM messages m
+		WHERE m.session_id = ? AND m.ordinal >= ?
+		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`,
 		id, from).Scan(&repeated)
 	return repeated, err
 }

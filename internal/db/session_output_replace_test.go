@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
@@ -73,4 +74,46 @@ func TestSplitResponseAcrossWrites(t *testing.T) {
 	other := later
 	other.Ordinal, other.ClaudeRequestID = 3, "b"
 	write(nil, []db.Message{later, other}, 60, 40)
+}
+
+func TestSplitResponseDuringOutputBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	path := d.Path()
+	const id = "upgraded"
+	coretest.InsertSession(t, d, id, "proj", func(s *db.Session) {
+		s.Agent = "claude"
+		s.TotalOutputTokens, s.HasTotalOutputTokens = 10, true
+	})
+	m := db.Message{SessionID: id, Role: "assistant", ClaudeMessageID: "split", HasOutputTokens: true, OutputTokens: 10}
+	coretest.InsertMessages(t, d, m)
+	// Reopen with messages that predate the lookup.
+	_, err := d.Writer().Exec(ctx, `DROP TRIGGER claude_output_insert;
+		DROP TRIGGER claude_output_update;
+		DROP TABLE claude_output;
+		DROP TABLE claude_output_covered;
+		DELETE FROM stats WHERE key = 'claude_output_remaining'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	daemon, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	require.True(t, daemon.DeferredMaintenancePending())
+	write := func(from *int, want int) {
+		t.Helper()
+		_, err := daemon.WriteSessionIncremental(ctx, id, []db.Message{m}, db.IncrementalSessionUpdate{
+			ReplaceFromOrdinal: from, NextOrdinal: 2, MsgCount: 2, TotalOutputTokens: 10 + m.OutputTokens, HasTotalOutputTokens: true,
+		})
+		require.NoError(t, err)
+		s, err := daemon.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, want, s.TotalOutputTokens)
+	}
+	m.Ordinal, m.OutputTokens = 1, 20
+	write(nil, 20)
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	m.OutputTokens = 5
+	write(new(1), 10)
 }

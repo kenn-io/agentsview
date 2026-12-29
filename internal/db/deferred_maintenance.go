@@ -330,8 +330,15 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle)
 	return err
 }
 
-// runDeferredToolCallBackfill takes the writer once per batch.
-func (db *DB) runDeferredToolCallBackfill(ctx context.Context, batch func(context.Context, *WriteHandle) (bool, error)) error {
+func (db *DB) runDeferredCopies(ctx context.Context) error {
+	if err := db.runDeferredBatches(ctx, backfillToolCallFilesBatchLocked); err != nil {
+		return err
+	}
+	return db.runDeferredBatches(ctx, backfillClaudeOutputBatchLocked)
+}
+
+// runDeferredBatches takes the writer once per batch.
+func (db *DB) runDeferredBatches(ctx context.Context, batch func(context.Context, *WriteHandle) (bool, error)) error {
 	for done := false; !done; {
 		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) (err error) {
 			done, err = batch(ctx, w)
@@ -344,19 +351,22 @@ func (db *DB) runDeferredToolCallBackfill(ctx context.Context, batch func(contex
 }
 
 func (db *DB) runDeferredAutomationAudit(ctx context.Context) error {
-	audit, err := db.prepareDeferredAutomationAudit(ctx)
+	audit, err := db.startDeferredAutomationAudit(ctx)
 	if err != nil {
 		return err
 	}
-	if audit != nil {
-		if err := db.readDeferredAutomationAudit(ctx, audit); err != nil {
-			return err
-		}
-		if err := db.applyDeferredAutomationAudit(ctx, audit); err != nil {
-			return err
-		}
-	}
 	return db.finishDeferredAutomationAudit(ctx, audit)
+}
+
+func (db *DB) startDeferredAutomationAudit(ctx context.Context) (*deferredAutomationAudit, error) {
+	audit, err := db.prepareDeferredAutomationAudit(ctx)
+	if err != nil || audit == nil {
+		return nil, err
+	}
+	if err := db.readDeferredAutomationAudit(ctx, audit); err != nil {
+		return nil, err
+	}
+	return audit, db.applyDeferredAutomationAudit(ctx, audit)
 }
 
 type deferredAutomationAudit struct {
@@ -469,21 +479,58 @@ func applyDeferredAutomationBatch(ctx context.Context, w *WriteHandle, batch []s
 }
 
 func (db *DB) finishDeferredAutomationAudit(ctx context.Context, audit *deferredAutomationAudit) error {
-	return db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		ok, err := audit.current(ctx, w)
+	for {
+		restart, err := db.completeAutomationPass(ctx, audit)
+		if err != nil || !restart {
+			return err
+		}
+		audit, err = db.startDeferredAutomationAudit(ctx)
 		if err != nil {
 			return err
 		}
-		if ok {
-			if err := reconcileParentlessWorkers(ctx, w, false); err != nil {
+	}
+}
+
+// A handoff can invalidate the read at any step. Restart on the current
+// archive rather than running a full synchronous backfill under the lock.
+func (db *DB) completeAutomationPass(ctx context.Context, audit *deferredAutomationAudit) (bool, error) {
+	patterns := snapshotAutomationPatterns()
+	hash := classifierHash(patterns.userPrefixes, patterns.userSubstrings, patterns.userExactMatches)
+	for {
+		var done, restart bool
+		err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) (err error) {
+			if audit != nil {
+				if err := audit.publish(ctx, w); err != nil {
+					return err
+				}
+				audit = nil
+			}
+			matches, err := classifierHashMatches(w.QueryRow(ctx, classifierHashSQL, ClassifierHashKey), hash)
+			if err == nil && !matches && db.UsageOnlyStorage() {
+				done = true
+				return db.BackfillIsAutomatedLocked(ctx, w)
+			}
+			if err != nil || !matches {
+				restart = true
 				return err
 			}
-			if err := storeClassifierHash(ctx, w, audit.hash); err != nil {
-				return err
-			}
+			done, err = auditFlaggedBatch(ctx, w, patterns)
+			return err
+		})
+		if err != nil || done || restart {
+			return restart, err
 		}
-		return db.BackfillIsAutomatedLocked(ctx, w)
-	})
+	}
+}
+
+func (audit *deferredAutomationAudit) publish(ctx context.Context, w *WriteHandle) error {
+	if ok, err := audit.current(ctx, w); err != nil || !ok {
+		return err
+	}
+	if err := reconcileParentlessWorkers(ctx, w, false); err != nil {
+		return err
+	}
+	return storeClassifierHash(ctx, w, audit.hash)
 }
 
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
@@ -594,13 +641,13 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		db.backfillToolCallFieldsBatchLocked, backfillToolCallReadFilePathsBatchLocked,
 	} {
 		var cursor int64
-		if err := db.runDeferredToolCallBackfill(ctx, func(ctx context.Context, w *WriteHandle) (bool, error) {
+		if err := db.runDeferredBatches(ctx, func(ctx context.Context, w *WriteHandle) (bool, error) {
 			return batch(ctx, w, &cursor)
 		}); err != nil {
 			return err
 		}
 	}
-	if err := db.runDeferredToolCallBackfill(ctx, backfillToolCallFilesBatchLocked); err != nil {
+	if err := db.runDeferredCopies(ctx); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {

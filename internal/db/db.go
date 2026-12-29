@@ -1106,7 +1106,7 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.Writer().ExecContext(ctx, UsageChangeJournalTriggerSQL)
 	}
 	if err == nil {
-		_, err = d.Writer().ExecContext(ctx, dashboardGenerationTriggerSQL)
+		_, err = d.Writer().ExecContext(ctx, claudeOutputSchemaSQL+dashboardGenerationTriggerSQL)
 	}
 	if err == nil {
 		_, err = d.Writer().ExecContext(ctx, secretScanCandidateIndexSQL)
@@ -4149,8 +4149,8 @@ func installSyncMarkerSchemaLocked(ctx context.Context, w *WriteHandle) error {
 		return fmt.Errorf("creating sync_marker index and triggers: %w", err)
 	}
 	// Install column-dependent triggers after migrations in the same transaction.
-	if _, err := tx.ExecContext(ctx, automationAuditSchemaSQL); err != nil {
-		return fmt.Errorf("creating automation audit trigger: %w", err)
+	if _, err := tx.ExecContext(ctx, claudeOutputSchemaSQL+automationAuditSchemaSQL); err != nil {
+		return fmt.Errorf("creating output lookup and automation audit trigger: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, backfillSyncMarkerSQL); err != nil {
 		return fmt.Errorf("backfilling sync_marker: %w", err)
@@ -4468,7 +4468,7 @@ func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) err
 	patterns := snapshotAutomationPatterns()
 	var setIDs, clearIDs []string
 	if matchingHash {
-		setIDs, clearIDs, err = auditAutomatedMatchingHash(ctx, w, patterns)
+		setIDs, clearIDs, err = auditFlaggedSessions(ctx, w, patterns, "")
 	} else {
 		setIDs, clearIDs, err = auditAutomatedFull(ctx, w, patterns)
 	}
@@ -4476,14 +4476,7 @@ func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) err
 		return err
 	}
 
-	if err := batchUpdateAutomated(ctx,
-		w, setIDs, 1,
-	); err != nil {
-		return err
-	}
-	if err := batchUpdateAutomated(ctx,
-		w, clearIDs, 0,
-	); err != nil {
+	if err := applyAutomationChanges(ctx, w, setIDs, clearIDs); err != nil {
 		return err
 	}
 	if err := reconcileParentlessWorkers(ctx, w, matchingHash); err != nil {
@@ -4740,6 +4733,13 @@ func clearClassifierHash(ctx context.Context, w *WriteHandle) error {
 	return nil
 }
 
+func applyAutomationChanges(ctx context.Context, w *WriteHandle, setIDs, clearIDs []string) error {
+	if err := batchUpdateAutomated(ctx, w, setIDs, 1); err != nil {
+		return err
+	}
+	return batchUpdateAutomated(ctx, w, clearIDs, 0)
+}
+
 const automatedBatchSize = 500
 
 func batchUpdateAutomated(ctx context.Context, w *WriteHandle, ids []string, val int) error {
@@ -4931,7 +4931,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
-		OR NOT `+ToolCallFilesReady+`
+		OR (`+claudeOutputRemainingSQL+`) > 0 OR NOT `+ToolCallFilesReady+`
 		OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,

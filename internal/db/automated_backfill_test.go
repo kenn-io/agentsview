@@ -1608,3 +1608,30 @@ func TestDeferredAutomationAuditDiscardsSupersededRead(t *testing.T) {
 		})
 	}
 }
+
+func TestDeferredAutomationAuditResumesFlaggedSessions(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	ctx := t.Context()
+	_, err := d.Writer().Exec(ctx, `WITH RECURSIVE n(i) AS (
+		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001
+	) INSERT INTO sessions(id,project,agent,user_message_count,first_message)
+	SELECT printf('s%04d',i),'proj','claude',1,'You are a code reviewer. Review this.' FROM n;
+	CREATE TRIGGER interrupt_audit BEFORE UPDATE OF automation_audit ON sessions
+	WHEN NEW.automation_audit = 0 AND NEW.id = 's1001'
+	BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, d.RunDeferredStartupRepairs(ctx), "interrupted")
+	var remaining int
+	count := func() int {
+		t.Helper()
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions WHERE automation_audit = 1 OR is_automated = 0").Scan(&remaining))
+		return remaining
+	}
+	require.Less(t, count(), 1001)
+	require.Positive(t, remaining)
+	_, err = d.Writer().Exec(ctx, "DROP TRIGGER interrupt_audit")
+	require.NoError(t, err)
+	require.NoError(t, d.RunDeferredStartupRepairs(ctx))
+	assert.Zero(t, count())
+}
