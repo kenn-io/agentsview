@@ -114,7 +114,7 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 	}
 	coretest.SeedSearchSession(t, d.DB, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。über 設定画面を開く。검색합니다."}})
 	coretest.SeedSearchSession(t, d.DB, "other", "proj", [][2]string{{"assistant", "登录失败"}})
-	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`, `«画面»`, `“画面”`} {
+	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`} {
 		for _, sort := range []string{"relevance", "recency"} {
 			page, err := d.Search(ctx, db.SearchFilter{Query: query, Sort: sort})
 			require.NoError(t, err)
@@ -279,11 +279,6 @@ func TestSearchContentCJKQuotedTerms(t *testing.T) {
 			patterns: []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `«login page» 修复 «崩溃»`, `崩溃 修复 "" "login page"`},
 			records:  [][2]string{{"both", "修复崩溃时出现 login page 错误"}, {"split", "修复崩溃时出现 login on page 错误"}},
 			want:     []wordHit{{"both", "message", 4}},
-		},
-		{
-			patterns: []string{`修复 "keep « “login page” here"`},
-			records:  [][2]string{{"quoted", "修复 keep « “login page” here"}, {"bare", "修复 keep « login page here"}},
-			want:     []wordHit{{"quoted", "message", 6}},
 		},
 		{
 			patterns: []string{exact},

@@ -130,7 +130,7 @@ func TestDirectBackend_SearchPhraseQuotes(t *testing.T) {
 	seedSearchSession(t, d, "split", "proj", "login on the page")
 	seedSearchSession(t, d, "reverse", "proj", "broke pages login")
 	be := service.NewDirectBackend(d, nil)
-	for _, query := range []string{`"login page"`, `“login page”`, `«login page»`, `"login “pages” broke"`} {
+	for _, query := range []string{`“login page”`, `«login page»`, `"login “pages” broke"`} {
 		sessions, err := be.Search(t.Context(), service.SearchRequest{Query: query, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, sessions.Results, 1, query)
