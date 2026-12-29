@@ -1,7 +1,7 @@
 ---
 title: Remote Access
 description: Access AgentsView from other devices on your network
-last_edited: 2026-12-22
+last_edited: 2026-12-29
 ---
 
 By default, AgentsView binds to `127.0.0.1`, so only your local machine can
@@ -425,8 +425,9 @@ for 15 minutes.
   MB. A development build uploads itself again after each rebuild.
 - AgentsView removes each snapshot after adding it to the archive. A `serve`
   process killed with `SIGKILL` can leave `agentsview-sqlite-snapshot-*`
-  directories on the remote. Later syncs do not clean them; delete them when no
-  sync is active. Snapshots use `<user cache>/agentsview/tmp` first
+  directories on the remote. These can contain a private backup of the source
+  database, including login data. Delete them when no sync is active. Later
+  syncs leave them in place. Snapshots use `<user cache>/agentsview/tmp` first
   (`~/.cache/agentsview/tmp` on Linux), unless a temporary directory override is
   set; then they use the temp directory first. They try the other location if
   the first fails. The temp directory follows `TMPDIR` on Unix, `TMP` or `TEMP`
@@ -478,7 +479,9 @@ syncable source corpus for it.
    controls this allowlist, and the collector cannot name arbitrary roots.
 1. The collector locks the host mirror and requests a gzip-compressed manifest
    of regular, non-symlink files. Each entry carries its absolute remote path,
-   size, and modification time.
+   size, and modification time. For filtered SQLite snapshots, the collector
+   compares the source size recorded in the snapshot header because filtering
+   can change the file size.
 1. The remote sends manifest entries sorted by mirror path. As each entry
    arrives, the collector walks the mirror in the same order and compares file
    size and modification time at microsecond precision, so it holds neither the
@@ -562,10 +565,23 @@ of the remote state database.
 
 ### Curated provider exports
 
-Most providers export their configured directories as-is. Providers whose
-configured root is a broad application-data directory export a curated file list
-instead, so caches, extension state, and credential files stored near the
-sessions never enter the manifest, the archive, or the mirror:
+For both SSH and HTTP, the source selects each provider's transcripts and
+the companion files needed to read them. The same rules apply to manifests,
+full archives, and requests for individual files. A configured directory
+doesn't grant access to every file in it. Login files, OAuth caches, and
+unrelated settings stay on the source.
+
+Remote sync requires protocol version 3 on both ends. Upgrade the collector
+and any HTTP source daemons together. SSH checks the remote binary and can
+provision a matching one automatically. The next successful sync removes
+previously copied login files from the active mirror and replaces unfiltered
+databases. Check any older copies or backups separately. If a collector had
+access to credentials it shouldn't have had, revoke those credentials.
+
+Transcripts and tool results can themselves contain sensitive text. AgentsView
+copies that text unchanged. Only sync to a collector you trust.
+
+Some examples of what the source selects follow.
 
 - **Cursor** exports only the transcript files its parser discovers under each
   project's `agent-transcripts/` directory.
@@ -576,28 +592,37 @@ sessions never enter the manifest, the archive, or the mirror:
 - **Gemini CLI** exports only chat recordings under `tmp/<project>/chats/`, plus
   `projects.json` and `trustedFolders.json` for project attribution.
 - **OpenCode**, **Kilo**, **MiMoCode**, and **IcodeMate** export only their
-  session databases and the `storage/` directory. From a folder of the IcodeMate
-  terminal client, only transcripts and saved tool results are exported.
-- **Copilot** exports only `session-state/` and `session-store.db`.
+  session databases and project, session, message, and part records under
+  `storage/`. The IcodeMate terminal client exports project transcripts and
+  saved tool results.
+- **Copilot** exports transcripts and workspace metadata under `session-state/`
+  and usage data from `session-store.db`.
+- **Kiro** exports CLI transcripts, their session metadata, and conversations
+  from `data.sqlite3`.
 - **OpenClaw** and **QClaw** export only the transcripts in each agent's
   `sessions/` folder. OpenClaw adds `agent/openclaw-agent.sqlite`.
-- **Reasonix** exports only `sessions/`, `archive/`, and `projects/`, and
-  **Shelley** only `shelley.db`.
+- **Reasonix** exports transcripts and metadata under `sessions/`, `archive/`,
+  and `projects/`. **Shelley** exports conversations and messages from
+  `shelley.db`.
 - **Positron Assistant** exports only `workspaceStorage/<hash>/chatSessions/` and
   the `workspace.json` of each workspace.
-- **Antigravity** and **Antigravity CLI** export only `annotations/`,
-  `conversations/`, `brain/`, and the `conversation_summaries.db` files. The CLI
-  adds `implicit/`, `cache/`, and `history.jsonl`.
-- **Zed** exports `threads/threads.db` as a consistent SQLite snapshot taken
-  with the online backup API, so committed write-ahead-log data arrives as one
-  standalone database without `-wal` or `-shm` sidecars. Hermes state databases
-  use the same snapshot mechanism.
-- **RooCode** and **Kilo Legacy** export only their discovered per-task session
-  files, **Poolside** narrows its root to `trajectories/`, and **Windsurf**
+- **Antigravity** and **Antigravity CLI** export conversation records,
+  summaries, annotations, and session artifacts. The CLI also includes
+  implicit conversations, recent conversation metadata, and history.
+- **Zed** exports threads from `threads/threads.db`. **Hermes** exports
+  session files, messages, and usage from its profiles.
+- **RooCode**, **Kilo Legacy**, and **Cline** export their discovered task
+  or session files. **Poolside** exports trajectory files. **Windsurf**
   exports the sanitized copy described above.
 
-The databases of OpenCode, Kilo, MiMoCode, IcodeMate, Copilot, OpenClaw, and
-Shelley include their write-ahead log and rollback journal.
+For SQLite stores the source builds a separate database with only the
+tables, columns, and key-value entries needed for sessions. Antigravity
+exports also carry a fingerprint of the original schema so the collector
+can recognize the source format. For example,
+OpenCode account and credential tables and Kiro's `auth_kv` stay on the
+source. Each export includes committed changes in the write-ahead log.
+The source sends no raw database pages, write-ahead log, shared memory
+file, or rollback journal.
 
 Budget mirror disk for the curated session files only, not for the full
 application-data directories those editors keep around them. When the last

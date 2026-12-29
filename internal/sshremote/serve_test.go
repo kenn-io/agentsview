@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -265,6 +266,43 @@ func TestServeArchiveStreamsSessionTar(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(names, func(name string) bool {
 		return strings.HasSuffix(name, want)
 	}), "archive %v has no entry ending in %s", names, want)
+}
+
+func TestServeSessionOnlySQLiteArchive(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "data.sqlite3")
+	db, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.ExecContext(t.Context(), `PRAGMA journal_mode=WAL;
+		CREATE TABLE conversations_v2(conversation_id TEXT);
+		INSERT INTO conversations_v2 VALUES ('example-conversation');
+		CREATE TABLE auth_kv(value TEXT);
+		INSERT INTO auth_kv VALUES ('private-login');`)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth.json"), []byte("private-login"), 0o600))
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}}}
+	targets, err := remotesync.ResolveTargets(t.Context(), cfg)
+	require.NoError(t, err)
+	for _, files := range [][]string{nil, {path}, {path + "-wal"}} {
+		in := encodeServeRequest(t, serveRequest{
+			ProtocolVersion: remotesync.ProtocolVersion,
+			Archive:         &remotesync.ArchiveRequest{TargetSet: targets, DeltaFiles: files},
+		})
+		var out bytes.Buffer
+		err := Serve(t.Context(), OpArchive, cfg, in, &out)
+		if len(files) > 0 && files[0] != path {
+			var rejected *ServeError
+			require.ErrorAs(t, err, &rejected)
+			assert.Equal(t, CodeForbidden, rejected.Code)
+			continue
+		}
+		require.NoError(t, err)
+		body := decodeServeResponse(t, &out)
+		assert.True(t, bytes.Contains(body, []byte("example-conversation")))
+		assert.False(t, bytes.Contains(body, []byte("private-login")))
+	}
 }
 
 func TestClassifyServeError(t *testing.T) {

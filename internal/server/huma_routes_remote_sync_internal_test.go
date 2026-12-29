@@ -638,7 +638,7 @@ func TestRemoteSyncHermesSidecarRemovalRaces(t *testing.T) {
 				removeWAL()
 				archivePayload, err := json.Marshal(remotesync.ArchiveRequest{
 					TargetSet:  targets,
-					DeltaFiles: []string{wal},
+					DeltaFiles: []string{strings.TrimSuffix(wal, "-wal")},
 				})
 				require.NoError(t, err)
 				archiveReq := httptest.NewRequestWithContext(t.Context(),
@@ -662,7 +662,8 @@ func TestRemoteSyncHermesSidecarRemovalRaces(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			handler, targets, wal, removeWAL := newHermesRemoteSyncServer(t)
-			assert.Contains(t, targets.AllExtraFiles(), wal)
+			assert.NotContains(t, targets.AllExtraFiles(), wal)
+			assert.Contains(t, targets.AllExtraFiles(), strings.TrimSuffix(wal, "-wal"))
 			tt.run(t, handler, targets, wal, removeWAL)
 		})
 	}

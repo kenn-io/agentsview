@@ -117,8 +117,10 @@ func TestHermesManifestMatchesStandaloneDatabaseSnapshot(t *testing.T) {
 		Dirs: map[parser.AgentType][]string{
 			parser.AgentHermes: {sessionsDir},
 		},
-		ExtraFiles: append([]string{stateDB}, hermesTestSidecars(stateDB)...),
+		ExtraFiles: []string{stateDB, wal, stateDB + "-shm", stateDB + "-journal"},
 	}
+	_, allowed := SelectAllowedFiles(targets, []string{wal})
+	assert.False(t, allowed)
 
 	manifest, err := BuildManifest(t.Context(), targets)
 	require.NoError(t, err)
@@ -132,9 +134,13 @@ func TestHermesManifestMatchesStandaloneDatabaseSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	extractedDB, err := safeRemappedRemotePath(extracted, stateDB)
 	require.NoError(t, err)
+	assert.NoFileExists(t, extractedDB+"-wal")
+	assert.NoFileExists(t, extractedDB+"-shm")
 	info, err := os.Stat(extractedDB)
 	require.NoError(t, err)
-	assert.Equal(t, manifest.Files[0].Size, info.Size())
+	delta, err := diffManifest(extracted, manifest)
+	require.NoError(t, err)
+	assert.Empty(t, delta.Fetch)
 	assert.Equal(t, manifest.Files[0].MtimeNS, info.ModTime().UnixNano())
 }
 
@@ -142,7 +148,7 @@ func TestInvalidHermesStateDBDoesNotBlockTranscriptArchive(t *testing.T) {
 	profile := t.TempDir()
 	sessionsDir := filepath.Join(profile, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
-	transcript := filepath.Join(sessionsDir, "session.json")
+	transcript := filepath.Join(sessionsDir, "session_example.json")
 	require.NoError(t, os.WriteFile(transcript, []byte(`{"id":"session"}`), 0o644))
 	stateDB := filepath.Join(profile, "state.db")
 	require.NoError(t, os.WriteFile(stateDB, []byte("not sqlite"), 0o644))
@@ -150,7 +156,7 @@ func TestInvalidHermesStateDBDoesNotBlockTranscriptArchive(t *testing.T) {
 		Dirs: map[parser.AgentType][]string{
 			parser.AgentHermes: {sessionsDir},
 		},
-		ExtraFiles: append([]string{stateDB}, hermesTestSidecars(stateDB)...),
+		ExtraFiles: []string{stateDB},
 	}
 
 	manifest, err := BuildManifest(t.Context(), targets)

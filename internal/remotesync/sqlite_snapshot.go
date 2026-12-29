@@ -5,17 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
-	"maps"
 	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/antigravity"
 )
 
 const sqliteSnapshotBusyTimeoutMS = 5000
@@ -211,89 +206,4 @@ func sqliteReadOnlyDSN(path string) string {
 	return fmt.Sprintf(
 		"file:%s?mode=ro&_busy_timeout=%d", escaped, sqliteSnapshotBusyTimeoutMS,
 	)
-}
-
-func hermesStateDBTargets(targets TargetSet) []string {
-	allExtraFiles := targets.AllExtraFiles()
-	extraFiles := make(map[string]struct{}, len(allExtraFiles))
-	for _, path := range allExtraFiles {
-		extraFiles[filepath.Clean(path)] = struct{}{}
-	}
-	seen := make(map[string]struct{})
-	for _, root := range targets.Dirs[parser.AgentHermes] {
-		clean := filepath.Clean(root)
-		switch filepath.Base(clean) {
-		case "state.db":
-			seen[clean] = struct{}{}
-		case "sessions":
-			stateDB := filepath.Join(filepath.Dir(clean), "state.db")
-			if _, ok := extraFiles[stateDB]; ok {
-				seen[stateDB] = struct{}{}
-			}
-		}
-	}
-	paths := make([]string, 0, len(seen))
-	for path := range seen {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	return paths
-}
-
-// Snapshot stores whose WAL can disappear between manifest and archive transfer.
-func sqliteSnapshotTargets(targets TargetSet) map[string]struct{} {
-	out := make(map[string]struct{})
-	for _, path := range hermesStateDBTargets(targets) {
-		out[path] = struct{}{}
-	}
-	for _, path := range targets.Files[parser.AgentZed] {
-		if filepath.Base(filepath.Clean(path)) == "threads.db" {
-			out[filepath.Clean(path)] = struct{}{}
-		}
-	}
-	// Both Antigravity providers read each conversation's workspace and
-	// parent from the summary store, so its WAL must not vanish mid-transfer.
-	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
-		maps.Copy(out, antigravitySummaryStores(targets.Dirs[agent], agent))
-	}
-	return out
-}
-
-// antigravitySummaryStores names each home's store, expanding a configured
-// parent folder to the homes it holds.
-func antigravitySummaryStores(roots []string, agent parser.AgentType) map[string]struct{} {
-	homes, err := antigravity.ExpandAntigravityRoots(agent, roots)
-	if err != nil {
-		log.Printf("%s summary stores: %v", agent, err)
-	}
-	out := make(map[string]struct{}, len(homes))
-	for _, home := range homes {
-		out[filepath.Join(home, parser.AntigravitySummariesDBName)] = struct{}{}
-	}
-	return out
-}
-
-func sqliteSnapshotPaths(stateDB string) []string {
-	return []string{
-		filepath.Clean(stateDB),
-		filepath.Clean(stateDB + "-wal"),
-		filepath.Clean(stateDB + "-shm"),
-		filepath.Clean(stateDB + "-journal"),
-	}
-}
-
-func sqliteSnapshotForArchivePath(path string) (string, bool) {
-	path = filepath.Clean(path)
-	switch filepath.Base(path) {
-	case "state.db", "threads.db", parser.AntigravitySummariesDBName:
-		return path, true
-	case "state.db-wal", "threads.db-wal", parser.AntigravitySummariesDBName + "-wal":
-		return strings.TrimSuffix(path, "-wal"), true
-	case "state.db-shm", "threads.db-shm", parser.AntigravitySummariesDBName + "-shm":
-		return strings.TrimSuffix(path, "-shm"), true
-	case "state.db-journal", "threads.db-journal", parser.AntigravitySummariesDBName + "-journal":
-		return strings.TrimSuffix(path, "-journal"), true
-	default:
-		return "", false
-	}
 }

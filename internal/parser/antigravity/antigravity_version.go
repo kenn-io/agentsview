@@ -56,36 +56,70 @@ const antigravitySchemaUnknownPrefix = "agy-schema:"
 // (type, name), each followed by a newline, then the decimal user_version
 // followed by a newline. Returns ("", err) when the schema cannot be read.
 func antigravitySchemaFingerprint(ctx context.Context, db *sql.DB) (string, error) {
-	rows, err := db.QueryContext(ctx,
-		`SELECT sql FROM sqlite_master `+
-			`WHERE sql IS NOT NULL ORDER BY type, name`,
-	)
+	var userVersion int64
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&userVersion); err != nil {
+		return "", err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name`)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
+	fp, exported, err := hashSchema(rows, userVersion)
+	if err != nil || !exported {
+		return hex.EncodeToString(fp), err
+	}
+	// A session-only export has a different schema from its producer.
+	var original []byte
+	if err := db.QueryRowContext(ctx, `SELECT fingerprint FROM agentsview_source_schema`).Scan(&original); err != nil {
+		return "", err
+	}
+	if len(original) != sha256.Size {
+		return "", nil
+	}
+	return hex.EncodeToString(original), nil
+}
 
+// WriteSnapshotSchema records the producer's fingerprint before remote sync
+// strips unrelated tables. Only the digest leaves the source.
+func WriteSnapshotSchema(ctx context.Context, tx *sql.Tx) error {
+	var version int64
+	if err := tx.QueryRowContext(ctx, "PRAGMA src.user_version").Scan(&version); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name, sql FROM src.sqlite_master WHERE sql IS NOT NULL ORDER BY type, name`)
+	if err != nil {
+		return err
+	}
+	fp, _, err := hashSchema(rows, version)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "CREATE TABLE main.agentsview_source_schema AS SELECT ? AS fingerprint", fp)
+	return err
+}
+
+func hashSchema(rows *sql.Rows, userVersion int64) ([]byte, bool, error) {
+	defer rows.Close()
+	var exported bool
 	h := sha256.New()
 	for rows.Next() {
-		var stmt string
-		if err := rows.Scan(&stmt); err != nil {
-			return "", err
+		var name, stmt string
+		if err := rows.Scan(&name, &stmt); err != nil {
+			return nil, false, err
+		}
+		if name == "agentsview_source_schema" {
+			exported = true
 		}
 		h.Write([]byte(stmt))
 		h.Write([]byte{'\n'})
 	}
 	if err := rows.Err(); err != nil {
-		return "", err
-	}
-
-	var userVersion int64
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&userVersion); err != nil {
-		return "", err
+		return nil, false, err
 	}
 	h.Write([]byte(strconv.FormatInt(userVersion, 10)))
 	h.Write([]byte{'\n'})
 
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return h.Sum(nil), exported, nil
 }
 
 // antigravitySchemaLabel maps a full hex fingerprint to a short source_version
