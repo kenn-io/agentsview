@@ -243,6 +243,9 @@ requests only restore it.
 - The key names the fastgcl version and the hash of `.custom-gcl.yml`, so a
   restored binary always fits. The job runs `touch` on it, or `make` would
   build it again.
+- The cache actions do not delete linter results. golangci-lint drops what no
+  run has used for five days. Deleting what one run did not read made the next
+  edit in `internal/db` take 17 instead of 5 seconds to lint.
 - `trim-modules` in `go-cache-save` drops module versions that neither `go.mod`
   nor `tools/go.mod` selects, and all module zip files. Without it, the cache
   grows with every dependency update. A tool that the job runs from another
