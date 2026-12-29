@@ -356,6 +356,7 @@ func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 // has a closer wins, so other marks inside the phrase are literal.
 var (
 	SearchPhrase  = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]|«[\s\p{Z}]*([^«»]*?)[\s\p{Z}]*»`)
+	leadingPhrase = regexp.MustCompile(`^(?:` + SearchPhrase.String() + `)(?:[\s\p{Z}\v\x85]|$)`)
 	rewritePhrase = regexp.MustCompile(SearchPhrase.String() + `|"[^"]*$`)
 )
 
@@ -368,10 +369,10 @@ func SearchPhraseText(raw string) (string, bool) {
 	return strings.ReplaceAll(m[1], `""`, `"`) + m[2] + m[3], true
 }
 
-// StraightSearchQuotes rewrites each phrase as "…" when raw starts with one.
+// StraightSearchQuotes rewrites each phrase as "…" when the first term is a phrase.
 func StraightSearchQuotes(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if at := SearchPhrase.FindStringIndex(trimmed); at == nil || at[0] != 0 {
+	if !leadingPhrase.MatchString(trimmed) {
 		return raw
 	}
 	return rewritePhrase.ReplaceAllStringFunc(trimmed, func(phrase string) string {

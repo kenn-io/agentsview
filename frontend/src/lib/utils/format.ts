@@ -120,6 +120,7 @@ export interface HighlightSegment {
 
 // Mirrors rewritePhrase in internal/db/search_filter.go.
 const searchPhrase = /"(?:[^"]|"")*"|[“„]([^“”„]*)[”“]|«([^«»]*)»|"[^"]*$/g;
+const leadingPhrase = new RegExp(`^(?:${searchPhrase.source})(?:\\s|$)`);
 
 /**
  * Split plain snippet text into segments, flagging occurrences, ignoring case
@@ -129,13 +130,13 @@ const searchPhrase = /"(?:[^"]|"")*"|[“„]([^“”„]*)[”“]|«([^«»]*
 /**
  * Split a search query into terms the way the backend does (see
  * PrepareFTSQuery and FTSTerms in internal/db/searchdb/search.go): a query that starts
- * with a double quote or a closed “…” or «…» phrase uses FTS syntax, where quoted runs are single terms and
+ * with a double quote or a standalone “…” or «…» phrase uses FTS syntax, where quoted runs are single terms and
  * a doubled quote inside one is a literal quote; any other query is literal
  * whitespace-separated words, quotes included.
  */
 export function searchTerms(raw: string): string[] {
   let query = raw.trim();
-  if (query.search(searchPhrase) === 0) {
+  if (leadingPhrase.test(query)) {
     query = query.replace(searchPhrase, (phrase, curly?: string, angled?: string) => {
       const inner = curly ?? angled?.trim();
       return inner === undefined ? phrase : `"${inner.replaceAll('"', '""')}"`;
