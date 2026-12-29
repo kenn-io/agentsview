@@ -379,6 +379,20 @@ describe("SessionItem identity", () => {
     expect(onToggleExpand).toHaveBeenCalledOnce();
   });
 
+  it("does not save the prefilled title when the rename loses focus unchanged", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mountSession();
+    document
+      .querySelector<HTMLElement>(".session-name")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    document.querySelector<HTMLInputElement>(".rename-input")!.blur();
+    await tick();
+    expect(rename).not.toHaveBeenCalled();
+    expect(document.querySelector(".rename-input")).toBeNull();
+  });
+
   it("leaves a rename open while a word is composing", async () => {
     const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
     onTestFinished(() => rename.mockRestore());
