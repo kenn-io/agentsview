@@ -426,7 +426,8 @@ func TestCodexCommandFailures(t *testing.T) {
 		require.Equal(t, want, s.ToolFailureSignalCount)
 		return s
 	}
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[:4]...)), 0o600))
+	contextLine := `{"type":"turn_context","payload":{"model":"gpt-5.5"}}`
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[0], contextLine, lines[1], lines[2], lines[3])), 0o600))
 	check(1)
 	// Replay the first exit and fail the same command under a new ID.
 	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines[4:6]...)))
@@ -436,7 +437,9 @@ func TestCodexCommandFailures(t *testing.T) {
 	require.NoError(t, d.Close())
 	d = dbtest.OpenTestDBAt(t, archive)
 	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines[6:]...)))
-	require.True(t, check(2).LastWriteIncremental)
+	resumed := check(2)
+	require.True(t, resumed.LastWriteIncremental)
+	require.Zero(t, resumed.FinalFailureStreak)
 	msgs, err := d.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
@@ -447,9 +450,18 @@ func TestCodexCommandFailures(t *testing.T) {
 		require.Len(t, msgs[i+2].ToolCalls, 1)
 		call := msgs[i+2].ToolCalls[0]
 		require.Equal(t, command, call.ToolUseID)
+		require.Equal(t, new("errored"), call.ObservedOutcome)
+		require.Equal(t, "gpt-5.5", msgs[i+2].Model)
 		require.Equal(t, "[Bash]\n$ sh -c 'make check'", msgs[i+2].Content)
 	}
 	requireCodexFreshImportParity(t, d, cfg, id)
+	// A background command finishes after the successful command and script.
+	// The three identical failures are not consecutive model calls.
+	late := strings.Replace(lines[5], `"second"`, `"third"`, 1)
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(late)))
+	s := check(3)
+	require.Zero(t, s.ToolRetryCount)
+	require.Zero(t, s.ConsecutiveFailureMax)
 }
 
 func TestCodexCheckpointColdRestartResumeParity(t *testing.T) {

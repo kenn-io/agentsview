@@ -1687,6 +1687,9 @@ const SourceSubtypeToolResult = "tool_result"
 // SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
 const SourceSubtypeCodexPatchEvent = "codex_patch_event"
 
+// SourceSubtypeCodexCommandFailure marks a failed command without a model call of its own.
+const SourceSubtypeCodexCommandFailure = "codex_command_failure"
+
 // SourceSubtypeInterrupted marks interrupted-request system rows.
 const SourceSubtypeInterrupted = "interrupted"
 

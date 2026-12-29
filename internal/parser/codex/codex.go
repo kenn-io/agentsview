@@ -852,6 +852,7 @@ func (b *codexSessionBuilder) recordCommandExit(ctx context.Context, item gjson.
 		b.sink.AppendMessage(parser.ParsedMessage{
 			CodexOrigin: parser.CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
 			Role:        parser.RoleSystem, IsSystem: true, Timestamp: b.sourceTimestamp,
+			Model: b.Model, SourceSubtype: parser.SourceSubtypeCodexCommandFailure,
 			Content: text, ContentLength: len(text), HasToolUse: true,
 			ToolCalls: []parser.ParsedToolCall{{
 				ToolUseID: id, ToolName: "exec_command", Category: "Bash",
