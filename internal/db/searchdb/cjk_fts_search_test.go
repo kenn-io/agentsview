@@ -114,7 +114,7 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 	}
 	coretest.SeedSearchSession(t, d.DB, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。über 設定画面を開く。검색합니다."}})
 	coretest.SeedSearchSession(t, d.DB, "other", "proj", [][2]string{{"assistant", "登录失败"}})
-	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`, "“画面”", "«画面»"} {
+	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `"画面"`} {
 		for _, sort := range []string{"relevance", "recency"} {
 			page, err := d.Search(ctx, db.SearchFilter{Query: query, Sort: sort})
 			require.NoError(t, err)
@@ -132,6 +132,14 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 		require.Len(t, hits, 1)
 		assert.Equal(t, "match", hits[0].sessionID)
 	}
+
+	const phrase = "«登录 页面»"
+	page, err := d.Search(ctx, db.SearchFilter{Query: phrase})
+	require.NoError(t, err)
+	assert.Empty(t, page.Results)
+	content, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: phrase, Mode: "fts"})
+	require.NoError(t, err)
+	assert.Empty(t, content.Matches)
 }
 
 func TestCJKSearchImage(t *testing.T) {

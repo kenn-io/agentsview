@@ -125,7 +125,7 @@ func TestDirectBackend_SearchPhraseQuotes(t *testing.T) {
 	for _, mode := range []string{"fts", "hybrid"} {
 		store := &fakeContentStore{}
 		_, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
-			Pattern: "«\u00a0login page\u00a0»", Mode: mode,
+			Pattern: "«login page»", Mode: mode,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, `"login page"`, store.lastFilter.Pattern)

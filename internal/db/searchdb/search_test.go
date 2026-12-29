@@ -1400,7 +1400,7 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "single hyphen token quoted literal", raw: "error-401", want: `"error-401"`},
 		{name: "single colon token quoted literal", raw: "status:500", want: `"status:500"`},
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
-		{name: "guillemet phrase", raw: `« fix bug »`, want: `"fix bug"`},
+		{name: "guillemet phrase", raw: "«\u00a0fix bug\u00a0»", want: `"fix bug"`},
 		{name: "curly phrase", raw: `“login page”`, want: `"login page"`},
 		{name: "quotes inside a phrase", raw: `«say "hello" “again”»`, want: `"say ""hello"" “again”"`},
 		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
