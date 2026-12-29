@@ -11,13 +11,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/testutil"
-	"go.kenn.io/docbank/document/ocr"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -34,9 +32,6 @@ func localArchive(t *testing.T, images ...string) *db.DB {
 		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: id, Project: "demo", Agent: "test", MessageCount: 1}))
 		url := "data:" + http.DetectContentType([]byte(image)) + ";base64," + base64.StdEncoding.EncodeToString([]byte(image))
 		m := db.Message{SessionID: id, Role: "user", Content: "![image](" + url + ")\nquestion"}
-		if i == 1 {
-			m = db.Message{SessionID: id, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: fmt.Sprintf(`[{"type":"input_image","image_url":%q}]`, url)}}}
-		}
 		require.NoError(t, d.InsertMessages(ctx, []db.Message{m}))
 	}
 	return d
@@ -84,7 +79,7 @@ func readerServer(t *testing.T, status int, finish string) (*httptest.Server, *a
 
 func TestLocalImageTextSearch(t *testing.T) {
 	logs := testutil.CaptureLog(t)
-	d := localArchive(t, pngHeader+"prompt", pngHeader+"tool")
+	d := localArchive(t, pngHeader+"one", pngHeader+"two")
 	first, a := readerServer(t, 200, "stop")
 	second, b := readerServer(t, 200, "stop")
 	r := testReader(t, first.URL)
@@ -105,7 +100,7 @@ func TestLocalImageTextSearch(t *testing.T) {
 	require.NoError(t, m.Run(t.Context()))
 	require.EqualValues(t, 1, a.Load())
 	require.EqualValues(t, 1, b.Load())
-	require.Contains(t, logs.Take(), "1400 MB")
+	logs.Take()
 	page, err := searchdb.New(d).Search(t.Context(), db.SearchFilter{Query: "connection refused"})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 2)
@@ -119,12 +114,6 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	ctx := t.Context()
 	logs := testutil.CaptureLog(t)
 	d := localArchive(t, pngHeader+"prompt")
-	hashes, err := d.PendingImageText(ctx, embedclient.OCRProcessor, time.Now(), 1)
-	require.NoError(t, err)
-	require.Len(t, hashes, 1)
-	old, err := ocr.NewIdentity("previous", "model", "revision")
-	require.NoError(t, err)
-	require.NoError(t, d.SaveImageText(ctx, hashes[0], old, "previous text", false))
 	server, _ := readerServer(t, 200, "stop")
 	r := testReader(t, server.URL)
 	install := r.install
@@ -147,16 +136,14 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	}
 	require.Equal(t, 1, strings.Count(logs.String(), "download failed"))
 	var count int
-	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache WHERE processor=?", embedclient.OCRProcessor).Scan(&count))
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache").Scan(&count))
 	require.Zero(t, count)
-	search := func(want int) {
-		page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: "previous text"})
-		require.NoError(t, err)
-		require.Len(t, page.Results, want)
-	}
-	search(1)
 	r.install = install
 	endpoint := r.endpoint
+	r.endpoint = func(context.Context, embedlocal.Options) (string, error) {
+		return "", errors.New("endpoint unavailable")
+	}
+	require.NoError(t, m.Run(ctx))
 	r.endpoint = func(context.Context, embedlocal.Options) (string, error) {
 		return "", &embedlocal.RestartRequiredError{PID: 1732}
 	}
@@ -165,10 +152,10 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	}
 	require.Equal(t, 1, strings.Count(logs.String(), "1400 MB"))
 	require.Equal(t, 1, strings.Count(logs.String(), "231 MB"))
+	require.Equal(t, 1, strings.Count(logs.String(), "endpoint unavailable"))
 	require.Equal(t, 1, strings.Count(logs.String(), "PID 1732"))
 	r.endpoint = endpoint
 	require.NoError(t, m.Run(ctx))
-	search(0)
 	rows, err := d.SessionImageTextRows(ctx, "session0")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)

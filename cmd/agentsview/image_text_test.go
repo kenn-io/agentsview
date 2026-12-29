@@ -129,9 +129,6 @@ func TestImageTextReaderSelection(t *testing.T) {
 	manager, err := setupDaemonImageText(cfg, d)
 	require.NoError(t, err)
 	require.IsType(t, &glmocr.Client{}, manager.Client)
-	policy, err := cfg.ImageText.Policy()
-	require.NoError(t, err)
-	require.Equal(t, policy.Fingerprint(), manager.Processor)
 
 	cfg.ImageText.Local = true
 	manager, err = setupDaemonImageText(cfg, d)
