@@ -58,7 +58,7 @@ const (
 	// Reserve 290 for corrected sessions marked stale (DataVersion - 1).
 	// Older totals still need their repeated snapshots removed on read.
 	ClaudeSplitResponseDataVersion = 290
-	DataVersion                    = 291
+	DataVersion                    = 292
 )
 
 const ArchiveOnlyVersionBase = 1 << 20

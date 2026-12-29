@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sourcefile"
@@ -399,6 +400,56 @@ func TestCodexCheckpointStaleCannotResumeFromNewerDBOffset(t *testing.T) {
 	require.Len(t, messages, 2)
 	require.Equal(t, "gpt-5.5", messages[1].Model,
 		"resume seed must describe the same prefix as the DB byte offset")
+}
+
+func TestCodexCommandFailures(t *testing.T) {
+	t.Parallel()
+	const uuid = "11111111-2222-4333-8444-555555555501"
+	const id = "codex:" + uuid
+	const file = "rollout-2026-12-28T10-00-00-" + uuid + ".jsonl"
+	data, err := os.ReadFile("../parser/testdata/data-version-corpus/codex/2026/12/28/" + file)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	require.Len(t, lines, 8)
+	root := t.TempDir()
+	path := filepath.Join(root, file)
+	d := openTestDB(t)
+	cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	check := func(want int) *db.Session {
+		t.Helper()
+		e := NewEngine(t.Context(), d, cfg)
+		defer e.Close()
+		require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+		s, err := d.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		require.Equal(t, want, s.ToolFailureSignalCount)
+		return s
+	}
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[:4]...)), 0o600))
+	check(1)
+	// Replay the first exit and fail the same command under a new ID.
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines[4:6]...)))
+	check(2)
+	// Resume the successful command and script output from the on-disk checkpoint.
+	archive := d.Path()
+	require.NoError(t, d.Close())
+	d = dbtest.OpenTestDBAt(t, archive)
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines[6:]...)))
+	require.True(t, check(2).LastWriteIncremental)
+	msgs, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	require.Equal(t, "completed", msgs[1].ToolCalls[0].ResultEvents[0].Status)
+	for i, command := range []string{"first", "second"} {
+		require.Len(t, msgs[i+2].ToolCalls, 1)
+		call := msgs[i+2].ToolCalls[0]
+		require.Equal(t, command, call.ToolUseID)
+		require.Equal(t, "[Bash]\n$ sh -c 'make check'", msgs[i+2].Content)
+	}
+	requireCodexFreshImportParity(t, d, cfg, id)
 }
 
 func TestCodexCheckpointColdRestartResumeParity(t *testing.T) {
