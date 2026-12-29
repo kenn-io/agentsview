@@ -136,9 +136,10 @@ const searchPhrase = /"(?:[^"]|"")*"|[“„]\s*([^“”„]*?)\s*[”“]|«\s
 export function searchTerms(raw: string): string[] {
   let query = raw.trim();
   if (query.search(searchPhrase) === 0) {
-    query = query.replace(searchPhrase, (phrase, curly, angled) =>
-      phrase.startsWith('"') ? phrase : `"${(curly ?? angled).replaceAll('"', '""')}"`,
-    );
+    query = query.replace(searchPhrase, (phrase, curly?: string, angled?: string) => {
+      const inner = curly ?? angled;
+      return inner === undefined ? phrase : `"${inner.replaceAll('"', '""')}"`;
+    });
   }
   if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
