@@ -270,6 +270,26 @@ func TestStartupBackfillLockOwner(t *testing.T) {
 	assert.Contains(t, logs.Take(), "active_kind=project_identity_backfill")
 }
 
+func TestWriteTurnLogsSuccessfulRemoteImport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := testutil.CaptureLog(t)
+		engine := bareEngine(&Engine{})
+		release, err := HoldWriteTurn(WithWriteTurn(t.Context(), engine.HoldExclusiveCtx))
+		require.NoError(t, err)
+		time.Sleep(syncOperationHeartbeatInterval)
+		synctest.Wait()
+		release()
+
+		records := operationLogRecords(t, logs.Take())
+		require.Len(t, records, 2)
+		for i, state := range []string{"heartbeat", "finished"} {
+			assert.Equal(t, "remote_import", records[i]["kind"])
+			assert.Equal(t, state, records[i]["state"])
+			assert.Equal(t, "false", records[i]["canceled"])
+		}
+	})
+}
+
 func TestHoldExclusiveCtxReportsLockOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := testutil.CaptureLog(t)
