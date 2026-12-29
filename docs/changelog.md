@@ -53,6 +53,11 @@ The latest release is
 
 **New features**
 
+- Browse and search Pi Roam sessions, including thinking and tool calls, with
+  subagent runs as child sessions and token use and cost for the agents' replies.
+  Session names and folders are not shown yet: each session appears under its
+  first message, in the `pi_roam` project. See
+  [Configuration](/docs/configuration/#session-discovery).
 - `agentsview session search --operation read|write` searches only calls
   that read or wrote files. With `--json`, each match includes its tool name,
   file path, and outcome. HTTP and MCP search take the same filter.

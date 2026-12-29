@@ -1,0 +1,1 @@
+{"kind":"pi.harness.input","data":{"author":{"kind":"conversation","conversation":"1","name":"main","main":true}},"model":[{"role":"user","content":[{"type":"text","text":"<sender kind=\"conversation\" conversation=\"1\" name=\"main\"/>"},{"type":"text","text":"Count the apples"}],"timestamp":1798126803021}],"id":7,"conversationId":1}

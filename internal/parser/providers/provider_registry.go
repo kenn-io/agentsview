@@ -208,6 +208,8 @@ func providerFactoryForDef(def parser.AgentDef) parser.ProviderFactory {
 		return pi.NewProviderFactory(def)
 	case parser.AgentFx:
 		return fx.NewProviderFactory(def)
+	case parser.AgentPiRoam:
+		return pi.NewPiRoamProviderFactory(def)
 	case parser.AgentTau:
 		return tau.NewProviderFactory(def)
 	case parser.AgentMusePersonal:
