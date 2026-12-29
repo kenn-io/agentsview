@@ -560,6 +560,7 @@ func TestRemoteSyncExcludedAgent(t *testing.T) {
 	t.Parallel()
 	assert.True(t, RemoteSyncExcludedAgent(AgentTrae))
 	assert.True(t, RemoteSyncExcludedAgent(AgentOmnigent))
+	assert.True(t, RemoteSyncExcludedAgent(AgentOctop))
 	assert.True(t, RemoteSyncExcludedAgent(AgentAugureDesktop))
 	assert.True(t, RemoteSyncExcludedAgent(AgentPiRoam))
 	assert.False(t, RemoteSyncExcludedAgent(AgentClaude))

@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // AgentType identifies the AI agent that produced a session.
@@ -103,6 +104,7 @@ const (
 	AgentFreebuff       AgentType = "freebuff"
 	AgentCrush          AgentType = "crush"
 	AgentMuse           AgentType = "muse"
+	AgentOctop          AgentType = "octop"
 )
 
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
@@ -1387,6 +1389,20 @@ var Registry = []AgentDef{
 		IDPrefix:          "muse:",
 		FileBased:         true,
 	},
+	{
+		// Octop stores every conversation in one shared SQLite database
+		// (octop.db) directly inside OCTOP_HOME.
+		Type:              AgentOctop,
+		DisplayName:       "Octop",
+		EnvVar:            "OCTOP_HOME",
+		DefaultDirs:       []string{".octop"},
+		IDPrefix:          "octop:",
+		FileBased:         true,
+		PeriodicReconcile: true,
+		// octop.db also holds user accounts and provider credentials, so
+		// its raw file must not be copied to another machine.
+		RemoteSyncExcluded: true,
+	},
 }
 
 // SessionIDCandidates returns the exact ID followed by registered agent prefixes.
@@ -2221,13 +2237,22 @@ func AccumulateMessageTokenUsageContext(
 	messages []ParsedMessage,
 ) error {
 	sess.AggregateTokenPresenceKnown = true
+	var snapshots usagefacts.ClaudeOutput
 	for i, m := range messages {
 		if err := ContextErrEvery(ctx, i); err != nil {
 			return err
 		}
 		if m.HasOutputTokens {
 			sess.HasTotalOutputTokens = true
-			sess.TotalOutputTokens += m.OutputTokens
+			output := m.OutputTokens
+			if m.ClaudeMessageID != "" {
+				if snapshots == nil {
+					snapshots = make(usagefacts.ClaudeOutput)
+				}
+				output = snapshots.Add(sess.ID, m.ClaudeMessageID, m.ClaudeRequestID,
+					int(usagefacts.ClampPlausibleTokens(int64(output))))
+			}
+			sess.TotalOutputTokens += output
 		}
 		if m.HasContextTokens {
 			sess.HasPeakContextTokens = true

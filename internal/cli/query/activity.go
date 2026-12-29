@@ -21,10 +21,10 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -116,11 +116,11 @@ func writeActivityReport(w io.Writer, r activity.Report, jsonOutput bool) error 
 }
 
 func fetchHTTPActivityReport(
-	ctx context.Context, tr daemonctl.Transport, authToken string, cfg ActivityReportConfig,
+	ctx context.Context, server servicehttp.Server, cfg ActivityReportConfig,
 ) (activity.Report, error) {
 	if cfg.SessionsReportID != "" {
 		return fetchHTTPActivitySessionPage(
-			ctx, tr, authToken, cfg, activity.Report{},
+			ctx, server, cfg, activity.Report{},
 		)
 	}
 	q := &apiclient.GetAPIV1ActivityReportQuery{}
@@ -162,7 +162,7 @@ func fetchHTTPActivityReport(
 	if gitBranch != "" {
 		q.GitBranch = new(gitBranch)
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := server.APIClient(0)
 	if err != nil {
 		return activity.Report{}, err
 	}
@@ -196,7 +196,7 @@ func fetchHTTPActivityReport(
 		r.Projects = map[string]export.ProjectMapEntry{}
 	}
 	if activitySessionPageCustomized(cfg) {
-		r, err = fetchHTTPActivitySessionPage(ctx, tr, authToken, cfg, r)
+		r, err = fetchHTTPActivitySessionPage(ctx, server, cfg, r)
 		if err != nil {
 			return activity.Report{}, err
 		}
@@ -214,8 +214,7 @@ func activitySessionPageCustomized(cfg ActivityReportConfig) bool {
 
 func fetchHTTPActivitySessionPage(
 	ctx context.Context,
-	tr daemonctl.Transport,
-	authToken string,
+	server servicehttp.Server,
 	cfg ActivityReportConfig,
 	report activity.Report,
 ) (activity.Report, error) {
@@ -247,7 +246,7 @@ func fetchHTTPActivitySessionPage(
 	if cfg.SessionsReportID != "" {
 		query.IncludeReport = new(true)
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := server.APIClient(0)
 	if err != nil {
 		return activity.Report{}, err
 	}

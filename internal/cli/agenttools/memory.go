@@ -47,12 +47,11 @@ const (
 )
 
 type MemorySessionStartRequest struct {
-	Mode        MemorySessionStartMode
-	Target      string
-	Server      string
-	ServerToken string
-	PG          bool
-	Hook        bool
+	Mode   MemorySessionStartMode
+	Target string
+	Server servicehttp.Server
+	PG     bool
+	Hook   bool
 }
 
 var (
@@ -60,7 +59,6 @@ var (
 	requestMemoryLocalRefresh         = requestLocalMemoryRefresh
 	requestMemoryContributorRefresh   = requestHostedContributorRefresh
 	checkMemoryHostedReader           = checkHostedReaderAvailability
-	probeMemoryHostedReaderHTTP       = probeHostedReaderHTTP
 	probeMemoryHostedReaderPostgreSQL = probeHostedReaderPostgreSQL
 	notifyMemoryReplicaWatch          = runtimestate.NotifyReplicaWatchLifecycle
 )
@@ -119,7 +117,7 @@ func newMemorySessionStartCommand() *cobra.Command {
 	cmd.Flags().StringVar(&server, "server", "",
 		"Remote daemon URL for hosted-reader mode")
 	cmd.Flags().StringVar(&serverTokenFile, "server-token-file", "",
-		"File containing bearer token for --server")
+		"File containing the bearer token for a remote server")
 	cmd.Flags().BoolVar(&pg, "pg", false,
 		"Check the configured PostgreSQL target in hosted-reader mode")
 	cmd.Flags().BoolVar(&hook, "hook", false,
@@ -149,7 +147,7 @@ func runMemorySessionStartCommand(
 	req := MemorySessionStartRequest{
 		Mode:   MemorySessionStartMode(strings.TrimSpace(mode)),
 		Target: strings.TrimSpace(target),
-		Server: strings.TrimSpace(server),
+		Server: servicehttp.Server{URL: strings.TrimSpace(server)},
 		PG:     pg,
 		Hook:   hook,
 	}
@@ -171,12 +169,11 @@ func runMemorySessionStartCommand(
 				"AGENTSVIEW_DISABLE_AUTO_SYNC=1")
 		return nil
 	}
-	if req.Server != "" {
-		token, err := query.ExplicitServerToken(cmd)
+	if req.Server.URL != "" {
+		req.Server, err = query.SelectedServer(cmd)
 		if err != nil {
 			return err
 		}
-		req.ServerToken = token
 	}
 	ctx, cancel := context.WithTimeout(
 		cmd.Context(), memorySessionStartTimeout,
@@ -350,24 +347,24 @@ func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot 
 func (r MemorySessionStartRequest) validate(tokenFileSet bool) error {
 	switch r.Mode {
 	case MemoryModeLocal:
-		if r.Target != "" || r.Server != "" || tokenFileSet || r.PG {
+		if r.Target != "" || r.Server.URL != "" || tokenFileSet || r.PG {
 			return errors.New(
 				"memory session-start: local mode does not accept hosted target flags",
 			)
 		}
 	case MemoryModeHostedContributor:
-		if r.Server != "" || tokenFileSet || r.PG {
+		if r.Server.URL != "" || tokenFileSet || r.PG {
 			return errors.New(
 				"memory session-start: hosted-contributor mode accepts only --target",
 			)
 		}
 	case MemoryModeHostedReader:
-		if (r.Server != "") == r.PG {
+		if (r.Server.URL != "") == r.PG {
 			return errors.New(
 				"memory session-start: hosted-reader mode requires exactly one of --server or --pg",
 			)
 		}
-		if tokenFileSet && r.Server == "" {
+		if tokenFileSet && r.Server.URL == "" {
 			return errors.New(
 				"memory session-start: --server-token-file requires --server",
 			)
@@ -423,10 +420,8 @@ func requestHostedContributorRefresh(
 func checkHostedReaderAvailability(
 	ctx context.Context, req MemorySessionStartRequest,
 ) error {
-	if req.Server != "" {
-		if err := probeMemoryHostedReaderHTTP(
-			ctx, req.Server, req.ServerToken,
-		); err != nil {
+	if req.Server.URL != "" {
+		if _, err := req.Server.Probe(ctx); err != nil {
 			return fmt.Errorf("memory session-start: hosted reader endpoint: %w", err)
 		}
 		return nil
@@ -467,11 +462,6 @@ func resolveMemoryPGTarget(
 		)
 	}
 	return cfg, target, nil
-}
-
-func probeHostedReaderHTTP(ctx context.Context, server, token string) error {
-	_, err := servicehttp.ProbeHTTPServerCapabilities(ctx, server, token)
-	return err
 }
 
 func probeHostedReaderPostgreSQL(

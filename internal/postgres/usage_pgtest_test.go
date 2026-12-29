@@ -939,6 +939,14 @@ func TestStoreGetSessionUsagePricesClaudeKeyVariants(t *testing.T) {
 				assert.Equal(t, []string{"claude-opus-4-6"}, got.Models)
 			} else {
 				assert.Equal(t, 631, got.TotalOutputTokens)
+				_, err = store.DB().ExecContext(ctx,
+					`UPDATE sessions SET total_output_tokens=631, data_version=$1 WHERE id='claude:usage-source'`,
+					db.CurrentDataVersion())
+				require.NoError(t, err)
+				reparsed, err := store.GetSessionUsage(ctx, "claude:usage-source", false)
+				require.NoError(t, err)
+				require.NotNil(t, reparsed)
+				assert.Equal(t, 631, reparsed.TotalOutputTokens)
 			}
 		})
 	}

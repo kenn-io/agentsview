@@ -4,9 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,15 +24,10 @@ func TestSavedRemoteCredentialAndURLValidation(t *testing.T) {
 		assert.Contains(t, err.Error(), "credentials")
 	})
 
-	t.Run("prefers token_file over AGENTSVIEW_SERVER_TOKEN", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("fixture relies on POSIX permission bits Windows does not enforce")
-		}
+	t.Run("server token overrides missing token file", func(t *testing.T) {
 		dir := clitest.NewAgentDataDir(t)
-		require.NoError(t, os.Chmod(dir, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "token"), []byte("remote-secret\n"), 0o600))
 		clitest.ClearSavedRemoteEnv(t)
-		t.Setenv("AGENTSVIEW_SERVER_TOKEN", "wrong-secret")
+		t.Setenv("AGENTSVIEW_SERVER_TOKEN", "remote-secret")
 		var authorization string
 		hub, _ := clitest.CountingHub(t, func(w http.ResponseWriter, r *http.Request) {
 			authorization = r.Header.Get("Authorization")

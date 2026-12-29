@@ -73,12 +73,12 @@ func NewSessionCommand() *cobra.Command {
 func ResolveService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
-	remote, token, err := selectedServer(cmd)
+	remote, err := SelectedServer(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
-	if remote != "" {
-		return servicehttp.NewHTTPBackend(remote, token, false, ""),
+	if remote.URL != "" {
+		return remote.Backend(false, ""),
 			func() {}, nil
 	}
 	scope := config.ScopeLocal
@@ -161,12 +161,12 @@ func resolveFreshWritableService(
 func resolveWritableServiceWithIntent(
 	ctx context.Context, cmd *cobra.Command, fresh bool,
 ) (service.SessionService, func(), error) {
-	remote, token, err := selectedServer(cmd)
+	remote, err := SelectedServer(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
-	if remote != "" {
-		return servicehttp.NewHTTPBackend(remote, token, false, ""),
+	if remote.URL != "" {
+		return remote.Backend(false, ""),
 			func() {}, nil
 	}
 	if PgReadRequested(cmd) {
@@ -241,31 +241,31 @@ func PgReadRequested(cmd *cobra.Command) bool {
 	return err == nil && v
 }
 
-// selectedServer returns the --server target, explicit or filled from the saved
-// remote, with its token. It refuses --server with --pg before reading any
-// credential. An empty server means no HTTP target was selected.
-func selectedServer(cmd *cobra.Command) (string, string, error) {
+// SelectedServer resolves the HTTP target after command-specific selection.
+// An explicit --server never inherits credentials or trust from [remote].
+func SelectedServer(cmd *cobra.Command) (servicehttp.Server, error) {
 	server, _ := cmd.Flags().GetString("server")
+	server = strings.TrimSpace(server)
 	if server == "" {
-		return "", "", nil
+		return servicehttp.Server{}, nil
 	}
 	if PgReadRequested(cmd) {
-		return "", "", cli.UsageError(errors.New("--server and --pg are mutually exclusive"),
+		return servicehttp.Server{}, cli.UsageError(errors.New("--server and --pg are mutually exclusive"),
 			"choose --server URL for a daemon, or --pg for a read-only PostgreSQL mirror")
+	}
+	if remote, ok := savedRemote(cmd); ok {
+		return remote, nil
 	}
 	token, err := ExplicitServerToken(cmd)
 	if err != nil {
-		return "", "", err
+		return servicehttp.Server{}, err
 	}
-	return server, token, nil
+	return servicehttp.Server{URL: server, Token: token}, nil
 }
 
 func ExplicitServerToken(cmd *cobra.Command) (string, error) {
 	if cmd == nil {
 		return "", nil
-	}
-	if remote, ok := savedRemote(cmd); ok {
-		return remote.ReadToken()
 	}
 	path, err := cmd.Flags().GetString("server-token-file")
 	if err == nil && strings.TrimSpace(path) != "" {

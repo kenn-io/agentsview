@@ -1490,7 +1490,9 @@ contents, with only detected secrets masked.
 For local publishing, AgentsView prefers your existing GitHub CLI login. If no
 token is saved in AgentsView and `AGENTSVIEW_GITHUB_TOKEN` is not set, it runs
 `gh auth token` and uses that token to create the gist. If the GitHub CLI is not
-authenticated yet, run `gh auth login` once.
+authenticated yet, run `gh auth login` once. Publishing uses the new login at
+once. The **Settings** page and the pull request totals in Analytics can take up
+to five minutes to show it.
 
 For remote or proxied AgentsView access, save a GitHub token in AgentsView
 before publishing. Remote requests do not fall back to the server process
