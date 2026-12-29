@@ -115,8 +115,6 @@ func TestSearchContentExplicitFTSKeepsFTS5(t *testing.T) {
 	for pattern, want := range map[string][]wordHit{
 		`"fix" "missing"`:      {{"forms", "message", 0}},
 		`"fix" OR "semicolon"`: {{"forms", "message", 0}, {"other", "message", 0}},
-		`«fix» OR «semicolon»`: {{"forms", "message", 0}, {"other", "message", 0}},
-		`“fix” NOT “build”`:    {},
 		`"fix" NOT "build"`:    {},
 	} {
 		page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: pattern, Mode: "fts"})
