@@ -2984,6 +2984,14 @@ const toolCallFilesCursorKey = "tool_call_files_cursor"
 
 var toolCallFilesBatchSize = 5000
 
+func nextToolCallBatch(ctx context.Context, w *WriteHandle, cursor int64) (maxID int64, done bool, err error) {
+	var count int
+	err = w.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
+		SELECT id FROM tool_calls WHERE id > ? ORDER BY id LIMIT ?
+	)`, cursor, toolCallFilesBatchSize).Scan(&maxID, &count)
+	return maxID, count < toolCallFilesBatchSize, err
+}
+
 func BackfillToolCallFilesLocked(ctx context.Context, w *WriteHandle) error {
 	for done := false; !done; {
 		var err error
@@ -3005,15 +3013,13 @@ func backfillToolCallFilesBatchLocked(ctx context.Context, w *WriteHandle) (bool
 	if done {
 		return true, nil
 	}
-	var cursor, maxID int64
-	var count int
+	var cursor int64
 	if err := w.QueryRow(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)",
 		toolCallFilesCursorKey).Scan(&cursor); err != nil {
 		return false, fmt.Errorf("reading file activity copy position: %w", err)
 	}
-	if err := w.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
-		SELECT id FROM tool_calls WHERE id > ? ORDER BY id LIMIT ?
-	)`, cursor, toolCallFilesBatchSize).Scan(&maxID, &count); err != nil {
+	maxID, done, err := nextToolCallBatch(ctx, w, cursor)
+	if err != nil {
 		return false, fmt.Errorf("scanning file activity batch: %w", err)
 	}
 	tx, err := w.Begin(ctx)
@@ -3026,7 +3032,6 @@ func backfillToolCallFilesBatchLocked(ctx context.Context, w *WriteHandle) (bool
 		return false, fmt.Errorf("copying file activity: %w", err)
 	}
 	key, value := toolCallFilesCursorKey, maxID
-	done = count < toolCallFilesBatchSize
 	if done {
 		key, value = "tool_call_files_v1", 1
 		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", toolCallFilesCursorKey); err != nil {
@@ -4604,12 +4609,24 @@ func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 // resync (or the first populate) every row already carries the columns, so
 // later Opens skip the unindexed full-table NULL scan. Caller holds db.Mu.
 func (db *DB) backfillToolCallFieldsLocked(ctx context.Context, w *WriteHandle) error {
-	should, err := db.shouldRunToolCallFieldBackfillLocked(ctx, w)
-	if err != nil {
-		return err
+	var cursor int64
+	for {
+		done, err := db.backfillToolCallFieldsBatchLocked(ctx, w, &cursor)
+		if done || err != nil {
+			return err
+		}
 	}
-	if !should {
-		return nil
+}
+
+// Both updates are idempotent, so an interrupted pass can start again at zero.
+func (db *DB) backfillToolCallFieldsBatchLocked(ctx context.Context, w *WriteHandle, cursor *int64) (bool, error) {
+	should, err := db.shouldRunToolCallFieldBackfillLocked(ctx, w)
+	if err != nil || !should {
+		return !should, err
+	}
+	maxID, done, err := nextToolCallBatch(ctx, w, *cursor)
+	if err != nil {
+		return false, fmt.Errorf("scanning tool call field batch: %w", err)
 	}
 	if _, err := w.Exec(ctx, `
 		UPDATE tool_calls
@@ -4621,8 +4638,9 @@ func (db *DB) backfillToolCallFieldsLocked(ctx context.Context, w *WriteHandle) 
 		WHERE category IN ('Edit','Write')
 		  AND file_path IS NULL
 		  AND input_json IS NOT NULL
-		  AND json_valid(input_json)`); err != nil {
-		return fmt.Errorf("backfilling tool_calls.file_path: %w", err)
+		  AND json_valid(input_json)
+		  AND id > ? AND id <= ?`, *cursor, maxID); err != nil {
+		return false, fmt.Errorf("backfilling tool_calls.file_path: %w", err)
 	}
 	if _, err := w.Exec(ctx, `
 		UPDATE tool_calls
@@ -4630,10 +4648,14 @@ func (db *DB) backfillToolCallFieldsLocked(ctx context.Context, w *WriteHandle) 
 			SELECT COUNT(*) FROM tool_calls t2
 			WHERE t2.message_id = tool_calls.message_id
 			  AND t2.id < tool_calls.id)
-		WHERE call_index IS NULL`); err != nil {
-		return fmt.Errorf("backfilling tool_calls.call_index: %w", err)
+		WHERE call_index IS NULL AND id > ? AND id <= ?`, *cursor, maxID); err != nil {
+		return false, fmt.Errorf("backfilling tool_calls.call_index: %w", err)
 	}
-	return db.markToolCallFieldBackfillDoneLocked(ctx, w)
+	if done {
+		return true, db.markToolCallFieldBackfillDoneLocked(ctx, w)
+	}
+	*cursor = maxID
+	return false, nil
 }
 
 // shouldRunToolCallFieldBackfillLocked reports whether the one-time

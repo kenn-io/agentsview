@@ -241,6 +241,43 @@ func TestClearImageTextWaitsAcrossWriterHandoff(t *testing.T) {
 	})
 }
 
+func TestDeferredToolCallFieldsRetryAcrossBatches(t *testing.T) {
+	// Not parallel: it shrinks the package batch size.
+	t.Cleanup(db.SetToolCallFilesBatchSizeForTest(2))
+	ctx := t.Context()
+	d := coretest.Open(t)
+	seedSessionWithMessage(t, d, "archive")
+	clearToolCallFieldBackfillSentinel(t, d)
+	_, err := d.Writer().Exec(ctx, `DELETE FROM stats WHERE key = 'deferred_maintenance_v1';
+		WITH ids(id) AS (VALUES (1), (7), (20), (33))
+		INSERT INTO tool_calls(id, message_id, session_id, tool_name, category, input_json)
+		SELECT ids.id, m.id, m.session_id, 'Edit', 'Edit', '{"path":"a.go"}' FROM ids, messages m;
+		CREATE TRIGGER stop_fields BEFORE UPDATE OF file_path ON tool_calls WHEN NEW.id = 20
+		BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
+	require.NoError(t, err)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	daemon, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	check := func(want int, pending bool) {
+		t.Helper()
+		var repaired int
+		require.NoError(t, daemon.Reader().QueryRowContext(ctx, `SELECT count(*) FROM tool_calls
+			WHERE file_path = 'a.go' AND call_index = CASE id WHEN 1 THEN 0 WHEN 7 THEN 1 WHEN 20 THEN 2 WHEN 33 THEN 3 END`).Scan(&repaired))
+		assert.Equal(t, want, repaired)
+		needed, err := db.ShouldRunToolCallFieldBackfillLockedForTest(daemon, ctx, daemon.Writer())
+		require.NoError(t, err)
+		assert.Equal(t, pending, needed)
+	}
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "stopped")
+	check(2, true)
+	_, err = daemon.Writer().Exec(ctx, "DROP TRIGGER stop_fields")
+	require.NoError(t, err)
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	check(4, false)
+}
+
 func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
 	// Not parallel: it shrinks the package batch size.
 	t.Cleanup(db.SetToolCallFilesBatchSizeForTest(2))
