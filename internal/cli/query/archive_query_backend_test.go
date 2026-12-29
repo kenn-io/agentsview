@@ -13,11 +13,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -25,8 +25,54 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/kit/safefileio"
 )
+
+func TestOfflineReportsIgnoreUnusedServerTokenFile(t *testing.T) {
+	clitest.ClearSavedRemoteEnv(t)
+	dir := clitest.DataDir(t)
+	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dir))
+	clitest.SeedUsageDailyExportMetadataFixture(t, database, clitest.FallbackPricedModel(t))
+	require.NoError(t, database.Close())
+
+	hub, requests := clitest.CountingHub(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer override", r.Header.Get("Authorization"))
+		clitest.WriteJSONResponse(w, `{"totals":{"sessions":42}}`)
+	})
+	clitest.WriteTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken = 'saved'\n")
+	secretDir := filepath.Join(dir, "secrets")
+	require.NoError(t, safefileio.EnsurePrivateDir(secretDir))
+	token := filepath.Join(secretDir, "token")
+	f, err := safefileio.CreatePrivateFile(token)
+	require.NoError(t, err)
+	_, err = f.WriteString("override")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	for _, path := range []string{token, filepath.Join(dir, "missing")} {
+		for _, args := range [][]string{
+			{"usage", "daily", "--all"},
+			{"activity", "report", "--date", "2026-06-01"},
+		} {
+			args = append(args, "--offline", "--server-token-file", path, "--timezone", "UTC", "--json")
+			out, err := clitest.ExecuteCommand(newRootCommand(), args...)
+			assert.Zero(t, requests.Load(), args)
+			require.NoError(t, err, args)
+			assert.Contains(t, out, "shared-project", args)
+		}
+	}
+
+	// The same override still authenticates saved and explicit remote reads.
+	for _, flags := range [][]string{nil, {"--offline", "--server", hub.URL}} {
+		args := append([]string{"activity", "report", "--server-token-file", token, "--json"}, flags...)
+		out, err := clitest.ExecuteCommand(newRootCommand(), args...)
+		require.NoError(t, err, args)
+		assert.Equal(t, 42, clitest.DecodeCLIJSON[activity.Report](t, out).Totals.Sessions, args)
+	}
+	assert.Equal(t, int64(2), requests.Load())
+}
 
 func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
@@ -37,7 +83,7 @@ func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 		clitest.WriteJSONResponse(w, `{"timezone":"America/New_York"}`)
 	}))
 	t.Cleanup(ts.Close)
-	backend := DaemonArchiveQueryBackend{Tr: daemonctl.Transport{URL: ts.URL}}
+	backend := DaemonArchiveQueryBackend{Server: servicehttp.Server{URL: ts.URL}}
 
 	_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day",
@@ -139,7 +185,7 @@ func TestResolveArchiveQueryBackendUsesGeneratedAutostartToken(t *testing.T) {
 
 	daemonBackend, ok := backend.(DaemonArchiveQueryBackend)
 	require.True(t, ok)
-	assert.Equal(t, "generated-token", daemonBackend.authToken)
+	assert.Equal(t, "generated-token", daemonBackend.Server.Token)
 }
 
 func TestLocalArchiveQuerySessionUsageNoSyncSkipsSingleSessionSync(

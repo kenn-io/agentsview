@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/octop"
 	"go.kenn.io/agentsview/internal/parser/omnigent"
 	"go.kenn.io/agentsview/internal/parser/zcode"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -102,13 +103,15 @@ func ProviderVirtualSourceContainerExists(path string) bool {
 
 // providerPersistentSharedContainerSource reports whether source addresses a
 // whole shared-database container whose archive rows are all virtual members:
-// Omnigent's chat.db or Cursor IDE's state.vscdb. Such containers have no
-// stored row under their own physical path, so skip-cache identity carries
-// the container hash and parser data version instead of a stored-row check,
-// and container parses are cached only after their member writes commit.
+// Omnigent's chat.db, Cursor IDE's state.vscdb, or Octop's octop.db. Such
+// containers have no stored row under their own physical path, so skip-cache
+// identity carries the container hash and parser data version instead of a
+// stored-row check, and container parses are cached only after their member
+// writes commit.
 func providerPersistentSharedContainerSource(source parser.SourceRef) bool {
 	return omnigent.IsOmnigentContainerSource(source) ||
-		cursor.IsCursorIDEContainerSource(source)
+		cursor.IsCursorIDEContainerSource(source) ||
+		octop.IsContainerSource(source)
 }
 
 func ProviderDeletedPhysicalSQLiteSource(

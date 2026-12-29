@@ -162,17 +162,13 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 		fmt.Fprintln(cmd.ErrOrStderr(), "usage read from the remote archive; not synced, results may lag")
 	}
 
-	remote, _ := cmd.Flags().GetString("server")
-	if remote != "" {
-		if PgReadRequested(cmd) {
-			return nil, errors.New("--server and --pg are mutually exclusive")
-		}
-		token, err := ExplicitServerToken(cmd)
-		if err != nil {
-			return nil, err
-		}
+	remote, err := SelectedServer(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if remote.URL != "" {
 		if query.Wait {
-			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, remote, token)
+			capabilities, err := remote.Probe(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -190,7 +186,7 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 		}
 		if !query.OwnOnly && !query.Wait {
 			version, err := requireRemoteSubagentUsageSupport(
-				ctx, remote, token, !query.NoSync,
+				ctx, remote, !query.NoSync,
 			)
 			if err != nil {
 				return nil, err
@@ -198,10 +194,10 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 			query.APIVersion = version
 		}
 		return &sessionUsageBackend{
-			service: servicehttp.NewHTTPBackend(remote, token, false, ""),
+			service: remote.Backend(false, ""),
 			read: func(id string) (*sessionUsageOutput, int, error) {
 				query.SessionID = id
-				return HTTPSessionUsageData(ctx, remote, token, query)
+				return httpSessionUsageData(ctx, remote, query)
 			},
 		}, nil
 	}
@@ -247,7 +243,7 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 		if query.Wait && b.Tr.Runtime != nil {
 			query.APIVersion = b.Tr.Runtime.API
 		}
-		svc = servicehttp.NewHTTPBackend(b.Tr.URL, b.authToken, b.Tr.ReadOnly, b.Tr.BrowserURL)
+		svc = b.Server.Backend(b.Tr.ReadOnly, b.Tr.BrowserURL)
 	case LocalArchiveQueryBackend:
 		svc = service.NewReadOnlyBackend(b.Database)
 	}
@@ -261,11 +257,9 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 }
 
 func requireRemoteSubagentUsageSupport(
-	ctx context.Context, baseURL, token string, refresh bool,
+	ctx context.Context, remote servicehttp.Server, refresh bool,
 ) (int, error) {
-	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
-		ctx, baseURL, token,
-	)
+	capabilities, err := remote.Probe(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -301,13 +295,17 @@ func HTTPSessionUsageData(
 	token string,
 	query SessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
+	return httpSessionUsageData(ctx, servicehttp.Server{URL: baseURL, Token: token}, query)
+}
+
+func httpSessionUsageData(ctx context.Context, remote servicehttp.Server, query SessionUsageQuery) (*sessionUsageOutput, int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	sessionID := query.SessionID
-	backend := servicehttp.NewHTTPBackend(baseURL, token, false, "")
+	backend := remote.Backend(false, "")
 	if query.APIVersion != 0 {
-		backend = servicehttp.NewHTTPBackendForServer(baseURL, token, servicehttp.HTTPServerCapabilities{APIVersion: query.APIVersion})
+		backend = remote.BackendForServer(servicehttp.HTTPServerCapabilities{APIVersion: query.APIVersion})
 	}
 	waitCtx := ctx
 	extend := func() {}
@@ -329,7 +327,7 @@ func HTTPSessionUsageData(
 	}
 	var waitErr error
 	if query.Wait || missing {
-		resolvedID, waitErr = waitSessionUsageReady(waitCtx, baseURL, token, backend, sessionID, resolvedID, query.Wait, !query.NoSync, refresh, extend)
+		resolvedID, waitErr = waitSessionUsageReady(waitCtx, remote, backend, sessionID, resolvedID, query.Wait, !query.NoSync, refresh, extend)
 		if ctx.Err() != nil {
 			return nil, cli.TokenUseExitErr, ctx.Err()
 		}
@@ -392,7 +390,7 @@ func sessionUsageRetryError(wait bool, err error) error {
 	return err
 }
 
-func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID, resolvedID string, wait, allowSync, refresh bool, extend func()) (string, error) {
+func waitSessionUsageReady(ctx context.Context, remote servicehttp.Server, backend service.SessionService, sessionID, resolvedID string, wait, allowSync, refresh bool, extend func()) (string, error) {
 	started := false
 	var lastProgress time.Time
 	var startErr error
@@ -416,7 +414,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 	}
 	id, err := backoff.Retry(ctx, func() (string, error) {
 		collectStart()
-		startup, stale, upgradePending, pending, progress, statusErr := httpSessionSyncStatus(ctx, baseURL, token)
+		startup, stale, upgradePending, pending, progress, statusErr := httpSessionSyncStatus(ctx, remote)
 		if statusErr != nil {
 			return resolvedID, sessionUsageRetryError(wait, fmt.Errorf("checking sync status: %w", statusErr))
 		}
@@ -451,7 +449,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 			started = true
 			// Startup may become ready before the sync finishes draining sources.
 			go func() {
-				_, err := PostDaemonPush[sync.SyncStats, sync.Progress](startupCtx, daemonctl.Transport{URL: baseURL}, token, startupSyncOperation, apiclient.DaemonPushRequest{}, nil)
+				_, err := PostDaemonPush[sync.SyncStats, sync.Progress](startupCtx, daemonctl.Transport{URL: remote.URL}, remote.Token, startupSyncOperation, apiclient.DaemonPushRequest{}, nil)
 				result <- err
 			}()
 		}
@@ -489,9 +487,9 @@ func refreshSessionUsage(ctx context.Context, backend service.SessionService, id
 }
 
 func httpSessionSyncStatus(
-	ctx context.Context, baseURL, token string,
+	ctx context.Context, remote servicehttp.Server,
 ) (startupPending, archiveStale, upgradePending, syncPending bool, progress *apiclient.SyncProgress, err error) {
-	api, err := apiclient.NewHTTPClient(baseURL, token, sessionUsageHTTPClient)
+	api, err := remote.APIClient(sessionUsageHTTPClient.Timeout)
 	if err != nil {
 		return false, false, false, false, nil, err
 	}

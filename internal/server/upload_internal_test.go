@@ -127,6 +127,7 @@ func TestSessionBatchWriteFromParsedPreservesClaudeProvenance(t *testing.T) {
 
 	result := mustUploadWrite(t, sess, msgs)
 
+	assert.Equal(t, db.CurrentDataVersion(), result.DataVersion)
 	assert.Equal(t, "bg", result.Session.SessionKind)
 	require.Len(t, result.Messages, 1)
 	assert.Equal(t, "queued", result.Messages[0].PromptSource)

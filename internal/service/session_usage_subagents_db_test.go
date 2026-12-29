@@ -535,6 +535,17 @@ func TestSessionUsageWithSubagentsDeductsStreamingSnapshotsOnce(t *testing.T) {
 	assert.Equal(t, 800, got.TotalOutputTokens,
 		"combined output keeps the complete snapshot, output-only tokens, "+
 			"and child output without deducting the partial snapshot twice")
+
+	// A reparse removes the partial snapshot from the parent total.
+	// The 200 tokens without a usage row must still survive the rollup.
+	_, err = d.Writer().Exec(ctx,
+		`UPDATE sessions SET total_output_tokens=700, data_version=? WHERE id=?`,
+		db.CurrentDataVersion(), parentID)
+	require.NoError(t, err)
+	got, err = service.SessionUsageWithSubagents(ctx, d, parentID, true)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, 800, got.TotalOutputTokens)
 }
 
 // TestSessionUsageWithSubagentsIsQueriedFromTheChildToo pins that a subagent

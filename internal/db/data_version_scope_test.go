@@ -210,6 +210,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.Equal(t, []parser.AgentType{parser.AgentCline}, db.ScopedDataVersionProviders(259, 260))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentKimi, parser.AgentKimiWork, parser.AgentCline}, db.ScopedDataVersionProviders(257, 260))
 	assert.Equal(t, []parser.AgentType{parser.AgentGptme}, db.ScopedDataVersionProviders(261, 262))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, db.ScopedDataVersionProviders(289, 291))
 	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -418,6 +419,30 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "matched"))
 	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "unmatched"))
 	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "codex"))
+}
+
+func TestSplitResponseUpgradeScope(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	ctx := t.Context()
+	for _, id := range []string{"split", "distinct"} {
+		coretest.InsertSession(t, d, id, "project", func(s *db.Session) { s.Agent = "claude" })
+		require.NoError(t, d.SetSessionDataVersion(ctx, id, 289))
+		for ordinal, messageID := range []string{"split", id} {
+			coretest.InsertMessages(t, d, db.Message{
+				SessionID: id, Ordinal: ordinal, Role: "assistant", ClaudeMessageID: messageID,
+				OutputTokens: 10, HasOutputTokens: true,
+			})
+		}
+	}
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := db.WriteUserVersion(ctx, tx, 289); err != nil {
+			return err
+		}
+		return db.AdvanceDataVersion(ctx, tx, 291)
+	}))
+	assert.Equal(t, 289, d.GetSessionDataVersion(ctx, "split"))
+	assert.Equal(t, 291, d.GetSessionDataVersion(ctx, "distinct"))
 }
 
 func TestScopedUpgradePending(t *testing.T) {

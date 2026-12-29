@@ -48,10 +48,10 @@ func hermesFixtureHome(t *testing.T) string {
 
 	conn, err := sql.Open("sqlite3", filepath.Join(home, ".hermes", "state.db"))
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `CREATE TABLE blobs (data BLOB)`)
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE messages (content BLOB)`)
 	require.NoError(t, err)
 	for range 40 {
-		_, err = conn.ExecContext(t.Context(), `INSERT INTO blobs VALUES (randomblob(1 << 20))`)
+		_, err = conn.ExecContext(t.Context(), `INSERT INTO messages VALUES (randomblob(1 << 20))`)
 		require.NoError(t, err)
 	}
 	require.NoError(t, conn.Close())

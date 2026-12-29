@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -41,8 +42,11 @@ func RunGit(t *testing.T, dir string, args ...string) {
 
 func ClearSavedRemoteEnv(t *testing.T) {
 	t.Helper()
+	// An explicitly empty remote URL disables the config file target.
+	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
+	require.NoError(t, os.Unsetenv("AGENTSVIEW_REMOTE_URL"))
 	for _, name := range []string{
-		"AGENTSVIEW_REMOTE_URL", "AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
+		"AGENTSVIEW_REMOTE_TOKEN_FILE", "AGENTSVIEW_SERVER_TOKEN",
 		"AGENTSVIEW_MEMORY_MODE", "AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
 		"AGENTSVIEW_MEMORY_PG", "AGENTSVIEW_MEMORY_TARGET",
 	} {

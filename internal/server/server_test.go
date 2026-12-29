@@ -4057,6 +4057,26 @@ func TestGetSettings_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
 	assert.True(t, resp.GithubConfigured)
 }
 
+func TestGetSettings_KeepsGitHubCLIAnswerBetweenRequests(t *testing.T) {
+	useGitHubCLIAuthTokenStub(t)
+	te := setup(t)
+	configured := func() bool {
+		w := te.get(t, "/api/v1/settings")
+		assertStatus(t, w, http.StatusOK)
+		return decode[settingsConfigResponse](t, w).GithubConfigured
+	}
+	require.True(t, configured())
+
+	// Without gh on the PATH, only a kept answer can still be true.
+	t.Setenv("PATH", t.TempDir())
+	assert.True(t, configured())
+
+	// The publish dialog asks this route, which must see the change at once.
+	w := te.get(t, "/api/v1/config/github")
+	assertStatus(t, w, http.StatusOK)
+	assert.JSONEq(t, `{"configured":false}`, w.Body.String())
+}
+
 var proxyHeaders = []struct{ name, value string }{
 	{"Via", "1.1 proxy.example"},
 	{"X-Forwarded-Host", "agents.example.com"},

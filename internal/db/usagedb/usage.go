@@ -3102,6 +3102,15 @@ func (store *Usage) getTopSessionsByCostLegacy(
 	return result, nil
 }
 
+// SessionOutputTotalForUsage discounts repeated snapshots only in older
+// archives. A reparsed session already stores the largest count per response.
+func SessionOutputTotalForUsage(stored, repeated, version int) int {
+	if version < db.ClaudeSplitResponseDataVersion {
+		stored -= repeated
+	}
+	return max(stored, 0)
+}
+
 // SessionUsage is the per-session token + cost summary returned by
 // the `session usage` command. Cost is an estimate from the
 // model_pricing catalog unless an agent reported cost directly
@@ -3517,7 +3526,7 @@ func (store *Usage) getSessionUsageLegacy(
 		SessionID:         sess.ID,
 		Agent:             sess.Agent,
 		Project:           sess.Project,
-		TotalOutputTokens: max(sess.TotalOutputTokens-deduplicatedOutputTokens, 0),
+		TotalOutputTokens: SessionOutputTotalForUsage(sess.TotalOutputTokens, deduplicatedOutputTokens, sess.DataVersion),
 		PeakContextTokens: sess.PeakContextTokens,
 		HasTokenData:      sess.HasTotalOutputTokens || sess.HasPeakContextTokens,
 		Models:            models,

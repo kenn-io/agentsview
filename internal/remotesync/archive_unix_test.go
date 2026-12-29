@@ -18,7 +18,7 @@ import (
 
 func TestWriteArchiveSkipsFIFO(t *testing.T) {
 	dir := t.TempDir()
-	fifo := filepath.Join(dir, "pipe")
+	fifo := filepath.Join(dir, "pipe.jsonl")
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 
 	done := make(chan error, 1)
@@ -42,7 +42,7 @@ func TestUnreadableArchiveMembersAndChildDirsAreSkipped(t *testing.T) {
 
 	root := t.TempDir()
 	healthyDir := filepath.Join(root, "-proj-a")
-	unreadableFileDir := filepath.Join(root, "-proj-b", "memory")
+	unreadableFileDir := filepath.Join(root, "-proj-b")
 	lockedSubdir := filepath.Join(root, "-proj-locked")
 	nonSearchSubdir := filepath.Join(root, "-proj-read-only-no-exec")
 	for _, dir := range []string{healthyDir, unreadableFileDir, lockedSubdir, nonSearchSubdir} {
@@ -50,7 +50,7 @@ func TestUnreadableArchiveMembersAndChildDirsAreSkipped(t *testing.T) {
 	}
 
 	healthy := filepath.Join(healthyDir, "session.jsonl")
-	secretFile := filepath.Join(unreadableFileDir, "dysync-troubleshooting.md")
+	secretFile := filepath.Join(unreadableFileDir, "unreadable.jsonl")
 	lockedChild := filepath.Join(lockedSubdir, "secret.jsonl")
 	nonSearchChild := filepath.Join(nonSearchSubdir, "hidden.jsonl")
 	extraUnreadable := filepath.Join(root, "extra-unreadable.jsonl")

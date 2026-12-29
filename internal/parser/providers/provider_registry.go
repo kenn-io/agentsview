@@ -44,6 +44,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/kimi"
 	"go.kenn.io/agentsview/internal/parser/kiro"
 	"go.kenn.io/agentsview/internal/parser/muse"
+	"go.kenn.io/agentsview/internal/parser/octop"
 	"go.kenn.io/agentsview/internal/parser/omnigent"
 	"go.kenn.io/agentsview/internal/parser/openclaude"
 	"go.kenn.io/agentsview/internal/parser/openclaw"
@@ -215,6 +216,8 @@ func providerFactoryForDef(def parser.AgentDef) parser.ProviderFactory {
 		return muse.NewMusePersonalProviderFactory(def)
 	case parser.AgentMuse:
 		return muse.NewProviderFactory(def)
+	case parser.AgentOctop:
+		return octop.NewProviderFactory(def)
 	case parser.AgentPrimeAgent:
 		return pi.NewProviderFactory(def)
 	case parser.AgentPositron:

@@ -142,6 +142,13 @@ type Server struct {
 	scanFolderCheck   func(context.Context, string) error
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.
 	onDemandReconfigureMu gosync.Mutex
+	// localGitHubLogin is the last answer githubConfigured got from the
+	// environment or GitHub CLI. It never holds the token.
+	localGitHubLogin struct {
+		gosync.Mutex
+		checkedAt time.Time
+		found     bool
+	}
 	// pushTurn lets one archive push run at a time.
 	pushTurn              pushTurn
 	db                    archivedb.Store
@@ -1042,6 +1049,33 @@ func (s *Server) githubToken(ctx context.Context, host string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return publish.ResolveGitHubToken(ctx, s.cfg.GithubToken, host, isLocalhostContext(ctx))
+}
+
+// githubLoginTTL is how long githubConfigured keeps an answer.
+const githubLoginTTL = 5 * time.Minute
+
+// githubConfigured reports whether githubToken would find a github.com token
+// for this caller, given the saved one. Every page load asks, so it keeps the
+// local answer for githubLoginTTL instead of running gh each time. Code that
+// uses the token calls githubToken, which always looks it up.
+func (s *Server) githubConfigured(ctx context.Context, saved string) bool {
+	if strings.TrimSpace(saved) != "" {
+		return true
+	}
+	if !isLocalhostContext(ctx) {
+		return false
+	}
+	login := &s.localGitHubLogin
+	login.Lock()
+	defer login.Unlock()
+	if login.checkedAt.IsZero() || time.Since(login.checkedAt) >= githubLoginTTL {
+		// Other requests share the answer, so a caller that disconnects must
+		// not turn it into "no token". ResolveGitHubToken bounds the lookup.
+		login.found = publish.ResolveGitHubToken(
+			context.WithoutCancel(ctx), "", "github.com", true) != ""
+		login.checkedAt = time.Now()
+	}
+	return login.found
 }
 
 // Handler returns the http.Handler with middleware applied.

@@ -144,7 +144,7 @@ func TestHTTPSyncRejectsRemoteWithoutProtocolHandshake(t *testing.T) {
 }
 
 func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
-	for _, version := range []string{"1", strconv.Itoa(ProtocolVersion + 1)} {
+	for _, version := range []string{"1", "2", strconv.Itoa(ProtocolVersion + 1)} {
 		t.Run(version, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set(ProtocolHeader, version)
@@ -1446,7 +1446,10 @@ func TestHTTPUnchangedMirrorBackfillsAntigravityTitles(t *testing.T) {
 				info, err := os.Stat(mirrorStore)
 				require.NoError(t, err)
 				// Keep manifest markers so the import reads the damaged mirror without fetching a replacement.
-				require.NoError(t, os.WriteFile(mirrorStore, bytes.Repeat([]byte("x"), len(savedStore)), 0o600))
+				damaged := bytes.Clone(savedStore)
+				// Corrupt the first B-tree page after SQLite's 100-byte database header.
+				clear(damaged[100:])
+				require.NoError(t, os.WriteFile(mirrorStore, damaged, 0o600))
 				require.NoError(t, os.Chtimes(mirrorStore, info.ModTime(), info.ModTime()))
 				require.NoError(t, os.Remove(sidecar))
 				unreadable, err := hs.Run(t.Context())
@@ -1636,9 +1639,9 @@ func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 			require.NoError(t, os.MkdirAll(home, 0o755))
 		}
 		dbtest.SetAntigravityTitle(t, home, "Saved title")
-		roots = append(roots, root)
+		roots = append(roots, home)
 	}
-	dbtest.WriteAntigravityTitleTranscript(t, filepath.Join(roots[0], "home"), "hello")
+	dbtest.WriteAntigravityTitleTranscript(t, roots[0], "hello")
 	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravity: roots, parser.AgentClaude: {remote.dir}}
 	database, hs := newMirrorSync(t, remote, t.TempDir())
 	_, err := hs.Run(t.Context())
@@ -2047,6 +2050,27 @@ func TestHTTPExplicitFullReparsesEarlierRowsOfAppendedClaudeSession(t *testing.T
 		"explicit full must replace earlier rows, not append onto stale data")
 }
 
+// Warp is a local streaming provider. Feed its synthetic payload directly to
+// the importer tests without giving the remote exporter access to Warp homes.
+func (r *mirrorTestRemote) serveWarpFixture(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, warp.WarpDBFilename)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	r.targets = TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentWarp: {dir}}}
+	r.serveManifest = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.MarshalWrite(w, Manifest{Files: []ManifestEntry{
+			{Path: path, Size: info.Size(), MtimeNS: info.ModTime().UnixNano()},
+		}}))
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	require.NoError(t, writeArchiveFile(tw, path, info))
+	require.NoError(t, tw.Close())
+	r.archiveBody = buf.Bytes()
+}
+
 func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")
@@ -2084,9 +2108,7 @@ func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	`)
 	require.NoError(t, err)
 	require.NoError(t, warpDB.Close())
-	remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{
-		parser.AgentWarp: {warpDir},
-	}}
+	remote.serveWarpFixture(t, warpDir)
 
 	dataDir := t.TempDir()
 	_, hs := newMirrorSync(t, remote, dataDir)
@@ -2199,9 +2221,7 @@ func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	require.NoError(t, os.WriteFile(brokenPath, []byte("not sqlite"), 0o644))
 	mtime := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(brokenPath, mtime, mtime))
-	remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{
-		parser.AgentWarp: {warpDir},
-	}}
+	remote.serveWarpFixture(t, warpDir)
 
 	dataDir := t.TempDir()
 	database, hs := newMirrorSync(t, remote, dataDir)
@@ -2723,32 +2743,32 @@ func TestHTTPSyncMirrorRemovesSidecarThatVanishesDuringDeltaArchive(t *testing.T
 	remote.writeSession(t, "a.jsonl", base, "session a")
 	remote.writeSession(t, "b.jsonl", base, "session b")
 	remote.writeSession(t, "c.jsonl", base, "session c")
-	wal := filepath.Join(filepath.Dir(remote.dir), "state.db-wal")
-	require.NoError(t, os.WriteFile(wal, []byte("first wal"), 0o644))
-	require.NoError(t, os.Chtimes(wal, base, base))
-	remote.targets.ExtraFiles = []string{wal}
+	index := filepath.Join(filepath.Dir(remote.dir), "session_index.jsonl")
+	require.NoError(t, os.WriteFile(index, []byte("first index"), 0o644))
+	require.NoError(t, os.Chtimes(index, base, base))
+	remote.targets.ExtraFiles = []string{index}
 	dataDir := t.TempDir()
 	_, hs := newMirrorSync(t, remote, dataDir)
 
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, prepared.Close())
-	localWAL, err := safeRemappedRemotePath(MirrorDir(dataDir, "devbox"), wal)
+	localIndex, err := safeRemappedRemotePath(MirrorDir(dataDir, "devbox"), index)
 	require.NoError(t, err)
-	require.FileExists(t, localWAL)
+	require.FileExists(t, localIndex)
 
-	require.NoError(t, os.WriteFile(wal, []byte("second wal"), 0o644))
-	require.NoError(t, os.Chtimes(wal, base.Add(time.Second), base.Add(time.Second)))
+	require.NoError(t, os.WriteFile(index, []byte("second index"), 0o644))
+	require.NoError(t, os.Chtimes(index, base.Add(time.Second), base.Add(time.Second)))
 	remote.onArchive = func(req ArchiveRequest) {
-		if assert.Equal(t, []string{wal}, req.DeltaFiles) {
-			assert.NoError(t, os.Remove(wal))
+		if assert.Equal(t, []string{index}, req.DeltaFiles) {
+			assert.NoError(t, os.Remove(index))
 		}
 	}
 
 	prepared, err = hs.Prepare(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, prepared.Close())
-	assert.NoFileExists(t, localWAL)
+	assert.NoFileExists(t, localIndex)
 }
 
 func TestHTTPSyncMirrorRefreshesStateDBWhenWALVanishesDuringDeltaArchive(t *testing.T) {
@@ -2761,8 +2781,8 @@ func TestHTTPSyncMirrorRefreshesStateDBWhenWALVanishesDuringDeltaArchive(t *test
 	writeHermesImportStateDB(t, stateDB)
 	for i := range 3 {
 		require.NoError(t, os.WriteFile(
-			filepath.Join(sessionsDir, fmt.Sprintf("padding-%d.txt", i)),
-			[]byte("manifest padding\n"),
+			filepath.Join(sessionsDir, fmt.Sprintf("padding-%d.jsonl", i)),
+			[]byte("{}\n"),
 			0o644,
 		))
 	}
@@ -2770,7 +2790,7 @@ func TestHTTPSyncMirrorRefreshesStateDBWhenWALVanishesDuringDeltaArchive(t *test
 		Dirs: map[parser.AgentType][]string{
 			parser.AgentHermes: {sessionsDir},
 		},
-		ExtraFiles: []string{stateDB, stateWAL},
+		ExtraFiles: []string{stateDB},
 	}
 
 	writer, err := sql.Open("sqlite3", stateDB)
