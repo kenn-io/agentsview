@@ -1441,8 +1441,8 @@ func TestFTSTerms(t *testing.T) {
 		{name: "AND of quoted terms", in: `"error" "401"`, want: []string{"error", "401"}},
 		{name: "single quoted operator token", in: `"error-401"`, want: []string{"error-401"}},
 		{name: "exact phrase is one term", in: `"fix bug"`, want: []string{"fix bug"}},
-		{name: "word after phrase", in: db.PrepareFTSQuery("“设置”页面"), want: []string{"设置", "页面"}},
-		{name: "phrase prefix", in: db.PrepareFTSQuery(`"fix"*`), want: []string{"fix*"}},
+		{name: "word after phrase", in: `"设置"页面`, want: []string{"设置", "页面"}},
+		{name: "phrase prefix", in: `"fix"*`, want: []string{"fix*"}},
 		{name: "doubled quote is literal quote", in: `"say""hi"`, want: []string{`say"hi`}},
 	}
 	for _, tt := range tests {
