@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -25,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -37,7 +37,7 @@ func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 		clitest.WriteJSONResponse(w, `{"timezone":"America/New_York"}`)
 	}))
 	t.Cleanup(ts.Close)
-	backend := DaemonArchiveQueryBackend{Tr: daemonctl.Transport{URL: ts.URL}}
+	backend := DaemonArchiveQueryBackend{Server: servicehttp.Server{URL: ts.URL}}
 
 	_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day",
@@ -139,7 +139,7 @@ func TestResolveArchiveQueryBackendUsesGeneratedAutostartToken(t *testing.T) {
 
 	daemonBackend, ok := backend.(DaemonArchiveQueryBackend)
 	require.True(t, ok)
-	assert.Equal(t, "generated-token", daemonBackend.authToken)
+	assert.Equal(t, "generated-token", daemonBackend.Server.Token)
 }
 
 func TestLocalArchiveQuerySessionUsageNoSyncSkipsSingleSessionSync(

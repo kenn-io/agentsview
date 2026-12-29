@@ -1,10 +1,15 @@
 package config
 
 import (
+	"bytes"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -14,17 +19,26 @@ import (
 
 // RemoteConfig selects a default server for supported reads.
 type RemoteConfig struct {
-	env environ.Env // set by Config.shareEnv
+	env environ.Env
 
-	URL               string `toml:"url"`
-	TokenFile         string `toml:"token_file"`
-	AllowInsecureHTTP bool   `toml:"allow_insecure_http"`
-	URLOrigin         string `toml:"-"`
-	TokenOrigin       string `toml:"-"`
+	URL                string   `toml:"url"`
+	Token              string   `toml:"token" json:"-"`
+	TokenFile          string   `toml:"token_file"`
+	TokenEnv           string   `toml:"token_env"`
+	CredentialProvider []string `toml:"credential_provider"`
+	Certificate        string   `toml:"certificate"`
+	AllowInsecure      bool     `toml:"allow_insecure"`
+	AllowInsecureHTTP  bool     `toml:"allow_insecure_http"`
+	URLOrigin          string   `toml:"-"`
+	TokenOrigin        string   `toml:"-"`
 }
 
 // LoadRemote reads only remote settings and does not open the credential file.
 func (l Loader) LoadRemote() (RemoteConfig, error) {
+	override, set := l.env.Lookup("AGENTSVIEW_REMOTE_URL")
+	if set && override == "" {
+		return RemoteConfig{}, nil
+	}
 	dataDir, err := l.ResolveDataDir()
 	if err != nil {
 		return RemoteConfig{}, err
@@ -63,11 +77,16 @@ func (l Loader) LoadRemote() (RemoteConfig, error) {
 	base := filepath.Dir(cfg.configPath())
 	// A whitespace-only override is unset, so the saved [remote] value stays
 	// selected rather than an empty URL silently selecting the local archive.
-	if value := strings.TrimSpace(l.env.Get("AGENTSVIEW_REMOTE_URL")); value != "" {
+	if value := strings.TrimSpace(override); value != "" {
 		remote.URL = value
 		remote.URLOrigin = "AGENTSVIEW_REMOTE_URL"
 	}
 	if value := strings.TrimSpace(l.env.Get("AGENTSVIEW_REMOTE_TOKEN_FILE")); value != "" {
+		// Check the saved sources before replacing them with the environment file.
+		if err := remote.validateSources(); err != nil {
+			return RemoteConfig{}, err
+		}
+		remote.Token, remote.TokenEnv, remote.CredentialProvider = "", "", nil
 		remote.TokenFile = value
 		remote.TokenOrigin = "AGENTSVIEW_REMOTE_TOKEN_FILE"
 		base, err = os.Getwd()
@@ -87,22 +106,111 @@ func (l Loader) LoadRemote() (RemoteConfig, error) {
 	return remote, nil
 }
 
-// Validate checks the selected remote's URL without opening credentials.
-func (c RemoteConfig) Validate() error {
-	if c.URL == "" {
-		if strings.TrimSpace(c.TokenFile) != "" {
-			return errors.New("[remote] token_file requires url")
+var remoteEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func (c RemoteConfig) validateSources() error {
+	sources := 0
+	for _, set := range []bool{c.Token != "", strings.TrimSpace(c.TokenFile) != "", c.TokenEnv != "", c.CredentialProvider != nil} {
+		if set {
+			sources++
 		}
-		return nil
 	}
-	_, err := validateEndpoint("[remote] url", "allow_insecure_http", c.URL, c.AllowInsecureHTTP, false)
+	if sources > 1 {
+		return errors.New("[remote] set only one of token, token_file, token_env and credential_provider")
+	}
+	if c.Token != "" && strings.TrimSpace(c.Token) == "" {
+		return errors.New("[remote] token must not be blank")
+	}
+	if c.TokenEnv != "" && !remoteEnvName.MatchString(c.TokenEnv) {
+		return errors.New("[remote] token_env must be an environment variable name")
+	}
+	if c.CredentialProvider != nil {
+		if len(c.CredentialProvider) == 0 || strings.TrimSpace(c.CredentialProvider[0]) == "" {
+			return errors.New("[remote] credential_provider requires an executable")
+		}
+		for _, arg := range c.CredentialProvider {
+			if strings.ContainsRune(arg, 0) {
+				return errors.New("[remote] credential_provider contains a NUL byte")
+			}
+		}
+	}
+	return nil
+}
+
+// Validate checks a client target without opening files or running a helper.
+func (c RemoteConfig) Validate() error {
+	_, _, err := c.Endpoint()
 	return err
 }
 
-// ReadToken applies the common secret-file safety policy to this target.
-func (c RemoteConfig) ReadToken() (string, error) {
-	if c.TokenFile == "" {
-		return strings.TrimSpace(c.env.Get("AGENTSVIEW_SERVER_TOKEN")), nil
+// Endpoint validates the saved target and returns its URL and optional trust roots.
+func (c RemoteConfig) Endpoint() (*url.URL, *x509.CertPool, error) {
+	if err := c.validateSources(); err != nil {
+		return nil, nil, err
 	}
-	return readSettingSecretFile(c.env, c.TokenOrigin, c.TokenFile)
+	if c.URL == "" {
+		if c.Token != "" || c.TokenEnv != "" || c.TokenFile != "" || c.CredentialProvider != nil || c.Certificate != "" {
+			return nil, nil, errors.New("[remote] authentication or certificate requires url")
+		}
+		return nil, nil, nil
+	}
+	u, err := validateEndpoint("[remote] url", "allow_insecure", c.URL, c.AllowInsecure || c.AllowInsecureHTTP, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.Certificate != "" && u.Scheme != "https" {
+		return nil, nil, errors.New("[remote] certificate requires an HTTPS URL")
+	}
+	roots, err := c.certificatePool()
+	return u, roots, err
+}
+
+// certificatePool builds a private trust store for this server. pem.Decode
+// skips malformed input before a valid block, so check each boundary too.
+func (c RemoteConfig) certificatePool() (*x509.CertPool, error) {
+	if c.Certificate == "" {
+		return nil, nil
+	}
+	pool := x509.NewCertPool()
+	data := bytes.TrimSpace([]byte(c.Certificate))
+	for {
+		block, rest := pem.Decode(data)
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 ||
+			!bytes.HasPrefix(data, []byte("-----BEGIN CERTIFICATE-----")) ||
+			bytes.Count(data[:len(data)-len(rest)], []byte("-----BEGIN ")) != 1 {
+			return nil, errors.New("[remote] certificate must contain only PEM certificates")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errors.New("[remote] invalid certificate")
+		}
+		pool.AddCert(cert)
+		data = bytes.TrimSpace(rest)
+		if len(data) == 0 {
+			return pool, nil
+		}
+	}
+}
+
+// ReadServerToken resolves static credentials only. A nonempty override takes
+// precedence over every configured source, including a helper.
+func (c RemoteConfig) ReadServerToken(tokenFile string) (string, error) {
+	if strings.TrimSpace(tokenFile) != "" {
+		return readSettingSecretFile(c.env, "--server-token-file", tokenFile)
+	}
+	if token := strings.TrimSpace(c.env.Get("AGENTSVIEW_SERVER_TOKEN")); token != "" {
+		return token, nil
+	}
+	switch {
+	case c.TokenFile != "":
+		return readSettingSecretFile(c.env, c.TokenOrigin, c.TokenFile)
+	case c.TokenEnv != "":
+		token := strings.TrimSpace(c.env.Get(c.TokenEnv))
+		if token == "" {
+			return "", errors.New("[remote] token_env refers to an unset or empty variable")
+		}
+		return token, nil
+	default:
+		return strings.TrimSpace(c.Token), nil
+	}
 }

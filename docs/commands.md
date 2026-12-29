@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-24
+last_edited: 2026-12-29
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -16,6 +16,35 @@ resolve configured directory arrays. To print the API schema, run
 
 For common backend and output flags, run `agentsview session --help`. Core
 commands also include examples and note their limits.
+
+## Select a remote server
+
+To use a remote archive for supported CLI reads and `agentsview mcp`, save
+the server in `~/.agentsview/config.toml`.
+
+```toml
+[remote]
+url = "https://hub.example.com/archive"
+token_env = "HUB_TOKEN"
+```
+
+Choose one of `token_env`, `token_file`, `token` or `credential_provider`.
+See [Configure a remote client](/docs/remote-access/#configure-a-remote-client)
+for `certificate`, `allow_insecure` and the
+[helper JSON protocol](/docs/remote-access/#credential-provider-protocol).
+
+- `--server URL` selects a server independently of the saved settings.
+  Supply its token with `--server-token-file PATH` or `AGENTSVIEW_SERVER_TOKEN`.
+- `--local` and `--pg` bypass the saved remote where supported. For MCP and
+  hosted-reader memory, explicit target flags take priority over the
+  [memory environment variables](#agentsview-mcp), which precede the saved remote.
+- `AGENTSVIEW_REMOTE_URL` replaces the saved URL while retaining the configured
+  credentials and certificate. An empty value disables the saved remote.
+  For this target `--server-token-file` overrides `AGENTSVIEW_SERVER_TOKEN`,
+  then `AGENTSVIEW_REMOTE_TOKEN_FILE`, then the saved credential.
+- Without a remote target, ordinary reads use the local daemon. Local-only
+  operations such as session export, source sync, raw sync, database
+  maintenance and daemon startup keep their own targets.
 
 ## Recover from CLI errors
 
@@ -1591,8 +1620,8 @@ last 30 days by default. For full reporting behavior and agent coverage, see
 [Token Usage & Costs](/docs/token-usage/).
 
 This report reads the configured [default remote](/docs/configuration/#default-remote-reads),
-or the local archive when no remote is configured. Pass `--local`, `--server`,
-or `--server-token-file` to select a target. `--offline` uses the local
+or the local archive when no remote is configured. Pass `--local` or `--server` to choose a target,
+or override the token with `--server-token-file`. `--offline` uses the local
 archive unless a remote target is explicit. If it starts the local daemon, session sync
 runs in the background; to include fresh source changes right away, run
 `agentsview source sync` first. When an older archive needs reparsing, the
@@ -1630,7 +1659,7 @@ agentsview report usage daily [flags]
 | `--timezone`          | system        | IANA timezone name for date bucketing                                    |
 | `--local`             | `false`       | Read the local archive instead of the saved remote                       |
 | `--server`            |               | Remote daemon URL                                                        |
-| `--server-token-file` |               | File containing bearer token for explicit `--server` requests            |
+| `--server-token-file` |               | Bearer token file for a saved or explicit server                       |
 
 Report dates start at the first instant of the selected day in the requested
 timezone, even when the clock skips midnight. A day that never occurred has no
@@ -1783,7 +1812,7 @@ agentsview report activity [flags]
 | `--offline`           | `false`   | Read the local archive with fallback pricing                  |
 | `--local`             | `false`   | Read the local archive instead of the saved remote            |
 | `--server`            |           | Remote daemon URL                                             |
-| `--server-token-file` |           | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |           | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -2105,7 +2134,7 @@ agentsview project list [flags]
 | `--json`              | `false` | Alias for `--format json`                                     |
 | `--local`             | `false` | Read the local archive instead of the saved remote            |
 | `--server`            |         | Remote daemon URL                                             |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -2161,7 +2190,7 @@ agentsview project resolve [path] [flags]
 | `--json`              | `false` | Alias for `--format json`                                     |
 | `--local`             | `false` | Read the local archive instead of the saved remote            |
 | `--server`            |         | Remote daemon URL                                             |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -2192,7 +2221,7 @@ agentsview session health [session-id] [flags]
 | `--limit`             | `20`    | Number of sessions to list when no session ID is given        |
 | `--local`             | `false` | Read the local archive instead of the saved remote            |
 | `--server`            |         | Remote daemon URL                                             |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server            |
 
 **Examples:**
 
@@ -2214,8 +2243,8 @@ ______________________________________________________________________
 ### `agentsview report stats`
 
 View experimental, window-scoped workspace analytics across sessions and git
-activity. It follows the configured default remote; use `--local`, `--server`,
-or `--server-token-file` to select a target. Servers without session stats
+activity. It follows the configured default remote; use `--local` or `--server` to choose a target,
+or override the token with `--server-token-file`. Servers without session stats
 cannot serve this report. For details, see [Stats](/docs/stats/).
 
 ```bash
@@ -2234,7 +2263,7 @@ agentsview report stats [flags]
 | `--timezone`          | local   | Timezone used for temporal reporting                                  |
 | `--local`             | `false` | Read the local archive instead of the saved remote                    |
 | `--server`            |         | Remote daemon URL                                                     |
-| `--server-token-file` |         | File containing bearer token for explicit `--server` requests         |
+| `--server-token-file` |         | Bearer token file for a saved or explicit server                    |
 
 `--until` also accepts durations (`Nd` or `Nh`) and RFC3339 timestamps, which set
 an exact end.
@@ -3098,7 +3127,7 @@ packages:
 ```bash
 agentsview memory session-start
 agentsview memory session-start --mode hosted-contributor [--target <pg-name>]
-agentsview memory session-start --mode hosted-reader --server <url> \
+agentsview memory session-start --mode hosted-reader [--server <url>] \
   [--server-token-file <path>]
 agentsview memory session-start --mode hosted-reader --pg [--target <pg-name>]
 agentsview memory session-start --hook [--plugin-root <path>]
@@ -3312,7 +3341,10 @@ stdio and StreamableHTTP and does not change backend selection.
 
 Without a `--server`, `--server-token-file`, `--pg`, or `--local` flag,
 `AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
-`AGENTSVIEW_MEMORY_PG` select the archive under either profile.
+`AGENTSVIEW_MEMORY_PG` select the archive under either profile. Otherwise,
+MCP uses the [saved server](#select-a-remote-server) when configured.
+`--server-token-file` works with a saved URL. MCP rejects a token file
+when no server URL resolves.
 
 To point at an explicit running daemon, pass `--server <url>`, and provide
 `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>` when that daemon
@@ -3325,7 +3357,8 @@ its URL with `--server`.
 | `--http <addr>`              |         | Serve StreamableHTTP instead of stdio               |
 | `--http-allow-insecure`      | `false` | Allow non-loopback HTTP binds; requires bearer auth |
 | `--server <url>`             |         | Explicit daemon URL for MCP tool calls              |
-| `--server-token-file <path>` |         | Bearer token file for an explicit daemon URL        |
+| `--local`                    | `false` | Read the local archive                              |
+| `--server-token-file <path>` |         | Bearer token file for a saved or explicit server    |
 | `--pg`                       | `false` | Read from configured PostgreSQL                     |
 | `--profile <name>`           | `full`  | Advertise the `full` or reduced `memory` tool set    |
 
@@ -3572,6 +3605,9 @@ agentsview help
 | `ZED_DIR`                             | (platform-specific)                                                             | Zed data directory (contains `threads/threads.db`)                                                              |
 | `ZENCODER_DIR`                        | `~/.zencoder/sessions`                                                          | Zencoder sessions directory                                                                                     |
 | `AGENTSVIEW_DATA_DIR`                 | `~/.agentsview`                                                                 | Data directory (database, config)                                                                               |
+| `AGENTSVIEW_REMOTE_URL`               |                                 | Override the saved remote URL. An empty value disables it. |
+| `AGENTSVIEW_REMOTE_TOKEN_FILE`        |                                 | Token file for the saved remote, relative to the working directory |
+| `AGENTSVIEW_SERVER_TOKEN`             |                                 | Bearer token for a saved or explicit server. `--server-token-file` takes priority. |
 | `AGENTSVIEW_AUTH_TOKEN`               |                                                                                 | Bearer token for `require_auth`; overrides `auth_token` in `config.toml`                                        |
 | `AGENTSVIEW_MODE`                     |                                                                                 | `serve` or `pg-serve`; turns on the [container deployment](/docs/configuration/#container-deployment) variables |
 | `AGENTSVIEW_HOST`                     |                                                                                 | Listener address under `AGENTSVIEW_MODE`; non-loopback needs authentication                                     |
