@@ -104,6 +104,7 @@ const (
 	AgentFreebuff       AgentType = "freebuff"
 	AgentCrush          AgentType = "crush"
 	AgentMuse           AgentType = "muse"
+	AgentAlma           AgentType = "alma"
 	AgentOctop          AgentType = "octop"
 	AgentRovo           AgentType = "rovo"
 )
@@ -1389,6 +1390,28 @@ var Registry = []AgentDef{
 		DefaultDirs:       []string{".local/share/muse/sessions"},
 		IDPrefix:          "muse:",
 		FileBased:         true,
+	},
+	{
+		// Alma keeps every thread in chat_threads.db, directly inside its data
+		// folder. ALMA_DATA_DIR is Alma's own variable for that folder.
+		Type:        AgentAlma,
+		GitBranch:   true,
+		DisplayName: "Alma",
+		EnvVar:      "ALMA_DATA_DIR",
+		ConfigKey:   "alma_dirs",
+		DefaultDirs: []string{
+			"Library/Application Support/alma",
+			".config/alma",
+			"AppData/Roaming/alma",
+			".local/share/alma", // the server without a desktop app
+		},
+		IDPrefix:  "alma:",
+		FileBased: false,
+		// The database also holds provider API keys, mail passwords, and other
+		// secrets, so remote sync must not copy it.
+		RemoteSyncExcluded: true,
+		// Database events only report new rows, so edits need this pass.
+		PeriodicReconcile: true,
 	},
 	{
 		// Octop stores every conversation in one shared SQLite database

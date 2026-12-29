@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/alma"
 	"go.kenn.io/agentsview/internal/parser/amp"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/claude"
@@ -216,6 +217,8 @@ func providerFactoryForDef(def parser.AgentDef) parser.ProviderFactory {
 		return tau.NewProviderFactory(def)
 	case parser.AgentMusePersonal:
 		return muse.NewMusePersonalProviderFactory(def)
+	case parser.AgentAlma:
+		return alma.NewProviderFactory(def)
 	case parser.AgentMuse:
 		return muse.NewProviderFactory(def)
 	case parser.AgentOctop:

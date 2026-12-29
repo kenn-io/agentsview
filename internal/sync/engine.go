@@ -6743,6 +6743,15 @@ func (e *Engine) syncAllLocked(
 			return stats
 		}
 	}
+	if scope.includesAny(e.writer.Sources().AgentDirs[parser.AgentAlma]) {
+		if e.syncProviderDBBackedAgent(
+			ctx, parser.AgentAlma, "alma",
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentAlma],
+		) {
+			stats.Aborted = true
+			return stats
+		}
+	}
 	if writeTurnFrom(ctx) == nil {
 		e.reportFinalizingProgress(onProgress, writeMode, finalizingAllLinksDetail)
 		linked, err := e.writer.LinkSubagentSessions(ctx)

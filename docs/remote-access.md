@@ -639,7 +639,7 @@ for 15 minutes.
 
 Over HTTP or SSH, remote sync skips Goose, Forge, Charm Crush, Warp, Piebald,
 Devin, ZCode, Freebuff Desktop, Octop, Omnigent, Trae, Augure Desktop, Cursor
-IDE, and Pi Roam. Their sessions and costs don't reach the collector.
+IDE, Pi Roam, and Alma. Their sessions and costs don't reach the collector.
 
 When the remote has folders for any of these agents, the sync names them:
 

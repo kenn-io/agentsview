@@ -842,6 +842,7 @@ keeps the default directories.
 | Agent                 | Default Directory                                                                                                                                                | File Format                                                                                                                                                   |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | No default; opt in with `AIDER_DIR` or `agents.aider.dirs`                                                                                                       | `.aider.chat.history.md` Markdown history files                                                                                                               |
+| Alma                  | (platform-specific, see below)                                                                                                                                   | Shared SQLite `chat_threads.db`, one session per thread                                                                                                       |
 | Amp (deprecated)      | `~/.local/share/amp/threads/`                                                                                                                                    | Historical local JSON thread files                                                                                                                            |
 | Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, and Orca's Antigravity homes (see below)                                                                  | SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
 | Antigravity CLI       | `~/.gemini/antigravity-cli/`, `~/.t3/userdata/providers/antigravity/` (or `$T3CODE_HOME/userdata/providers/antigravity/`)                                        | SQLite `conversations/<uuid>.db`, `<uuid>.trajectory.json` sidecars, or encrypted `.pb` files plus `brain/` and `history.jsonl`                               |
@@ -1125,6 +1126,19 @@ override the default with one or more directories, set `CRUSH_DIR` or
 `projects.json`, a `<project>/.crush` directory, or a `crush.db` file. A project
 added after AgentsView starts is picked up on the next scheduled reconciliation
 pass.
+
+**Alma.** AgentsView reads threads from `chat_threads.db` in Alma's data folder:
+
+- **macOS.** `~/Library/Application Support/alma/`
+- **Linux.** `~/.config/alma/`, or `alma/` inside `XDG_CONFIG_HOME`
+- **Windows.** `%APPDATA%\alma\`
+- **Alma server.** `~/.local/share/alma/`, or `alma/` inside `XDG_DATA_HOME`
+
+To use other folders, set `ALMA_DATA_DIR` or `agents.alma.dirs`. Each thread
+becomes one session, and each subagent task becomes a child session of its
+thread. AgentsView skips incognito threads. If you delete a thread in Alma,
+sessions already imported from it stay in the archive. The database also holds
+provider API keys, so remote sync leaves Alma out.
 
 **Octop.** AgentsView reads Octop conversations from `octop.db` in Octop's home
 directory, `~/.octop/` or `OCTOP_HOME`, and creates one session per thread. To
