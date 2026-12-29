@@ -97,9 +97,14 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 			return false, nil
 		}
 		if !rawSessionTotalGrew(short.SessionTotal, long.SessionTotal) {
+			// Prefer the corrected total when the same messages account for
+			// the difference. The prefix keys below still compare every row.
+			corrected := short.Session.TotalOutputTokens != long.Session.TotalOutputTokens &&
+				normalizeRetainedClaudeOutputTotal(&short.Session, short.Messages) &&
+				short.Session.TotalOutputTokens == long.Session.TotalOutputTokens
 			if rawSessionTotalGrew(long.SessionTotal, short.SessionTotal) ||
 				shortInferred != longInferred ||
-				rawNormalizationBlocks(short.Session, long.Session) {
+				(!corrected && rawNormalizationBlocks(short.Session, long.Session)) {
 				return false, nil
 			}
 			sameTotalEqualLength = true

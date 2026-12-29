@@ -2050,6 +2050,18 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		err = replaceSessionIncrementalTx(ctx, tx, sessionID, update, *replaced)
 	} else {
+		// The append total includes each new message in full. Discount only
+		// snapshots in this append, using the same rule as suffix replacement.
+		for i := range msgs {
+			if msgs[i].ClaudeMessageID != "" && msgs[i].HasOutputTokens {
+				repeated, err := repeatedClaudeOutputTx(ctx, tx, sessionID, msgs[i].Ordinal)
+				if err != nil {
+					return false, err
+				}
+				update.TotalOutputTokens -= int(repeated)
+				break
+			}
+		}
 		err = updateSessionIncrementalTx(ctx, tx, sessionID, update)
 	}
 	if err != nil {
