@@ -103,6 +103,7 @@ const (
 	AgentFreebuff       AgentType = "freebuff"
 	AgentCrush          AgentType = "crush"
 	AgentMuse           AgentType = "muse"
+	AgentOctop          AgentType = "octop"
 )
 
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
@@ -1367,6 +1368,20 @@ var Registry = []AgentDef{
 		DefaultDirs:       []string{".local/share/muse/sessions"},
 		IDPrefix:          "muse:",
 		FileBased:         true,
+	},
+	{
+		// Octop stores every conversation in one shared SQLite database
+		// (octop.db) directly inside OCTOP_HOME.
+		Type:              AgentOctop,
+		DisplayName:       "Octop",
+		EnvVar:            "OCTOP_HOME",
+		DefaultDirs:       []string{".octop"},
+		IDPrefix:          "octop:",
+		FileBased:         true,
+		PeriodicReconcile: true,
+		// octop.db also holds user accounts and provider credentials, so
+		// its raw file must not be copied to another machine.
+		RemoteSyncExcluded: true,
 	},
 }
 

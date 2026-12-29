@@ -885,6 +885,7 @@ keeps the default directories.
 | Mistral Vibe          | `~/.vibe/logs/session/`                                                                                                                                          | Legacy `messages.jsonl` plus `meta.json`, or a `unified/<session-id>/` store                                                                                  |
 | Muse Code             | `~/.local/share/muse/sessions/`                                                                                                                                  | `YYYY/MM/DD/<session>/session.jsonl` event logs, subagents under `subagent/`                                                                                  |
 | Muse Personal         | `~/agents/` on your Muse's hosted machine                                                                                                                        | `agent-<uuid>/sessions/<session-uuid>.jsonl` with optional sibling `sessions.json`; override with `MUSE_PERSONAL_AGENTS_DIR`                                  |
+| Octop                 | `~/.octop/` (or `OCTOP_HOME`)                                                                                                                                    | SQLite `octop.db`, one session per thread                                                                                                                     |
 | OMO                   | `~/.omo/agent/sessions/`                                                                                                                                         | Pi-family JSONL per session                                                                                                                                   |
 | OhMyPi                | `~/.omp/agent/sessions/`                                                                                                                                         | JSONL per session                                                                                                                                             |
 | OpenClaw              | `~/.openclaw/agents/` and `~/.kimi_openclaw/agents/`                                                                                                             | JSONL per session or SQLite per agent (`agent/openclaw-agent.sqlite`)                                                                                        |
@@ -1095,6 +1096,15 @@ override the default with one or more directories, set `CRUSH_DIR` or
 `projects.json`, a `<project>/.crush` directory, or a `crush.db` file. A project
 added after AgentsView starts is picked up on the next scheduled reconciliation
 pass.
+
+**Octop.** AgentsView reads Octop conversations from `octop.db` in Octop's home
+directory, `~/.octop/` or `OCTOP_HOME`, and creates one session per thread. To
+use another directory, set `OCTOP_HOME` or `agents.octop.dirs`. If Octop runs in
+Docker, point that setting at the mounted `OCTOP_HOME` volume. AgentsView does
+not follow a custom database filename set with `OCTOP_DATABASE_SQLITE_PATH` and
+does not read Octop installs that use PostgreSQL. A conversation created before
+Octop kept message history appears after you open it once in Octop. HTTP and SSH
+remote sync skip Octop because `octop.db` also stores accounts and credentials.
 
 **Omnigent.** AgentsView reads Omnigent sessions from `~/.omnigent/chat.db`. To
 override the default directory, set `OMNIGENT_DIR` or `agents.omnigent.dirs`.
