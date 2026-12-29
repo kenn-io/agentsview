@@ -352,32 +352,27 @@ func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
-// StraightSearchQuotes ignores typographic padding only inside guillemets
-// that the lexical analyzer recognized as phrase delimiters.
+// Skip straight-quoted text, including unfinished phrases, in both passes.
+// A closing ” can end a curly phrase but can't start one.
+var curlySearchQuotes = regexp.MustCompile(`"[^"]*"?|[“„](?:[^"“”„]*[“”„])?`)
+var guillemetSearchQuotes = regexp.MustCompile(`"[^"]*"?|«[^«»"]*»`)
+
+// StraightSearchQuotes normalizes leading-quote expressions only.
 func StraightSearchQuotes(raw string) string {
-	quoted := lexical.StraightQuotes(raw)
-	if !strings.Contains(raw, "«") {
+	if strings.IndexAny(strings.TrimSpace(raw), `"“„«`) != 0 {
+		return raw
+	}
+	quoted := curlySearchQuotes.ReplaceAllStringFunc(raw, lexical.StraightQuotes)
+	quoted = guillemetSearchQuotes.ReplaceAllStringFunc(quoted, func(part string) string {
+		if strings.HasPrefix(part, `"`) {
+			return part
+		}
+		return `"` + strings.TrimSpace(part[len("«"):len(part)-len("»")]) + `"`
+	})
+	if strings.HasPrefix(strings.TrimSpace(quoted), `"`) {
 		return quoted
 	}
-	// StraightQuotes replaces one rune per delimiter, even when byte widths differ.
-	original := []rune(raw)
-	var out strings.Builder
-	start, pos := 0, 0
-	for i, r := range quoted {
-		if r == '"' {
-			switch original[pos] {
-			case '«':
-				out.WriteString(quoted[start : i+1])
-				start = i + 1
-			case '»':
-				out.WriteString(strings.TrimSpace(quoted[start:i]))
-				start = i
-			}
-		}
-		pos++
-	}
-	out.WriteString(quoted[start:])
-	return out.String()
+	return raw
 }
 
 // PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.

@@ -132,9 +132,9 @@ export interface HighlightSegment {
  */
 export function searchTerms(raw: string): string[] {
   const trimmed = raw.trim();
-  // Mirror lexical.StraightQuotes: preserve punctuation inside quoted text.
+  // Mirror StraightSearchQuotes: a closing ” can't start a phrase.
   const query = trimmed
-    .replace(/"[^"]*"?|[“”„](?:[^"“”„]*[“”„])?/g, (part) =>
+    .replace(/"[^"]*"?|[“„](?:[^"“”„]*[“”„])?/g, (part) =>
       part.startsWith('"') ? part : part.replace(/[“”„]/g, '"'),
     )
     .replace(/"[^"]*"?|«[^«»"]*»/g, (part) =>
