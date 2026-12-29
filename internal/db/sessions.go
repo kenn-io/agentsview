@@ -3129,20 +3129,28 @@ func updateSessionIncrementalTx(ctx context.Context,
 
 // Each Claude record repeats the output so far. Only the part above the
 // previous maximum adds tokens, even when that maximum precedes this range.
-// Limit the outer scan to the changed suffix and look up each response by ID.
+// Materialize matching responses once for all records in the changed suffix.
 func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int) (int64, error) {
 	var repeated int64
 	err := tx.QueryRowContext(ctx, `
+		WITH snapshots AS MATERIALIZED (
+			SELECT ordinal, claude_message_id, claude_request_id, output_tokens
+			FROM messages
+			WHERE session_id = ?1 AND has_output_tokens != 0
+			  AND claude_message_id != ''
+			  AND (claude_message_id, claude_request_id) IN (
+				SELECT claude_message_id, claude_request_id FROM messages
+				WHERE session_id = ?1 AND ordinal >= ?2
+				  AND has_output_tokens != 0 AND claude_message_id != ''
+			  )
+		)
 		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
-			SELECT MAX(p.output_tokens) FROM messages p
-			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
+			SELECT MAX(p.output_tokens) FROM snapshots p
+			WHERE p.ordinal < m.ordinal
 			  AND p.claude_message_id = m.claude_message_id
 			  AND p.claude_request_id = m.claude_request_id
-			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''
 		), 0))), 0)
-		FROM messages m
-		WHERE m.session_id = ? AND m.ordinal >= ?
-		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`,
+		FROM snapshots m WHERE m.ordinal >= ?2`,
 		id, from).Scan(&repeated)
 	return repeated, err
 }
@@ -3192,8 +3200,8 @@ func messageRangeTotalsTx(ctx context.Context,
 
 // replaceSessionIncrementalTx advances the file cursor after a ranged
 // replacement and adjusts the session aggregates by the difference
-// between the removed and inserted rows, so the write reads only the
-// replaced range. Counts and output tokens are sums and adjust exactly.
+// between the removed and inserted rows. Claude snapshots can refer to
+// earlier rows. Counts and output tokens are sums and adjust exactly.
 // The peak and presence flags are maxima: they adjust exactly unless the
 // removed rows held a maximum the inserted rows no longer reach, and only
 // then are they recomputed from every stored row.

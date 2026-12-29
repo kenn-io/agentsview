@@ -127,44 +127,18 @@ func (text boundedAutomationText) evidence() AutomationTextEvidence {
 }
 
 func auditAutomatedFull(ctx context.Context,
-	w *WriteHandle,
+	q MessageRowsQuerier,
 	patterns automationPatternSnapshot,
 ) (setIDs, clearIDs []string, err error) {
-	rows, err := w.Query(ctx,
-		`SELECT
-			s.id,
-			s.session_kind,
-			s.entrypoint,
-			s.first_message,
-			s.user_message_count,
-			s.is_automated,
-			first_user.content AS first_user_message,
-			first_user.source_subtype AS first_user_subtype
-		 FROM sessions s
-		 LEFT JOIN messages first_user ON first_user.id = (
-			SELECT m.id
-			FROM messages m
-			WHERE m.session_id = s.id
-			  AND m.role = 'user'
-			  AND m.source_subtype <> 'tool_result'
-			  AND m.is_system = 0
-			  AND TRIM(m.content) <> ''
-			ORDER BY m.ordinal
-			LIMIT 1
-		)`,
-	)
+	rows, err := q.QueryContext(ctx, "SELECT id FROM sessions")
 	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"querying automated backfill candidates: %w", err,
-		)
+		return nil, nil, fmt.Errorf("listing automated backfill candidates: %w", err)
 	}
-	defer rows.Close()
-
-	setIDs, clearIDs, err = scanFullAutomationCandidates(rows, patterns)
-	if closeErr := rows.Close(); err == nil && closeErr != nil {
-		err = closeErr
+	ids, err := ScanStrings(rows)
+	if err != nil {
+		return nil, nil, err
 	}
-	return setIDs, clearIDs, err
+	return auditAutomatedIDs(ctx, q, patterns, ids)
 }
 
 const auditAutomatedMatchingHashSQL = `SELECT
@@ -274,9 +248,14 @@ func auditAutomatedMatchingHash(ctx context.Context,
 		return nil, nil, err
 	}
 
-	err = QueryChunked(unresolved, func(ids []string) error {
+	moreSet, moreClear, err := auditAutomatedIDs(ctx, w, patterns, unresolved)
+	return append(setIDs, moreSet...), append(clearIDs, moreClear...), err
+}
+
+func auditAutomatedIDs(ctx context.Context, q MessageRowsQuerier, patterns automationPatternSnapshot, ids []string) (setIDs, clearIDs []string, err error) {
+	err = QueryChunked(ids, func(ids []string) error {
 		placeholders, args := InPlaceholders(ids)
-		fullRows, err := w.Query(ctx,
+		fullRows, err := q.QueryContext(ctx,
 			`SELECT
 				s.id,
 				s.session_kind,
@@ -303,7 +282,7 @@ func auditAutomatedMatchingHash(ctx context.Context,
 		)
 		if err != nil {
 			return fmt.Errorf(
-				"querying unresolved automated audit candidates: %w", err,
+				"querying automated audit candidates: %w", err,
 			)
 		}
 		defer fullRows.Close()

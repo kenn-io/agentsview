@@ -40,6 +40,9 @@ const (
 )
 
 var (
+	ApplyDeferredAutomationAuditForTest                 = (*DB).applyDeferredAutomationAudit
+	ReadDeferredAutomationAuditForTest                  = (*DB).readDeferredAutomationAudit
+	FinishDeferredAutomationAuditForTest                = (*DB).finishDeferredAutomationAudit
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
 	ApplyToolCallResultUpdateTxForTest                  = applyToolCallResultUpdateTx
 	BackfillPRLinksBatchForTest                         = (*DB).backfillPRLinksBatch

@@ -1,10 +1,12 @@
 package db_test
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1478,4 +1480,77 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	require.NoError(t, err)
 	backfill()
 	assertAudit("full audit")
+}
+
+func seedDeferredAutomationAudit(t *testing.T) *db.DB {
+	t.Helper()
+	d := coretest.Open(t)
+	for id, prompt := range map[string]string{
+		"stable":   "Analyze the report.",
+		"changed":  "Explain this function.",
+		"replaced": "Analyze the draft.",
+	} {
+		coretest.InsertSession(t, d, id, "proj", func(s *db.Session) {
+			s.UserMessageCount = 1
+		})
+		coretest.InsertMessages(t, d, coretest.UserMsg(id, 0, prompt))
+	}
+	require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
+	t.Cleanup(func() { db.SetUserAutomationPrefixes(nil) })
+	db.SetUserAutomationPrefixes([]string{"Analyze the"})
+	return d
+}
+
+func TestDeferredAutomationAuditAllowsSync(t *testing.T) {
+	d := seedDeferredAutomationAudit(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// Occupy both the writer lock and its single connection during the scan.
+	tx, err := d.Writer().Begin(ctx)
+	require.NoError(t, err)
+	d.Mu.Lock()
+	audit, err := db.ReadDeferredAutomationAuditForTest(d, ctx)
+	d.Mu.Unlock()
+	require.NoError(t, tx.Rollback())
+	require.NoError(t, err)
+	require.NotNil(t, audit)
+
+	// Simulate sync writing under the previous rules after the read.
+	db.SetUserAutomationPrefixes(nil)
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "changed", []db.Message{coretest.UserMsg("changed", 0, "Analyze the patch.")}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "replaced", []db.Message{coretest.UserMsg("replaced", 0, "Explain this function.")}))
+	db.SetUserAutomationPrefixes([]string{"Analyze the"})
+	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
+	check := func(id string, automated, flagged bool) {
+		t.Helper()
+		var mark, flag bool
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT is_automated, automation_audit FROM sessions WHERE id = ?", id).Scan(&mark, &flag))
+		assert.Equal(t, automated, mark, id)
+		assert.Equal(t, flagged, flag, id)
+	}
+	check("stable", true, false)
+	check("changed", false, true)
+	check("replaced", false, true)
+	require.NoError(t, db.FinishDeferredAutomationAuditForTest(d, ctx, audit))
+	check("changed", true, false)
+	check("replaced", false, false)
+}
+
+func TestDeferredAutomationAuditRestartsAfterRulesRevert(t *testing.T) {
+	d := seedDeferredAutomationAudit(t)
+	ctx := t.Context()
+	audit, err := db.ReadDeferredAutomationAuditForTest(d, ctx)
+	require.NoError(t, err)
+	require.NotNil(t, audit)
+	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
+	var marked int
+	const count = "SELECT count(*) FROM sessions WHERE is_automated = 1"
+	require.NoError(t, d.Reader().QueryRow(ctx, count).Scan(&marked))
+	require.Positive(t, marked)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	db.SetUserAutomationPrefixes(nil)
+	reopened := coretest.OpenAt(t, path)
+	require.NoError(t, reopened.Reader().QueryRow(ctx, count).Scan(&marked))
+	assert.Zero(t, marked)
 }

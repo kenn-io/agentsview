@@ -345,3 +345,17 @@ func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
 	plan := coretest.QueryPlanOf(t, daemon, db.ToolCallFilesSelectForTest+" AND tc.id > ? AND tc.id <= ?", 0, 1)
 	assert.NotContains(t, plan, "SCAN m", "a batch reads only its own messages")
 }
+
+func TestDeferredMaintenanceWithoutClaudeOutputIndex(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	ctx := t.Context()
+	coretest.InsertSession(t, d, "archive", "proj")
+	coretest.InsertMessages(t, d, coretest.UserMsg("archive", 0, "hello"))
+	var exists bool
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'idx_messages_claude_output')").Scan(&exists))
+	require.False(t, exists)
+	needed, err := db.DeferredMaintenanceNeededLockedForTest(d, ctx, d.Writer())
+	require.NoError(t, err)
+	assert.False(t, needed)
+}

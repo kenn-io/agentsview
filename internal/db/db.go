@@ -4445,17 +4445,10 @@ const clearAutomationAuditSQL = `UPDATE sessions SET automation_audit = 0 WHERE 
 // interrupted audits leave stale rows for retry.
 func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) error {
 	current := ClassifierHash()
-	var stored string
-	err := w.QueryRow(ctx,
-		`SELECT value FROM stats WHERE key = ?`,
-		ClassifierHashKey,
-	).Scan(&stored)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf(
-			"probing classifier hash: %w", err,
-		)
+	matchingHash, err := classifierHashMatches(w.QueryRow(ctx, classifierHashSQL, ClassifierHashKey), current)
+	if err != nil {
+		return err
 	}
-	matchingHash := stored == current
 	if db.UsageOnlyStorage() {
 		if err := applyUsageOnlyMetadataAutomation(ctx, w, matchingHash); err != nil {
 			return err
@@ -4469,15 +4462,7 @@ func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) err
 		// Usage-only archives deliberately discard the text this migration
 		// audits. Session writes classify while raw parser/importer data is
 		// still available, so the stored flag is the durable authority here.
-		_, err := w.Exec(ctx,
-			`INSERT INTO stats (key, value) VALUES (?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			ClassifierHashKey, current,
-		)
-		if err != nil {
-			return fmt.Errorf("storing classifier hash: %w", err)
-		}
-		return nil
+		return storeClassifierHash(ctx, w, current)
 	}
 
 	patterns := snapshotAutomationPatterns()
@@ -4518,6 +4503,21 @@ func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) err
 		)
 	}
 
+	return storeClassifierHash(ctx, w, current)
+}
+
+const classifierHashSQL = "SELECT value FROM stats WHERE key = ?"
+
+func classifierHashMatches(row RowScanner, current string) (bool, error) {
+	var stored string
+	err := row.Scan(&stored)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("probing classifier hash: %w", err)
+	}
+	return stored == current, nil
+}
+
+func storeClassifierHash(ctx context.Context, w *WriteHandle, current string) error {
 	// stats.value is INTEGER affinity; SQLite stores hex text
 	// here verbatim. Switching to STRICT tables would require
 	// moving this row to a TEXT-typed table.
@@ -4722,6 +4722,13 @@ func (db *DB) ForceBackfillIsAutomated(ctx context.Context) error {
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	w := db.Writer()
+	if err := clearClassifierHash(ctx, w); err != nil {
+		return err
+	}
+	return db.BackfillIsAutomatedLocked(ctx, w)
+}
+
+func clearClassifierHash(ctx context.Context, w *WriteHandle) error {
 	if _, err := w.Exec(ctx,
 		`DELETE FROM stats WHERE key = ?`,
 		ClassifierHashKey,
@@ -4730,21 +4737,16 @@ func (db *DB) ForceBackfillIsAutomated(ctx context.Context) error {
 			"clearing classifier hash: %w", err,
 		)
 	}
-	return db.BackfillIsAutomatedLocked(ctx, w)
+	return nil
 }
 
-func batchUpdateAutomated(ctx context.Context,
-	w *WriteHandle, ids []string, val int,
-) error {
-	const batchSize = 500
+const automatedBatchSize = 500
+
+func batchUpdateAutomated(ctx context.Context, w *WriteHandle, ids []string, val int) error {
 	now := time.Now().UTC()
-	for i := 0; i < len(ids); i += batchSize {
-		batch := ids[i:min(i+batchSize, len(ids))]
-		if err := applyAutomatedBatchLocked(ctx, w, batch, val, now); err != nil {
-			return err
-		}
-	}
-	return nil
+	return QueryChunkedSize(ids, automatedBatchSize, func(batch []string) error {
+		return applyAutomatedBatchLocked(ctx, w, batch, val, now)
+	})
 }
 
 type automatedSignalRefresh struct {
@@ -4930,7 +4932,6 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+ToolCallFilesReady+`
-		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output')
 		OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,

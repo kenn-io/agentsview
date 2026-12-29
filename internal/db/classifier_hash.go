@@ -30,14 +30,18 @@ const classifierAlgorithmVersion = 4
 // Tagged + length-prefixed encoding prevents splice
 // collisions between slice boundaries.
 func ClassifierHash() string {
+	return classifierHash(snapshotUserAutomationPatterns())
+}
+
+func classifierHash(prefixes, substrings, exactMatches []string) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "v%d\n", classifierAlgorithmVersion)
 	writeSorted(h, "P", automatedPrefixes)
 	writeSorted(h, "S", automatedSubstrings)
 	writeSorted(h, "E", automatedExactMatches)
-	writeSorted(h, "UP", UserAutomationPrefixes())
-	writeSorted(h, "US", UserAutomationSubstrings())
-	writeSorted(h, "UE", UserAutomationExactMatches())
+	writeSorted(h, "UP", prefixes)
+	writeSorted(h, "US", substrings)
+	writeSorted(h, "UE", exactMatches)
 	return hex.EncodeToString(h.Sum(nil))
 }
 

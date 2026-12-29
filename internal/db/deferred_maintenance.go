@@ -95,13 +95,6 @@ var deferredPartialIndexSpecs = []struct {
 		 ON messages(source_uuid) WHERE source_uuid != ''`,
 	},
 	{
-		"idx_messages_claude_output",
-		`CREATE INDEX IF NOT EXISTS idx_messages_claude_output
-		 ON messages(session_id, claude_message_id, claude_request_id,
-		             ordinal, output_tokens)
-		 WHERE has_output_tokens != 0 AND claude_message_id != ''`,
-	},
-	{
 		"idx_messages_claude_snapshot",
 		`CREATE INDEX IF NOT EXISTS idx_messages_claude_snapshot
 		 ON messages(claude_message_id, claude_request_id,
@@ -350,11 +343,104 @@ func (db *DB) runDeferredToolCallBackfill(ctx context.Context, batch func(contex
 	return nil
 }
 
+func (db *DB) runDeferredAutomationAudit(ctx context.Context) error {
+	audit, err := db.readDeferredAutomationAudit(ctx)
+	if err != nil {
+		return err
+	}
+	if audit != nil {
+		if err := db.applyDeferredAutomationAudit(ctx, audit); err != nil {
+			return err
+		}
+	}
+	return db.finishDeferredAutomationAudit(ctx, audit)
+}
+
+type deferredAutomationAudit struct {
+	hash             string
+	setIDs, clearIDs []string
+}
+
+func (db *DB) readDeferredAutomationAudit(ctx context.Context) (*deferredAutomationAudit, error) {
+	if db.UsageOnlyStorage() {
+		return nil, nil
+	}
+	patterns := snapshotAutomationPatterns()
+	hash := classifierHash(patterns.userPrefixes, patterns.userSubstrings, patterns.userExactMatches)
+	r := db.Reader()
+	matches, err := classifierHashMatches(r.QueryRow(ctx, classifierHashSQL, ClassifierHashKey), hash)
+	if err != nil || matches {
+		return nil, err
+	}
+	release, err := db.AcquireBulkRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	setIDs, clearIDs, err := auditAutomatedFull(ctx, r, patterns)
+	if err != nil {
+		return nil, err
+	}
+	return &deferredAutomationAudit{hash: hash, setIDs: setIDs, clearIDs: clearIDs}, nil
+}
+
+func (db *DB) applyDeferredAutomationAudit(ctx context.Context, audit *deferredAutomationAudit) error {
+	// A partial pass must force a full audit even if the old rules return.
+	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+		return clearClassifierHash(ctx, w)
+	}); err != nil {
+		return err
+	}
+	for val, ids := range [][]string{audit.clearIDs, audit.setIDs} {
+		err := QueryChunkedSize(ids, automatedBatchSize, func(batch []string) error {
+			return db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+				return applyDeferredAutomationBatch(ctx, w, batch, val)
+			})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyDeferredAutomationBatch(ctx context.Context, w *WriteHandle, batch []string, val int) error {
+	// Leave changes from sync flagged for a fresh read in the final step.
+	ph, args := InPlaceholders(batch)
+	rows, err := w.Query(ctx, "SELECT id FROM sessions WHERE automation_audit = 0 AND id IN "+ph, args...)
+	if err != nil {
+		return err
+	}
+	ids, err := ScanStrings(rows)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	if err := batchUpdateAutomated(ctx, w, ids, val); err != nil {
+		return err
+	}
+	// Only our own writes could have flagged these rows under the writer lock.
+	ph, args = InPlaceholders(ids)
+	_, err = w.Exec(ctx, clearAutomationAuditSQL+" AND id IN "+ph, args...)
+	return err
+}
+
+func (db *DB) finishDeferredAutomationAudit(ctx context.Context, audit *deferredAutomationAudit) error {
+	return db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+		if audit != nil {
+			if err := reconcileParentlessWorkers(ctx, w, false); err != nil {
+				return err
+			}
+			if err := storeClassifierHash(ctx, w, audit.hash); err != nil {
+				return err
+			}
+		}
+		return db.BackfillIsAutomatedLocked(ctx, w)
+	})
+}
+
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return db.BackfillIsAutomatedLocked(ctx, w)
-	}); err != nil {
+	if err := db.runDeferredAutomationAudit(ctx); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
@@ -453,9 +539,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 3. O(N) backfills and metadata repairs.
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return db.BackfillIsAutomatedLocked(ctx, w)
-	}); err != nil {
+	if err := db.runDeferredAutomationAudit(ctx); err != nil {
 		return err
 	}
 	for _, batch := range []func(context.Context, *WriteHandle, *int64) (bool, error){
