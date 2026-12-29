@@ -98,8 +98,8 @@ var deferredPartialIndexSpecs = []struct {
 		"idx_messages_claude_output",
 		`CREATE INDEX IF NOT EXISTS idx_messages_claude_output
 		 ON messages(session_id, claude_message_id, claude_request_id,
-		             output_tokens, ordinal, has_output_tokens)
-		 WHERE has_output_tokens != 0`,
+		             ordinal, output_tokens)
+		 WHERE has_output_tokens != 0 AND claude_message_id != ''`,
 	},
 	{
 		"idx_messages_claude_snapshot",

@@ -73,7 +73,7 @@ func (s *rollupStore) GetSessionUsageRows(
 	return &activity.SessionUsageRows{
 		Rows:                            rows,
 		RawOutputTokensBySession:        rawOutputTokensBySession,
-		CountedOutputTokensBySession:    activity.CountedSessionOutputTokens(rows),
+		CountedOutputTokensBySession:    rawOutputTokensBySession,
 		CanonicalTokenCoverageBySession: coverage,
 	}, s.rowsErr
 }

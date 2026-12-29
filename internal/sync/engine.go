@@ -7855,6 +7855,8 @@ func (e *Engine) syncProviderDBBackedAgent(
 	advanceDBProgress func(total, indexedMessages int), cached *scopedDBDiscovery,
 ) bool {
 	start := time.Now()
+	useWorktreeResolver := agent != parser.AgentPiebald
+	resolveWorktreeProject := e.writer.LoadWorktreeProjectResolverContext(ctx)
 	var pendingCount, indexedMessages, written int
 	var writeDuration time.Duration
 	flush := func(pending []sessionwrite.PendingWrite) bool {
@@ -7919,7 +7921,12 @@ func (e *Engine) syncProviderDBBackedAgent(
 					complete = false
 					break
 				}
-				err := e.writer.WriteSessionFullWithResolver(ctx, pw)
+				var err error
+				if useWorktreeResolver {
+					err = e.writer.WriteSessionFullWithResolver(ctx, pw, resolveWorktreeProject)
+				} else {
+					err = e.writer.WriteSessionFullWithResolver(ctx, pw, e.writer.LoadWorktreeProjectResolverContext(ctx))
+				}
 				switch {
 				case err == nil:
 					written++
@@ -11106,7 +11113,7 @@ func (e *Engine) processAndWriteSessionFile(
 			)
 		}
 		repairQueued = true
-		writeErr := e.writer.WriteSessionFullWithResolver(ctx, write)
+		writeErr := e.writer.WriteSessionFullWithResolver(ctx, write, e.writer.LoadWorktreeProjectResolverContext(ctx))
 		memberPolicySkipped := sourceCompletionSkipped[resultIDs[i]]
 		// Full-write stages commit independently. Message content (and a new
 		// spawn edge) can persist even when a later usage, data-version, or

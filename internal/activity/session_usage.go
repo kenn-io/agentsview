@@ -5,6 +5,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // UsagePrice holds the backend pricing result for a surviving usage row.
@@ -35,16 +36,20 @@ func SelectSessionUsageRows(
 	result := &SessionUsageRows{
 		Rows:                            make([]UsageRow, 0, len(rows)),
 		RawOutputTokensBySession:        make(map[string]int),
+		CountedOutputTokensBySession:    make(map[string]int),
 		DeduplicatedOutputTokens:        make(map[string]int),
 		DiscardedContributingSessions:   make(map[string]struct{}),
 		CanonicalTokenCoverageBySession: coverage,
 	}
+	snapshots := make(usagefacts.ClaudeOutput)
 	seen := make(map[UsageDedupToken]struct{})
 	for i, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		result.RawOutputTokensBySession[row.SessionID] += row.OutputTokens
+		result.CountedOutputTokensBySession[row.SessionID] += snapshots.Add(
+			row.SessionID, row.ClaudeMessageID, row.ClaudeRequestID, row.OutputTokens)
 		discard := func() {
 			result.DeduplicatedOutputTokens[row.SessionID] += row.OutputTokens
 			if row.Contributes {
@@ -95,31 +100,5 @@ func SelectSessionUsageRows(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	result.CountedOutputTokensBySession = CountedSessionOutputTokens(rows)
 	return result, nil
-}
-
-// CountedSessionOutputTokens returns, per session, the output tokens the
-// session's own usage rows account for, counting a Claude response once
-// within the session. That is the output the parser rolls into the stored
-// session total; callers contrast it with the stored total to find
-// output-bearing messages that have no usage row.
-func CountedSessionOutputTokens(rows []UsageRow) map[string]int {
-	type responseKey struct{ sessionID, messageID, requestID string }
-	counted := make(map[string]int)
-	maxByResponse := make(map[responseKey]int)
-	for _, row := range rows {
-		if row.ClaudeMessageID == "" {
-			counted[row.SessionID] += row.OutputTokens
-			continue
-		}
-		key := responseKey{row.SessionID, row.ClaudeMessageID, row.ClaudeRequestID}
-		if out, ok := maxByResponse[key]; !ok || row.OutputTokens > out {
-			maxByResponse[key] = row.OutputTokens
-		}
-	}
-	for key, out := range maxByResponse {
-		counted[key.sessionID] += out
-	}
-	return counted
 }

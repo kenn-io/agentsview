@@ -336,7 +336,7 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
 				CompleteStoredRows:           revisesEarlierMessages(pw.Sess.Agent),
-				KeepTrashedCopyOnlyOnPinLoss: true,
+				KeepTrashedCopyOnlyOnPinLoss: pw.OrdinalDrift || pw.Sess.Agent == parser.AgentClaude,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
 				ClaudeSubagentSources:        claudeSources,

@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // AgentType identifies the AI agent that produced a session.
@@ -2201,13 +2202,22 @@ func AccumulateMessageTokenUsageContext(
 	messages []ParsedMessage,
 ) error {
 	sess.AggregateTokenPresenceKnown = true
+	var snapshots usagefacts.ClaudeOutput
 	for i, m := range messages {
 		if err := ContextErrEvery(ctx, i); err != nil {
 			return err
 		}
 		if m.HasOutputTokens {
 			sess.HasTotalOutputTokens = true
-			sess.TotalOutputTokens += m.OutputTokens
+			output := m.OutputTokens
+			if m.ClaudeMessageID != "" {
+				if snapshots == nil {
+					snapshots = make(usagefacts.ClaudeOutput)
+				}
+				output = snapshots.Add(sess.ID, m.ClaudeMessageID, m.ClaudeRequestID,
+					int(usagefacts.ClampPlausibleTokens(int64(output))))
+			}
+			sess.TotalOutputTokens += output
 		}
 		if m.HasContextTokens {
 			sess.HasPeakContextTokens = true

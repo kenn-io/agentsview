@@ -394,7 +394,7 @@ func (store *Project) UpsertSessionWithProjectIdentity(ctx context.Context,
 	snapshotProject string,
 ) error {
 	_, err := store.upsertSessionWithProjectIdentity(ctx,
-		s, obs, snapshotProject, true, false,
+		s, obs, snapshotProject, true,
 	)
 	return err
 }
@@ -409,7 +409,7 @@ func (store *Project) UpsertSessionPendingContentWithProjectIdentity(ctx context
 	snapshotProject string,
 ) (bool, error) {
 	result, err := store.upsertSessionWithProjectIdentity(ctx,
-		s, obs, snapshotProject, false, true,
+		s, obs, snapshotProject, false,
 	)
 	return result.SourceMissing, err
 }
@@ -418,7 +418,7 @@ func (store *Project) upsertSessionWithProjectIdentity(ctx context.Context,
 	s db.Session,
 	obs export.ProjectIdentityObservation,
 	snapshotProject string,
-	reviveSourceMissing, preserveUsageTotals bool,
+	reviveSourceMissing bool,
 ) (db.SessionUpsertResult, error) {
 	s = store.SessionForStorage(s)
 	if err := store.RequireWritable(); err != nil {
@@ -467,7 +467,6 @@ func (store *Project) upsertSessionWithProjectIdentity(ctx context.Context,
 	result, err := db.UpsertSessionExec(ctx, tx,
 		s,
 		reviveSourceMissing,
-		preserveUsageTotals,
 	)
 	if err != nil {
 		return db.SessionUpsertResult{}, err

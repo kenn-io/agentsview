@@ -1,7 +1,6 @@
 package db
 
 import (
-	"context"
 	"encoding/json/v2"
 	"fmt"
 
@@ -96,44 +95,4 @@ func ReplaceSessionUsageTotalTx(
 		return fmt.Errorf("writing session total for %s: %w", sessionID, err)
 	}
 	return planUsageChangedTx(tx, sessionID, enqueueArtifact)
-}
-
-// FinalizeSessionUsageAndDataVersion commits one session's parsed output
-// total together with its agent-reported usage total and parser data_version
-// in the same transaction. Pending-content upserts leave the previous output
-// total in place, so a failed write keeps the old total and old version
-// paired; readers of pre-fix sessions never subtract duplicate snapshots
-// from an already corrected total.
-func (db *DB) FinalizeSessionUsageAndDataVersion(
-	ctx context.Context, sessionID string, totalOutputTokens int,
-	hasTotalOutputTokens bool, t *SessionUsageTotal, dataVersion int,
-) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-
-	tx, err := db.Writer().Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning session usage finalization tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
-		return err
-	}
-	if err := ReplaceSessionUsageTotalTx(tx, sessionID, t, true); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE sessions SET
-			total_output_tokens = ?,
-			has_total_output_tokens = ?,
-			data_version = ?,
-			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ?`,
-		totalOutputTokens, hasTotalOutputTokens, dataVersion, sessionID,
-	); err != nil {
-		return fmt.Errorf(
-			"setting total and data_version for %s: %w", sessionID, err,
-		)
-	}
-	return tx.Commit()
 }

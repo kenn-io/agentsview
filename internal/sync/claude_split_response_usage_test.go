@@ -28,8 +28,8 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 	split := func(requestID string) []record {
 		return []record{
 			{kind: "prompt"},
-			{kind: "thinking", messageID: "msg_split", requestID: requestID, output: 460},
-			{kind: "tool_a", messageID: "msg_split", requestID: requestID, output: 460},
+			{kind: "thinking", messageID: "msg_split", requestID: requestID, output: 329},
+			{kind: "tool_a", messageID: "msg_split", requestID: requestID, output: 329},
 			{kind: "result"},
 			{kind: "tool_b", messageID: "msg_split", requestID: requestID, output: 460},
 			{kind: "text", messageID: "msg_final", requestID: strings.ToUpper(requestID), output: 5},

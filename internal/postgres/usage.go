@@ -1453,9 +1453,7 @@ func (s *Store) GetSessionUsage(
 	seen := make(map[activity.UsageDedupToken]struct{})
 	for i, r := range usageRows {
 		if !snapshotMask[i] {
-			if sess.DataVersion < db.ClaudeSplitResponseDataVersion {
-				deduplicatedOutputTokens += snapshotRows[i].OutputTokens
-			}
+			deduplicatedOutputTokens += snapshotRows[i].OutputTokens
 			continue
 		}
 		if !activity.KeepSessionUsageRow(seen, r.UsageIdentity()) {
@@ -1522,11 +1520,10 @@ func (s *Store) GetSessionUsage(
 	}
 
 	out := &usagedb.SessionUsage{
-		SessionID: sess.ID,
-		Agent:     sess.Agent,
-		Project:   sess.Project,
-		TotalOutputTokens: usagedb.SessionOutputTotalForUsage(
-			sess.TotalOutputTokens, deduplicatedOutputTokens, sess.DataVersion),
+		SessionID:         sess.ID,
+		Agent:             sess.Agent,
+		Project:           sess.Project,
+		TotalOutputTokens: usagedb.SessionOutputTotalForUsage(sess.TotalOutputTokens, deduplicatedOutputTokens, sess.DataVersion),
 		PeakContextTokens: sess.PeakContextTokens,
 		HasTokenData: sess.HasTotalOutputTokens ||
 			sess.HasPeakContextTokens,

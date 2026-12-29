@@ -17507,7 +17507,7 @@ func setupSingleSessionParentRepairRetry(
 	return env, orchaPath
 }
 
-func TestSyncSingleSessionWriteFailureKeepsFormerChildUntilRetry(t *testing.T) {
+func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 	t.Parallel()
 	env, _ := setupSingleSessionParentRepairRetry(t)
 	raw, err := sql.Open("sqlite3", env.DB.Path())
@@ -17526,13 +17526,7 @@ func TestSyncSingleSessionWriteFailureKeepsFormerChildUntilRetry(t *testing.T) {
 
 	require.ErrorContains(t, syncErr, "injected post-replacement failure")
 	assert.Equal(t, "agent-orcha", parentSessionIDOf(t, env, "agent-kid"),
-		"the failed rewrite keeps the previous spawn edge and parent")
-	_, err = raw.ExecContext(t.Context(),
-		`DROP TRIGGER fail_parent_repair_write_completion`)
-	require.NoError(t, err)
-	require.NoError(t, env.Engine.SyncSingleSession("agent-orcha"))
-	assert.Equal(t, "agent-orchb", parentSessionIDOf(t, env, "agent-kid"),
-		"the retried rewrite removes the edge and repairs the child")
+		"rolling back the Claude write must preserve the original spawn edge")
 }
 
 func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T) {

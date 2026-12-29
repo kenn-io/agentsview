@@ -191,7 +191,7 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	278: {parser.AgentQwenPaw},
 	279: {parser.AgentCline, parser.AgentGoose, parser.AgentForge, parser.AgentRooCode, parser.AgentZCode, parser.AgentKiloLegacy, parser.AgentQwen, parser.AgentCopilot},
 	280: {parser.AgentQwen},
-	281: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, // Omit inherited Codex fork usage-only counts.
+	281: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	282: {parser.AgentCrush, parser.AgentDeepSeekHarness},
 	283: {
 		parser.AgentIflow, parser.AgentAntigravity, parser.AgentAntigravityCLI, parser.AgentGemini,
@@ -203,8 +203,8 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	287: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
 	288: {parser.AgentForge, parser.AgentDeepSeekTUI},
 	289: {parser.AgentClaude, parser.AgentCodex},
-	290: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, // Count a tool-result-split Claude response once in session token totals.
-	291: {},                                                                                 // No parser output changes; keeps the stale reparse marker above the split-response dedupe version.
+	290: {}, // Reserved for the retry marker. No parser shipped at 290.
+	291: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -227,6 +227,9 @@ var DataVersionSessionScopes = map[int]string{
 	275: TranscriptContains("bashExecution"),
 	281: TranscriptContains("history_base"),
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
+	291: `EXISTS (SELECT 1 FROM messages
+		WHERE session_id = sessions.id AND claude_message_id != '' AND has_output_tokens != 0
+		GROUP BY claude_message_id, claude_request_id HAVING COUNT(*) > 1)`,
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

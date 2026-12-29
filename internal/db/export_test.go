@@ -10,10 +10,6 @@ import (
 // The names below let tests in package db_test reach private parts of the core.
 
 const (
-	ClaudeOutputBeforeOrdinalGroupForTest             = claudeOutputBeforeOrdinalGroup
-	ClaudeOutputBeforeOrdinalSelectForTest            = claudeOutputBeforeOrdinalSelect
-	ClaudeResponseOutputMaximaGroupForTest            = claudeResponseOutputMaximaGroup
-	ClaudeResponseOutputMaximaSelectForTest           = claudeResponseOutputMaximaSelect
 	ArtifactLocalInstallationStateKeyForTest          = artifactLocalInstallationStateKey
 	AttachToolCallBatchSizeForTest                    = attachToolCallBatchSize
 	AuditAutomatedMatchingHashSQLForTest              = auditAutomatedMatchingHashSQL
@@ -145,10 +141,6 @@ func MaterializedSubstringFilterForTest(sessions string, rows int64) SubstringFi
 
 // PRLinksBackfillBatchSizeForTest is a function because TestMain changes the size.
 func PRLinksBackfillBatchSizeForTest() int { return prLinksBackfillBatchSize }
-
-func SetClaudeResponseOutputMaximaChunkForTest(n int) (restore func()) {
-	return swapForTest(&claudeResponseOutputMaximaChunk, n)
-}
 
 func SetBulkImportWALAutocheckpointBytesForTest(n int) (restore func()) {
 	return swapForTest(&bulkImportWALAutocheckpointBytes, n)
