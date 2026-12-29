@@ -198,18 +198,11 @@ func TestWatcherDiagnosticsPreservePostSyncError(t *testing.T) {
 
 func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		run      func(*Engine, func() error) error
-		wantKind string
+		name string
+		run  func(*Engine, func() error) error
 	}{
-		{name: "blocking", run: (*Engine).RunExclusive, wantKind: "sync.TestMaintenanceLockOwnersAppearInWaitingDiagnostics."},
-		{name: "startup", run: func(e *Engine, work func() error) error {
-			return e.RunStartupMaintenance(t.Context(), func() error {
-				e.NameExclusiveWork("project_identity_backfill")
-				return work()
-			})
-		}, wantKind: "project_identity_backfill"},
-		{name: "try lock", run: (*Engine).TryRunExclusive, wantKind: "sync.(*Engine).TryRunExclusive"},
+		{name: "blocking", run: (*Engine).RunExclusive},
+		{name: "try lock", run: (*Engine).TryRunExclusive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := testutil.CaptureLog(t)
@@ -236,11 +229,9 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 			ownerID, err := strconv.ParseUint(records[0]["active_operation"], 10, 64)
 			require.NoError(t, err)
 			require.NotZero(t, ownerID, "every engine lock owner must register an operation")
-			if tc.name == "blocking" {
-				// The Go compiler numbers the closure that calls RunExclusive.
-				assert.True(t, strings.HasPrefix(records[0]["active_kind"], tc.wantKind), records[0]["active_kind"])
-				tc.wantKind = records[0]["active_kind"]
-			}
+			// The compiler numbers the closure that called the lock helper.
+			kind := records[0]["active_kind"]
+			assert.True(t, strings.HasPrefix(kind, "sync.TestMaintenanceLockOwnersAppearInWaitingDiagnostics."), kind)
 			assert.Equal(t, map[string]string{
 				"operation": strconv.FormatUint(waiter.id, 10), "kind": "reconciliation", "agent": "all",
 				"roots": "0", "paths": "0", "lost_events": "false", "full": "false",
@@ -249,11 +240,57 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 				"error": "false", "pass": "0", "pages": "0", "sources_done": "0",
 				"sources_total": "0", "total_known": "false", "updated": "0",
 				"unchanged": "0", "errors": "0", "deferred": "0",
-				"active_operation": strconv.FormatUint(ownerID, 10), "active_kind": tc.wantKind,
+				"active_operation": strconv.FormatUint(ownerID, 10), "active_kind": kind,
 				"active_running": "duration",
 			}, records[0])
 		})
 	}
+}
+
+func TestStartupBackfillLockOwner(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.ReleaseStartupMaintenance()
+	database.Mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- engine.RunStartupProjectIdentityBackfill(t.Context()) }()
+	defer func() {
+		database.Mu.Unlock()
+		require.NoError(t, <-done)
+	}()
+	require.Eventually(t, func() bool {
+		owner := engine.syncMu.owner.Load()
+		return owner != nil && owner.kind == "project_identity_backfill"
+	}, 5*time.Second, time.Millisecond)
+	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
+	defer waiter.finish(t.Context(), nil)
+	waiter.writeLog(t.Context(), "heartbeat", nil)
+	assert.Contains(t, logs.Take(), "active_kind=project_identity_backfill")
+}
+
+func TestHoldExclusiveCtxReportsLockOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := testutil.CaptureLog(t)
+		engine := bareEngine(&Engine{})
+		engine.syncMu.Lock()
+		done := make(chan error, 1)
+		go func() {
+			release, err := engine.HoldExclusiveCtx(t.Context())
+			if err == nil {
+				release()
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		time.Sleep(syncOperationHeartbeatInterval)
+		synctest.Wait()
+		output := logs.Take()
+		engine.syncMu.Unlock()
+		require.NoError(t, <-done)
+		assert.Contains(t, output, "active_kind=sync.TestHoldExclusiveCtxReportsLockOwner.")
+	})
 }
 
 func TestCodexRetryLogLockOwner(t *testing.T) {

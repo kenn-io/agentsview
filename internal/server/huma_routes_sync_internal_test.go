@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -42,6 +43,7 @@ import (
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type syncRouteFixture struct {
@@ -1554,6 +1556,30 @@ func TestSyncEngineForLocalReusesNoSyncEngineConcurrently(t *testing.T) {
 	require.NotNil(t, engines[0])
 	for _, engine := range engines[1:] {
 		assert.Same(t, engines[0], engine)
+	}
+}
+
+func TestArchiveWriteLockOwner(t *testing.T) {
+	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	srv := &Server{engine: engine}
+	logs := testutil.CaptureLog(t)
+	for _, run := range []func(context.Context, func() error) error{srv.tryArchiveWrite, srv.SerializeArchiveWrite} {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan error, 1)
+			err := run(t.Context(), func() error {
+				go func() {
+					done <- engine.RunExclusiveCtx(t.Context(), func() error { return nil })
+				}()
+				synctest.Wait()
+				time.Sleep(30 * time.Second)
+				synctest.Wait()
+				assert.Contains(t, logs.Take(), "active_kind=server.TestArchiveWriteLockOwner.")
+				return nil
+			})
+			require.NoError(t, err)
+			require.NoError(t, <-done)
+		})
 	}
 }
 

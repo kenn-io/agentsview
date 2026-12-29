@@ -3399,6 +3399,16 @@ func (e *Engine) RunStartupMaintenance(
 	return e.RunExclusive(work)
 }
 
+// RunStartupProjectIdentityBackfill identifies the startup job to waiting saves.
+func (e *Engine) RunStartupProjectIdentityBackfill(ctx context.Context) error {
+	return e.RunStartupMaintenance(ctx, func() error {
+		owner := *e.syncMu.owner.Load()
+		owner.kind = "project_identity_backfill"
+		e.syncMu.owner.Store(&owner)
+		return e.BackfillProjectIdentitySnapshots(ctx)
+	})
+}
+
 func (e *Engine) awaitStartupMaintenance(ctx context.Context) error {
 	if e.startupMaintenanceReady != nil {
 		select {
@@ -3477,14 +3487,6 @@ func (e *Engine) RunExclusive(work func() error) error {
 	return work()
 }
 
-// NameExclusiveWork names the current holder in waiting syncs' logs.
-// Call it inside RunExclusive work with a fixed operation name.
-func (e *Engine) NameExclusiveWork(name string) {
-	owner := *e.syncMu.owner.Load()
-	owner.kind = syncOperationKind(name)
-	e.syncMu.owner.Store(&owner)
-}
-
 // RunExclusiveCtx is RunExclusive for a caller that must stop waiting for the
 // lock when ctx ends, such as a push holding the daemon's push turn. It
 // returns ctx.Err() without running work if ctx ends before the lock is free.
@@ -3511,10 +3513,16 @@ func (e *Engine) runExclusiveCtx(ctx context.Context, kind syncOperationKind, wo
 
 // HoldExclusiveCtx holds the archive lock until the returned function is called.
 func (e *Engine) HoldExclusiveCtx(ctx context.Context) (func(), error) {
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "remote_import"})
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
+		op.finish(ctx, err)
 		return nil, err
 	}
-	return e.syncMu.Unlock, nil
+	op.acquiredLock()
+	return func() {
+		op.finish(ctx, nil)
+		e.syncMu.Unlock()
+	}, nil
 }
 
 // ErrSyncInProgress reports that non-blocking foreground sync coordination

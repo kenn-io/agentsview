@@ -33,7 +33,11 @@ func TestMaintenanceStepsThatHoldTheWriter(t *testing.T) {
 	assert.NotContains(t, output.String(), "archive writer")
 	*after = 0
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
-	for _, want := range []string{`step=idx_messages_reporting_hour`, `step=idx_sessions_parent`, "RunDeferredMaintenance"} {
+	for _, want := range []string{
+		"step=idx_messages_reporting_hour", "step=idx_sessions_parent", "RunDeferredMaintenance",
+		"step=backfill_tool_call_fields", "step=backfill_commit_links", "step=repair_token_coverage",
+		"step=backfill_session_git_branch", "step=dedupe_dialogue",
+	} {
 		assert.Contains(t, output.String(), want)
 	}
 	output.Reset()
@@ -45,10 +49,10 @@ func TestNoticeWhileCallbacksHoldTheWriter(t *testing.T) {
 	d := coretest.Open(t)
 	synctest.Test(t, func(t *testing.T) {
 		output := coretest.CaptureLog(t)
-		err := db.RunDeferredWriterStepForTest(d, t.Context(), func(*db.WriteHandle) error {
+		err := db.RunDeferredWriterStepForTest(d, t.Context(), "startup_repair", func(*db.WriteHandle) error {
 			time.Sleep(6 * time.Second)
 			synctest.Wait()
-			assert.Contains(t, output.String(), "archive writer still held after 5s")
+			assert.Contains(t, output.String(), "archive writer still held after 5s: step=startup_repair")
 			assert.Contains(t, output.String(), "runDeferredWriterStep")
 			assert.NotContains(t, output.String(), "held for")
 			return nil

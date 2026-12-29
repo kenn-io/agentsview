@@ -53,6 +53,14 @@ func (m *writerMutex) LockFrom(callers []uintptr) {
 	m.state.Unlock()
 }
 
+// nameHold labels the entire acquisition, including the handoff from lockctx.
+// Call it before any work starts. Later setStep calls time individual phases.
+func (m *writerMutex) nameHold(name string) {
+	m.state.Lock()
+	m.hold.step = name
+	m.state.Unlock()
+}
+
 // setStep names work that shares a call site or a lock acquisition.
 func (m *writerMutex) setStep(name string) {
 	m.state.Lock()

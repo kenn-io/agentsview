@@ -17,7 +17,7 @@ func ensureAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
 
 func (db *DB) refreshStatistics(ctx context.Context) error {
 	// An interrupted index build would have to start over from scratch.
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "analytics_index", func(w *WriteHandle) error {
 		return buildAnalyticsIndexLocked(ctx, w)
 	}); err != nil {
 		return err
@@ -51,6 +51,7 @@ func buildAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
 }
 
 func optimizeStatisticsLocked(ctx context.Context, w *WriteHandle) error {
+	defer w.owner.Mu.setStep("")
 	// An interrupted optimize can leave the writer using rolled-back
 	// statistics, causing SQLite to skip those tables on retry.
 	if err := reloadStatisticsLocked(ctx, w); err != nil {
