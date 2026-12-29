@@ -30,6 +30,8 @@ type OpenCodeSessionMeta struct {
 	SessionID   string
 	VirtualPath string
 	FileMtime   int64
+	// ReplyMtime is the save time of the newest finished reply in nanoseconds.
+	ReplyMtime int64
 	// CompositeMtime reports that FileMtime is the per-session composite
 	// (see openCodeCompositeMtimeExpr) rather than the session row's own
 	// time_updated. When true the fingerprint omits the shared container's
@@ -40,13 +42,8 @@ type OpenCodeSessionMeta struct {
 	// child row counts, so a deletion that leaves the watermark untouched
 	// still changes it. Empty when the container has no composite support.
 	ChildDigest string
-	// WatermarkOnly reports that FileMtime is only the session-row watermark
-	// (session.time_updated, no child tables) and ChildDigest is
-	// deliberately unresolved. Changed-path listings use this bounded form so
-	// a watcher event does not scan every child row in the container; the
-	// engine skips such a source when its stored composite watermark already
-	// covers the carried value, and resolves the full composite and digest
-	// through the indexed per-session lookup otherwise.
+	// WatermarkOnly means the child digest is unresolved. FileMtime carries
+	// the session timestamp or, for a newly finished reply, its save time.
 	WatermarkOnly bool
 }
 
@@ -126,8 +123,7 @@ func OpenCodeSessionChildLookups() int64 {
 	return openCodeSessionChildLookups.Load()
 }
 
-// ListOpenCodeSessionWatermarkMeta is the materialized form of
-// ForEachOpenCodeSessionWatermarkMeta.
+// ListOpenCodeSessionWatermarkMeta lists session timestamps without reading children.
 func ListOpenCodeSessionWatermarkMeta(
 	ctx context.Context, dbPath string,
 ) ([]OpenCodeSessionMeta, error) {
@@ -142,31 +138,19 @@ func ListOpenCodeSessionWatermarkMeta(
 	return metas, err
 }
 
-// ForEachOpenCodeSessionWatermarkMeta streams session rows carrying only the
-// session-row watermark: session.time_updated,
-// touching no child tables. A watcher event on a shared container must not
-// pay a whole-archive child scan to find the one session that changed, so
-// changed-path classification lists sessions through this bounded form and
-// leaves the full composite and child digest to the indexed per-session
-// lookup, which the engine runs only for sessions it cannot skip against
-// their stored watermark. A child edit or project rename that leaves the
-// session row untouched waits for a complete check (see the change-detection
-// entry in docs/internal/session-format-sources.md). Legacy containers without
-// composite support keep the full listing; their conservative
-// container-size fingerprint must not be bypassed by a watermark-only skip.
-//
-// This listing scans the session table once and that scan is O(session
-// count) by design: OpenCode's schema indexes neither time_updated column,
-// and the schema is not ours to alter, so any sound candidate selection
-// must read every session row. The rows are few and fixed-width (one per
-// session, no transcript bytes), which is what makes this the bounded form
-// — the quantities that previously scaled with the archive were the child
-// tables (two orders of magnitude more rows) and the per-event
-// materialization downstream, and both are now bounded by the changed
-// batch.
-func ForEachOpenCodeSessionWatermarkMeta(
-	ctx context.Context,
-	dbPath string,
+// ForEachOpenCodeSessionWatermarkMeta streams session timestamps without reading children.
+func ForEachOpenCodeSessionWatermarkMeta(ctx context.Context, dbPath string, yield func(OpenCodeSessionMeta) error) error {
+	return forEachOpenCodeSessionWatermarkMeta(ctx, dbPath, false, yield)
+}
+
+// Bound message reads per watcher event to sessions updated in the last 24 hours.
+const openCodeReplyWindowSeconds = 24 * 60 * 60
+
+// A failed or interrupted turn can finish without updating the session.
+// Only watchers with stored timestamps can distinguish a new reply from
+// one already archived. Other listings need just the session timestamp.
+func forEachOpenCodeSessionWatermarkMeta(
+	ctx context.Context, dbPath string, checkReplies bool,
 	yield func(OpenCodeSessionMeta) error,
 ) error {
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
@@ -190,10 +174,30 @@ func ForEachOpenCodeSessionWatermarkMeta(
 	if err != nil {
 		return err
 	}
+	replyTime := "0"
+	if checkReplies && composite {
+		indexed, err := openCodeTableIndexesColumns(ctx, db, "message", "session_id", "time_created")
+		if err != nil {
+			return err
+		}
+		if indexed {
+			// A queued prompt can be newer than the reply that just finished.
+			replyTime = fmt.Sprintf(`CASE WHEN s.time_updated >= (CAST(strftime('%%s','now') AS INTEGER) - %d) * 1000
+				THEN COALESCE((SELECT time_updated FROM message
+				WHERE session_id = s.id AND CASE WHEN json_valid(data)
+					THEN json_extract(data, '$.time.completed') END IS NOT NULL
+				ORDER BY time_created DESC, id DESC LIMIT 1), 0)
+				ELSE 0 END`, openCodeReplyWindowSeconds)
+		}
+	}
 	var queries []string
 	for _, table := range tables {
 		from := openCodeSessionFrom(table, idle, migration)
-		query := "SELECT s.id, " + openCodeSessionRowWatermarkExpr + " FROM " + from + " s"
+		reply := "0"
+		if table == "session" {
+			reply = replyTime
+		}
+		query := "SELECT s.id, " + openCodeSessionRowWatermarkExpr + ", " + reply + " FROM " + from + " s"
 
 		if table == "session" && len(tables) == 2 {
 			query += " WHERE NOT EXISTS (SELECT 1 FROM session_v2 WHERE id = s.id)"
@@ -212,8 +216,8 @@ func ForEachOpenCodeSessionWatermarkMeta(
 
 	for rows.Next() {
 		var id string
-		var watermark int64
-		if err := rows.Scan(&id, &watermark); err != nil {
+		var watermark, reply int64
+		if err := rows.Scan(&id, &watermark, &reply); err != nil {
 			return fmt.Errorf(
 				"scanning opencode session watermark: %w", err,
 			)
@@ -223,6 +227,7 @@ func ForEachOpenCodeSessionWatermarkMeta(
 			SessionID:      id,
 			VirtualPath:    dbPath + "#" + id,
 			FileMtime:      watermark * 1_000_000,
+			ReplyMtime:     reply * 1_000_000,
 			CompositeMtime: composite,
 			WatermarkOnly:  composite,
 		}); err != nil {
@@ -965,7 +970,6 @@ const openCodeSessionCompositeMtimeExpr = `MAX(s.time_updated,
 const openCodeSessionCompositeMtimeJoins = `
 	LEFT JOIN project pr ON pr.id = s.project_id`
 
-// Watcher listings read only session rows, regardless of transcript size.
 const openCodeSessionRowWatermarkExpr = `s.time_updated`
 
 // openCodeCompositeMtimeSupportedCached reports whether this container's schema
@@ -1017,7 +1021,7 @@ func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, erro
 		if err != nil || !has {
 			return false, err
 		}
-		indexed, err := openCodeTableIndexesColumn(ctx, db, "session_message", "session_id")
+		indexed, err := openCodeTableIndexesColumns(ctx, db, "session_message", "session_id")
 		if err != nil || !indexed {
 			return false, err
 		}
@@ -1037,7 +1041,7 @@ func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, erro
 		if err != nil || !has {
 			return false, err
 		}
-		indexed, err := openCodeTableIndexesColumn(ctx, db, table, "session_id")
+		indexed, err := openCodeTableIndexesColumns(ctx, db, table, "session_id")
 		if err != nil || !indexed {
 			return false, err
 		}
@@ -1045,16 +1049,16 @@ func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, erro
 	return true, nil
 }
 
-// openCodeTableIndexesColumn reports whether table has an index whose leftmost
-// column is column, which is what makes a WHERE column = ? lookup a seek.
-func openCodeTableIndexesColumn(ctx context.Context,
-	db *sql.DB, table, column string,
+// openCodeTableIndexesColumns checks for an index starting with columns in order.
+func openCodeTableIndexesColumns(ctx context.Context,
+	db *sql.DB, table string, columns ...string,
 ) (bool, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT 1 FROM pragma_index_list(?) il
 		 JOIN pragma_index_info(il.name) ii
-		 WHERE ii.seqno = 0 AND ii.name = ?`,
-		table, column,
+		 WHERE il.partial = 0 AND ii.seqno < ?
+		 GROUP BY il.name HAVING group_concat(ii.name ORDER BY ii.seqno) = ?`,
+		table, len(columns), strings.Join(columns, ","),
 	)
 	if err != nil {
 		return false, fmt.Errorf(

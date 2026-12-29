@@ -106,15 +106,14 @@ type openCodeProviderSpec struct {
 	format     parser.OpenCodeFormat
 	dbName     string
 	listSQLite func(context.Context, string) ([]OpenCodeSessionMeta, error)
-	// listSQLiteWatermark is the bounded changed-path form of listSQLite: it
-	// carries only the session-row watermark and no child digest, so a
-	// watcher event on the shared container never scans the child tables.
+	// listSQLiteWatermark is the bounded form of listSQLite for changed paths
+	// without stored freshness. It carries only the session-row watermark and
+	// no child digest, and reads no child tables.
 	listSQLiteWatermark func(context.Context, string) ([]OpenCodeSessionMeta, error)
 	streamSQLite        func(context.Context, string, func(OpenCodeSessionMeta) error) error
-	// streamSQLiteWatermark is the bounded trusted-container form of
-	// streamSQLite, used by streamed reconciliation discovery for containers
-	// the engine's container gate will skip wholesale.
-	streamSQLiteWatermark func(context.Context, string, func(OpenCodeSessionMeta) error) error
+	// streamSQLiteWatermark also checks finished replies when the watcher
+	// supplies stored freshness. Reconciliation only needs session rows.
+	streamSQLiteWatermark func(context.Context, string, bool, func(OpenCodeSessionMeta) error) error
 	sourceMtime           func(context.Context, string) (int64, error)
 	relabel               func(*parser.ParsedSession)
 }
@@ -129,7 +128,7 @@ func OpenCodeProviderSpecForAgent(agent parser.AgentType) openCodeProviderSpec {
 			listSQLite:            ListOpenCodeSessionMeta,
 			listSQLiteWatermark:   ListOpenCodeSessionWatermarkMeta,
 			streamSQLite:          ForEachOpenCodeSessionMeta,
-			streamSQLiteWatermark: ForEachOpenCodeSessionWatermarkMeta,
+			streamSQLiteWatermark: forEachOpenCodeSessionWatermarkMeta,
 			sourceMtime:           OpenCodeSourceMtime,
 		}
 	case parser.AgentKilo:
@@ -188,12 +187,12 @@ func streamOpenCodeSessionMetaAs(
 
 func streamOpenCodeSessionWatermarkMetaAs(
 	virtualPath func(string, string) string,
-) func(context.Context, string, func(OpenCodeSessionMeta) error) error {
+) func(context.Context, string, bool, func(OpenCodeSessionMeta) error) error {
 	return func(
-		ctx context.Context, dbPath string, yield func(OpenCodeSessionMeta) error,
+		ctx context.Context, dbPath string, checkReplies bool, yield func(OpenCodeSessionMeta) error,
 	) error {
-		return ForEachOpenCodeSessionWatermarkMeta(
-			ctx, dbPath,
+		return forEachOpenCodeSessionWatermarkMeta(
+			ctx, dbPath, checkReplies,
 			func(meta OpenCodeSessionMeta) error {
 				meta.VirtualPath = virtualPath(dbPath, meta.SessionID)
 				return yield(meta)
@@ -311,11 +310,13 @@ type OpenCodeFormatSource struct {
 	// ChildDigest carries the deletion-sensitive per-session identity into
 	// Fingerprint.Hash.
 	ChildDigest string
-	// WatermarkOnly marks MTimeNS as only the session-row watermark from a
+	// WatermarkOnly marks MTimeNS as a session or reply timestamp from a
 	// bounded changed-path listing (see OpenCodeSessionMeta.WatermarkOnly).
 	// The engine may skip such a source against its stored composite
 	// watermark without resolving the child digest.
 	WatermarkOnly bool
+	// ReplyListed means a watcher listing found a finished-reply time.
+	ReplyListed bool
 }
 
 const (
@@ -516,7 +517,9 @@ func (s OpenCodeFormatSourceSet) discoverRootEach(
 		if s.containerListsWatermarkOnly != nil &&
 			s.containerListsWatermarkOnly(dbPath) &&
 			s.spec.streamSQLiteWatermark != nil {
-			stream = s.spec.streamSQLiteWatermark
+			stream = func(ctx context.Context, path string, yield func(OpenCodeSessionMeta) error) error {
+				return s.spec.streamSQLiteWatermark(ctx, path, false, yield)
+			}
 		}
 		err := stream(ctx, dbPath, func(meta OpenCodeSessionMeta) error {
 			if storageIDs != nil {
@@ -1115,7 +1118,7 @@ func (s OpenCodeFormatSourceSet) Fingerprint(
 			return parser.SourceFingerprint{}, err
 		}
 		// Adopt the looked-up watermark alongside the digest: a
-		// watermark-only source carries the session-row watermark, which can
+		// watermark-only source carries a session or reply timestamp, which can
 		// sit below the composite the digest folds in. The stored MTimeNS
 		// must always be the composite, or the next full-discovery pass
 		// would see a mismatched watermark and re-parse an unchanged session.
@@ -1198,7 +1201,7 @@ func sourceCarriedChildDigest(source parser.SourceRef) string {
 	return ""
 }
 
-// SourceWatermarkOnlyMTimeNS returns the carried session-row watermark for a
+// SourceWatermarkOnlyMTimeNS returns the carried session or reply timestamp for a
 // shared-container source listed by a watermark-only changed-path scan, and
 // whether the source is such a listing. Full-discovery sources carry the
 // composite watermark and child digest instead and report false, as do
@@ -1326,7 +1329,7 @@ func OpenCodeCompositeFingerprint(source parser.SourceRef) (parser.SourceFingerp
 }
 
 // changedWatermarkSources answers a shared-container change event with only
-// the members whose carried session-row watermark is not already covered by
+// the members whose session or newest finished reply is not covered by
 // the caller's stored freshness. The watermark listing streams in ascending
 // virtual-path order and the stored side arrives through a paged cursor in
 // the same order, so peak memory is one stored page plus the changed batch —
@@ -1343,21 +1346,24 @@ func (s OpenCodeFormatSourceSet) changedWatermarkSources(
 ) ([]parser.SourceRef, error) {
 	cursor := sourceset.StoredMemberFreshnessCursor{Pager: freshness}
 	var sources []parser.SourceRef
-	err := s.spec.streamSQLiteWatermark(ctx, dbPath, func(meta OpenCodeSessionMeta) error {
+	err := s.spec.streamSQLiteWatermark(ctx, dbPath, true, func(meta OpenCodeSessionMeta) error {
 		if _, exists := storageIDs[meta.SessionID]; exists {
 			return nil
 		}
 		if meta.WatermarkOnly && !cursor.Failed {
-			covered, err := cursor.Covers(ctx, meta.VirtualPath, meta.FileMtime)
+			row, found, err := cursor.Lookup(ctx, meta.VirtualPath)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
 				cursor.Failed = true
-			} else if covered {
+			} else if found && (row.Suppressed ||
+				(meta.FileMtime <= row.CoveredThroughNS && meta.ReplyMtime <= row.MTimeNS)) {
 				return nil
 			}
 		}
+		// The per-source check also needs the reply time when paging fails.
+		meta.FileMtime = max(meta.FileMtime, meta.ReplyMtime)
 		source, ok := s.sqliteSourceRefFromMeta(root, meta)
 		if !ok {
 			return nil
@@ -1403,7 +1409,7 @@ func (s OpenCodeFormatSourceSet) sqliteSourceRefFromMeta(
 		src.MTimeNS = meta.FileMtime
 		src.CompositeMTime = meta.CompositeMtime
 		src.ChildDigest = meta.ChildDigest
-		src.WatermarkOnly = meta.WatermarkOnly
+		src.WatermarkOnly, src.ReplyListed = meta.WatermarkOnly, meta.ReplyMtime > 0
 		ref.Opaque = src
 	}
 	return ref, true

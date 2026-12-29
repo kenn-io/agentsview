@@ -137,12 +137,8 @@ func OpenCodeContainerPathForChangedPathEvent(
 }
 
 // StoredMemberFreshnessPager pages stored freshness for one shared container
-// in ascending virtual-path order, translating each folded row into the
-// coverage authority the provider's changed-path merge consumes: a listed
-// member whose carried session-row watermark is at or below the row's
-// covered-through watermark is provably unchanged and is omitted from the
-// listing, so a one-session write flows one candidate into the sync pipeline
-// while peak memory stays one page — never the container's full membership.
+// in ascending virtual-path order. OpenCode compares session timestamps
+// against CoveredThroughNS and finished replies against the composite MTimeNS.
 //
 // The covered-through watermark is the session metadata watermark
 // recovered from the stored child digest (storedSessionRowWatermarkNS),
@@ -154,10 +150,11 @@ func OpenCodeContainerPathForChangedPathEvent(
 // merge's absent-row rule.
 //
 // A project move or child edit can leave the session timestamp unchanged.
-// Both can wait until the daily audit. A restart or manual sync can reuse
-// the last complete check for five minutes, even after a project move.
-// OpenCode has no 15-minute reconciliation pass. Actively
-// watched sessions also poll the per-session composite for child edits.
+// Except for a newly finished reply, both can wait until the daily audit.
+// A restart or manual sync can reuse the last complete check for five
+// minutes, even after a project move. OpenCode has no 15-minute
+// reconciliation pass. Actively watched sessions also poll the per-session
+// composite for child edits.
 func (fp *Processor) StoredMemberFreshnessPager(
 	container, idPrefix string,
 	coverage func(sourcedb.VirtualContainerMemberFreshness) (int64, bool),
@@ -200,6 +197,7 @@ func (fp *Processor) StoredMemberFreshnessPager(
 				rows = append(rows, parser.StoredMemberFreshness{
 					Path:             row.Path,
 					CoveredThroughNS: coveredThrough,
+					MTimeNS:          row.MTimeNS,
 					FingerprintHash:  row.Hash,
 				})
 			}
@@ -614,6 +612,10 @@ func (fp *Processor) sqliteContainerSourceFresh(ctx context.Context, file parser
 	// Rehydration keeps the candidate path for archive identity, so gate the
 	// source that the provider resolved for this pass.
 	if file.ProviderSource != nil {
+		// A watcher can see a reply that a trusted session listing missed.
+		if src, ok := file.ProviderSource.Opaque.(opencode.OpenCodeFormatSource); ok && src.ReplyListed {
+			return false
+		}
 		if path := ProviderDiscoveredPath(*file.ProviderSource); path != "" {
 			file.Path = path
 		}
@@ -629,15 +631,9 @@ func (fp *Processor) sqliteContainerSourceFresh(ctx context.Context, file parser
 		return false
 	}
 	current, ok := pass.Captured[dbPath]
-	if !ok || pass.Failed[dbPath] {
-		fp.ContainerMu.Unlock()
-		return false
-	}
-	// A full digest listing is the authoritative verification for this pass.
-	// It must reach the per-session fingerprint path even when a prior
-	// watermark pass promoted the same container state to trusted; otherwise
-	// child-only edits remain hidden behind the container-level skip.
-	if pass.FullDigestListed[dbPath] {
+	// Full digests must reach the per-session check even if a prior
+	// watermark pass trusted the same container state.
+	if !ok || pass.Failed[dbPath] || pass.FullDigestListed[dbPath] {
 		fp.ContainerMu.Unlock()
 		return false
 	}
@@ -656,18 +652,9 @@ func (fp *Processor) sqliteContainerSourceFresh(ctx context.Context, file parser
 }
 
 // watermarkOnlySQLiteSourceFresh reports whether a shared-container session
-// whose source carries only the session-row watermark is already covered by
-// its stored session metadata watermark, compared like-for-like:
-// the stored value is recovered from the persisted child digest, falling
-// back to the stored composite MTimeNS for rows without a parseable digest.
-// A session-row watermark at or below the stored metadata watermark proves
-// the session row did not advance, so the parse is skipped
-// without resolving the child digest. What the watermark cannot see — any
-// child edit or project move that leaves the session row untouched — is
-// deliberately deferred to the next full-discovery pass, whose carried
-// digest still catches it (see StoredMemberFreshnessPager for the full
-// contract). That keeps per-event work bounded by the changed batch instead
-// of the archive.
+// is covered by its stored metadata timestamp. A newly finished reply
+// carries a save time newer than the entire stored composite, so it also
+// clears this check. Other child edits can wait for full discovery.
 func (fp *Processor) watermarkOnlySQLiteSourceFresh(ctx context.Context,
 	source parser.SourceRef,
 	file parser.DiscoveredFile,
