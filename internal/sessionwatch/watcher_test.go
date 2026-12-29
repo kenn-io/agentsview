@@ -3,6 +3,7 @@ package sessionwatch
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -21,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -751,4 +753,129 @@ func TestWatchSourcePersistentError(t *testing.T) {
 		assert.Fail(t, "unexpected update")
 	}
 	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("watch sync error:")), logs.String())
+}
+
+func TestCheckDBForChangesOpenCode(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const id = "opencode:ses_watch"
+	const start = 1700000000000
+	path, seed, writer := opencodefixture.NewDB(t)
+	_, err := writer.ExecContext(ctx, "PRAGMA journal_mode=WAL")
+	require.NoError(t, err)
+	seed.AddProject("proj", "/work/project")
+	seed.AddSession("ses_watch", "proj", "", "Watch", start, start)
+	seed.AddMessage("m1", "ses_watch", start, start, `{"role":"user"}`)
+	seed.AddPart("p1", "m1", "ses_watch", start, start, `{"type":"text","text":"Hello"}`)
+
+	var emitted atomic.Bool
+	archive := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		Emitter:   sync.NotifyTeeEmitter{Notify: func() { emitted.Store(true) }},
+		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {filepath.Dir(path)}},
+		Machine:   "local", Ephemeral: true, DisableFilesystemProjectDiscovery: true,
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, writer.Close())
+	w := New(archive, engine)
+	count, version, ok := archive.GetSessionVersion(ctx, id)
+	require.True(t, ok)
+	require.Equal(t, 1, count)
+	source := engine.FindSourceFile(ctx, id)
+	mtime := engine.SourceMtime(ctx, id)
+	require.NotZero(t, mtime)
+	var pending time.Time
+	poll := func() bool {
+		return w.checkDBForChanges(ctx, id, &count, &version, &source, &mtime, &pending, false, nil)
+	}
+	require.False(t, poll())
+	old := time.Unix(start/1000, 0)
+	require.NoError(t, os.Chtimes(path+"-shm", old, old))
+	require.False(t, poll())
+	info, err := os.Stat(path + "-shm")
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().Equal(old), "idle poll rewrote shared memory")
+	require.True(t, pending.IsZero())
+
+	writer, err = sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	seed.DB = writer
+
+	// If the archive watcher got there first, report its update only once.
+	seed.AddMessage("m2", "ses_watch", start+1000, start+1000, `{"role":"assistant"}`)
+	seed.AddPart("p2", "m2", "ses_watch", start+1000, start+1000, `{"type":"text","text":"Reply"}`)
+	emitted.Store(false)
+	require.NoError(t, engine.SyncSingleSessionContext(ctx, id))
+	require.True(t, emitted.Swap(false))
+	require.True(t, poll())
+	require.Equal(t, 2, count)
+	imported := version
+	assert.False(t, poll())
+	require.False(t, pending.IsZero())
+	pending = pending.Add(-time.Second)
+	assert.False(t, poll())
+	assert.Equal(t, imported, version)
+	assert.False(t, emitted.Load())
+	require.True(t, pending.IsZero())
+
+	// A poll can fall between two commits with the same timestamp.
+	const at = start + 2000
+	seed.AddMessage("m3", "ses_watch", at, at, `{"role":"assistant"}`)
+	assert.False(t, poll())
+	seed.AddPart("p3", "m3", "ses_watch", at, at, `{"type":"text","text":"Split reply"}`)
+	require.False(t, pending.IsZero())
+	pending = pending.Add(-time.Second)
+
+	// While replies keep arriving, let the archive watcher batch them.
+	const next = at + 1000
+	seed.AddMessage("m4", "ses_watch", next, next, `{"role":"assistant"}`)
+	seed.AddPart("p4", "m4", "ses_watch", next, next, `{"type":"text","text":"Next reply"}`)
+	emitted.Store(false)
+	require.False(t, poll())
+	require.False(t, emitted.Load())
+	require.Equal(t, 2, count)
+
+	// A new message starts when the original fallback is due. Its text
+	// still needs a follow-up even though the timestamp won't advance.
+	pending = pending.Add(-SyncFallbackDelay)
+	const last = next + 1000
+	seed.AddMessage("m5", "ses_watch", last, last, `{"role":"assistant"}`)
+	require.True(t, poll())
+	require.Equal(t, 4, count)
+	seed.AddPart("p5", "m5", "ses_watch", last, last, `{"type":"text","text":"Last reply"}`)
+	require.False(t, pending.IsZero())
+	pending = pending.Add(-time.Second)
+	assert.True(t, poll())
+	msgs, err := archive.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 5)
+	assert.Equal(t, "Split reply", msgs[2].Content)
+	assert.Equal(t, "Next reply", msgs[3].Content)
+	assert.Equal(t, "Last reply", msgs[4].Content)
+	require.True(t, pending.IsZero())
+	require.False(t, poll())
+
+	// After a pause, the archive watcher sees the empty reply first.
+	// Show its first text while the rest of the reply is still streaming.
+	const resumed = last + 10000
+	seed.AddMessage("m6", "ses_watch", resumed, resumed, `{"role":"assistant"}`)
+	seed.AddPart("p6", "m6", "ses_watch", resumed, resumed, `{"type":"text","text":""}`)
+	require.NoError(t, engine.SyncSingleSessionContext(ctx, id))
+	require.True(t, poll())
+	writeChunk := func(at int64, content string) {
+		t.Helper()
+		_, err := writer.ExecContext(ctx, "UPDATE part SET time_updated=?, data=? WHERE id='p6'", at, content)
+		require.NoError(t, err)
+	}
+	writeChunk(resumed+500, `{"type":"text","text":"First chunk"}`)
+	require.True(t, poll())
+	msgs, err = archive.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 6)
+	assert.Equal(t, "First chunk", msgs[5].Content)
+	writeChunk(resumed+1500, `{"type":"text","text":"First chunk and more"}`)
+	pending = pending.Add(-PollInterval)
+	require.False(t, poll())
 }

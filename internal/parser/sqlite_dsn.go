@@ -46,6 +46,8 @@ func isPermissionErrno(errno syscall.Errno) bool {
 type SqliteReadOptions struct {
 	// Only archive copies that cannot change may skip SQLite locking and WAL reads.
 	StableSnapshot bool
+	// Prefer reading an existing WAL index without rewriting it.
+	ReadOnlySharedMemory bool
 	// Zero preserves the driver's busy timeout rather than overriding it.
 	BusyTimeoutMS int
 }
@@ -73,7 +75,7 @@ func OpenSQLite(path string, options SqliteReadOptions) (*sql.DB, error) {
 	if options.StableSnapshot {
 		return sql.Open("sqlite3", dsn+sqliteImmutableParam)
 	}
-	return sql.OpenDB(sqliteReadConnector{path: path, dsn: dsn}), nil
+	return sql.OpenDB(sqliteReadConnector{path: path, dsn: dsn, readOnlySharedMemory: options.ReadOnlySharedMemory}), nil
 }
 
 const sqliteImmutableParam = "&immutable=1"
@@ -84,19 +86,32 @@ const sqliteImmutableParam = "&immutable=1"
 // such as under a service manager's read-only home, that fails. Without WAL
 // frames or a rollback journal the main file holds exactly the committed
 // data, so the connector then opens it as immutable, which needs neither file.
-type sqliteReadConnector struct{ path, dsn string }
+type sqliteReadConnector struct {
+	path, dsn            string
+	readOnlySharedMemory bool
+}
 
 func (sqliteReadConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
 
+func sqliteOpenNeedsWrite(err error) bool {
+	sqliteErr, _ := errors.AsType[sqlite3.Error](err)
+	return sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly
+}
+
 func (c sqliteReadConnector) Connect(context.Context) (driver.Conn, error) {
+	// Even mode=ro can rewrite -shm and trigger file watchers. Fall back
+	// to the normal open when SQLite needs to create the file.
+	if c.readOnlySharedMemory {
+		if conn, err := c.Driver().Open(c.dsn + "&readonly_shm=1"); !sqliteOpenNeedsWrite(err) {
+			return conn, err
+		}
+	}
 	// Open reads the schema, so it fails when SQLite cannot open the WAL files.
 	conn, err := c.Driver().Open(c.dsn)
-	sqliteErr, _ := errors.AsType[sqlite3.Error](err)
-	needsWrite := sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly
 	// SQLite keeps these files beside the target of a symlink, except on
 	// Windows, where they are beside the link.
 	target, linkErr := filepath.EvalSymlinks(c.path)
-	if !needsWrite || linkErr != nil {
+	if !sqliteOpenNeedsWrite(err) || linkErr != nil {
 		return conn, err
 	}
 	for _, path := range []string{c.path, target} {
