@@ -18,17 +18,19 @@ printf '%s\n' \
     'set -euo pipefail' \
     ': > "${E2E_TEST_FIXTURE_MARKER:?}"' \
     > "$FIXTURE"
-# shellcheck disable=SC2016
-printf '%s\n' \
-    '#!/usr/bin/env bash' \
-    'set -euo pipefail' \
-    'printf '\''%s\n'\'' "$@" > "${E2E_TEST_ARGS:?}"' \
-    'if [[ -n "${E2E_TEST_SERVER_PID:-}" ]]; then' \
-    '    printf '\''%s\n'\'' "$$" > "$E2E_TEST_SERVER_PID.tmp"' \
-    '    mv "$E2E_TEST_SERVER_PID.tmp" "$E2E_TEST_SERVER_PID"' \
-    '    exec sleep 600' \
-    'fi' \
-    > "$SERVER"
+cat > "$SERVER" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+dir="$(dirname "$0")"
+[[ -d "$HOME" && "$HOME" == "$dir/run/"* && "$USERPROFILE" == "$HOME" ]]
+[[ -z "${T3CODE_HOME-}" && -z "${XDG_DATA_HOME-}" && -z "${CLAUDE_PROJECTS_DIR-}" ]]
+printf '%s\n' "$@" > "$dir/server-args"
+if [[ -f "$dir/wait" ]]; then
+    printf '%s\n' "$$" > "$dir/server-pid.tmp"
+    mv "$dir/server-pid.tmp" "$dir/server-pid"
+    exec sleep 600
+fi
+EOF
 chmod +x "$FIXTURE" "$SERVER"
 
 # e2e-server.sh makes its data dir under TMPDIR, which must be empty again once
@@ -40,7 +42,11 @@ common_env=(
     "TMPDIR=$RUN_TMP"
     "E2E_PREBUILT_FIXTURE=$FIXTURE"
     "E2E_PREBUILT_SERVER=$SERVER"
-    "E2E_TEST_ARGS=$ARGS_FILE"
+    "HOME=$TEST_TMP"
+    "USERPROFILE=$TEST_TMP"
+    "T3CODE_HOME=$TEST_TMP/t3"
+    "XDG_DATA_HOME=$TEST_TMP/data"
+    "CLAUDE_PROJECTS_DIR=$TEST_TMP/projects"
     "E2E_TEST_FIXTURE_MARKER=$FIXTURE_MARKER"
 )
 
@@ -107,7 +113,8 @@ run_invalid() {
 run_terminated() {
     local pid_file="$TEST_TMP/server-pid"
     rm -f "$ARGS_FILE" "$FIXTURE_MARKER" "$pid_file"
-    env "${common_env[@]}" "E2E_TEST_SERVER_PID=$pid_file" \
+    touch "$TEST_TMP/wait"
+    env "${common_env[@]}" \
         bash "$ROOT/scripts/e2e-server.sh" > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr" &
     local script_pid=$!
     local tries=0
