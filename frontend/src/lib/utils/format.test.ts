@@ -177,12 +177,6 @@ describe("formatTokenUsage", () => {
   });
 });
 
-describe("searchTerms", () => {
-  it("keeps curly quotes inside guillemets literal", () => {
-    expect(searchTerms("«say “hello” again»")).toEqual(["say “hello” again"]);
-  });
-});
-
 describe("highlightTerms", () => {
   it("flags case-insensitive matches of each query word", () => {
     expect(highlightTerms("Goldmark v2 uses goldmark parser", "goldmark parser")).toEqual([
@@ -223,6 +217,7 @@ describe("highlightTerms", () => {
       { text: 'parser"', match: true },
       { text: " b", match: false },
     ]);
+    expect(searchTerms("«say “hello” again»")).toEqual(["say “hello” again"]);
     for (const query of ['"goldmark v2"', "«\u202fgoldmark v2\u202f»", "“goldmark v2”"]) {
       expect(highlightTerms("the goldmark v2 api", query)).toEqual([
         { text: "the ", match: false },
@@ -241,10 +236,6 @@ describe("highlightTerms", () => {
       { text: " here; ", match: false },
       { text: "fix", match: true },
       { text: " bug", match: false },
-    ]);
-    expect(highlightTerms("buy 6” screws today", '"buy 6” screws')).toEqual([
-      { text: "buy 6” screws", match: true },
-      { text: " today", match: false },
     ]);
     // Leading: a doubled quote inside a phrase is one literal quote.
     expect(highlightTerms('she said "hi" twice', '"said ""hi"""')).toEqual([

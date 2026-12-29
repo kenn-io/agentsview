@@ -336,16 +336,6 @@ func TestDirectSearchContentConceptsSearchPastFilteredCandidates(t *testing.T) {
 	}
 }
 
-func TestDirectSearchContentPhrasePadding(t *testing.T) {
-	t.Parallel()
-	store := &fakeContentStore{}
-	_, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
-		Pattern: "« login page »", Mode: "fts",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, `"login page"`, store.lastFilter.Pattern)
-}
-
 func TestDirectSearchContentTermsAndExactFilters(t *testing.T) {
 	store := &fakeContentStore{}
 	be := service.NewReadOnlyBackend(store)

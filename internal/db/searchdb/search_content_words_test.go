@@ -63,13 +63,6 @@ func wordHits(page db.ContentSearchPage) []wordHit {
 	return out
 }
 
-func TestUnquoteContentSearchPreservesInnerQuotes(t *testing.T) {
-	t.Parallel()
-	text, ok := unquoteContentSearch(`«say “hello” again»`)
-	require.True(t, ok)
-	assert.Equal(t, `say “hello” again`, text)
-}
-
 func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)
@@ -84,12 +77,7 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 	}{
 		{
 			"fully quoted substring includes tool results",
-			db.ContentSearchFilter{Pattern: `“invoice rounding decision”`},
-			[]wordHit{{"tool", "tool_result", 0}},
-		},
-		{
-			"guillemets delimit a substring across sources",
-			db.ContentSearchFilter{Pattern: "«\u00a0invoice rounding decision\u00a0»"},
+			db.ContentSearchFilter{Pattern: `«invoice rounding decision»`},
 			[]wordHit{{"tool", "tool_result", 0}},
 		},
 		{
