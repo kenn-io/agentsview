@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
-	"go.kenn.io/agentsview/internal/cli/querytest"
 	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
@@ -265,7 +264,7 @@ func TestChangesOnlyRemoteSyncReachesHostsBeforeAttachedFailure(t *testing.T) {
 }
 
 func TestSessionUsageWaitFindsLateAttachedHistory(t *testing.T) {
-	querytest.ShortenSessionUsagePoll(t)
+	clitest.Swap(t, &query.SessionUsagePollInterval, 10*time.Millisecond)
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}

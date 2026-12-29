@@ -1824,6 +1824,14 @@ func TestRecallImportSchedulesEmbeddingRefresh(t *testing.T) {
 	require.NotNil(t, vs.RecallScheduler)
 	require.NotNil(t, vs.Close)
 	vs.RecallScheduler.debounce = 10 * time.Millisecond
+	// Setup queues a startup build, which would embed the import by itself.
+	// Drop it, so that only the import can cause a build.
+	select {
+	case release := <-vs.RecallScheduler.Dirty:
+		release()
+	default:
+		require.FailNow(t, "setup queued no startup build")
+	}
 	go vs.RecallScheduler.Run(t.Context())
 	t.Cleanup(func() {
 		vs.RecallScheduler.Stop()

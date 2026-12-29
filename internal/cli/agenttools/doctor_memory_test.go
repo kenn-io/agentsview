@@ -53,7 +53,7 @@ func init() {
 
 func TestDoctorMemoryReadsLocalArchiveWithoutCreatingConfig(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	dataDir := clitest.DataDir(t)
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "sessions.db")))
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestDoctorMemoryReadsLocalArchiveWithoutCreatingConfig(t *testing.T) {
 }
 
 func TestDoctorMemoryReportsRemoteTargetAndClientState(t *testing.T) {
-	setDoctorMemoryTestEnvironment(t, t.TempDir())
+	clitest.SetDoctorMemoryEnvironment(t, t.TempDir(), &SetupHooks)
 	dataDir := clitest.DataDir(t)
 	server := memoryStatusServer(t, service.MemoryStatus{
 		Status:        service.MemoryPartial,
@@ -111,7 +111,7 @@ func TestDoctorMemoryReportsRemoteTargetAndClientState(t *testing.T) {
 }
 
 func TestDoctorMemoryOlderServerIsExplicitlyUnknown(t *testing.T) {
-	setDoctorMemoryTestEnvironment(t, t.TempDir())
+	clitest.SetDoctorMemoryEnvironment(t, t.TempDir(), &SetupHooks)
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 
@@ -188,7 +188,7 @@ func TestDoctorMemoryPluginMCPRequiresServerInClaudeManifest(t *testing.T) {
 
 func TestDoctorMemoryReportsStandaloneTargetMismatch(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	clitest.FakeAgent(t, "codex", "")
 	pkg, err := skills.RenderPackage(skills.HarnessAgents, buildinfo.Version, skills.Remote{})
 	require.NoError(t, err)
@@ -223,7 +223,7 @@ func TestDoctorMemoryHumanOutputSeparatesTargetAndClient(t *testing.T) {
 		{name: "counts absent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setDoctorMemoryTestEnvironment(t, t.TempDir())
+			clitest.SetDoctorMemoryEnvironment(t, t.TempDir(), &SetupHooks)
 			server := memoryStatusServer(t, service.MemoryStatus{
 				Status:        service.MemoryReady,
 				ObservedAt:    time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC),
@@ -272,7 +272,7 @@ func memoryStatusServer(t *testing.T, status service.MemoryStatus) *httptest.Ser
 
 func TestDoctorMemoryReportsInstalledAgentSetup(t *testing.T) {
 	home := t.TempDir()
-	setDoctorMemoryTestEnvironment(t, home)
+	clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 	clitest.FakeAgent(t, "claude", "")
 	clitest.FakeAgent(t, "codex", "")
 	out, err := clitest.ExecuteCommand(newRootCommand(), "agent", "setup")
@@ -322,7 +322,7 @@ func TestDoctorMemoryRedactsMCPFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
+			clitest.SetDoctorMemoryEnvironment(t, home, &SetupHooks)
 			clitest.FakeAgent(t, "claude", tc.response)
 			clitest.PutSelfOnPath(t)
 			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"agentsview":{"type":"stdio","command":"agentsview","args":["mcp"]}}}`), 0o600))

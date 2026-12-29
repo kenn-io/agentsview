@@ -363,7 +363,7 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		assert.Equal(t, "reserved", seen[0])
 		assert.Equal(t, "newer", seen[99])
 	})
-	t.Run("ordering and deadline", func(t *testing.T) {
+	t.Run("ordering and cancellation", func(t *testing.T) {
 		d := coretest.Open(t)
 		coretest.InsertSession(t, d, "push", "project-a")
 		seedPendingBranchPush(t, d, "push", "retry-c", coretest.TsZero, "2025-01-01T00:00:00Z")
@@ -372,13 +372,13 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		seedPendingBranchPush(t, d, "push", "pushed-again", coretest.TsZero, "2025-01-01T00:00:01Z")
 		seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
 		seedPendingBranchPush(t, d, "push", "fresh", "2025-01-02T00:00:00Z", "")
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		err := d.ResolveBranchPushes(ctx, func(ctx context.Context, _, _ string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-			<-ctx.Done()
+			cancel()
 			return nil, ctx.Err()
 		})
-		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.Canceled)
 		require.ErrorContains(t, err, "5 branches wait for a link, 4 have failed a lookup")
 		var seen []string
 		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {

@@ -260,7 +260,9 @@ func seedCommandArchive(t *testing.T) {
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{commandImageMessage("command")}))
 }
 
-func assertCommandArchiveStillContainsImage(t *testing.T) {
+// commandArchiveResultContent returns the stored tool result of the session
+// that seedCommandArchive adds.
+func commandArchiveResultContent(t *testing.T) string {
 	t.Helper()
 
 	cfg, err := config.LoadReadOnly()
@@ -271,21 +273,17 @@ func assertCommandArchiveStillContainsImage(t *testing.T) {
 	messages, err := database.GetAllMessages(t.Context(), "command")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
-	assert.Contains(t, messages[0].ToolCalls[0].ResultContent, "input_image")
+	return messages[0].ToolCalls[0].ResultContent
+}
+
+func assertCommandArchiveStillContainsImage(t *testing.T) {
+	t.Helper()
+	assert.Contains(t, commandArchiveResultContent(t), "input_image")
 }
 
 func assertCommandArchiveHasNoImage(t *testing.T) {
 	t.Helper()
-
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
-	require.NoError(t, err)
-	defer func() { require.NoError(t, database.Close()) }()
-	messages, err := database.GetAllMessages(t.Context(), "command")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.NotContains(t, messages[0].ToolCalls[0].ResultContent, "input_image")
+	assert.NotContains(t, commandArchiveResultContent(t), "input_image")
 }
 
 func insertSessionForStripTest(

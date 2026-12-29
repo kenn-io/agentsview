@@ -83,7 +83,7 @@ packages share the pool, because the CLI tests spend much of their time waiting
 and leave CPUs idle when they run alone:
 
 ```bash
-go run ./internal/testutil/cmd/testpool -tags fts5 ./cmd/agentsview ./internal/db
+go run ./internal/testutil/cmd/testpool -tags fts5 ./cmd/agentsview ./internal/cli/... ./internal/db
 ```
 
 The output is `go test -json` events, which `gotestsum --raw-command` can print.

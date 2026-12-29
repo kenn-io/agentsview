@@ -869,6 +869,18 @@ func TestLinkSubagentSessionsSubMillisecondTieKeepsEstablishedParent(
 			"and must keep the established parent")
 }
 
+// insertUnlinkedSessions adds n sessions without spawn edges in one statement,
+// because a transaction for each would take most of the test's time.
+func insertUnlinkedSessions(t *testing.T, d *db.DB, n int) {
+	t.Helper()
+	_, err := d.Writer().Exec(t.Context(), `
+		WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i + 1 < ?)
+		INSERT INTO sessions (id, project, machine, agent, message_count)
+		SELECT 'bulk-' || i, 'p', ?, ?, 1 FROM seq`,
+		n, coretest.DefaultMachine, coretest.DefaultAgent)
+	require.NoError(t, err)
+}
+
 // TestLinkSubagentSessionsPlanScalesWithSpawnEdges pins the cost shape of the
 // linking statement. Every sync calls LinkSubagentSessions, and it must stay
 // cheap on a large archive in which nothing changed, so the row set has to be
@@ -895,10 +907,7 @@ func TestLinkSubagentSessionsPlanScalesWithSpawnEdges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := coretest.Open(t)
-			for i := range tc.sessions {
-				coretest.InsertSession(t, d, "bulk-"+strconv.Itoa(i), "p",
-					func(s *db.Session) { s.MessageCount = 1 })
-			}
+			insertUnlinkedSessions(t, d, tc.sessions)
 			// Exactly one spawn edge, regardless of archive size.
 			coretest.InsertSession(t, d, "spawner", "p", func(s *db.Session) {
 				s.MessageCount = 1
@@ -1330,10 +1339,7 @@ func TestLinkSubagentSessionsForSessionsPlanIsBatchBounded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := coretest.Open(t)
-			for i := range tc.sessions {
-				coretest.InsertSession(t, d, "bulk-"+strconv.Itoa(i), "p",
-					func(s *db.Session) { s.MessageCount = 1 })
-			}
+			insertUnlinkedSessions(t, d, tc.sessions)
 			coretest.InsertSession(t, d, "spawner", "p", func(s *db.Session) {
 				s.MessageCount = 1
 			})
