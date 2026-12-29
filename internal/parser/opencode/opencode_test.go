@@ -2228,16 +2228,16 @@ func TestOpenCodeFinishedReplyWatermark(t *testing.T) {
 	t.Parallel()
 	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
-	const start = 1700000000000
+	start := time.Now().UnixMilli()
 	seeder.AddProject("project", "/workspace/app")
 	seeder.AddSession("session", "project", "", "Title", start, start)
-	seeder.AddMessage("reply", "session", start, start+2, `{"role":"assistant","time":{"completed":1700000000001}}`)
+	seeder.AddMessage("reply", "session", start, start+2, fmt.Sprintf(`{"role":"assistant","time":{"completed":%d}}`, start+1))
 	seeder.AddMessage("broken", "session", start+3, start+3, `{`)
 
 	check := func(want int64) {
 		t.Helper()
 		var metas []OpenCodeSessionMeta
-		err := forEachOpenCodeSessionWatermarkMeta(t.Context(), dbPath, true, func(meta OpenCodeSessionMeta) error {
+		err := ForEachOpenCodeWatcherWatermark(t.Context(), dbPath, func(meta OpenCodeSessionMeta) error {
 			metas = append(metas, meta)
 			return nil
 		})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
@@ -107,31 +108,45 @@ func TestOpenCodeLaunchSkipsUnchangedSessions(t *testing.T) {
 }
 
 func TestOpenCodeWatcherShowsReplyFromFailedTurn(t *testing.T) {
-	for _, queued := range []bool{false, true} {
-		t.Run(fmt.Sprintf("queued=%t", queued), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		queued bool
+		age    time.Duration
+	}{
+		{name: "failed turn"},
+		{name: "queued prompt", queued: true},
+		{name: "idle session", age: 25 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			env := syncenv.SetupAgent(t, parser.AgentOpenCode)
 			oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
-			const start = 1779012000000
+			finished := time.Now().UnixMilli()
+			start := finished - tc.age.Milliseconds() - 5
 			seedOpenCodeSQLiteTextSessions(t, oc, 1, start+10)
 			oc.AddSession(t, "probe", "proj", start, start+3)
 			oc.AddMessage(t, "prompt", "probe", "user", start)
 			oc.AddTextPart(t, "p1", "probe", "prompt", "question", start)
 			oc.AddMessage(t, "reply", "probe", "assistant", start+1)
 			want := []string{"question", "partial reply"}
-			if queued {
+			if tc.queued {
 				oc.AddMessage(t, "queued", "probe", "user", start+2)
 				oc.AddTextPart(t, "p2", "probe", "queued", "next question", start+2)
 				want = append(want, "next question")
 			}
 			require.Equal(t, 2, env.Engine.SyncAll(t.Context(), nil).Synced)
 
-			oc.AddTextPart(t, "p3", "probe", "reply", "partial reply", start+4)
+			oc.AddTextPart(t, "p3", "probe", "reply", "partial reply", finished-1)
 			oc.MustExec(t, "finish failed reply",
 				`UPDATE message SET data = ?, time_updated = ? WHERE id = 'reply'`,
-				`{"role":"assistant","time":{"completed":1779012000005},"error":{"name":"MessageAbortedError"}}`, start+5)
+				fmt.Sprintf(`{"role":"assistant","time":{"completed":%d},"error":{"name":"MessageAbortedError"}}`, finished), finished)
 
 			scans := opencode.OpenCodeContainerChildScans()
 			require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
+			if tc.age > 0 {
+				assertMessageContent(t, env.DB, "opencode:probe", "question")
+				assert.Equal(t, scans, opencode.OpenCodeContainerChildScans())
+				return
+			}
 			assertMessageContent(t, env.DB, "opencode:probe", want...)
 			assert.Equal(t, 1, env.Engine.LastSyncStats().Synced)
 

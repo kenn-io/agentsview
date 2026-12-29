@@ -123,14 +123,13 @@ func OpenCodeSessionChildLookups() int64 {
 	return openCodeSessionChildLookups.Load()
 }
 
-// ListOpenCodeSessionWatermarkMeta is the materialized form of
-// ForEachOpenCodeSessionWatermarkMeta.
+// ListOpenCodeSessionWatermarkMeta lists session timestamps without reading children.
 func ListOpenCodeSessionWatermarkMeta(
 	ctx context.Context, dbPath string,
 ) ([]OpenCodeSessionMeta, error) {
 	var metas []OpenCodeSessionMeta
-	err := ForEachOpenCodeSessionWatermarkMeta(
-		ctx, dbPath,
+	err := forEachOpenCodeSessionWatermarkMeta(
+		ctx, dbPath, false,
 		func(meta OpenCodeSessionMeta) error {
 			metas = append(metas, meta)
 			return nil
@@ -139,10 +138,13 @@ func ListOpenCodeSessionWatermarkMeta(
 	return metas, err
 }
 
-// ForEachOpenCodeSessionWatermarkMeta streams session timestamps without reading children.
-func ForEachOpenCodeSessionWatermarkMeta(ctx context.Context, dbPath string, yield func(OpenCodeSessionMeta) error) error {
-	return forEachOpenCodeSessionWatermarkMeta(ctx, dbPath, false, yield)
+// ForEachOpenCodeWatcherWatermark streams session and recent reply timestamps as the watcher does.
+func ForEachOpenCodeWatcherWatermark(ctx context.Context, dbPath string, yield func(OpenCodeSessionMeta) error) error {
+	return forEachOpenCodeSessionWatermarkMeta(ctx, dbPath, true, yield)
 }
+
+// Bound message reads per watcher event to sessions updated in the last 24 hours.
+const openCodeReplyWindowSeconds = 24 * 60 * 60
 
 // A failed or interrupted turn can finish without updating the session.
 // Only watchers with stored timestamps can distinguish a new reply from
@@ -180,10 +182,12 @@ func forEachOpenCodeSessionWatermarkMeta(
 		}
 		if indexed {
 			// A queued prompt can be newer than the reply that just finished.
-			replyTime = `COALESCE((SELECT time_updated FROM message
+			replyTime = fmt.Sprintf(`CASE WHEN s.time_updated >= (CAST(strftime('%%s','now') AS INTEGER) - %d) * 1000
+				THEN COALESCE((SELECT time_updated FROM message
 				WHERE session_id = s.id AND CASE WHEN json_valid(data)
 					THEN json_extract(data, '$.time.completed') END IS NOT NULL
-				ORDER BY time_created DESC, id DESC LIMIT 1), 0)`
+				ORDER BY time_created DESC, id DESC LIMIT 1), 0)
+				ELSE 0 END`, openCodeReplyWindowSeconds)
 		}
 	}
 	var queries []string
