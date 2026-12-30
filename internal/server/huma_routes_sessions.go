@@ -488,7 +488,7 @@ func (s *Server) humaGetMessages(
 	ctx context.Context,
 	in *MessageListInput,
 ) (*jsonOutput[*service.MessageList], error) {
-	if s.ingestionFreshness != nil {
+	if in.ExpectedRevision == "" && s.ingestionFreshness != nil {
 		s.ingestionFreshness.RefreshSessionDuringStartupCatchup(ctx, in.ID)
 	}
 	limit := clampLimit(in.Limit, db.DefaultMessageLimit, db.MaxMessageLimit)
