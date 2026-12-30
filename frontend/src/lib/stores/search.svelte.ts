@@ -154,6 +154,7 @@ export class SearchStore {
     oneOf(SEARCH_MODES),
   );
   private abortController: AbortController | null = null;
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private requestVersion = 0;
   // A query waiting out the debounce, which has no request in flight yet.
   private queued = false;
@@ -331,6 +332,10 @@ export class SearchStore {
   }
 
   private cancelInFlight() {
+    if (this.rebuildTimer !== null) {
+      clearTimeout(this.rebuildTimer);
+      this.rebuildTimer = null;
+    }
     this.endedEmpty = false;
     this.isLoadingMore = false;
     this.requestVersion += 1;
@@ -344,16 +349,19 @@ export class SearchStore {
     this.moreFailed = false;
   }
 
-  private async executeSearch(query: string, project: string) {
+  private async executeSearch(query: string, project: string, background = false) {
     this.cancelInFlight();
     this.clearContinuation();
     const requestVersion = this.requestVersion;
     const controller = new AbortController();
     const { signal } = controller;
     this.abortController = controller;
-    this.isSearching = true;
-    this.error = null;
-    this.note = null;
+    if (!background) {
+      this.isSearching = true;
+      this.error = null;
+      this.note = null;
+    }
+    const server = getServerUrl();
     const mode = this.mode;
     if (!this.reportedModes.has(mode)) {
       this.reportedModes.add(mode);
@@ -380,7 +388,6 @@ export class SearchStore {
           sort: this.sort,
           ...dates,
         };
-        const server = getServerUrl();
         const response = await searchFullText(params, signal);
         if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeFullText(response.results ?? []);
@@ -414,6 +421,13 @@ export class SearchStore {
     } catch (error: unknown) {
       if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) {
         return;
+      }
+      if (error instanceof ApiError && error.status === 503 && error.code === "search_rebuilding") {
+        this.rebuildTimer = setTimeout(() => {
+          this.rebuildTimer = null;
+          if (getServerUrl() === server) void this.executeSearch(query, project, true);
+        }, 10_000);
+        if (background) return;
       }
       this.results = [];
       const detail = errorDetail(error);

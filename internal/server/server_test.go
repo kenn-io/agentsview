@@ -2725,7 +2725,9 @@ func TestSearch_Rebuilding(t *testing.T) {
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 			assertStatus(t, w, http.StatusServiceUnavailable)
-			assertErrorResponse(t, w, "AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes")
+			resp := decode[map[string]string](t, w)
+			assert.Equal(t, "search_rebuilding", resp["code"])
+			assert.Equal(t, "AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes", resp["error"])
 		})
 	}
 }
