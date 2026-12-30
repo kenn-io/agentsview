@@ -111,16 +111,23 @@ func (s *timedHybridSearcher) ResolveMessageUnits(ctx context.Context, refs []db
 
 func TestHybridFallbackWithContext(t *testing.T) {
 	t.Parallel()
+	// Start the shared SQLite syntax checker outside the virtual clock.
+	db.FTSSyntaxDB()
 	hit := []db.VectorHit{{SessionID: "found"}}
 	gone := []db.VectorHit{{SessionID: "found", Ordinal: 5, OrdinalStart: 5, OrdinalEnd: 5}}
 	for _, tc := range []struct {
-		name                 string
-		hits                 []db.VectorHit
-		failure, unitErr     error
-		emptyWords, strict   bool
-		words, meaning, want int
-		mode, note           string
+		name, expression            string
+		wantErr                     error
+		hits                        []db.VectorHit
+		failure, unitErr            error
+		emptyWords, strict, invalid bool
+		words, meaning, want        int
+		mode, note                  string
 	}{
+		{name: "invalid expression", expression: `"absent" OR`, invalid: true, hits: hit, words: 15},
+		{name: "valid expression", expression: `"absent" OR "needle"`, hits: hit, words: 15, want: 10, mode: "hybrid_semantic"},
+		{name: "word timeout before hit", hits: hit, words: 122, meaning: 121, want: 121, mode: "hybrid_semantic"},
+		{name: "word timeout without hit", words: 122, meaning: 121, want: 121, wantErr: context.DeadlineExceeded},
 		{name: "all word slots busy", hits: hit, words: 15, want: 10, mode: "hybrid_semantic", note: "word lookup took too long"},
 		{name: "meaning blocked", meaning: 15, want: 10, mode: "hybrid_keyword", note: "longer than 10 seconds"},
 		{name: "no meaning matches", words: 15, want: 15},
@@ -140,6 +147,9 @@ func TestHybridFallbackWithContext(t *testing.T) {
 			}
 			seedServiceSearchSession(t, d, "found", "project", "needle")
 			req := service.ContentSearchRequest{Pattern: "needle", Mode: "hybrid", KeywordFallback: !tc.strict, Context: 1}
+			if tc.expression != "" {
+				req.Pattern = tc.expression
+			}
 			if tc.emptyWords {
 				req.Pattern = "absent"
 			}
@@ -167,7 +177,15 @@ func TestHybridFallbackWithContext(t *testing.T) {
 				}
 				start := time.Now()
 				result, err := service.NewDirectBackend(d, nil).SearchContent(t.Context(), req)
+				if tc.invalid {
+					require.ErrorAs(t, err, new(*db.SearchInputError))
+					return
+				}
 				assert.Equal(t, time.Duration(tc.want)*time.Second, time.Since(start))
+				if tc.wantErr != nil {
+					require.ErrorIs(t, err, tc.wantErr)
+					return
+				}
 				if tc.failure != nil && tc.strict {
 					require.ErrorIs(t, err, tc.failure)
 					return

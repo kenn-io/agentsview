@@ -1,6 +1,7 @@
 package searchdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -1999,6 +2000,21 @@ type hybridLeg struct {
 	display map[string]hybridDisplay
 }
 
+// Check explicit syntax before a queued word lookup can lose to a meaning
+// match. Constrain MATCH to one row so SQLite parses it without a full search.
+func (store *Searcher) validateHybridExpression(ctx context.Context, pattern string) error {
+	if !explicitFTSExpression(pattern) || !store.HasFTS(ctx) {
+		return nil
+	}
+	q, err := store.prepareMessageFTSQuery(ctx, pattern)
+	if err != nil {
+		return err
+	}
+	var count int
+	err = store.Reader().QueryRowContext(ctx, "SELECT count(*) FROM "+q.table+" WHERE rowid = 0 AND content MATCH ?", q.match).Scan(&count)
+	return classifyFTSError(err)
+}
+
 // searchContentHybrid runs mode "hybrid": lexical (FTS) and semantic (vector)
 // rankings are each over-fetched to k, the vector leg is filtered down to
 // sessions passing the filter's metadata scope (the FTS leg filters in SQL),
@@ -2013,15 +2029,6 @@ func (store *Searcher) searchContentHybrid(
 	if err := ValidateSemanticFilter(f); err != nil {
 		return db.ContentSearchPage{}, err
 	}
-	var searcher db.VectorSearcher
-	if !f.KeywordOnly {
-		if searcher = store.GetVectorSearcher(); searcher == nil {
-			if err := store.VectorUnavailableError(); err != nil {
-				return db.ContentSearchPage{}, err
-			}
-			return db.ContentSearchPage{}, db.ErrSemanticUnavailable
-		}
-	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
 	if f.KeywordOnly {
 		words, err := store.hybridKeywords(ctx, f, nil, k)
@@ -2029,6 +2036,18 @@ func (store *Searcher) searchContentHybrid(
 			return db.ContentSearchPage{}, err
 		}
 		return store.mergeHybrid(ctx, f, hybridLeg{}, words)
+	}
+
+	searcher := store.GetVectorSearcher()
+	if searcher == nil {
+		return db.ContentSearchPage{}, cmp.Or(store.VectorUnavailableError(), db.ErrSemanticUnavailable)
+	}
+	var timeout <-chan time.Time
+	if f.AllowPartial {
+		if err := store.validateHybridExpression(ctx, f.Pattern); err != nil {
+			return db.ContentSearchPage{}, err
+		}
+		timeout = time.After(10 * time.Second)
 	}
 
 	type result struct {
@@ -2047,18 +2066,12 @@ func (store *Searcher) searchContentHybrid(
 	}(keyword)
 	defer func() {
 		cancel()
-		// Let an in-flight encoder finish loading its model without delaying the page.
 		if keyword != nil {
 			<-keyword
 		}
 	}()
 
-	var timeout <-chan time.Time
-	if f.AllowPartial {
-		timeout = time.After(10 * time.Second)
-	}
-	var vectors, words hybridLeg
-	var semanticErr error
+	var vectors, words result
 	late := false
 	for {
 		select {
@@ -2066,24 +2079,22 @@ func (store *Searcher) searchContentHybrid(
 			return db.ContentSearchPage{}, ctx.Err()
 		case <-timeout:
 			late = true
-		case r := <-semantic:
+		case vectors = <-semantic:
 			semantic = nil
-			if r.err != nil && !(f.AllowPartial && (errors.Is(r.err, db.ErrSemanticUnavailable) || errors.Is(r.err, db.ErrSemanticTransient))) {
-				return db.ContentSearchPage{}, r.err
+			if err := vectors.err; err != nil && !(f.AllowPartial && (errors.Is(err, db.ErrSemanticUnavailable) || errors.Is(err, db.ErrSemanticTransient))) {
+				return db.ContentSearchPage{}, err
 			}
-			vectors, semanticErr = r.hybridLeg, r.err
-		case r := <-keyword:
+		case words = <-keyword:
 			keyword = nil
-			if r.err != nil {
-				return db.ContentSearchPage{}, r.err
+			if err := words.err; err != nil && !(f.AllowPartial && errors.Is(err, context.DeadlineExceeded)) {
+				return db.ContentSearchPage{}, err
 			}
-			words = r.hybridLeg
 		}
 		complete := semantic == nil && keyword == nil
 		if !complete && (!late || len(vectors.ranked)+len(words.ranked) == 0) {
 			continue
 		}
-		page, err := store.mergeHybrid(ctx, f, vectors, words)
+		page, err := store.mergeHybrid(ctx, f, vectors.hybridLeg, words.hybridLeg)
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
@@ -2091,8 +2102,11 @@ func (store *Searcher) searchContentHybrid(
 			// The archive may have lost every hit since ranking.
 			continue
 		}
-		page.KeywordLate = keyword != nil
-		page.SemanticErr = semanticErr
+		if words.err != nil && len(page.Matches) == 0 {
+			return db.ContentSearchPage{}, words.err
+		}
+		page.KeywordLate = keyword != nil || words.err != nil
+		page.SemanticErr = vectors.err
 		if semantic != nil {
 			page.SemanticErr = db.NewSemanticUnavailableError("it took longer than 10 seconds")
 		}

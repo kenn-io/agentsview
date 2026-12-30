@@ -60,6 +60,22 @@ func threeDocSearchSource() *fakeUnitSource {
 	}}
 }
 
+func TestSearchCancelsQueryEncoding(t *testing.T) {
+	t.Parallel()
+	ix := openTestIndex(t)
+	_, err := ix.Build(t.Context(), threeDocSearchSource(), fakeSearchEncoder(), fakeGeneration("fake-model"), BuildOptions{})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = ix.Search(ctx, func(encCtx context.Context, _ []string) ([][]float32, error) {
+		cancel()
+		assert.ErrorIs(t, encCtx.Err(), context.Canceled)
+		return nil, encCtx.Err()
+	}, "alpha", 10)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestSearchReturnsBestMatchFirstWithSnippet(t *testing.T) {
 	ix := openTestIndex(t)
 	ctx := t.Context()

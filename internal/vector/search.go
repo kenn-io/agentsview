@@ -135,7 +135,7 @@ func (ix *Index) PrepareSearch(
 		return nil, ix.noActiveGenerationError(ctx)
 	}
 
-	queryVector, err := kitvec.EncodeOne(context.WithoutCancel(ctx), enc, query)
+	queryVector, err := kitvec.EncodeOne(ctx, enc, query)
 	if err != nil {
 		return nil, &QueryEncodeError{Err: err}
 	}
