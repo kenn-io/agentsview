@@ -15,9 +15,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -31,7 +34,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func commitTrailerFixture(t *testing.T) (*db.DB, *Engine, string, string, func(string, ...string) string) {
+func commitTrailerFixture(t *testing.T) (*archivedb.DB, *Engine, string, string, func(string, ...string) string) {
 	t.Helper()
 	testutil.IsolateGit(t)
 	database := openTestDB(t)
@@ -241,8 +244,8 @@ func TestReconcileCommitTrailersProtectedGitConfig(t *testing.T) {
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "editor", Agent: "claude", Project: "project-a", Machine: "local", Cwd: cwd}))
 			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ScanProtectedPaths: tt.allow})
 			t.Cleanup(engine.Close)
-			engine.goos = "darwin"
-			engine.homeDir = home
+			engine.writer.Goos = "darwin"
+			engine.writer.HomeDir = home
 			engine.ReconcileCommitTrailers(t.Context())
 			found, err := database.CommitSessionLinks(t.Context(), []string{sha}, "")
 			require.NoError(t, err)
@@ -271,7 +274,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			database, engine, repo, first, runGit := commitTrailerFixture(t)
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine.emitter = emitter
 			if tt.wrapper {
 				engine.ReconcileCommitTrailers(t.Context())
@@ -279,7 +282,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				unchanged := engine.SyncAll(t.Context(), nil)
 				assert.False(t, unchanged.ChangedArchive())
 			}
-			assert.Empty(t, emitter.got())
+			assert.Empty(t, emitter.Scopes())
 
 			runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Later\n\nAgent-Session: claude:editor-session")
 			second := runGit(repo, "rev-parse", "HEAD")
@@ -294,7 +297,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				require.Len(t, list.Commits, 1)
 				assert.Equal(t, first, list.Commits[0].SHA)
 				assert.Equal(t, "trailer", list.Commits[0].Source)
-				assert.Empty(t, emitter.got())
+				assert.Empty(t, emitter.Scopes())
 			}
 
 			if tt.wrapper {
@@ -306,7 +309,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				assert.True(t, stats.ChangedArchive())
 				assert.Equal(t, 1, engine.LastSyncStats().LinksUpdated)
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits[0].Links, 1)
@@ -322,7 +325,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				unchanged := engine.SyncAll(t.Context(), nil)
 				assert.False(t, unchanged.ChangedArchive())
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 		})
 	}
 }
@@ -389,12 +392,12 @@ func TestReconcileCommitTrailersRepositoryErrors(t *testing.T) {
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "editor", Agent: "claude", Project: "project-a", Machine: "local", Cwd: repo}))
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	identity := engine.cachedProjectIdentity("local", repo)
-	require.NotEmpty(t, identity.gitDir)
+	identity := engine.writer.CachedProjectIdentity("local", repo)
+	require.NotEmpty(t, identity.GitDir)
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("invalid HEAD\n"), 0o600))
 	before := time.Now()
 	assert.Zero(t, engine.reconcileCommitTrailersWithBudget(t.Context(), 0))
-	attempt, ok := engine.trailerScanAttempts[identity.repositoryPath]
+	attempt, ok := engine.trailerScanAttempts[identity.RepositoryPath]
 	require.True(t, ok, "failed scans must yield their turn")
 	assert.False(t, attempt.Before(before))
 	assert.False(t, attempt.After(time.Now()))
@@ -449,7 +452,7 @@ func TestReconcileCommitTrailersRecordsUpdatedOrigin(t *testing.T) {
 }
 
 func TestReconcileCommitTrailersQuotedRemoteOrigin(t *testing.T) {
-	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *db.CommitSessionList) {
+	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *annotationdb.CommitSessionList) {
 		t.Helper()
 		database, engine, repo, sha, _ := commitTrailerFixture(t)
 		cfgPath := filepath.Join(repo, ".git", "config")

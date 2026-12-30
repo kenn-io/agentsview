@@ -8,7 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestCaptureOracleLiteralContent(t *testing.T) {
@@ -42,7 +44,7 @@ func TestCaptureOracleLiteralContent(t *testing.T) {
 	assert.Zero(t, messages[2].OutputTokens)
 	assert.False(t, messages[0].HasOutputTokens)
 	assert.False(t, messages[0].HasContextTokens)
-	findings, err := archive.ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	findings, err := archive.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{})
 	require.NoError(t, err)
 	require.Len(t, findings.Findings, 1)
 	finding := findings.Findings[0]
@@ -59,7 +61,7 @@ func TestCaptureOracleLiteralContent(t *testing.T) {
 func TestCaptureForkPartialAndCompanionRecovery(t *testing.T) {
 	root := t.TempDir()
 	CodexFork(t, root)
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -72,7 +74,7 @@ func TestCaptureForkPartialAndCompanionRecovery(t *testing.T) {
 	CodexParent(t, root)
 	// A fresh provider avoids allowing an earlier unresolved-parent cache entry
 	// to stand in for a newly accepted immutable generation.
-	provider, ok = parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok = providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{RawSessionID: CodexChildID})
 	require.NoError(t, err)

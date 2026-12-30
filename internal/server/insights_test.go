@@ -23,8 +23,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/money"
@@ -32,7 +34,7 @@ import (
 )
 
 type listInsightsResponse struct {
-	Insights []db.Insight `json:"insights"`
+	Insights []annotationdb.Insight `json:"insights"`
 }
 
 type failFirstWriteRecorder struct {
@@ -51,7 +53,7 @@ func (f roundTripFunc) RoundTrip(
 }
 
 type readOnlyInsightPersistStore struct {
-	db.Store
+	archivedb.Store
 	insertCalls int
 }
 
@@ -69,7 +71,7 @@ func (s *readOnlyInsightPersistStore) InsightGenerationAvailable() bool {
 }
 
 func (s *readOnlyInsightPersistStore) InsertInsight(ctx context.Context,
-	insight db.Insight,
+	insight annotationdb.Insight,
 ) (int64, error) {
 	s.insertCalls++
 	return s.Store.InsertInsight(ctx, insight)
@@ -188,7 +190,7 @@ func TestGetInsight_Found(t *testing.T) {
 	w := te.get(t, fmt.Sprintf("/api/v1/insights/%d", id))
 	assertStatus(t, w, http.StatusOK)
 
-	r := decode[db.Insight](t, w)
+	r := decode[annotationdb.Insight](t, w)
 	require.Equal(t, id, r.ID)
 	assert.Equal(t, "daily_activity", r.Type)
 }
@@ -197,7 +199,7 @@ func TestInsightExportHTML(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"),
-		func(insight *db.Insight) {
+		func(insight *annotationdb.Insight) {
 			insight.Content = "# Insight\n\n- published finding"
 		},
 	)
@@ -222,7 +224,7 @@ func TestInsightMarkdownExport(t *testing.T) {
 	te := setup(t)
 	content := "# Insight\n\n- stored markdown"
 	id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"),
-		func(insight *db.Insight) {
+		func(insight *annotationdb.Insight) {
 			insight.Content = content
 		},
 	)
@@ -239,7 +241,7 @@ func TestInsightExportsMaskSecrets(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	id := te.seedInsight(t, insight.ToolEffectivenessType, "2025-01-15", new("my-app"),
-		func(insight *db.Insight) { insight.Content = "The call used " + exportFakeAWSKey + " twice." },
+		func(insight *annotationdb.Insight) { insight.Content = "The call used " + exportFakeAWSKey + " twice." },
 	)
 
 	for _, path := range []string{"export", "md"} {
@@ -250,7 +252,7 @@ func TestInsightExportsMaskSecrets(t *testing.T) {
 	}
 
 	w := te.get(t, fmt.Sprintf("/api/v1/insights/%d", id))
-	assert.Contains(t, decode[db.Insight](t, w).Content, exportFakeAWSKey, "the stored insight is unchanged")
+	assert.Contains(t, decode[annotationdb.Insight](t, w).Content, exportFakeAWSKey, "the stored insight is unchanged")
 }
 
 func TestInsightPublish(t *testing.T) {
@@ -258,7 +260,7 @@ func TestInsightPublish(t *testing.T) {
 		te := setup(t)
 		te.srv.SetGithubToken("fake-token")
 		id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"),
-			func(insight *db.Insight) {
+			func(insight *annotationdb.Insight) {
 				insight.Content = "# Insight\n\n- publish me " + exportFakeAWSKey
 			},
 		)
@@ -543,7 +545,7 @@ func TestGenerateInsight_SingleSessionUsesSessionPrompt(t *testing.T) {
 	require.NotEmpty(t, events)
 	require.Equal(t, "done", events[len(events)-1].Event)
 
-	var saved db.Insight
+	var saved annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &saved))
 	assert.Equal(t, "2025-01-15", saved.DateFrom)
 	assert.Equal(t, "2025-01-15", saved.DateTo)
@@ -581,7 +583,7 @@ func TestGenerateInsight_SingleSessionDefaultDateUsesTimezone(t *testing.T) {
 			require.NotEmpty(t, events)
 			require.Equal(t, "done", events[len(events)-1].Event, w.Body.String())
 
-			var saved db.Insight
+			var saved annotationdb.Insight
 			require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &saved))
 			assert.Equal(t, tc.want, saved.DateFrom)
 			assert.Equal(t, tc.want, saved.DateTo)
@@ -642,7 +644,7 @@ func TestGenerateInsight_PersistsWithReadOnlyStore(t *testing.T) {
 	require.Equal(t, "done", events[len(events)-1].Event)
 	assert.Equal(t, 1, store.insertCalls)
 
-	var saved db.Insight
+	var saved annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &saved))
 	assert.Equal(t, "persisted from read-only wrapper", saved.Content)
 	assert.Equal(t, "claude", saved.Agent)
@@ -902,7 +904,7 @@ func TestGenerateCannedInsight_SaveCacheAndPreserveSignals(t *testing.T) {
 		require.FailNowf(t, "test failed", "expected done event, got %s", w.Body.String())
 	}
 
-	var saved db.Insight
+	var saved annotationdb.Insight
 	if err := json.Unmarshal([]byte(events[len(events)-1].Data), &saved); err != nil {
 		require.FailNowf(t, "test failed", "decode saved insight: %v", err)
 	}
@@ -940,7 +942,7 @@ func TestGenerateCannedInsight_SaveCacheAndPreserveSignals(t *testing.T) {
 	}
 	events = parseSSE(w.Body.String())
 	foundCacheHit := false
-	var cached db.Insight
+	var cached annotationdb.Insight
 	for _, ev := range events {
 		if ev.Event == "status" && strings.Contains(ev.Data, "cache_hit") {
 			foundCacheHit = true
@@ -1250,7 +1252,7 @@ func TestGenerateCannedInsight_UsesSessionFilterPayload(t *testing.T) {
 	events := parseSSE(w.Body.String())
 	require.NotEmpty(t, events)
 	require.Equal(t, "done", events[len(events)-1].Event, w.Body.String())
-	var saved db.Insight
+	var saved annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &saved))
 	assert.Contains(t, saved.ProvenanceJSON, `"machine":"`+installationID+`"`)
 
@@ -1261,7 +1263,7 @@ func TestGenerateCannedInsight_UsesSessionFilterPayload(t *testing.T) {
 	events = parseSSE(w.Body.String())
 	require.NotEmpty(t, events)
 	require.Equal(t, "done", events[len(events)-1].Event, w.Body.String())
-	var cached db.Insight
+	var cached annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &cached))
 	assert.Equal(t, saved.ID, cached.ID)
 	assert.Equal(t, "hit", cached.CacheStatus)
@@ -1433,7 +1435,7 @@ func TestGenerateCannedInsight_NormalizesFocusBeforeCaching(t *testing.T) {
 	if len(events) == 0 || events[len(events)-1].Event != "done" {
 		require.FailNowf(t, "test failed", "expected done event, got %s", w.Body.String())
 	}
-	var saved db.Insight
+	var saved annotationdb.Insight
 	if err := json.Unmarshal([]byte(events[len(events)-1].Data), &saved); err != nil {
 		require.FailNowf(t, "test failed", "decode saved insight: %v", err)
 	}
@@ -2286,10 +2288,10 @@ func (te *testEnv) seedInsight(
 	t *testing.T,
 	typ, date string,
 	project *string,
-	opts ...func(*db.Insight),
+	opts ...func(*annotationdb.Insight),
 ) int64 {
 	t.Helper()
-	insight := db.Insight{
+	insight := annotationdb.Insight{
 		Type:     typ,
 		DateFrom: date,
 		DateTo:   date,
@@ -2363,11 +2365,11 @@ func TestGenerateInsight_ToolEffectivenessSavesReport(t *testing.T) {
 	assert.Contains(t, prompts[0], "## Tool evidence")
 	assert.Contains(t, prompts[0], "### Call msg 2 #0 Grep")
 
-	var done db.Insight
+	var done annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &done))
 	got := te.get(t, "/api/v1/insights/"+strconv.FormatInt(done.ID, 10))
 	assertStatus(t, got, http.StatusOK)
-	saved := decode[db.Insight](t, got)
+	saved := decode[annotationdb.Insight](t, got)
 	assert.Equal(t, insight.ToolEffectivenessType, saved.Type)
 	assert.Equal(t, insight.ToolEffectivenessSchemaVersion, saved.SchemaVersion)
 	assert.Contains(t, saved.Content, "## Model assessment")
@@ -2442,9 +2444,9 @@ func TestGenerateInsight_ToolEffectivenessRetriesOnceAfterValidation(t *testing.
 	assert.Contains(t, prompts[1], "## Correction")
 	assert.Contains(t, prompts[1], "ordinal 999 was not in the prompt")
 
-	var done db.Insight
+	var done annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &done))
-	saved := decode[db.Insight](t, te.get(t, "/api/v1/insights/"+strconv.FormatInt(done.ID, 10)))
+	saved := decode[annotationdb.Insight](t, te.get(t, "/api/v1/insights/"+strconv.FormatInt(done.ID, 10)))
 	var structured insight.ToolEffectivenessStructured
 	require.NoError(t, json.Unmarshal([]byte(saved.StructuredJSON), &structured))
 	require.Len(t, structured.Conclusions, 1)
@@ -2479,9 +2481,9 @@ func TestGenerateInsight_ToolEffectivenessSilentCommandCanHelp(t *testing.T) {
 	require.Len(t, prompts, 1)
 	assert.Contains(t, prompts[0], "- Status: completed\n")
 
-	var done db.Insight
+	var done annotationdb.Insight
 	require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &done))
-	saved := decode[db.Insight](t, te.get(t, "/api/v1/insights/"+strconv.FormatInt(done.ID, 10)))
+	saved := decode[annotationdb.Insight](t, te.get(t, "/api/v1/insights/"+strconv.FormatInt(done.ID, 10)))
 	var structured insight.ToolEffectivenessStructured
 	require.NoError(t, json.Unmarshal([]byte(saved.StructuredJSON), &structured))
 	require.Len(t, structured.Conclusions, 1)

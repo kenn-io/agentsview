@@ -11,10 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // ImportStats reports the outcome of an import operation.
@@ -86,7 +89,7 @@ type lazyFTS struct {
 }
 
 func newLazyFTS(ctx context.Context,
-	store db.Store, onIndexing func(),
+	store archivedb.Store, onIndexing func(),
 ) *lazyFTS {
 	s, ok := store.(ftsSuspender)
 	if !ok || !s.CanSuspendFTSForImport(ctx) {
@@ -145,7 +148,7 @@ func cleanupContext(ctx context.Context) context.Context {
 // with a reason; the rest of the export still imports.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	r io.Reader,
 	cb *ImportCallbacks,
 	opts ImportOptions,
@@ -158,13 +161,13 @@ func ImportClaudeAIWithOptions(
 		}
 	}()
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaudeAI, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("claude.ai provider unavailable")
 	}
-	exporter, ok := provider.(parser.ClaudeAIExportParser)
+	exporter, ok := provider.(webchat.ClaudeAIExportParser)
 	if !ok {
 		return stats, errors.New("claude.ai provider does not support exports")
 	}
@@ -252,7 +255,7 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error, t
 }
 
 // nameRefusals renames each refused chat to the name AgentsView shows for its archived copy, which the user may have changed.
-func nameRefusals(ctx context.Context, store db.Store, refusals []ImportRefusal) {
+func nameRefusals(ctx context.Context, store archivedb.Store, refusals []ImportRefusal) {
 	for i := range refusals {
 		archived, err := store.GetSessionFull(ctx, refusals[i].SessionID)
 		if err != nil || archived == nil {
@@ -266,7 +269,7 @@ func nameRefusals(ctx context.Context, store db.Store, refusals []ImportRefusal)
 
 // Read the export title separately from a user's display name. Full reads
 // also return trashed rows, which GetSession hides from importers.
-func existingConversation(ctx context.Context, store db.Store, id string) (*db.Session, error) {
+func existingConversation(ctx context.Context, store archivedb.Store, id string) (*db.Session, error) {
 	s, err := store.GetSessionFull(ctx, id)
 	if s != nil && s.DeletedAt != nil {
 		return nil, err
@@ -274,7 +277,7 @@ func existingConversation(ctx context.Context, store db.Store, id string) (*db.S
 	return s, err
 }
 
-func storedConversation(store db.Store, session db.Session) db.Session {
+func storedConversation(store archivedb.Store, session db.Session) db.Session {
 	db.SanitizeSession(&session)
 	session, _ = db.ProjectSessionForStoragePolicy(session, nil, storeArchiveContent(store))
 	return session
@@ -297,7 +300,7 @@ func sameMetadataExceptName(old *db.Session, next db.Session, usageOnly bool) bo
 // converts, refusing exports shorter than the archive.
 func upsertConversation(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	result parser.ParseResult,
 	fts *lazyFTS,
 	messages func(string, []parser.ParsedMessage) []db.Message,
@@ -343,7 +346,7 @@ func upsertConversation(
 					if !renamed {
 						return importSkipped, nil
 					}
-					if localDB, ok := store.(*db.DB); ok {
+					if localDB, ok := store.(*archivedb.DB); ok {
 						return importUpdated, localDB.RefreshSessionName(ctx, s.ID, stored.SessionName)
 					}
 				}
@@ -412,7 +415,7 @@ func (a *assetResolverAdapter) Copy(
 // that import refuses them (see ImportOptions).
 func ImportChatGPTWithOptions(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	dir string,
 	assetsDir string,
 	cb *ImportCallbacks,
@@ -432,17 +435,17 @@ func ImportChatGPTWithOptions(
 		assetsDir: assetsDir,
 	}
 
-	if localDB, ok := store.(*db.DB); ok {
+	if localDB, ok := store.(*archivedb.DB); ok {
 		resolver.drop = localDB.ToolResultImages() == config.ToolResultImagesDrop
 	}
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentChatGPT, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("chatgpt provider unavailable")
 	}
-	exporter, ok := provider.(parser.ChatGPTExportParser)
+	exporter, ok := provider.(webchat.ChatGPTExportParser)
 	if !ok {
 		return stats, errors.New("chatgpt provider does not support exports")
 	}
@@ -479,7 +482,7 @@ func ImportChatGPTWithOptions(
 // Sync sets sync, which also fills missing source identities and models.
 func upsertChatGPTConversation(
 	ctx context.Context,
-	store db.Store,
+	store archivedb.Store,
 	result parser.ParseResult,
 	fts *lazyFTS,
 	sync bool,
@@ -559,7 +562,7 @@ func upsertChatGPTConversation(
 		// a partial UpsertSession would overwrite first_message,
 		// timestamps, and counts with zero values.
 		name := stored.SessionName
-		if localDB, ok := store.(*db.DB); ok && !ptrEqual(existing.SessionName, name) {
+		if localDB, ok := store.(*archivedb.DB); ok && !ptrEqual(existing.SessionName, name) {
 			if err := localDB.RefreshSessionName(
 				ctx, s.ID, name,
 			); err != nil {
@@ -601,7 +604,7 @@ func upsertChatGPTConversation(
 
 // restoresChatGPTVoice reports whether the archive holds what imports saved
 // before voice transcripts were read, and the transcripts change those rows.
-func restoresChatGPTVoice(store db.Store, result parser.ParseResult, archived, incoming []db.Message) bool {
+func restoresChatGPTVoice(store archivedb.Store, result parser.ParseResult, archived, incoming []db.Message) bool {
 	if result.ChatGPTUnvoiced == nil || startsWithArchived(archived, incoming) {
 		return false
 	}
@@ -625,7 +628,7 @@ func startsWithArchived(archived, incoming []db.Message) bool {
 // The normal prefix comparison still verifies the resulting history before
 // it can be appended. Usage-only archives have sparse ordinals and only
 // retain the projected metadata.
-func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archived []db.Message) parser.ParseResult {
+func alignChatGPTLegacyReplies(store archivedb.Store, result parser.ParseResult, archived []db.Message) parser.ParseResult {
 	if len(result.ChatGPTOmittedReplies) == 0 || len(archived) == 0 {
 		return result
 	}
@@ -726,7 +729,7 @@ func identityMessages(
 
 // storeArchiveContent reports the content policy the store enforces.
 // Stores that do not expose one keep full content.
-func storeArchiveContent(store db.Store) config.ArchiveContent {
+func storeArchiveContent(store archivedb.Store) config.ArchiveContent {
 	if s, ok := store.(interface {
 		ArchiveContent() config.ArchiveContent
 	}); ok {
@@ -738,7 +741,7 @@ func storeArchiveContent(store db.Store) config.ArchiveContent {
 // canonicalChatGPTConversation applies the same validation and storage
 // projection the batch write applies, without writing anything.
 func canonicalChatGPTConversation(
-	store db.Store, sess db.Session, msgs []db.Message,
+	store archivedb.Store, sess db.Session, msgs []db.Message,
 	policy config.ArchiveContent,
 ) (db.Session, []db.Message) {
 	out := make([]db.Message, len(msgs))
@@ -747,7 +750,7 @@ func canonicalChatGPTConversation(
 		out[i].ToolCalls = slices.Clone(out[i].ToolCalls)
 	}
 	db.ValidateAndSanitize(&sess, out, nil)
-	if localDB, ok := store.(*db.DB); ok {
+	if localDB, ok := store.(*archivedb.DB); ok {
 		out, _ = localDB.ProjectToolResultImagesWithPolicy(
 			localDB.FilterBlockedResults(out), localDB.ToolResultImages(),
 		)
@@ -760,7 +763,7 @@ func canonicalChatGPTConversation(
 // transcripts policy keeps after dropping result text. It refuses a shorter
 // chat.
 func rewriteSessionMessages(
-	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
+	ctx context.Context, store archivedb.Store, sess db.Session, msgs []db.Message,
 ) error {
 	return writeSessionBatch(ctx, store, db.SessionBatchWrite{
 		Session:                    sess,
@@ -776,7 +779,7 @@ func rewriteSessionMessages(
 // other stored rows untouched. Message changes clear signals for backfill;
 // metadata-only writes preserve them.
 func appendSyncedMessages(
-	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
+	ctx context.Context, store archivedb.Store, sess db.Session, msgs []db.Message,
 ) error {
 	return writeSessionBatch(ctx, store, db.SessionBatchWrite{
 		Session:            sess,
@@ -833,7 +836,7 @@ func syncedFillRows(
 }
 
 func writeSessionBatch(
-	ctx context.Context, store db.Store, write db.SessionBatchWrite,
+	ctx context.Context, store archivedb.Store, write db.SessionBatchWrite,
 ) error {
 	result, err := store.WriteSessionBatchAtomic(
 		ctx, []db.SessionBatchWrite{write},
@@ -870,7 +873,7 @@ func ptrEqual(a, b *string) bool {
 
 // storedFormMessages applies the validation and archive-content
 // projection the message write applies, without writing anything.
-func storedFormMessages(store db.Store, msgs []db.Message) []db.Message {
+func storedFormMessages(store archivedb.Store, msgs []db.Message) []db.Message {
 	out := slices.Clone(msgs)
 	db.ValidateAndSanitize(nil, out, nil)
 	_, out = db.ProjectSessionForStoragePolicy(
@@ -906,12 +909,12 @@ func sameMessages(existing, incoming []db.Message) bool {
 // result arrives, so text alone would skip that update. Lengths and statuses
 // still differ when the storage policy drops result text or the result is an
 // empty error.
-func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) bool {
+func sameClaudeAIMessages(store archivedb.Store) func(existing, incoming []db.Message) bool {
 	return func(existing, incoming []db.Message) bool {
 		if !sameMessages(existing, incoming) {
 			return false
 		}
-		if localDB, ok := store.(*db.DB); ok {
+		if localDB, ok := store.(*archivedb.DB); ok {
 			incoming, _ = localDB.ProjectToolResultImagesForComparison(
 				incoming, localDB.ToolResultImages(),
 			)

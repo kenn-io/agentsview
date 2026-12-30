@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -65,7 +67,7 @@ type UsageRequest struct {
 // the local data boundary; callers never need the raw label carried by an
 // unsafe path-like project name.
 func ResolveUsageProjectKeys(
-	ctx context.Context, store db.Store, req UsageRequest,
+	ctx context.Context, store archivedb.Store, req UsageRequest,
 ) (UsageRequest, error) {
 	if req.ExcludeProjectKey == "" && req.ProjectKey == "" &&
 		!strings.Contains(req.GitBranch, "pl1:sha256:") &&
@@ -117,7 +119,7 @@ func ResolveUsageProjectKeys(
 }
 
 func resolveUsageProjectKeyLabels(
-	ctx context.Context, store db.Store, keys string,
+	ctx context.Context, store archivedb.Store, keys string,
 ) ([]string, error) {
 	byKey, err := projectKeyCatalog(ctx, store)
 	if err != nil {
@@ -126,7 +128,7 @@ func resolveUsageProjectKeyLabels(
 	return usageProjectKeyLabels(byKey, keys)
 }
 
-func projectKeyCatalog(ctx context.Context, store db.Store) (map[string]string, error) {
+func projectKeyCatalog(ctx context.Context, store archivedb.Store) (map[string]string, error) {
 	labels, err := store.GetActiveProjectLabels(ctx)
 	if err != nil {
 		return nil, err
@@ -181,7 +183,7 @@ func resolveUsageBranchProjectKeys(
 }
 
 func resolvePairwiseProjectLabels(
-	ctx context.Context, store db.Store, dimension, value string,
+	ctx context.Context, store archivedb.Store, dimension, value string,
 ) ([]string, error) {
 	if dimension != "project" || !strings.HasPrefix(value, "pl1:sha256:") {
 		return nil, nil
@@ -202,18 +204,18 @@ type UsageInputError struct {
 func (e *UsageInputError) Error() string { return e.Msg }
 
 // BuildUsageFilter validates a UsageRequest and maps it to a
-// db.UsageFilter. It is the single source of truth for usage filter
+// usagedb.UsageFilter. It is the single source of truth for usage filter
 // validation, shared by the usage summary seam method and the server's
 // comparison/top-sessions handlers. Unless NoDefaultRange is set,
 // dates default to the last 30 days through today in the report's timezone.
-func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, error) {
+func BuildUsageFilter(req UsageRequest, groups ModelGroups) (usagedb.UsageFilter, error) {
 	tz := req.Timezone
 	if tz == "" {
 		tz = "UTC"
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
+		return usagedb.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
 	}
 	from, to := req.From, req.To
 	if !req.NoDefaultRange {
@@ -221,15 +223,15 @@ func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, err
 	}
 	if (from != "" && !timeutil.IsValidDate(from)) ||
 		(to != "" && !timeutil.IsValidDate(to)) {
-		return db.UsageFilter{}, &UsageInputError{
+		return usagedb.UsageFilter{}, &UsageInputError{
 			Msg: "invalid date format: use YYYY-MM-DD",
 		}
 	}
 	if from != "" && to != "" && from > to {
-		return db.UsageFilter{}, &UsageInputError{Msg: "from must not be after to"}
+		return usagedb.UsageFilter{}, &UsageInputError{Msg: "from must not be after to"}
 	}
 	if req.ActiveSince != "" && !timeutil.IsValidTimestamp(req.ActiveSince) {
-		return db.UsageFilter{}, &UsageInputError{
+		return usagedb.UsageFilter{}, &UsageInputError{
 			Msg: "invalid active_since: use RFC3339 timestamp",
 		}
 	}
@@ -245,7 +247,7 @@ func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, err
 	if req.SessionCounts != nil {
 		sessionCounts = *req.SessionCounts
 	}
-	return db.UsageFilter{
+	return usagedb.UsageFilter{
 		Partial: req.Partial,
 		From:    from,
 		To:      to,
@@ -390,9 +392,9 @@ type UnsupportedUsage struct {
 const MaxHourlyUsageDays = 31
 
 // BuildHourlyUsageFilter validates a UsageRequest for hourly aggregation and
-// maps it to a bounded db.UsageFilter. Omitted from/to default to today in the
+// maps it to a bounded usagedb.UsageFilter. Omitted from/to default to today in the
 // requested timezone; ranges exceeding MaxHourlyUsageDays return UsageInputError.
-func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, error) {
+func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (usagedb.UsageFilter, error) {
 	normalized := req
 	switch {
 	case normalized.From == "" && normalized.To == "":
@@ -402,7 +404,7 @@ func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilte
 		}
 		loc, err := time.LoadLocation(tz)
 		if err != nil {
-			return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
+			return usagedb.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
 		}
 		today := time.Now().In(loc).Format(time.DateOnly)
 		normalized.From, normalized.To = today, today
@@ -415,12 +417,12 @@ func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilte
 	normalized.Breakdowns, normalized.BranchBreakdowns, normalized.SessionCounts = new(true), new(false), new(false)
 	f, err := BuildUsageFilter(normalized, groups)
 	if err != nil {
-		return db.UsageFilter{}, err
+		return usagedb.UsageFilter{}, err
 	}
 	fromT, _ := time.Parse(time.DateOnly, f.From)
 	toT, _ := time.Parse(time.DateOnly, f.To)
 	if int(toT.Sub(fromT).Hours()/24)+1 > MaxHourlyUsageDays {
-		return db.UsageFilter{}, &UsageInputError{Msg: fmt.Sprintf("hourly usage range cannot exceed %d days", MaxHourlyUsageDays)}
+		return usagedb.UsageFilter{}, &UsageInputError{Msg: fmt.Sprintf("hourly usage range cannot exceed %d days", MaxHourlyUsageDays)}
 	}
 	return f, nil
 }
@@ -428,22 +430,22 @@ func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilte
 // UsageHourlyResult is the transport-neutral hourly-usage response, the
 // JSON shape served by GET /api/v1/usage/hourly.
 type UsageHourlyResult struct {
-	SchemaVersion int                   `json:"schema_version,omitempty"`
-	Pricing       *export.PricingBlock  `json:"pricing,omitempty"`
-	From          string                `json:"from"`
-	To            string                `json:"to"`
-	Timezone      string                `json:"timezone"`
-	Totals        db.UsageTotals        `json:"totals"`
-	Hourly        []db.HourlyUsageEntry `json:"hourly"`
-	AgentTotals   []AgentTotal          `json:"agentTotals"`
+	SchemaVersion int                        `json:"schema_version,omitempty"`
+	Pricing       *export.PricingBlock       `json:"pricing,omitempty"`
+	From          string                     `json:"from"`
+	To            string                     `json:"to"`
+	Timezone      string                     `json:"timezone"`
+	Totals        usagedb.UsageTotals        `json:"totals"`
+	Hourly        []usagedb.HourlyUsageEntry `json:"hourly"`
+	AgentTotals   []AgentTotal               `json:"agentTotals"`
 }
 
-func buildUsageHourly(f db.UsageFilter, result db.HourlyUsageResult) (*UsageHourlyResult, error) {
+func buildUsageHourly(f usagedb.UsageFilter, result usagedb.HourlyUsageResult) (*UsageHourlyResult, error) {
 	hourly := result.Hourly
 	if hourly == nil {
-		hourly = []db.HourlyUsageEntry{}
+		hourly = []usagedb.HourlyUsageEntry{}
 	}
-	agentTotals, err := foldAgentBreakdownTotals(len(hourly), func(i int) []db.AgentBreakdown { return hourly[i].AgentBreakdowns })
+	agentTotals, err := foldAgentBreakdownTotals(len(hourly), func(i int) []usagedb.AgentBreakdown { return hourly[i].AgentBreakdowns })
 	if err != nil {
 		return nil, err
 	}
@@ -464,13 +466,13 @@ type UsageSummaryResult struct {
 	Projects         map[string]export.ProjectMapEntry `json:"projects"`
 	From             string                            `json:"from"`
 	To               string                            `json:"to"`
-	Totals           db.UsageTotals                    `json:"totals"`
-	Daily            []db.DailyUsageEntry              `json:"daily"`
+	Totals           usagedb.UsageTotals               `json:"totals"`
+	Daily            []usagedb.DailyUsageEntry         `json:"daily"`
 	ProjectTotals    []ProjectTotal                    `json:"projectTotals"`
 	ModelTotals      []ModelTotal                      `json:"modelTotals"`
 	AgentTotals      []AgentTotal                      `json:"agentTotals"`
 	BranchTotals     []BranchTotal                     `json:"branchTotals"`
-	SessionCounts    db.UsageSessionCounts             `json:"sessionCounts"`
+	SessionCounts    usagedb.UsageSessionCounts        `json:"sessionCounts"`
 	CacheStats       CacheStats                        `json:"cacheStats"`
 	UnsupportedUsage *UnsupportedUsage                 `json:"unsupportedUsage,omitempty"`
 	ModelAliases     map[string]string                 `json:"model_aliases,omitempty"`
@@ -591,8 +593,8 @@ func defaultUsagePairwiseSelection(summary *UsageSummaryResult) (leftDimension, 
 // buildUsageSummary assembles a UsageSummaryResult from a daily-usage
 // query result over the [from, to] range.
 func buildUsageSummary(
-	f db.UsageFilter, result db.DailyUsageResult,
-	planUsage db.PlanUsageSessionCounts,
+	f usagedb.UsageFilter, result usagedb.DailyUsageResult,
+	planUsage usagedb.PlanUsageSessionCounts,
 ) (*UsageSummaryResult, error) {
 	out := &UsageSummaryResult{
 		CatchingUp:             result.CatchingUp,
@@ -642,7 +644,7 @@ func buildUsageSummary(
 
 // foldProjectTotals sums daily project breakdowns into range-wide totals
 // sorted by cost descending.
-func foldProjectTotals(daily []db.DailyUsageEntry) ([]ProjectTotal, error) {
+func foldProjectTotals(daily []usagedb.DailyUsageEntry) ([]ProjectTotal, error) {
 	m := make(map[string]*ProjectTotal)
 	for _, d := range daily {
 		for _, pb := range d.ProjectBreakdowns {
@@ -686,7 +688,7 @@ func foldProjectTotals(daily []db.DailyUsageEntry) ([]ProjectTotal, error) {
 // sorted by cost descending, and marks each model's plan-only sessions,
 // adding a row for a model used only in them.
 func foldModelTotals(
-	daily []db.DailyUsageEntry, planOnlyByModel map[string]int,
+	daily []usagedb.DailyUsageEntry, planOnlyByModel map[string]int,
 ) ([]ModelTotal, error) {
 	m := make(map[string]*ModelTotal)
 	for model, sessions := range planOnlyByModel {
@@ -725,11 +727,11 @@ func foldModelTotals(
 
 // foldAgentTotals sums daily agent breakdowns into range-wide totals
 // sorted by cost descending.
-func foldAgentTotals(daily []db.DailyUsageEntry) ([]AgentTotal, error) {
-	return foldAgentBreakdownTotals(len(daily), func(i int) []db.AgentBreakdown { return daily[i].AgentBreakdowns })
+func foldAgentTotals(daily []usagedb.DailyUsageEntry) ([]AgentTotal, error) {
+	return foldAgentBreakdownTotals(len(daily), func(i int) []usagedb.AgentBreakdown { return daily[i].AgentBreakdowns })
 }
 
-func foldAgentBreakdownTotals(n int, at func(int) []db.AgentBreakdown) ([]AgentTotal, error) {
+func foldAgentBreakdownTotals(n int, at func(int) []usagedb.AgentBreakdown) ([]AgentTotal, error) {
 	m := make(map[string]*AgentTotal)
 	for i := range n {
 		for _, ab := range at(i) {
@@ -764,7 +766,7 @@ func foldAgentBreakdownTotals(n int, at func(int) []db.AgentBreakdown) ([]AgentT
 
 // foldBranchTotals sums daily (project, branch) breakdowns into range-wide
 // totals sorted by cost descending.
-func foldBranchTotals(daily []db.DailyUsageEntry) ([]BranchTotal, error) {
+func foldBranchTotals(daily []usagedb.DailyUsageEntry) ([]BranchTotal, error) {
 	type key struct{ projectKey, branch string }
 	m := make(map[key]*BranchTotal)
 	for _, d := range daily {
@@ -795,8 +797,8 @@ func foldBranchTotals(daily []db.DailyUsageEntry) ([]BranchTotal, error) {
 	for _, v := range m {
 		out = append(out, *v)
 	}
-	// BranchTotal is not db.BranchBreakdown, so this comparator is a copy;
-	// keep its ordering in sync with db.SortBranchBreakdowns.
+	// BranchTotal is not usagedb.BranchBreakdown, so this comparator is a copy;
+	// keep its ordering in sync with usagedb.SortBranchBreakdowns.
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Cost.Microdollars != out[j].Cost.Microdollars {
 			return out[i].Cost.Microdollars > out[j].Cost.Microdollars
@@ -817,7 +819,7 @@ func foldBranchTotals(daily []db.DailyUsageEntry) ([]BranchTotal, error) {
 // layer computes per-message using each row's actual per-model rates,
 // so mixed-model periods report the right net delta instead of a single
 // hard-coded proxy rate.
-func computeCacheStats(t db.UsageTotals) CacheStats {
+func computeCacheStats(t usagedb.UsageTotals) CacheStats {
 	// Anthropic reports input_tokens as the NON-cached portion of the
 	// input (cache_read and cache_creation are separate fields), so
 	// UncachedInputTokens is just t.InputTokens directly.
@@ -836,8 +838,8 @@ func computeCacheStats(t db.UsageTotals) CacheStats {
 }
 
 func BuildUsagePairwiseComparisonResult(
-	left db.DailyUsageResult,
-	right db.DailyUsageResult,
+	left usagedb.DailyUsageResult,
+	right usagedb.DailyUsageResult,
 ) (UsagePairwiseComparisonResponse, error) {
 	leftSide, err := usagePairwiseSideFromResult(left)
 	if err != nil {
@@ -859,8 +861,8 @@ func BuildUsagePairwiseComparisonResult(
 }
 
 func buildUsagePairwiseFilters(
-	req UsagePairwiseComparisonRequest, base db.UsageFilter,
-) (db.UsageFilter, bool, db.UsageFilter, bool, error) {
+	req UsagePairwiseComparisonRequest, base usagedb.UsageFilter,
+) (usagedb.UsageFilter, bool, usagedb.UsageFilter, bool, error) {
 	left, err := applyPairwiseDimension(
 		base,
 		req.LeftDimension,
@@ -869,7 +871,7 @@ func buildUsagePairwiseFilters(
 		"left",
 	)
 	if err != nil {
-		return db.UsageFilter{}, false, db.UsageFilter{}, false, err
+		return usagedb.UsageFilter{}, false, usagedb.UsageFilter{}, false, err
 	}
 	right, err := applyPairwiseDimension(
 		base,
@@ -879,7 +881,7 @@ func buildUsagePairwiseFilters(
 		"right",
 	)
 	if err != nil {
-		return db.UsageFilter{}, false, db.UsageFilter{}, false, err
+		return usagedb.UsageFilter{}, false, usagedb.UsageFilter{}, false, err
 	}
 	return left.filter, left.empty, right.filter, right.empty, nil
 }
@@ -935,7 +937,7 @@ func joinCSVTokens(tokens []string) string {
 }
 
 type pairwiseFilterResult struct {
-	filter db.UsageFilter
+	filter usagedb.UsageFilter
 	empty  bool
 }
 
@@ -954,7 +956,7 @@ func validatePairwiseDimension(dimension, value, label string) error {
 }
 
 func applyPairwiseDimension(
-	base db.UsageFilter, dimension, value string, projectLabels []string,
+	base usagedb.UsageFilter, dimension, value string, projectLabels []string,
 	label string,
 ) (pairwiseFilterResult, error) {
 	if err := validatePairwiseDimension(dimension, value, label); err != nil {
@@ -989,7 +991,7 @@ func maybeFloatRatio(left, delta float64) *float64 {
 }
 
 func usagePairwiseSideFromResult(
-	r db.DailyUsageResult,
+	r usagedb.DailyUsageResult,
 ) (UsagePairwiseComparisonSide, error) {
 	total := r.Totals
 	side := UsagePairwiseComparisonSide{

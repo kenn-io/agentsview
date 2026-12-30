@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/docbank/document/ocr"
 )
 
@@ -101,7 +102,7 @@ func TestSearchKeptRestart(t *testing.T) {
 	}
 	s, trace := open()
 	var retained atomic.Int32
-	s.runtimeState().search.Size = func(db.SearchPage) int64 { retained.Add(1); return 1 }
+	s.runtimeState().search.Size = func(searchdb.SearchPage) int64 { retained.Add(1); return 1 }
 	searchCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	got, err := s.Search(searchCtx, filter)
@@ -239,6 +240,7 @@ func TestSearchKeptRefreshAfterWrite(t *testing.T) {
 		require.Equal(t, direct, got)
 	}
 }
+
 func TestSearchKeptHistoryCheckpointMissing(t *testing.T) {
 	for _, mode := range []string{"same revision", "expired", "rewound", "overtaken"} {
 		t.Run(mode, func(t *testing.T) {
@@ -547,9 +549,9 @@ func TestSearchRejectsOldDiskPage(t *testing.T) {
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "session", Project: "project", Agent: "claude", MessageCount: 1}))
 	require.NoError(t, local.ReplaceSessionMessages(ctx, "session", []db.Message{{SessionID: "session", Role: "user", Content: "needle"}}))
 	pgKeptPush(t, syncer, false)
-	f := db.SearchFilter{Query: "needle", Limit: db.DefaultSearchLimit}
+	f := db.SearchFilter{Query: "needle", Limit: searchdb.DefaultSearchLimit}
 	version := snapshotUsageVersion(ctx, s.pg, s.runtimeState().pricingGeneration)
-	old, err := json.Marshal(db.SearchPage{Results: []db.SearchResult{{SessionID: "old"}}})
+	old, err := json.Marshal(searchdb.SearchPage{Results: []searchdb.SearchResult{{SessionID: "old"}}})
 	require.NoError(t, err)
 	require.True(t, s.trendsDisk.Put("search|"+f.Slot(), version, old))
 	page, err := s.Search(ctx, f)

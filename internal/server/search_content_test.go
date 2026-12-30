@@ -70,7 +70,12 @@ func TestIsLocalhostRequest(t *testing.T) {
 	}{
 		{"direct loopback", "127.0.0.1:1234", "", "", true},
 		{"direct ipv6 loopback", "[::1]:1234", "", "", true},
+		{"unrelated header", "127.0.0.1:1234", "X-Forwardedness", "yes", true},
 		{"non-loopback", "203.0.113.5:1234", "", "", false},
+		{"mixed case via", "[::1]:1234", "vIA", "1.1 proxy.example", false},
+		{"unknown forwarded suffix", "127.0.0.1:1234", "x-FoRwArDeD-Custom", "", false},
+		{"empty forwarded", "127.0.0.1:1234", "Forwarded", "", false},
+		{"claimed loopback", "127.0.0.1:1234", "x-real-ip", "127.0.0.1", false},
 		{"proxied loopback x-forwarded-for", "127.0.0.1:1234", "X-Forwarded-For", "203.0.113.5", false},
 		{"proxied loopback x-real-ip", "127.0.0.1:1234", "X-Real-IP", "203.0.113.5", false},
 		{"proxied loopback forwarded", "127.0.0.1:1234", "Forwarded", "for=203.0.113.5", false},
@@ -81,7 +86,8 @@ func TestIsLocalhostRequest(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil)
 			req.RemoteAddr = tt.remoteAddr
 			if tt.header != "" {
-				req.Header.Set(tt.header, tt.value)
+				// Preserve noncanonical keys as an in-process handler can supply them.
+				req.Header[tt.header] = []string{tt.value}
 			}
 			assert.Equal(t, tt.want, isLocalhostRequest(req))
 		})

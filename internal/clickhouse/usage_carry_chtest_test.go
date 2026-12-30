@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // usageCarryMergeTables lists every table whose active parts affect either the
@@ -93,9 +94,9 @@ func TestUsageCarry(t *testing.T) {
 			case "snapshot ahead":
 				execPreparedUsage(t, store, fmt.Sprintf(`INSERT INTO usage_session_snapshots SELECT * REPLACE (push_version + 1 AS push_version, toUInt128(push_version + 1) * 2 + 1 AS revision) FROM usage_session_snapshots WHERE id = '%s'`, preparedUsageLongID))
 			}
-			filters := []db.UsageFilter{{Timezone: "UTC", Breakdowns: true}, {From: "2026-01-01", To: "2026-01-30", Timezone: "UTC", Breakdowns: true}}
+			filters := []usagedb.UsageFilter{{Timezone: "UTC", Breakdowns: true}, {From: "2026-01-01", To: "2026-01-30", Timezone: "UTC", Breakdowns: true}}
 			if scenario == "equal count older row" {
-				filters = []db.UsageFilter{{Project: "older-row", Timezone: "UTC"}}
+				filters = []usagedb.UsageFilter{{Project: "older-row", Timezone: "UTC"}}
 			}
 			if scenario != "changed after read" {
 				stopUsageCarryMerges(t, store)
@@ -190,7 +191,7 @@ func TestUsageCarryDiskRestart(t *testing.T) {
 	writeLongUsageSession(t, local, 100)
 	pushPreparedUsage(t, syncer)
 	runPreparedUsageRefresh(t, store)
-	filters := []db.UsageFilter{{Timezone: "UTC", Breakdowns: true}, {From: "2026-01-01", To: "2026-01-30", Timezone: "UTC", Breakdowns: true}}
+	filters := []usagedb.UsageFilter{{Timezone: "UTC", Breakdowns: true}, {From: "2026-01-01", To: "2026-01-30", Timezone: "UTC", Breakdowns: true}}
 	execPreparedUsage(t, store, "TRUNCATE TABLE prepared_usage")
 	stopUsageCarryMerges(t, store)
 	store = newTestStore(t, syncer.conn, syncer.target)

@@ -71,11 +71,11 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 	return nil
 }
 
-// restoreBranchPushLinksTx keeps lookup results and attempts from the attached old
+// RestoreBranchPushLinksTx keeps lookup results and attempts from the attached old
 // archive for each push evidence key (session, repo, branch, call time) that
 // the reparsed archive also holds, then refreshes the affected sessions.
-func restoreBranchPushLinksTx(ctx context.Context, tx *sql.Tx) error {
-	if !oldDBHasColumn(ctx, tx, "branch_pushes", "pr_links") {
+func RestoreBranchPushLinksTx(ctx context.Context, tx *sql.Tx) error {
+	if !OldDBHasColumn(ctx, tx, "branch_pushes", "pr_links") {
 		return nil
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE main.branch_pushes SET pr_links=o.pr_links,attempted_at=o.attempted_at
@@ -105,7 +105,7 @@ WHERE main.branch_pushes.session_id=COALESCE(mapped.target_id,o.session_id)
 		return err
 	}
 	for id := range ids {
-		if err := refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+		if err := RefreshSessionPromptPRLinksTx(ctx, ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 			return fmt.Errorf("refreshing restored push links: %w", err)
 		}
 	}
@@ -139,12 +139,12 @@ func branchPushPRLinksTx(tx transactionQueries, id string) ([]PRLink, error) {
 }
 
 func (d *DB) SessionBranchPushPRLinks(ctx context.Context, id string) ([]PRLink, error) {
-	tx, err := d.getReader().BeginTx(ctx, nil)
+	tx, err := d.Reader().BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	links, err := branchPushPRLinksTx(contextTransaction{ctx: ctx, tx: tx}, id)
+	links, err := branchPushPRLinksTx(ContextTransaction{Ctx: ctx, Tx: tx}, id)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) (
 		countCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
 		var waiting, failed int
-		err := d.getReader().QueryRowContext(countCtx, `SELECT COUNT(*),COALESCE(SUM(failed),0) FROM
+		err := d.Reader().QueryRowContext(countCtx, `SELECT COUNT(*),COALESCE(SUM(failed),0) FROM
 (SELECT MAX(attempted_at<>'') AS failed FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch)`).Scan(&waiting, &failed)
 		if err == nil {
 			result = fmt.Errorf("%d branches wait for a link, %d have failed a lookup: %w", waiting, failed, result)
@@ -174,7 +174,7 @@ func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) (
 	type group struct{ repo, branch string }
 	var groups []group
 	if err := func() error {
-		rows, err := d.getReader().QueryContext(ctx, `SELECT repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch
+		rows, err := d.Reader().QueryContext(ctx, `SELECT repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch
 ORDER BY CASE
     WHEN MIN(attempted_at)<>'' AND ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
       ORDER BY MIN(attempted_at),repo,branch)=1 THEN 0
@@ -205,7 +205,7 @@ ORDER BY CASE
 		var pending []branchPushPending
 		var calls []time.Time
 		if err := func() error {
-			rows, err := d.getReader().QueryContext(ctx, `SELECT session_id,call_at FROM branch_pushes WHERE repo=? AND branch=? AND pr_links IS NULL`, g.repo, g.branch)
+			rows, err := d.Reader().QueryContext(ctx, `SELECT session_id,call_at FROM branch_pushes WHERE repo=? AND branch=? AND pr_links IS NULL`, g.repo, g.branch)
 			if err != nil {
 				return err
 			}
@@ -242,7 +242,7 @@ ORDER BY CASE
 }
 
 func (d *DB) resolveBranchPushGroup(ctx context.Context, repo, branch string, pendingRows []branchPushPending, prs []gitlog.HeadBranchPR, lookupErr error) error {
-	tx, err := d.getWriter().BeginTx(ctx, nil)
+	tx, err := d.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -268,10 +268,10 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, repo, branch string, pe
 				changed, err = result.RowsAffected()
 			}
 			if err == nil && changed > 0 {
-				err = refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, p.id)
+				err = RefreshSessionPromptPRLinksTx(ctx, ContextTransaction{Ctx: ctx, Tx: tx}, p.id)
 			}
 			if err == nil && changed > 0 && len(links) > 0 {
-				err = enqueueArtifactExportTx(contextTransaction{ctx: ctx, tx: tx}, p.id)
+				err = enqueueArtifactExportTx(ContextTransaction{Ctx: ctx, Tx: tx}, p.id)
 			}
 		}
 		if err != nil {

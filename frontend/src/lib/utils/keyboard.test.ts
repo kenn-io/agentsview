@@ -55,6 +55,8 @@ describe("registerShortcuts", () => {
     ui.selectedOrdinal = null;
     sessions.activeSessionId = null;
     sessions.sessions = [];
+    sessions.selectMode = false;
+    sessions.clearSelection();
     starred.filterOnly = false;
     for (const id of starred.ids) {
       starred.unstar(id);
@@ -215,6 +217,21 @@ describe("registerShortcuts", () => {
       expect(ui.activeModal).toBe("commandPalette");
     });
 
+    it("leaves a running publish request on screen", () => {
+      ui.activeModal = "publish";
+      ui.publishPending = true;
+      try {
+        for (const init of [{ metaKey: true }, { ctrlKey: true }]) {
+          expect(fireCancelableKey("k", init).defaultPrevented).toBe(true);
+          expect(ui.activeModal).toBe("publish");
+        }
+      } finally {
+        ui.publishPending = false;
+      }
+      fireKey("k", { metaKey: true });
+      expect(ui.activeModal).toBe("commandPalette");
+    });
+
     it("should work with Ctrl+K", () => {
       fireKey("k", { ctrlKey: true });
       expect(ui.activeModal).toBe("commandPalette");
@@ -278,6 +295,56 @@ describe("registerShortcuts", () => {
 
       expect(ui.activeModal).toBeNull();
       expect(sessions.activeSessionId).toBe("s1");
+    });
+
+    it("leaves multi-select before it closes the session", () => {
+      router.route = "sessions";
+      sessions.activeSessionId = "s1";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1", "s2"]);
+
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(0);
+      expect(sessions.selectMode).toBe(false);
+      expect(sessions.activeSessionId).toBe("s1");
+
+      // A held key repeats. Its repeats belong to the first press.
+      fireCancelableKey("Escape", { repeat: true });
+      expect(sessions.activeSessionId).toBe("s1");
+
+      fireCancelableKey("Escape");
+      expect(sessions.activeSessionId).toBeNull();
+    });
+
+    it("closes a modal and the find bar before it clears selected sessions", () => {
+      router.route = "sessions";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1"]);
+      ui.activeModal = "shortcuts";
+      inSessionSearch.open();
+
+      fireCancelableKey("Escape");
+      expect(ui.activeModal).toBeNull();
+      fireCancelableKey("Escape");
+      expect(inSessionSearch.isOpen).toBe(false);
+      expect(sessions.selectedIds.size).toBe(1);
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(0);
+    });
+
+    it("keeps selected sessions when Escape is pressed on another page or in a field", () => {
+      router.route = "usage";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1"]);
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(1);
+
+      router.route = "sessions";
+      const input = document.createElement("input");
+      document.body.append(input);
+      input.focus();
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(1);
     });
   });
 

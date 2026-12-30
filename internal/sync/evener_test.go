@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -94,7 +95,7 @@ func TestEvenerArchiveLifecycle(t *testing.T) {
 	require.NotEmpty(t, found.Results)
 	assert.Equal(t, session.ID, found.Results[0].SessionID)
 
-	exported, err := database.LoadArtifactExportData(ctx, session.ID, db.ArtifactExportLoadLimits{
+	exported, err := database.LoadArtifactExportData(ctx, session.ID, artifactdb.ArtifactExportLoadLimits{
 		Messages: 100, UsageEvents: 100, MessageToolCalls: 100, ToolResultEvents: 100,
 		SessionToolCalls: 100, SessionResultEvents: 100, MessageBytes: 1 << 20, UsageBytes: 1 << 20,
 	})

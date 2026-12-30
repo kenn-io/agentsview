@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -71,10 +73,10 @@ func TestCodexCacheWriteUpgradeReparsesUnchangedSource(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	reopened, err := db.OpenIsolated(t.Context(), path)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	filter := db.UsageFilter{From: "2026-09-15", To: "2026-09-15", Agent: "codex"}
+	filter := usagedb.UsageFilter{From: "2026-09-15", To: "2026-09-15", Agent: "codex"}
 	warmed, err := reopened.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	require.Equal(t, money.MustParseDollars("0.0248"), warmed.Totals.TotalCost)

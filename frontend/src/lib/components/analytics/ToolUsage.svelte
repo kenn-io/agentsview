@@ -2,7 +2,11 @@
   import { formatCount } from "../../utils/format.js";
   import { onDestroy, untrack } from "svelte";
   import { Button, overlayScrollbars, Tooltip } from "@kenn-io/kit-ui";
-  import { AnalyticsService, type DbToolUsageAnalysis as ToolUsageAnalysis, type DbSignalSessionExample as SignalSessionExample } from "../../api/generated/index.js";
+  import {
+    AnalyticsService,
+    type DbToolUsageAnalysis as ToolUsageAnalysis,
+    type DbSignalSessionExample as SignalSessionExample,
+  } from "../../api/generated/index.js";
   import { agentLabel } from "../../utils/agents.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { isAbortError } from "../../api/runtime.js";
@@ -28,14 +32,10 @@
     return CATEGORY_COLORS[category] ?? "#6b7280";
   }
 
-  const categories = $derived(
-    analytics.tools?.by_category ?? [],
-  );
+  const categories = $derived(analytics.tools?.by_category ?? []);
 
   const maxCount = $derived(
-    categories.length > 0
-      ? Math.max(...categories.map((c) => c.count), 1)
-      : 1,
+    categories.length > 0 ? Math.max(...categories.map((c) => c.count), 1) : 1,
   );
 
   const trendEntries = $derived(analytics.tools?.trend ?? []);
@@ -56,15 +56,25 @@
 
   function metricCount(tool: ToolUsageAnalysis, metric: string): number {
     switch (metric) {
-      case "tool_empty_rate": return tool.empty_calls ?? 0;
-      case "tool_repeat_rate": return tool.repeated_calls ?? 0;
-      default: return tool.recovered_sequences ?? 0;
+      case "tool_empty_rate":
+        return tool.empty_calls ?? 0;
+      case "tool_repeat_rate":
+        return tool.repeated_calls ?? 0;
+      default:
+        return tool.recovered_sequences ?? 0;
     }
   }
 
-  function evidenceKeyFor(selection: { tool: string; category: string; metric: string }, inputs: typeof evidenceInputs): string | null {
-    const row = inputs.rows.find((tool) => tool.tool_name === selection.tool && tool.category === selection.category);
-    return row ? JSON.stringify({ params: inputs.params, count: metricCount(row, selection.metric) }) : null;
+  function evidenceKeyFor(
+    selection: { tool: string; category: string; metric: string },
+    inputs: typeof evidenceInputs,
+  ): string | null {
+    const row = inputs.rows.find(
+      (tool) => tool.tool_name === selection.tool && tool.category === selection.category,
+    );
+    return row
+      ? JSON.stringify({ params: inputs.params, count: metricCount(row, selection.metric) })
+      : null;
   }
 
   $effect(() => {
@@ -91,19 +101,32 @@
     evidenceLoading = true;
     evidenceError = null;
     if (offset === 0) {
-      evidence = []; evidenceTotal = undefined; nextOffset = null;
+      evidence = [];
+      evidenceTotal = undefined;
+      nextOffset = null;
       loadedEvidenceKey = evidenceKeyFor(selectedRate, evidenceInputs);
       loadedEvidenceRows = toolRows;
     }
     try {
-      const response = await AnalyticsService.getApiV1AnalyticsSignalSessions({ ...evidenceParams, signal: metric, tool_name: tool, tool_category: category, limit: 10, offset }, { signal });
+      const response = await AnalyticsService.getApiV1AnalyticsSignalSessions(
+        {
+          ...evidenceParams,
+          signal: metric,
+          tool_name: tool,
+          tool_category: category,
+          limit: 10,
+          offset,
+        },
+        { signal },
+      );
       if (!evidenceRead.isCurrent(signal)) return;
       evidence = offset ? [...evidence, ...response.sessions] : response.sessions;
       evidenceTotal = response.total;
       nextOffset = response.next_offset ?? null;
     } catch (error) {
       if (isAbortError(error) || !evidenceRead.isCurrent(signal)) return;
-      evidenceError = error instanceof Error ? error.message : m.insights_page_could_not_load_examples();
+      evidenceError =
+        error instanceof Error ? error.message : m.insights_page_could_not_load_examples();
     } finally {
       if (evidenceRead.finish(signal)) evidenceLoading = false;
     }
@@ -117,29 +140,57 @@
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     router.navigateToSession(example.session_id, evidenceParamsFor(example));
-    if (example.message_ordinal != null) ui.scrollToOrdinal(example.message_ordinal, example.session_id);
+    if (example.message_ordinal != null)
+      ui.scrollToOrdinal(example.message_ordinal, example.session_id);
   }
 
   // A nonzero rate below 0.05% keeps one significant digit so it never reads as zero.
   function formatRate(rate: number): string {
-    const options: Intl.NumberFormatOptions = rate > 0 && rate < 0.0005
-      ? { style: "percent", maximumSignificantDigits: 1 }
-      : { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 };
+    const options: Intl.NumberFormatOptions =
+      rate > 0 && rate < 0.0005
+        ? { style: "percent", maximumSignificantDigits: 1 }
+        : { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 };
     return new Intl.NumberFormat(getLocale(), options).format(rate);
   }
 
   function rateTitle(tool: ToolUsageAnalysis, metric: string): string {
     switch (metric) {
-      case "tool_empty_rate": return m.analytics_tool_empty_explanation({ count: formatCount(tool.empty_calls ?? 0), total: formatCount(tool.known_outcome_calls ?? 0) });
-      case "tool_repeat_rate": return m.analytics_tool_repeat_explanation({ count: formatCount(tool.repeated_calls ?? 0), total: formatCount(tool.analyzed_calls ?? 0) });
-      default: return m.analytics_tool_recovery_explanation({ count: formatCount(tool.recovered_sequences ?? 0), total: formatCount((tool.recovered_sequences ?? 0) + (tool.abandoned_sequences ?? 0)), open: formatCount(tool.open_sequences ?? 0), unknown: formatCount(tool.unknown_sequences ?? 0) });
+      case "tool_empty_rate":
+        return m.analytics_tool_empty_explanation({
+          count: formatCount(tool.empty_calls ?? 0),
+          total: formatCount(tool.known_outcome_calls ?? 0),
+        });
+      case "tool_repeat_rate":
+        return m.analytics_tool_repeat_explanation({
+          count: formatCount(tool.repeated_calls ?? 0),
+          total: formatCount(tool.analyzed_calls ?? 0),
+        });
+      default:
+        return m.analytics_tool_recovery_explanation({
+          count: formatCount(tool.recovered_sequences ?? 0),
+          total: formatCount((tool.recovered_sequences ?? 0) + (tool.abandoned_sequences ?? 0)),
+          open: formatCount(tool.open_sequences ?? 0),
+          unknown: formatCount(tool.unknown_sequences ?? 0),
+        });
     }
   }
 
   const rateColumns = $derived([
-    { metric: "tool_empty_rate", label: m.analytics_tool_empty_rate(), field: "empty_rate" as const },
-    { metric: "tool_repeat_rate", label: m.analytics_tool_repeat_rate(), field: "repeat_rate" as const },
-    { metric: "tool_recovery_rate", label: m.analytics_tool_recovery_rate(), field: "recovery_rate" as const },
+    {
+      metric: "tool_empty_rate",
+      label: m.analytics_tool_empty_rate(),
+      field: "empty_rate" as const,
+    },
+    {
+      metric: "tool_repeat_rate",
+      label: m.analytics_tool_repeat_rate(),
+      field: "repeat_rate" as const,
+    },
+    {
+      metric: "tool_recovery_rate",
+      label: m.analytics_tool_recovery_rate(),
+      field: "recovery_rate" as const,
+    },
   ]);
 
   const trendMax = $derived.by(() => {
@@ -181,13 +232,8 @@
     text: string;
   } | null>(null);
 
-  function handleCatHover(
-    e: MouseEvent,
-    cat: ToolCategoryCount,
-  ) {
-    const rect = (
-      e.currentTarget as HTMLElement
-    ).getBoundingClientRect();
+  function handleCatHover(e: MouseEvent, cat: ToolCategoryCount) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
@@ -196,9 +242,7 @@
   }
 
   // The hover tooltip and each bar's accessible name share this text.
-  function trendSummary(
-    entry: { date: string; by_category: Record<string, number> },
-  ): string {
+  function trendSummary(entry: { date: string; by_category: Record<string, number> }): string {
     const total = trendTotal(entry.by_category);
     const parts = Object.entries(entry.by_category)
       .sort(([, a], [, b]) => b - a)
@@ -215,9 +259,7 @@
     e: MouseEvent,
     entry: { date: string; by_category: Record<string, number> },
   ) {
-    const rect = (
-      e.currentTarget as HTMLElement
-    ).getBoundingClientRect();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
@@ -259,19 +301,24 @@
           </h4>
           <div class="tool-table" {@attach overlayScrollbars({ axis: "x" })}>
             <div class="tool-row tool-labels">
-              <span></span><span>{m.analytics_tool_name()}</span><span>{m.analytics_tool_coverage()}</span><span>{m.analytics_tool_calls()}</span><span>{m.analytics_tool_sessions()}</span><span>{m.analytics_tool_share()}</span>
+              <span></span><span>{m.analytics_tool_name()}</span><span>
+                {m.analytics_tool_coverage()}
+              </span><span>{m.analytics_tool_calls()}</span><span>
+                {m.analytics_tool_sessions()}
+              </span><span>{m.analytics_tool_share()}</span>
               {#each rateColumns as column}<span>{column.label}</span>{/each}
             </div>
             {#each expanded ? toolRows : toolRows.slice(0, 8) as tool}
               <div class="tool-row">
-                <span
-                  class="tool-dot"
-                  style="background: {colorFor(tool.category)}"
-                ></span>
+                <span class="tool-dot" style="background: {colorFor(tool.category)}"></span>
                 <span class="tool-name" title={tool.tool_name}>
                   {tool.tool_name}<small class="tool-kind">{tool.category}</small>
                 </span>
-                <span class="tool-category"><Tooltip text={m.analytics_tool_coverage_explanation()} focusable>{formatCount(tool.analyzed_calls ?? 0)}/{formatCount(tool.call_count)}</Tooltip></span>
+                <span class="tool-category">
+                  <Tooltip text={m.analytics_tool_coverage_explanation()} focusable>
+                    {formatCount(tool.analyzed_calls ?? 0)}/{formatCount(tool.call_count)}
+                  </Tooltip>
+                </span>
                 <span class="tool-count">
                   {formatCount(tool.call_count)}
                 </span>
@@ -285,14 +332,30 @@
                 {#each rateColumns as column}
                   <span class="tool-rate" data-label={column.label}>
                     {#if tool[column.field] == null}
-                      <Tooltip text={rateTitle(tool, column.metric)} focusable>{m.analytics_tool_unavailable()}</Tooltip>
+                      <Tooltip text={rateTitle(tool, column.metric)} focusable>
+                        {m.analytics_tool_unavailable()}
+                      </Tooltip>
                     {:else}
                       {@const value = formatRate(tool[column.field]!)}
-                      <Tooltip text={rateTitle(tool, column.metric)} focusable={tool[column.field] === 0}>
+                      <Tooltip
+                        text={rateTitle(tool, column.metric)}
+                        focusable={tool[column.field] === 0}
+                      >
                         {#if tool[column.field] === 0}
                           {value}
                         {:else}
-                          <Button surface="soft" size="sm" onclick={() => loadEvidence(tool.tool_name, tool.category, column.metric)} ariaLabel={m.analytics_tool_rate_button_label({ tool: tool.tool_name, rate: column.label, value })}>
+                          <Button
+                            surface="soft"
+                            size="sm"
+                            onclick={() =>
+                              loadEvidence(tool.tool_name, tool.category, column.metric)
+                            }
+                            ariaLabel={m.analytics_tool_rate_button_label({
+                              tool: tool.tool_name,
+                              rate: column.label,
+                              value,
+                            })}
+                          >
                             {value}
                           </Button>
                         {/if}
@@ -304,27 +367,83 @@
             {/each}
           </div>
           <p class="rate-note">{m.analytics_tool_recovery_note()}</p>
-          {#if toolRows.some((tool) => tool.missing_calls > 0)}<p class="rate-note">{m.analytics_tool_history_note()}</p>{/if}
-          {#if toolRows.length > 8}<Button surface="soft" size="sm" onclick={() => expanded = !expanded}>{expanded ? m.analytics_tool_show_less() : m.analytics_tool_show_all()}</Button>{/if}
+          {#if toolRows.some((tool) => tool.missing_calls > 0)}
+            <p class="rate-note">{m.analytics_tool_history_note()}</p>
+          {/if}
+          {#if toolRows.length > 8}
+            <Button surface="soft" size="sm" onclick={() => (expanded = !expanded)}>
+              {expanded ? m.analytics_tool_show_less() : m.analytics_tool_show_all()}
+            </Button>
+          {/if}
           {#if selectedRate}
             <section class="tool-evidence" aria-live="polite">
-              <h4 class="section-title">{selectedRate.tool} ({selectedRate.category}) · {rateColumns.find((c) => c.metric === selectedRate?.metric)?.label}</h4>
-              {#if evidenceTotal != null}<p class="rate-note">{m.analytics_tool_evidence_count({ count: evidenceTotal, countLabel: formatCount(evidenceTotal) })}</p>{/if}
-              {#if evidenceLoading}<p class="rate-note">{m.insights_page_loading_examples()}</p>{/if}
-              {#if evidenceError}<p class="error">{evidenceError}</p><Button surface="soft" size="sm" onclick={() => loadEvidence(selectedRate!.tool, selectedRate!.category, selectedRate!.metric)}>{m.shared_retry()}</Button>{/if}
+              <h4 class="section-title">
+                {selectedRate.tool} ({selectedRate.category}) ·
+                {rateColumns.find((c) => c.metric === selectedRate?.metric)?.label}
+              </h4>
+              {#if evidenceTotal != null}
+                <p class="rate-note">
+                  {m.analytics_tool_evidence_count({
+                    count: evidenceTotal,
+                    countLabel: formatCount(evidenceTotal),
+                  })}
+                </p>
+              {/if}
+              {#if evidenceLoading}
+                <p class="rate-note">{m.insights_page_loading_examples()}</p>
+              {/if}
+              {#if evidenceError}
+                <p class="error">{evidenceError}</p>
+                <Button
+                  surface="soft"
+                  size="sm"
+                  onclick={() =>
+                    loadEvidence(selectedRate!.tool, selectedRate!.category, selectedRate!.metric)
+                  }
+                >
+                  {m.shared_retry()}
+                </Button>
+              {/if}
               <div class="evidence-list">
                 {#each evidence as example}
                   {@const project = example.project || m.insights_page_unassigned_project()}
-                  <a class="evidence-row" href={router.buildSessionHref(example.session_id, evidenceParamsFor(example))} onclick={(event) => openSession(event, example)}>
+                  <a
+                    class="evidence-row"
+                    href={router.buildSessionHref(example.session_id, evidenceParamsFor(example))}
+                    onclick={(event) => openSession(event, example)}
+                  >
                     <span class="evidence-main">
                       <span class="evidence-project" title={project}>{project}</span>
-                      <span class="evidence-meta">{agentLabel(example.agent)} · {m.analytics_tool_latest_matching_call({ date: example.date })}</span>
+                      <span class="evidence-meta">
+                        {agentLabel(example.agent)} ·
+                        {m.analytics_tool_latest_matching_call({ date: example.date })}
+                      </span>
                     </span>
-                    <span class="evidence-count">{m.analytics_tool_matching_calls({ count: formatCount(example.signal_total) })}</span>
+                    <span class="evidence-count">
+                      {m.analytics_tool_matching_calls({
+                        count: formatCount(example.signal_total),
+                      })}
+                    </span>
                   </a>
                 {/each}
               </div>
-              {#if nextOffset != null}<Button surface="soft" size="sm" disabled={evidenceLoading} onclick={() => loadEvidence(selectedRate!.tool, selectedRate!.category, selectedRate!.metric, nextOffset!)}>{m.analytics_tool_more_sessions()}</Button>{/if}
+              {#if nextOffset != null}
+                <Button
+                  surface="soft"
+                  size="sm"
+                  disabled={evidenceLoading}
+                  onclick={() =>
+                    loadEvidence(
+                      selectedRate!.tool,
+                      selectedRate!.category,
+                      selectedRate!.metric,
+                      nextOffset!,
+                    )
+                  }
+                >
+                  {m.analytics_tool_more_sessions()}
+                </Button>
+              {/if}
             </section>
           {/if}
         </div>
@@ -385,10 +504,7 @@
     </div>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}
@@ -465,7 +581,11 @@
     border-radius: 50%;
   }
 
-  .tool-kind { display: block; font-size: 11px; color: var(--text-muted); }
+  .tool-kind {
+    display: block;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
 
   .tool-name {
     min-width: 0;
@@ -492,11 +612,28 @@
     color: var(--text-muted);
   }
 
-  .tool-labels { font-size: 11px; color: var(--text-muted); }
-  .tool-rate { text-align: right; font-family: var(--font-mono); font-size: 11px; }
-  .rate-note { font-size: 11px; color: var(--text-muted); margin-top: 8px; }
-  .tool-evidence { margin-top: 12px; }
-  .evidence-list { display: grid; gap: 2px; margin: 6px 0 8px; }
+  .tool-labels {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .tool-rate {
+    text-align: right;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .rate-note {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 8px;
+  }
+  .tool-evidence {
+    margin-top: 12px;
+  }
+  .evidence-list {
+    display: grid;
+    gap: 2px;
+    margin: 6px 0 8px;
+  }
   .evidence-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -507,9 +644,17 @@
     color: inherit;
     text-decoration: none;
   }
-  .evidence-row:hover { background: var(--bg-surface-hover); }
-  .evidence-row:hover .evidence-project { color: var(--accent-blue); }
-  .evidence-main { display: grid; gap: 2px; min-width: 0; }
+  .evidence-row:hover {
+    background: var(--bg-surface-hover);
+  }
+  .evidence-row:hover .evidence-project {
+    color: var(--accent-blue);
+  }
+  .evidence-main {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
   .evidence-project {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -518,7 +663,11 @@
     font-size: 12px;
     font-weight: 500;
   }
-  .evidence-meta { color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .evidence-meta {
+    color: var(--text-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
   .evidence-count {
     white-space: nowrap;
     text-align: right;
@@ -653,17 +802,54 @@
   }
 
   @media (max-width: 640px) {
-    .evidence-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-    .evidence-count { text-align: left; }
-    .tool-table { display: block; overflow: visible; }
-    .tool-labels { display: none; }
-    .tool-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px 4px; }
-    .tool-dot, .tool-count, .tool-sessions, .tool-pct { display: none; }
-    .tool-name { grid-column: 1 / 3; }
-    .tool-category { text-align: right; }
-    .tool-rate { grid-column: auto; display: flex; flex-direction: column; gap: 4px; font-family: inherit; align-items: center; }
-    .tool-rate::before { content: attr(data-label); font-size: 11px; }
-    .tool-row > .tool-rate:nth-of-type(7) { grid-column: 1; }
-    .tool-rate { min-width: 0; }
+    .evidence-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .evidence-count {
+      text-align: left;
+    }
+    .tool-table {
+      display: block;
+      overflow: visible;
+    }
+    .tool-labels {
+      display: none;
+    }
+    .tool-row {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      padding: 10px 4px;
+    }
+    .tool-dot,
+    .tool-count,
+    .tool-sessions,
+    .tool-pct {
+      display: none;
+    }
+    .tool-name {
+      grid-column: 1 / 3;
+    }
+    .tool-category {
+      text-align: right;
+    }
+    .tool-rate {
+      grid-column: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-family: inherit;
+      align-items: center;
+    }
+    .tool-rate::before {
+      content: attr(data-label);
+      font-size: 11px;
+    }
+    .tool-row > .tool-rate:nth-of-type(7) {
+      grid-column: 1;
+    }
+    .tool-rate {
+      min-width: 0;
+    }
   }
 </style>

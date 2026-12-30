@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -16,7 +17,7 @@ const NameSearchProject = "name-search"
 // "namedneedle". Two have an embeddable message and match only by name, two
 // have only system messages, and one also matches in message content. Use
 // AssertNameSearch after pushing it.
-func SeedNameSearch(t *testing.T, d *db.DB) {
+func SeedNameSearch(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	seed := func(id, day string, name, first *string, msgs ...db.Message) {
 		t.Helper()
@@ -57,7 +58,7 @@ func SeedNameSearch(t *testing.T, d *db.DB) {
 // session that matches only by name returns ordinal -1 with the matched text
 // as its snippet. Sessions without an embeddable message are left out, and a
 // session matched by message content appears once, from its message.
-func AssertNameSearch(t *testing.T, store db.Store) {
+func AssertNameSearch(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	type row struct {
 		Session string

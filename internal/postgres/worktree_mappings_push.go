@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 const worktreeMappingPublicationStateKey = "worktree_mapping_publication_revision_v2"
@@ -60,7 +61,7 @@ func (s *Sync) syncWorktreeMappings(ctx context.Context, force bool) error {
 	}
 
 	var mappings []db.WorktreeProjectMapping
-	var deletes []db.WorktreeMappingKey
+	var deletes []projectdb.WorktreeMappingKey
 	if fullPublication {
 		mappings, err = s.local.ListAllWorktreeProjectMappings(ctx)
 		if err != nil {
@@ -95,7 +96,7 @@ func (s *Sync) commitWorktreeMappingPublication(
 	ctx context.Context,
 	fullPublication bool,
 	mappings []db.WorktreeProjectMapping,
-	deletes []db.WorktreeMappingKey,
+	deletes []projectdb.WorktreeMappingKey,
 ) error {
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {

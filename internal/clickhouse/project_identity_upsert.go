@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -92,7 +92,7 @@ func (s *Sync) loadIdentityPublicationScope(
 	refreshSessionIDs []string,
 ) (
 	observations, snapshots []export.ProjectIdentityObservation,
-	delta db.ProjectIdentityPublicationDelta, err error,
+	delta projectdb.ProjectIdentityPublicationDelta, err error,
 ) {
 	if !fullPublication {
 		delta, err = s.local.LoadProjectIdentityPublicationDelta(
@@ -110,7 +110,7 @@ func (s *Sync) loadIdentityPublicationScope(
 				"loading project identity observations: %w", err,
 			)
 		}
-		observations = db.FilterIdentityScope(
+		observations = projectdb.FilterIdentityScope(
 			observations, s.projects, s.excludeProjects,
 		)
 		snapshots, err = s.local.ListPublishableSessionProjectIdentitySnapshots(
@@ -132,7 +132,7 @@ func (s *Sync) loadIdentityPublicationScope(
 				loadErr,
 			)
 		}
-		snapshots = db.MergeProjectIdentitySnapshots(snapshots, refreshSnapshots)
+		snapshots = projectdb.MergeProjectIdentitySnapshots(snapshots, refreshSnapshots)
 	}
 	return observations, snapshots, delta, nil
 }
@@ -141,7 +141,7 @@ func (s *Sync) writeIdentityPublication(
 	ctx context.Context,
 	archiveID, archiveSalt, databaseGeneration string,
 	fullPublication bool,
-	delta db.ProjectIdentityPublicationDelta,
+	delta projectdb.ProjectIdentityPublicationDelta,
 	observations, snapshots []export.ProjectIdentityObservation,
 	refreshSessionIDs []string,
 ) error {
@@ -222,8 +222,8 @@ func (s *Sync) upsertSourceArchiveScope(
 func (s *Sync) deleteProjectIdentityDelta(
 	ctx context.Context,
 	archiveID, databaseGeneration string,
-	observationKeys []db.ProjectIdentityObservationKey,
-	snapshotKeys []db.SessionProjectIdentitySnapshotKey,
+	observationKeys []projectdb.ProjectIdentityObservationKey,
+	snapshotKeys []projectdb.SessionProjectIdentitySnapshotKey,
 ) error {
 	for start := 0; start < len(observationKeys); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(observationKeys))
@@ -270,7 +270,7 @@ func (s *Sync) publishProjectIdentityObservations(
 	observations []export.ProjectIdentityObservation,
 	version uint64,
 ) error {
-	plan := db.PlanProjectIdentityObservationSync(observations)
+	plan := projectdb.PlanProjectIdentityObservationSync(observations)
 	toInsert := make([]export.ProjectIdentityObservation, 0,
 		len(plan.RealRemote)+len(plan.Ambiguous)+len(plan.Fallbacks))
 	toInsert = append(toInsert, plan.RealRemote...)
@@ -456,7 +456,7 @@ func observedAtValue(t time.Time) *time.Time {
 
 func (s *Sync) deleteProjectIdentityFallbackRows(
 	ctx context.Context,
-	roots []db.ProjectIdentityRootKey,
+	roots []projectdb.ProjectIdentityRootKey,
 ) error {
 	for start := 0; start < len(roots); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(roots))
@@ -477,7 +477,7 @@ func (s *Sync) deleteProjectIdentityFallbackRows(
 	return nil
 }
 
-func rootKeyTupleArgs(keys []db.ProjectIdentityRootKey) (string, []any) {
+func rootKeyTupleArgs(keys []projectdb.ProjectIdentityRootKey) (string, []any) {
 	tuples := make([]string, len(keys))
 	args := make([]any, 0, len(keys)*4)
 	for i, key := range keys {
@@ -494,12 +494,12 @@ func (s *Sync) projectIdentityFallbacksWithoutRealRemote(
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	shadowed := make(map[db.ProjectIdentityRootKey]bool)
+	shadowed := make(map[projectdb.ProjectIdentityRootKey]bool)
 	for start := 0; start < len(candidates); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(candidates))
-		keys := make([]db.ProjectIdentityRootKey, 0, end-start)
+		keys := make([]projectdb.ProjectIdentityRootKey, 0, end-start)
 		for _, obs := range candidates[start:end] {
-			keys = append(keys, db.ObservationRootKey(obs))
+			keys = append(keys, projectdb.ObservationRootKey(obs))
 		}
 		tuples, tupleArgs := rootKeyTupleArgs(keys)
 		args := append([]any{export.ProjectResolutionAmbiguous}, tupleArgs...)
@@ -521,7 +521,7 @@ func (s *Sync) projectIdentityFallbacksWithoutRealRemote(
 	}
 	out := make([]export.ProjectIdentityObservation, 0, len(candidates))
 	for _, obs := range candidates {
-		if !shadowed[db.ObservationRootKey(obs)] {
+		if !shadowed[projectdb.ObservationRootKey(obs)] {
 			out = append(out, obs)
 		}
 	}
@@ -529,11 +529,11 @@ func (s *Sync) projectIdentityFallbacksWithoutRealRemote(
 }
 
 func scanProjectIdentityRootKeys(
-	rows *sql.Rows, out map[db.ProjectIdentityRootKey]bool,
+	rows *sql.Rows, out map[projectdb.ProjectIdentityRootKey]bool,
 ) error {
 	defer rows.Close()
 	for rows.Next() {
-		var key db.ProjectIdentityRootKey
+		var key projectdb.ProjectIdentityRootKey
 		if err := rows.Scan(
 			&key.ArchiveID, &key.Project, &key.Machine, &key.RootPath,
 		); err != nil {

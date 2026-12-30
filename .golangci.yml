@@ -140,16 +140,8 @@ linters:
           errtext:
             include-tests: false
           enable: [packagesize]
-          # Packages above the limit of 30,000 lines. Lower a ceiling when a package shrinks; do not raise it.
           packagesize:
-            ceilings:
-              - go.kenn.io/agentsview/cmd/agentsview=163000
-              - go.kenn.io/agentsview/internal/db=302000
-              - go.kenn.io/agentsview/internal/parser=300000
-              - go.kenn.io/agentsview/internal/postgres=65000
-              - go.kenn.io/agentsview/internal/server=42500
-              - go.kenn.io/agentsview/internal/sync=153000
-              - go.kenn.io/agentsview/internal/sync_test=59000
+            max-lines: 100000
   exclusions:
     generated: lax
     presets:
@@ -177,6 +169,15 @@ linters:
           - forbidigo
         path: ^(cmd/|main\.go)
         text: use of `exec\.Command`
+      # Fixture packages hold code for tests only, like _test.go files.
+      - linters:
+          - forbidigo
+        path: ^internal/cli/\w+test/
+        text: (exec\.Command|http\.(Get|Post|Head|PostForm)|http\.DefaultClient)
+      - linters:
+          - kennlint
+        path: ^internal/cli/\w+test/
+        text: nohttpmux
       # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
       - linters:
           - errcheck

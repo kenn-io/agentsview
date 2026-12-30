@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	clickhousestore "go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
@@ -29,9 +30,9 @@ const planUsageParitySchema = "agentsview_plan_usage_parity_test"
 // seedPlanUsageParity writes a plan-only session with assistant messages,
 // a plan-only session with none, a partly captured session, a fully
 // captured session, and a Claude session with token messages.
-func seedPlanUsageParity(t *testing.T) *db.DB {
+func seedPlanUsageParity(t *testing.T) *archivedb.DB {
 	t.Helper()
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.sqlite"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.sqlite")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
@@ -130,7 +131,7 @@ type planUsageParityResult struct {
 }
 
 func planUsageParitySummary(
-	t *testing.T, store db.Store, req service.UsageRequest,
+	t *testing.T, store archivedb.Store, req service.UsageRequest,
 ) planUsageParityResult {
 	t.Helper()
 	groups := service.NewModelGroups(map[string]string{"gpt-5-codex": "gpt-5", "gpt-5-mini": "gpt-5"})
@@ -154,7 +155,7 @@ func TestPlanUsageCountsParity(t *testing.T) {
 	ctx := t.Context()
 	local := seedPlanUsageParity(t)
 	const sessions = 5
-	stores := map[string]db.Store{}
+	stores := map[string]archivedb.Store{}
 
 	if pgURL := os.Getenv("TEST_PG_URL"); pgURL != "" {
 		dropSchema := func() {

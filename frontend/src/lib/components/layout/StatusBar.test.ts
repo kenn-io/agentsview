@@ -81,6 +81,18 @@ describe("StatusBar", () => {
     expect(
       document.getElementById(trigger!.getAttribute("aria-controls")!)?.textContent?.trim(),
     ).toBe("alpha: incompatible, last synced 2d ago");
+    // Opening another failure from the keyboard closes this one.
+    const other = lines[1]!.closest<HTMLButtonElement>("button")!;
+    other.click();
+    await tick();
+    expect(
+      [...document.querySelectorAll(".remote-sync-detail")].map((panel) =>
+        panel.textContent?.trim(),
+      ),
+    ).toEqual(["beta: timeout, never synced"]);
+    expect(trigger!.getAttribute("aria-expanded")).toBe("false");
+    trigger!.click();
+    await tick();
     sync.remoteHosts = [{ host: "gamma", last_error: "", last_sync: "2026-04-08T04:59:00Z" }];
     await tick();
     expect(document.querySelector(".remote-sync-error")).toBeNull();

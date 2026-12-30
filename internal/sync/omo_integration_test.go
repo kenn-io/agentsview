@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -76,7 +76,7 @@ func TestOMOSyncIndexesOneOMORowAndStaysIdempotent(t *testing.T) {
 	assert.Equal(t, sess.Project, again.Project)
 }
 
-func countAgentSessions(t *testing.T, database *db.DB, agent string) int {
+func countAgentSessions(t *testing.T, database *archivedb.DB, agent string) int {
 	t.Helper()
 	var count int
 	err := database.Reader().QueryRow(t.Context(),

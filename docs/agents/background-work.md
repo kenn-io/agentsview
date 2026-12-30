@@ -91,7 +91,9 @@ Codex data-loss bug or a merge blocker.
   Retirement cancels their coordinator context and waits for those leases
   before closing SQLite handles.
 - A writable daemon starts a newest-usage-first coverage pass after HTTP
-  readiness. A usage read also starts a pass when its timezone has no trusted
+  readiness. It first advances trusted claims from the change journal and
+  scans the archive only if a retained timezone has none.
+  A usage read also starts a pass when its timezone has no trusted
   claim or its catalog digest differs, unless a pass is already active. Each
   pass installs at most 256 sessions per cache transaction and yields between
   batches. The pass fills normalized facts and daily rollups for the
@@ -99,9 +101,8 @@ Codex data-loss bug or a merge blocker.
   timezones. On completion, it claims each timezone through its captured
   archive revision, capped by older installs written during the pass. Installs
   from another catalog prevent the claim. A changed claim revision or install
-  boundary prevents replacement. Once every zone has a trusted claim, a pass
-  skips the full capture when no session has changed since the oldest claim and
-  no rollup is invalidated.
+  boundary prevents replacement. A claim accepts newer installs of its checked
+  sessions but not missing ones.
 - Served usage requests own timezone recency in
   `usage_rollup_timezones.last_requested_at`, rewriting it at most once a
   minute per zone. Rollup installs stamp only a zone's first row, so
@@ -114,7 +115,7 @@ Codex data-loss bug or a merge blocker.
 - After each notification batch, the daemon rebuilds filled sessions' daily
   rollups and requeues invalidated dedup peers for the same timezones, in
   chunks of 256. A failed rebuild is retried by the next write or usage
-  request. Cursor rollups stay with the request.
+  request. Cursor rollups refresh at startup and on request.
 - When background backfill is enabled, the daemon checks the usage change
   journal every 15 seconds and advances coverage for retained timezones. Each
   check times out after 30 seconds, and its lease stays until any shared fill

@@ -21,12 +21,20 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -35,7 +43,6 @@ import (
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/textcut"
 )
@@ -231,7 +238,7 @@ func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
 	if err != nil {
 		return service.ListFilter{}, apiError(http.StatusBadRequest, err.Error())
 	}
-	if _, err := db.ParseSortSpec(in.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(in.OrderBy); err != nil {
 		return service.ListFilter{}, apiError(http.StatusBadRequest, "invalid order_by: "+err.Error())
 	}
 	limit := clampLimit(in.Limit, db.DefaultSessionLimit, db.MaxSessionLimit)
@@ -284,7 +291,7 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 	// The order_by param is shared with the list route via this struct; reject
 	// malformed specs here too (the dropped enum used to guard every route),
 	// even though the sidebar index applies its own ordering and ignores it.
-	if _, err := db.ParseSortSpec(in.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(in.OrderBy); err != nil {
 		return db.SessionFilter{}, apiError(http.StatusBadRequest, "invalid order_by: "+err.Error())
 	}
 	limit := 0
@@ -361,7 +368,7 @@ func (s *Server) humaListSessions(
 	}
 	page, err := s.sessions.List(ctx, filter)
 	if err != nil {
-		if errors.Is(err, db.ErrInvalidCursor) {
+		if errors.Is(err, listingdb.ErrInvalidCursor) {
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		if errors.Is(err, db.ErrInvalidPRFilter) || errors.Is(err, db.ErrSessionLabelsInvalid) {
@@ -378,7 +385,7 @@ func (s *Server) humaListSessions(
 func (s *Server) humaSidebarSessionIndex(
 	ctx context.Context,
 	in *sessionFilterInput,
-) (*jsonOutput[db.SidebarSessionIndex], error) {
+) (*jsonOutput[listingdb.SidebarSessionIndex], error) {
 	filter, err := in.dbFilter(true)
 	if err != nil {
 		return nil, err
@@ -389,12 +396,12 @@ func (s *Server) humaSidebarSessionIndex(
 	}
 	index, err := s.db.GetSidebarSessionIndex(ctx, filter)
 	if err != nil {
-		if errors.Is(err, db.ErrInvalidCursor) {
+		if errors.Is(err, listingdb.ErrInvalidCursor) {
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.SidebarSessionIndex]{Body: index}, nil
+	return &jsonOutput[listingdb.SidebarSessionIndex]{Body: index}, nil
 }
 
 func (s *Server) humaResolveSessionIDs(
@@ -545,7 +552,7 @@ func (s *Server) humaGetMessages(
 
 // splitTrimmedNonEmpty splits s on commas, trims surrounding whitespace from
 // each part, and drops empty parts. This matches the CLI's `session search
-// --in` convention (cmd/agentsview/session_search.go) so a trailing or
+// --in` convention (internal/cli/query/session_search.go) so a trailing or
 // doubled comma (e.g. "user,") narrows the filter by one intended value
 // instead of silently adding a spurious "" element that matches nothing.
 func splitTrimmedNonEmpty(s string) []string {
@@ -635,7 +642,7 @@ func (s *Server) humaToolSequences(
 	return &jsonOutput[sessionToolSequencesResponse]{Body: *response}, nil
 }
 
-func collectSessionToolSequences(ctx context.Context, store db.Store, id string) (*sessionToolSequencesResponse, error) {
+func collectSessionToolSequences(ctx context.Context, store archivedb.Store, id string) (*sessionToolSequencesResponse, error) {
 	var messages []db.Message
 	session, err := db.ReadSessionChecked(ctx, store, id, func(*db.Session) error {
 		var err error
@@ -733,12 +740,12 @@ func projectSessionToolSequenceCall(
 func (s *Server) humaGetSessionActivity(
 	ctx context.Context,
 	in *idPathInput,
-) (*jsonOutput[*db.SessionActivityResponse], error) {
+) (*jsonOutput[*analyticsdb.SessionActivityResponse], error) {
 	resp, err := s.db.GetSessionActivity(ctx, in.ID)
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[*db.SessionActivityResponse]{Body: resp}, nil
+	return &jsonOutput[*analyticsdb.SessionActivityResponse]{Body: resp}, nil
 }
 
 func (s *Server) humaSessionTiming(
@@ -765,7 +772,7 @@ type sessionUsageResponse struct {
 	Cost              money.Money `json:"cost"`
 	HasCost           bool        `json:"has_cost"`
 	// CostUSD is a deprecated compatibility alias for
-	// Cost.Microdollars/1e6; see db.SessionUsage.CostUSD.
+	// Cost.Microdollars/1e6; see usagedb.SessionUsage.CostUSD.
 	CostUSD        *float64                        `json:"cost_usd,omitempty"`
 	CostSource     export.CostSource               `json:"cost_source,omitempty"`
 	AICredits      float64                         `json:"ai_credits,omitzero"`
@@ -781,9 +788,9 @@ type sessionUsageResponse struct {
 	ModelAliases map[string]string `json:"model_aliases,omitempty"`
 	// RecordedCost compares cost with the cost the agent recorded; present
 	// only with breakdown=true and when a row carries a recorded cost.
-	RecordedCost *db.SessionRecordedCost `json:"recorded_cost,omitempty"`
+	RecordedCost *usagedb.SessionRecordedCost `json:"recorded_cost,omitempty"`
 	// SessionTotal is the usage total the agent recorded for the session
-	// as a whole; see db.SessionUsage.SessionTotal.
+	// as a whole; see usagedb.SessionUsage.SessionTotal.
 	SessionTotal        *db.SessionUsageTotal `json:"session_total,omitempty"`
 	ServerRunning       bool                  `json:"server_running"`
 	RollupCost          *money.Money          `json:"rollup_cost,omitempty"`
@@ -844,7 +851,7 @@ func (e *sessionUsageError) GetStatus() int {
 	return e.Status
 }
 
-func newSessionUsageHumaResponse(usage *db.SessionUsage) sessionUsageResponse {
+func newSessionUsageHumaResponse(usage *usagedb.SessionUsage) sessionUsageResponse {
 	unpricedModels := usage.UnpricedModels
 	if unpricedModels == nil {
 		unpricedModels = []string{}
@@ -970,7 +977,7 @@ func (s *Server) exactSessionUsage(
 		}
 		// The comparison covers the rows of this response's breakdown, which
 		// is the session's own usage; rollup_* fields carry the subagents.
-		if rollup.Usage.RecordedCost, err = db.SummarizeRecordedCost(rollup.Usage.Breakdown); err != nil {
+		if rollup.Usage.RecordedCost, err = usagedb.SummarizeRecordedCost(rollup.Usage.Breakdown); err != nil {
 			return nil, sessionUsageQueryError(err)
 		}
 		body := newSessionUsageHumaResponse(rollup.Usage)
@@ -987,7 +994,7 @@ func (s *Server) exactSessionUsage(
 	// in place rather than adding parallel rollup_* fields, so a caller
 	// (the CLI) gets one combined document. `rollup` above keeps its own
 	// shape because the SPA reads those fields.
-	var usage *db.SessionUsage
+	var usage *usagedb.SessionUsage
 	var err error
 	if in.Subagents {
 		usage, err = service.SessionUsageWithSubagents(
@@ -999,7 +1006,7 @@ func (s *Server) exactSessionUsage(
 		return nil, sessionUsageQueryError(err)
 	}
 	if usage != nil {
-		if usage.RecordedCost, err = db.SummarizeRecordedCost(usage.Breakdown); err != nil {
+		if usage.RecordedCost, err = usagedb.SummarizeRecordedCost(usage.Breakdown); err != nil {
 			return nil, sessionUsageQueryError(err)
 		}
 	}
@@ -1149,7 +1156,7 @@ func (s *Server) requireAttachedHostPaths(ctx context.Context) error {
 }
 
 func (s *Server) hostPathsDetached(ctx context.Context) (bool, error) {
-	database, ok := s.db.(*db.DB)
+	database, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return false, nil
 	}
@@ -1364,7 +1371,7 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 	var n int64
 	var err error
 	ids := []string{in.ID}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
 		ids, err = local.RestoreSessionIDs(ctx, in.ID)
 		n = int64(len(ids))
 	} else {
@@ -1695,7 +1702,7 @@ func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamR
 			var unsub func()
 			sub, unsub = s.broadcaster.Subscribe()
 			defer unsub()
-			defer s.holdSyncInterval(syncpkg.LiveInterval)()
+			defer s.holdSyncInterval(filewatch.LiveInterval)()
 		}
 		type tick struct {
 			id     string
@@ -1805,14 +1812,14 @@ func (s *Server) humaUploadSession(
 		return nil, apiError(http.StatusInternalServerError, "failed to save upload")
 	}
 	defer func() { _ = os.RemoveAll(upload.tempDir) }()
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaude, parser.ProviderConfig{Machine: machine},
 	)
 	if !ok {
 		return nil, apiError(http.StatusInternalServerError,
 			"claude provider unavailable")
 	}
-	uploader, ok := provider.(parser.ClaudeUploadParser)
+	uploader, ok := provider.(claude.ClaudeUploadParser)
 	if !ok {
 		return nil, apiError(http.StatusInternalServerError,
 			"claude provider does not support uploads")
@@ -1844,6 +1851,7 @@ func (s *Server) humaUploadSession(
 		}
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
 		writes[i].KeepTrashedCopyOnlyOnPinLoss = true
+		writes[i].ReplaceOnlyUnder = filepath.Join(s.cfg.DataDir, "uploads")
 	}
 	var commitErr error
 	var uploadCommit committedUpload
@@ -1865,6 +1873,12 @@ func (s *Server) humaUploadSession(
 		}
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
+		}
+		if other, ok := errors.AsType[*db.SessionFromOtherSourceError](err); ok {
+			return nil, apiError(http.StatusConflict, fmt.Sprintf(
+				"session upload rejected: session %s is in the archive already and did not come from an upload",
+				other.SessionID,
+			))
 		}
 		if shorter, ok := errors.AsType[*db.SessionWouldShortenError](err); ok {
 			return nil, apiError(http.StatusConflict, fmt.Sprintf(
@@ -2232,7 +2246,7 @@ func (s *Server) humaResumeSession(
 func (s *Server) transcriptGone(
 	ctx context.Context, session *db.Session, host string,
 ) bool {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() || host != "" ||
 		session.Agent != "claude" ||
 		session.FilePath == nil || *session.FilePath == "" {
@@ -2249,7 +2263,7 @@ func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy 
 	if session.Agent != "antigravity-cli" {
 		return nil
 	}
-	if parser.IsAntigravityCLIImplicitID(rawID) {
+	if antigravity.IsAntigravityCLIImplicitID(rawID) {
 		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
 	}
 	if session.Cwd == "" || (host == "" && !mirrorCopy && !launch.IsDir(session.Cwd)) {
@@ -2257,7 +2271,7 @@ func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy 
 	}
 	if session.FilePath != nil && *session.FilePath != "" {
 		path := filepath.FromSlash(strings.ReplaceAll(*session.FilePath, `\`, "/"))
-		root, ok := parser.AntigravityCLISessionRoot(path)
+		root, ok := antigravity.AntigravityCLISessionRoot(path)
 		if !ok || !strings.HasSuffix(filepath.ToSlash(root), "/.gemini/antigravity-cli") {
 			return apiError(http.StatusConflict, "resuming Antigravity CLI sessions from isolated profiles is unsupported")
 		}

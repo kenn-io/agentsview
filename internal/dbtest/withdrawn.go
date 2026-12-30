@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -12,7 +13,7 @@ const withdrawnProject = "withdrawn-project"
 
 // SeedWithdrawnTurns stores a rewound prompt and reply, with their tool calls
 // and results, beside a visible system notice that mentions the same text.
-func SeedWithdrawnTurns(t *testing.T, d *db.DB) {
+func SeedWithdrawnTurns(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const id = "withdrawn-turns"
 	SeedSession(t, d, id, withdrawnProject, func(s *db.Session) {
@@ -33,7 +34,7 @@ func SeedWithdrawnTurns(t *testing.T, d *db.DB) {
 }
 
 // AssertWithdrawnTurnsHidden checks that search and skill counts omit rewound turns.
-func AssertWithdrawnTurnsHidden(t *testing.T, store db.Store) {
+func AssertWithdrawnTurnsHidden(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	sources := []string{"messages", "tool_input", "tool_result"}
 	for _, f := range []db.ContentSearchFilter{

@@ -17,10 +17,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -183,12 +187,12 @@ func TestNewFrictionRunnerKeepsSessionReviewWhenDiagnosticsAreUnavailable(t *tes
 
 // Pause after selecting real subjects, before retrieving their findings.
 type pausedFrictionStore struct {
-	*db.DB
+	*archivedb.DB
 	selected chan struct{}
 	resume   <-chan struct{}
 }
 
-func (s pausedFrictionStore) FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]db.FrictionSubject, error) {
+func (s pausedFrictionStore) FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]frictiondb.FrictionSubject, error) {
 	subjects, err := s.DB.FrictionSubjectsForDate(ctx, date, loc, includeDigested)
 	close(s.selected)
 	select {
@@ -337,8 +341,8 @@ func TestHubFrictionDefaultsToUTCDates(t *testing.T) {
 }
 
 func TestLocalFrictionReviewNoSyncServe(t *testing.T) {
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
+	runtimetest.IsolateServeTestHome(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 	cfg.Host = "127.0.0.1"
 	cfg.NoSync = true
@@ -361,7 +365,7 @@ func TestLocalFrictionReviewNoSyncServe(t *testing.T) {
 }
 
 func TestLocalFrictionReviewNoSyncArtifactExchange(t *testing.T) {
-	isolateServeTestHome(t)
+	runtimetest.IsolateServeTestHome(t)
 	source := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, source, "one", "project", func(s *db.Session) {
 		s.StartedAt = new("2026-06-14T01:02:03Z")
@@ -380,7 +384,7 @@ func TestLocalFrictionReviewNoSyncArtifactExchange(t *testing.T) {
 	published, err := artifact.Sync(t.Context(), source, artifact.SyncOptions{DataDir: t.TempDir(), Target: target, Origin: "laptop-a1b2c3"})
 	require.NoError(t, err)
 	require.Equal(t, 1, published.ExportedSessions)
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 	cfg.Host = "127.0.0.1"
 	cfg.NoSync = true
@@ -463,12 +467,12 @@ func TestLocalFrictionReviewNoSyncCanceledAttachment(t *testing.T) {
 }
 
 func TestLocalFrictionReviewArchiveOnlyLabel(t *testing.T) {
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
+	runtimetest.IsolateServeTestHome(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 	cfg.Host = "127.0.0.1"
 	cfg.Friction = config.FrictionConfig{Enabled: true, Timezone: "UTC", BackfillDays: 1}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "one", "project")
 	dbtest.SeedMessages(t, database, dbtest.UserMsg("one", 0, "please fix the build"))
@@ -492,13 +496,13 @@ func TestLocalFrictionReviewArchiveOnlyLabel(t *testing.T) {
 }
 
 func TestLocalFrictionReviewNoSyncStartupBacklog(t *testing.T) {
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
+	runtimetest.IsolateServeTestHome(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 	cfg.Host = "127.0.0.1"
 	cfg.NoSync = true
 	cfg.Friction = config.FrictionConfig{Enabled: true, Timezone: "UTC", BackfillDays: 1}
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "stale", "project")
 	dbtest.SeedMessages(t, database, dbtest.UserMsg("stale", 0, "please fix the build"), dbtest.AsstMsg("stale", 1, "I'll hardcode it for now."))

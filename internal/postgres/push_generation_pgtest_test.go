@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -86,7 +87,7 @@ func TestPushAfterArchiveRebuildRemovesMissingSessions(t *testing.T) {
 			_, err = f.pg.ExecContext(t.Context(), `UPDATE sessions SET owner_marker = '' WHERE id = 'legacy'`)
 			require.NoError(t, err)
 
-			rebuilt, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "rebuilt.db"))
+			rebuilt, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "rebuilt.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, rebuilt.Close()) })
 			require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), f.local.Path()))

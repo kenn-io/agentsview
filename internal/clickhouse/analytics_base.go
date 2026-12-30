@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
 )
@@ -113,7 +115,7 @@ var chToolCallCount = chCountCalls("toString(tc.message_ordinal)")
 var chActivityToolCallCount = chCountCalls("toString(tuple(tc.session_id, tc.message_ordinal))")
 
 func chCountCalls(messageKey string) string {
-	return fmt.Sprintf(db.ToolCallCountSQL, "tc", messageKey, "replaceRegexpOne(tc.tool_use_id, '#[0-9]+$', '')", "toString(tc.call_index)")
+	return fmt.Sprintf(analyticsdb.ToolCallCountSQL, "tc", messageKey, "replaceRegexpOne(tc.tool_use_id, '#[0-9]+$', '')", "toString(tc.call_index)")
 }
 
 const chUnknownToolSessions = "session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)"
@@ -285,7 +287,7 @@ func (s analyticsSQL) VisitTools(ctx context.Context, f db.AnalyticsFilter, ids 
 	// default hash join over a year of sessions.
 	query := `SELECT tc.session_id, tc.category,
 			trim(tc.tool_name), toInt64(` + chToolCallCount + `),
-			MAX(` + timestamp + `), minOrNullIf(tc.message_ordinal, tc.message_facts OR m.session_id != '')` + db.ToolEffectivenessSQL("tc", "s.quality_signal_version") + `
+			MAX(` + timestamp + `), minOrNullIf(tc.message_ordinal, tc.message_facts OR m.session_id != '')` + analyticsdb.ToolEffectivenessSQL("tc", "s.quality_signal_version") + `
 			FROM tool_calls tc
 			JOIN (SELECT id, quality_signal_version, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN ` + ph + `) s ON s.id = tc.session_id
@@ -350,7 +352,7 @@ func chToolVisitPredicates(f db.AnalyticsFilter, toolSelection bool) (string, []
 		preds = append(preds, pred)
 	}
 	if toolSelection {
-		preds = append(preds, db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { args = append(args, value); return "?" })...)
+		preds = append(preds, analyticsdb.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { args = append(args, value); return "?" })...)
 	}
 	from, to := readbase.AnalyticsWindowBounds(f)
 	if windowPred, windowArgs := chAnalyticsMessageWindowPred(chToolMessageTimestamp, from, to); windowPred != "" {
@@ -416,7 +418,7 @@ func (s analyticsSQL) TopSessionsSQL(f db.AnalyticsFilter, metric string) (strin
 				COALESCE(sum(
 					CASE
 						WHEN delta_ms <= 0 THEN 0
-						WHEN delta_ms > ` + strconv.Itoa(db.ActiveGapCapMs) + ` THEN ` + strconv.Itoa(db.ActiveGapCapMs) + `
+						WHEN delta_ms > ` + strconv.Itoa(analyticsdb.ActiveGapCapMs) + ` THEN ` + strconv.Itoa(analyticsdb.ActiveGapCapMs) + `
 						ELSE delta_ms
 					END
 				), 0) / 60000.0 AS active_duration_min
@@ -438,8 +440,8 @@ func (s analyticsSQL) TopSessionsSQL(f db.AnalyticsFilter, metric string) (strin
 	return query, args
 }
 
-func (s analyticsSQL) ScanTopSession(rows *sql.Rows) (db.TopSession, error) {
-	var row db.TopSession
+func (s analyticsSQL) ScanTopSession(rows *sql.Rows) (analyticsdb.TopSession, error) {
+	var row analyticsdb.TopSession
 	var startedRaw, endedRaw any
 	if err := rows.Scan(
 		&row.ID, &row.Project, &row.FirstMessage, &row.DisplayName,
@@ -448,7 +450,7 @@ func (s analyticsSQL) ScanTopSession(rows *sql.Rows) (db.TopSession, error) {
 		&startedRaw, &endedRaw,
 		&row.TerminationStatus,
 	); err != nil {
-		return db.TopSession{}, fmt.Errorf("scanning clickhouse analytics top session: %w", err)
+		return analyticsdb.TopSession{}, fmt.Errorf("scanning clickhouse analytics top session: %w", err)
 	}
 	startedAt := formatDBTime(startedRaw)
 	endedAt := formatDBTime(endedRaw)
@@ -461,7 +463,7 @@ func (s analyticsSQL) TrendsSQL(f, sessionFilter db.AnalyticsFilter, ordered boo
 	sessionPred, args := chAnalyticsSessionSet(sessionFilter).in("m.session_id")
 	query, args := readbase.AnalyticsTrendsSQL(
 		f, chAnalyticsMessageWindowPred,
-		db.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(),
+		searchdb.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(),
 		sessionPred, args, ordered, false)
 	return query + systemPrefixSettings, args
 }
@@ -475,7 +477,7 @@ func (s analyticsSQL) TrendSessionVersions(ctx context.Context, f db.AnalyticsFi
 	where, args := chBuildAnalyticsWhere(sf, "COALESCE(s.started_at, s.created_at)", "s.", true, true)
 	// A content push writes all messages at one version, then deletes vanished rows.
 	// The maximum version detects the insert; the count detects the subsequent delete.
-	return db.ScanTrendVersions(s.QueryContext(ctx, `SELECT s.id, concat(toString(s.push_version), '|', toString(m.n), '|', toString(m.v)) FROM sessions s LEFT JOIN (SELECT session_id, count() AS n, max(push_version) AS v FROM messages GROUP BY session_id) m ON m.session_id = s.id WHERE `+where, args...))
+	return analyticsdb.ScanTrendVersions(s.QueryContext(ctx, `SELECT s.id, concat(toString(s.push_version), '|', toString(m.n), '|', toString(m.v)) FROM sessions s LEFT JOIN (SELECT session_id, count() AS n, max(push_version) AS v FROM messages GROUP BY session_id) m ON m.session_id = s.id WHERE `+where, args...))
 }
 
 func (s analyticsSQL) TrendSessionWindow(f db.AnalyticsFilter, set string, args []any) (string, []any) {
@@ -483,85 +485,85 @@ func (s analyticsSQL) TrendSessionWindow(f db.AnalyticsFilter, set string, args 
 }
 
 func (s analyticsSQL) TrendMessagesSQL(set string, args []any) (string, []any) {
-	query, args := readbase.AnalyticsTrendsSQL(db.AnalyticsFilter{}, chAnalyticsMessageWindowPred, db.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(), "m.session_id IN "+set, args, false, true)
+	query, args := readbase.AnalyticsTrendsSQL(db.AnalyticsFilter{}, chAnalyticsMessageWindowPred, searchdb.ClickHouseSystemPrefixSQL("m.content", "m.role"), db.ClickHouseQueryDialect(), "m.session_id IN "+set, args, false, true)
 	return query + systemPrefixSettings, args
 }
 
 func (s analyticsSQL) FormatTime(v any) string { return formatDBTime(v) }
 
-func (s analyticsSQL) PopulateFrustrationMarkers(ctx context.Context, rows []db.SignalRow, sessions []readbase.AnalyticsSession) error {
+func (s analyticsSQL) PopulateFrustrationMarkers(ctx context.Context, rows []analyticsdb.SignalRow, sessions []readbase.AnalyticsSession) error {
 	return s.store.chPopulateFrustrationMarkers(ctx, rows, sessions)
 }
 
 func (s *Store) GetAnalyticsSummary(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.AnalyticsSummary, error) {
+) (analyticsdb.AnalyticsSummary, error) {
 	return s.analytics().GetAnalyticsSummary(ctx, f)
 }
 
 func (s *Store) GetAnalyticsActivity(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
-) (db.ActivityResponse, error) {
+) (analyticsdb.ActivityResponse, error) {
 	return s.analytics().GetAnalyticsActivity(ctx, f, granularity)
 }
 
 func (s *Store) GetAnalyticsHeatmap(
 	ctx context.Context, f db.AnalyticsFilter, metric string,
-) (db.HeatmapResponse, error) {
+) (analyticsdb.HeatmapResponse, error) {
 	return s.analytics().GetAnalyticsHeatmap(ctx, f, metric)
 }
 
 func (s *Store) GetAnalyticsProjects(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.ProjectsAnalyticsResponse, error) {
+) (analyticsdb.ProjectsAnalyticsResponse, error) {
 	return s.analytics().GetAnalyticsProjects(ctx, f)
 }
 
 func (s *Store) GetAnalyticsHourOfWeek(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.HourOfWeekResponse, error) {
+) (analyticsdb.HourOfWeekResponse, error) {
 	return s.analytics().GetAnalyticsHourOfWeek(ctx, f)
 }
 
 func (s *Store) GetAnalyticsSessionShape(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.SessionShapeResponse, error) {
+) (analyticsdb.SessionShapeResponse, error) {
 	return s.analytics().GetAnalyticsSessionShape(ctx, f)
 }
 
 func (s *Store) GetAnalyticsTools(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.ToolsAnalyticsResponse, error) {
+) (analyticsdb.ToolsAnalyticsResponse, error) {
 	return s.analytics().GetAnalyticsTools(ctx, f)
 }
 
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
-) (db.SkillsAnalyticsResponse, error) {
+) (analyticsdb.SkillsAnalyticsResponse, error) {
 	f.IncludeSubagents = true
 	where, args := chBuildAnalyticsWhere(f, "COALESCE(s.started_at, s.created_at)", "s.", false, false)
-	direct, err := db.DirectSkillAnalytics(ctx, analyticsSQL{s}, f, "SELECT s.id AS id, COALESCE(s.started_at,s.created_at) AS ts, s.agent AS agent, s.project AS project FROM sessions s WHERE "+where, args)
+	direct, err := analyticsdb.DirectSkillAnalytics(ctx, analyticsSQL{s}, f, "SELECT s.id AS id, COALESCE(s.started_at,s.created_at) AS ts, s.agent AS agent, s.project AS project FROM sessions s WHERE "+where, args)
 	if err != nil {
-		return db.SkillsAnalyticsResponse{}, err
+		return analyticsdb.SkillsAnalyticsResponse{}, err
 	}
 	return s.analytics().GetAnalyticsSkills(ctx, f, granularity, direct)
 }
 
 func (s *Store) GetAnalyticsVelocity(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.VelocityResponse, error) {
+) (analyticsdb.VelocityResponse, error) {
 	return s.analytics().GetAnalyticsVelocity(ctx, f)
 }
 
 func (s *Store) GetAnalyticsTopSessions(
 	ctx context.Context, f db.AnalyticsFilter, metric string,
-) (db.TopSessionsResponse, error) {
+) (analyticsdb.TopSessionsResponse, error) {
 	return s.analytics().GetAnalyticsTopSessions(ctx, f, metric)
 }
 
 func (s *Store) GetAnalyticsSignals(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.SignalsAnalyticsResponse, error) {
+) (analyticsdb.SignalsAnalyticsResponse, error) {
 	return s.analytics().GetAnalyticsSignals(ctx, f)
 }
 
@@ -570,26 +572,30 @@ func (s *Store) GetAnalyticsSignalSessions(
 	f db.AnalyticsFilter,
 	signal string,
 	limit int,
-) (db.SignalSessionsResponse, error) {
+) (analyticsdb.SignalSessionsResponse, error) {
 	return s.analytics().GetAnalyticsSignalSessions(ctx, f, signal, limit)
 }
 
 func trendsTermsKeys(
-	f db.AnalyticsFilter, terms []db.TrendTermInput, granularity string,
+	f db.AnalyticsFilter, terms []analyticsdb.TrendTermInput, granularity string,
 ) (string, string, error) {
+	variant, err := analyticsdb.TrendsKeptVariant(terms, granularity)
+	if err != nil {
+		return "", "", err
+	}
 	key, err := json.Marshal(struct {
 		Filter  db.AnalyticsFilter
 		Variant string
-	}{f, db.TrendsKeptVariant(terms, granularity)})
+	}{f, variant})
 	selection := string(key)
 	return selection, "trends|" + selection, err
 }
 
 func (s *Store) GetTrendsTerms(
 	ctx context.Context, f db.AnalyticsFilter,
-	terms []db.TrendTermInput, granularity string,
-) (db.TrendsTermsResponse, error) {
-	load := func(ctx context.Context) (db.TrendsTermsResponse, error) {
+	terms []analyticsdb.TrendTermInput, granularity string,
+) (analyticsdb.TrendsTermsResponse, error) {
+	load := func(ctx context.Context) (analyticsdb.TrendsTermsResponse, error) {
 		return s.analytics().GetTrendsTerms(ctx, f, terms, granularity)
 	}
 	if f.ActiveSince != "" || db.TerminationUsesTime(f.Termination) {
@@ -603,14 +609,14 @@ func (s *Store) GetTrendsTerms(
 	if err != nil || !ok {
 		return load(ctx)
 	}
-	version += "|" + db.TrendsTimezoneKey(f)
+	version += "|" + analyticsdb.TrendsTimezoneKey(f)
 	if report, ok := s.trendsReads.Get(key, version); ok {
 		s.keepTrendsDisk(diskSlot, version, report)
 		return report, nil
 	}
-	return s.trendsReads.Do(ctx, key, version, func(ctx context.Context) (db.TrendsTermsResponse, error) {
+	return s.trendsReads.Do(ctx, key, version, func(ctx context.Context) (analyticsdb.TrendsTermsResponse, error) {
 		if data, ok := s.usageDisk.Get(diskSlot, version); ok {
-			var report db.TrendsTermsResponse
+			var report analyticsdb.TrendsTermsResponse
 			if json.Unmarshal(data, &report) == nil {
 				return report, nil
 			}
@@ -623,7 +629,7 @@ func (s *Store) GetTrendsTerms(
 	})
 }
 
-func (s *Store) putTrendsDisk(slot, version string, report db.TrendsTermsResponse) {
+func (s *Store) putTrendsDisk(slot, version string, report analyticsdb.TrendsTermsResponse) {
 	if data, err := json.Marshal(report, json.FormatNilSliceAsNull(true)); err == nil {
 		s.usageDisk.Put(slot, version, data)
 	}
@@ -631,7 +637,7 @@ func (s *Store) putTrendsDisk(slot, version string, report db.TrendsTermsRespons
 
 // keepTrendsDisk touches the saved report for a memory hit. A missing file or
 // one left by an older version is rewritten from the report in memory.
-func (s *Store) keepTrendsDisk(slot, version string, report db.TrendsTermsResponse) {
+func (s *Store) keepTrendsDisk(slot, version string, report analyticsdb.TrendsTermsResponse) {
 	if _, ok := s.usageDisk.Get(slot, version); !ok {
 		s.putTrendsDisk(slot, version, report)
 	}

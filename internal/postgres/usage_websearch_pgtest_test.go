@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -79,7 +80,7 @@ func TestStoreSessionUsageBillsWebSearchRequests(t *testing.T) {
 	assert.Zero(t, got.Breakdown[1].WebSearchRequests)
 	assert.Equal(t, money.MustParseDollars("0.30"), got.Breakdown[1].Cost)
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-07-30", To: "2026-07-30", Timezone: "UTC",
 	})
 	require.NoError(t, err, "GetDailyUsage")
@@ -123,7 +124,7 @@ func TestPGAsymmetricClaudeSnapshotsPreserveWebSearchFee(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("0.52"),
 		usage.Breakdown[1].Cost)
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-07-30", To: "2026-07-30", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -197,7 +198,7 @@ func TestPGUsageJSONExtractionUsesExactPathsAndMalformedFallback(t *testing.T) {
 	_, err = backfillMessageUsageCountersPG(ctx, store.DB())
 	require.NoError(t, err, "store usage counters as push does")
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-07-30", To: "2026-07-30", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -227,7 +228,7 @@ func TestStoreSessionUsageBillsWebSearchOnUnpricedModel(t *testing.T) {
 	assert.Equal(t, 2, got.Breakdown[0].WebSearchRequests)
 	assert.Equal(t, money.Money{}, got.Breakdown[1].Cost)
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-07-30", To: "2026-07-30", Timezone: "UTC",
 	})
 	require.NoError(t, err, "GetDailyUsage")
@@ -242,7 +243,7 @@ func TestPGPushSchemaCheckFillsMissingUsageCounters(t *testing.T) {
 	_, store := prepareUsageSchema(t, schema)
 	seedWebSearchUsage(t, store, "claude-websearch-test")
 	ctx := t.Context()
-	filter := db.UsageFilter{From: "2026-07-30", To: "2026-07-30", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-07-30", To: "2026-07-30", Timezone: "UTC"}
 	// An older binary writes the message without counters and bumps its
 	// session, as every publisher does with a message write.
 	olderPublisherWrite := func() {

@@ -12,7 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -40,12 +41,12 @@ var (
 )
 
 // seedDigest stores one digest holding sigs, with a recurrence row for each.
-func seedDigest(t *testing.T, d *db.DB, sigs ...friction.Signal) {
+func seedDigest(t *testing.T, d *archivedb.DB, sigs ...friction.Signal) {
 	t.Helper()
 	seedDigestRevision(t, d, digestDate, 1, sigs...)
 }
 
-func seedDigestRevision(t *testing.T, d *db.DB, date string, revision int, sigs ...friction.Signal) {
+func seedDigestRevision(t *testing.T, d *archivedb.DB, date string, revision int, sigs ...friction.Signal) {
 	t.Helper()
 	snap := review.Snapshot{
 		Date: date, Signals: sigs, SessionsScanned: 1,
@@ -53,14 +54,14 @@ func seedDigestRevision(t *testing.T, d *db.DB, date string, revision int, sigs 
 	}
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
-	var patterns []db.FrictionPatternUpdate
+	var patterns []frictiondb.FrictionPatternUpdate
 	for _, sig := range sigs {
-		patterns = append(patterns, db.FrictionPatternUpdate{
+		patterns = append(patterns, frictiondb.FrictionPatternUpdate{
 			Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
 			Date: date, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
 		})
 	}
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: revision, SessionsScanned: 1,
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
@@ -68,7 +69,7 @@ func seedDigestRevision(t *testing.T, d *db.DB, date string, revision int, sigs 
 	}, nil, patterns))
 }
 
-func newFiler(t *testing.T, s *katatest.Server, project string, sigs ...friction.Signal) (*filing.Filer, *db.DB) {
+func newFiler(t *testing.T, s *katatest.Server, project string, sigs ...friction.Signal) (*filing.Filer, *archivedb.DB) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	seedDigest(t, d, sigs...)
@@ -79,15 +80,15 @@ func newFiler(t *testing.T, s *katatest.Server, project string, sigs ...friction
 	}, d
 }
 
-func patternRow(t *testing.T, d *db.DB, fingerprint string) db.FrictionPattern {
+func patternRow(t *testing.T, d *archivedb.DB, fingerprint string) frictiondb.FrictionPattern {
 	t.Helper()
-	rows, _, err := d.ListFrictionPatterns(t.Context(), db.FrictionPatternFilter{Fingerprints: []string{fingerprint}, Limit: 1})
+	rows, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{Fingerprints: []string{fingerprint}, Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	return rows[0]
 }
 
-func patternIssue(t *testing.T, d *db.DB, fingerprint string) *db.FrictionIssueLink {
+func patternIssue(t *testing.T, d *archivedb.DB, fingerprint string) *frictiondb.FrictionIssueLink {
 	t.Helper()
 	return patternRow(t, d, fingerprint).Issue
 }
@@ -100,7 +101,7 @@ func TestFileCreatesTheIssueOnceAndLinksIt(t *testing.T) {
 	res, err := f.File(t.Context(), fp)
 	require.NoError(t, err)
 	assert.True(t, res.Created)
-	assert.Equal(t, db.FrictionIssueSourceCreated, res.Link.Source)
+	assert.Equal(t, frictiondb.FrictionIssueSourceCreated, res.Link.Source)
 	assert.Equal(t, "agentsview#"+mustIssue(t, s, res.Link.IssueUID).ShortID, res.Link.QualifiedID)
 	assert.Equal(t, res.Link, *patternIssue(t, d, fp), "pattern reads return the link")
 
@@ -155,7 +156,7 @@ func TestFileLinksTheIssueKataAlreadyHolds(t *testing.T) {
 	res, err := f.File(t.Context(), fp)
 	require.NoError(t, err)
 	assert.False(t, res.Created)
-	assert.Equal(t, db.FrictionIssueSourceFound, res.Link.Source)
+	assert.Equal(t, frictiondb.FrictionIssueSourceFound, res.Link.Source)
 	assert.Equal(t, existing.UID, patternIssue(t, d, fp).IssueUID)
 	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
 }
@@ -189,7 +190,7 @@ func TestFileLinksTheIssueAnEarlierCreateMade(t *testing.T) {
 	res, err := f.File(t.Context(), fp)
 	require.NoError(t, err)
 	assert.Equal(t, earlier.UID, res.Link.IssueUID)
-	assert.Equal(t, db.FrictionIssueSourceFound, res.Link.Source)
+	assert.Equal(t, frictiondb.FrictionIssueSourceFound, res.Link.Source)
 	assert.Equal(t, earlier.UID, patternIssue(t, d, fp).IssueUID)
 }
 
@@ -375,8 +376,8 @@ func TestPreviewMasksAKeyInsideAJSONString(t *testing.T) {
 // lets a person link the pattern to another issue.
 type linkDuringCreate struct {
 	filing.Kata
-	store  *db.DB
-	manual db.FrictionIssueLink
+	store  *archivedb.DB
+	manual frictiondb.FrictionIssueLink
 }
 
 func (k linkDuringCreate) CreateIssue(ctx context.Context, key string, req kata.CreateIssue) (kata.CreateResult, error) {
@@ -391,9 +392,9 @@ func TestFileKeepsALinkAPersonMadeMeanwhile(t *testing.T) {
 	f, d := newFiler(t, s, katatest.DefaultProjectName, correction)
 	fp := correction.Fingerprint()
 	chosen := s.AddIssue(katatest.Issue{Title: "tracked by hand", Status: "open"})
-	manual := db.FrictionIssueLink{
+	manual := frictiondb.FrictionIssueLink{
 		Fingerprint: fp, KataInstanceUID: "i", KataProjectUID: "p", IssueUID: chosen.UID,
-		QualifiedID: "agentsview#" + chosen.ShortID, Source: db.FrictionIssueSourceManual,
+		QualifiedID: "agentsview#" + chosen.ShortID, Source: frictiondb.FrictionIssueSourceManual,
 		LinkedAt: time.Date(2026, 9, 16, 8, 0, 0, 0, time.UTC),
 	}
 	f.Kata = linkDuringCreate{Kata: f.Kata, store: d, manual: manual}
@@ -417,7 +418,7 @@ func TestFileReturnsTheLinkWhenTheDigestNoLongerHoldsTheSignal(t *testing.T) {
 		Date: digestDate, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 	})
 	require.NoError(t, err)
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: digestDate, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 16, 1, 0, 0, 0, time.UTC), Revision: 2,
 		SnapshotJSON: snapJSON, SummaryJSON: []byte("{}"), Markdown: []byte("rebuilt"), MarkdownSHA256: "sha", RunID: "run2",
@@ -474,7 +475,7 @@ func TestLinkAndUnlink(t *testing.T) {
 
 	link, err := f.Link(t.Context(), fp, "agentsview#"+is.ShortID)
 	require.NoError(t, err)
-	assert.Equal(t, db.FrictionIssueSourceManual, link.Source)
+	assert.Equal(t, frictiondb.FrictionIssueSourceManual, link.Source)
 	assert.Equal(t, is.UID, patternIssue(t, d, fp).IssueUID)
 
 	elsewhere := s.AddIssue(katatest.Issue{Title: "another project's", Status: "open", ProjectID: 99})
@@ -499,22 +500,22 @@ func mustIssue(t *testing.T, s *katatest.Server, uid string) katatest.Issue {
 // barrierStore fails link writes made outside the filer's exclusive
 // section, as SQLite does while archive maintenance holds the writer.
 type barrierStore struct {
-	*db.DB
+	*archivedb.DB
 	inside *bool
 }
 
 var errOutsideBarrier = errors.New("link written outside the archive write barrier")
 
-func (b barrierStore) SaveFrictionIssueLink(ctx context.Context, l db.FrictionIssueLink) error {
+func (b barrierStore) SaveFrictionIssueLink(ctx context.Context, l frictiondb.FrictionIssueLink) error {
 	if !*b.inside {
 		return errOutsideBarrier
 	}
 	return b.DB.SaveFrictionIssueLink(ctx, l)
 }
 
-func (b barrierStore) AddFrictionIssueLink(ctx context.Context, l db.FrictionIssueLink) (db.FrictionIssueLink, error) {
+func (b barrierStore) AddFrictionIssueLink(ctx context.Context, l frictiondb.FrictionIssueLink) (frictiondb.FrictionIssueLink, error) {
 	if !*b.inside {
-		return db.FrictionIssueLink{}, errOutsideBarrier
+		return frictiondb.FrictionIssueLink{}, errOutsideBarrier
 	}
 	return b.DB.AddFrictionIssueLink(ctx, l)
 }
@@ -526,7 +527,7 @@ func (b barrierStore) DeleteFrictionIssueLink(ctx context.Context, fingerprint s
 	return b.DB.DeleteFrictionIssueLink(ctx, fingerprint)
 }
 
-func (b barrierStore) SaveFrictionFilingState(ctx context.Context, st db.FrictionFilingState) error {
+func (b barrierStore) SaveFrictionFilingState(ctx context.Context, st frictiondb.FrictionFilingState) error {
 	if !*b.inside {
 		return errOutsideBarrier
 	}

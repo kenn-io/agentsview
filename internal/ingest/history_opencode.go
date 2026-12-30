@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -55,7 +56,7 @@ func shouldPreserveOpenCodeFormatArchive(
 	}
 	if storedHasStorageFingerprint &&
 		parser.HasOpenCodeStorageFingerprint(currentHash) &&
-		!parser.OpenCodeStorageFingerprintMissing(storedHash, currentHash) {
+		!opencode.OpenCodeStorageFingerprintMissing(storedHash, currentHash) {
 		return false, nil
 	}
 	if err := prior.loadMessages(ctx); err != nil {

@@ -12,7 +12,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/ext"
 
 	"go.kenn.io/agentsview/internal/activity"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/usagefacts"
@@ -171,7 +171,7 @@ func (s *Store) activityUsageRateKeys(
 	if err != nil {
 		return nil, 0, activityUsagePresence{}, err
 	}
-	copilot := chSQLString(db.CopilotReportedCostSource)
+	copilot := chSQLString(usagedb.CopilotReportedCostSource)
 	query := `WITH activity_usage_candidates AS (` + candidates.body + `)
 		SELECT model, provider_id,
 			min(if(ts IS NOT NULL AND ts_us >= ?, ts_us, toInt64(` + strconv.FormatInt(math.MaxInt64, 10) + `))),
@@ -373,7 +373,7 @@ func clickActivityUsageSQL(
 	}
 	requestScoped := "has_ord OR source IN (" + strings.Join(requestSources, ", ") +
 		") OR startsWith(source, " + chSQLString(usagefacts.RequestScopedSourcePrefix) + ")"
-	copilot := chSQLString(db.CopilotReportedCostSource)
+	copilot := chSQLString(usagedb.CopilotReportedCostSource)
 	wide := func(expr string) string { return "toInt128(" + expr + ")" }
 	cw1h := "least(cache_create_1h, cache_create)"
 	pick := func(band, base string) string { return "if(band_found = 1, " + band + ", " + base + ")" }

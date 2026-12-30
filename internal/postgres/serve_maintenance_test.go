@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestEnsureServeBaseSchemaSkipsHeavyIndexesAndBackfills(t *testing.T) {
@@ -203,9 +204,9 @@ func TestPGStoreGuardsUsageAndActivityWhileCountersPending(t *testing.T) {
 	store := &Store{pg: pg, ownedDB: pg}
 	store.scheduleServeMaintenance("agentsview", serveBaseSchemaResult{usageCountersPending: true})
 
-	_, err := store.GetDailyUsage(ctx, db.UsageFilter{})
+	_, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{})
 	require.ErrorIs(t, err, db.ErrDataPreparing)
-	_, err = store.GetTopSessionsByCost(ctx, db.UsageFilter{}, 10)
+	_, err = store.GetTopSessionsByCost(ctx, usagedb.UsageFilter{}, 10)
 	require.ErrorIs(t, err, db.ErrDataPreparing)
 	_, err = store.GetActivityReport(ctx, db.AnalyticsFilter{}, activity.Query{})
 	require.ErrorIs(t, err, db.ErrDataPreparing)
@@ -310,7 +311,7 @@ func TestPrepareServeStoreReadOnlyGuardsIncompleteUsageCounters(t *testing.T) {
 		t.Cleanup(store.stopServeMaintenance)
 
 		require.NoError(t, prepareServeStore(ctx, store, "agentsview"))
-		_, err := store.GetDailyUsage(ctx, db.UsageFilter{})
+		_, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{})
 		require.ErrorIs(t, err, db.ErrDataPreparing)
 		_, err = store.GetActivityReport(ctx, db.AnalyticsFilter{}, activity.Query{})
 		require.ErrorIs(t, err, db.ErrDataPreparing)

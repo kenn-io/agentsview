@@ -2,8 +2,6 @@ package sync
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,8 +11,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -42,7 +44,7 @@ func appendCodexTestLines(path, lines string) error {
 	return errors.Join(err, f.Close())
 }
 
-func requireCodexFreshImportParity(t *testing.T, database *db.DB, cfg EngineConfig, id string) {
+func requireCodexFreshImportParity(t *testing.T, database *archivedb.DB, cfg EngineConfig, id string) {
 	t.Helper()
 	freshDB := openTestDB(t)
 	fresh := NewEngine(t.Context(), freshDB, cfg)
@@ -183,7 +185,7 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 			)
 
 			commits := 0
-			engine.incrementalCommittedHook = func(string) { commits++ }
+			engine.writer.IncrementalCommittedHook = func(string) { commits++ }
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			require.Equal(t, 1, commits)
 
@@ -261,11 +263,11 @@ func TestCodexCheckpointHashStateBoundedToCommittedOffset(t *testing.T) {
 	require.True(t, ok)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	_, resumedHash, err := codexResumeHash(
+	_, resumedHash, err := sourcefile.CodexResumeHash(
 		path, afterAppend.Offset, info.Size(), beforeBlobs.HashState,
 	)
 	require.NoError(t, err)
-	actualHash, err := ComputeFileHash(path)
+	actualHash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	require.Equal(t, actualHash, resumedHash,
 		"resuming the persisted state must reproduce the real source hash")
@@ -279,50 +281,6 @@ func TestCodexCheckpointHashStateBoundedToCommittedOffset(t *testing.T) {
 	require.NotNil(t, stored.FileHash)
 	require.Equal(t, actualHash, *stored.FileHash,
 		"a normal append resume must persist the real source hash")
-}
-
-func TestBuildCodexFullParseCheckpointUsesParseSnapshotIdentity(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-
-	path := filepath.Join(t.TempDir(), "rollout.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("session\n"), 0o600))
-
-	h := sha256.New()
-	h.Write([]byte("parsed prefix"))
-	hashState, err := h.(encoding.BinaryMarshaler).MarshalBinary()
-	require.NoError(t, err)
-
-	pw := pendingWrite{
-		sess: parser.ParsedSession{
-			ID:    "codex:snapshot",
-			Agent: parser.AgentCodex,
-			File: parser.FileInfo{
-				Path:       path,
-				Size:       8,
-				Mtime:      111,
-				Inode:      222,
-				Device:     333,
-				ChangeTime: 444,
-			},
-			MessageCount: 2,
-		},
-		checkpoint:             []byte("cursor"),
-		checkpointHashState:    hashState,
-		checkpointAnchorDigest: "anchor",
-	}
-	cp, blobs, err := engine.buildCodexFullParseCheckpoint(path, pw)
-	require.NoError(t, err)
-	require.NotNil(t, cp)
-	require.NotNil(t, blobs)
-	require.Equal(t, uint64(222), cp.FileInode,
-		"identity must come from the parse snapshot, not a later stat")
-	require.Equal(t, uint64(333), cp.FileDevice)
-	require.Equal(t, int64(111), cp.FileMTime)
-	require.Equal(t, int64(444), cp.FileChangeTime)
-	require.Equal(t, int64(8), cp.Offset)
 }
 
 func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
@@ -354,14 +312,14 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok, "full TraeX parse persists a traex checkpoint")
 
-	provider, ok := parser.NewProvider(parser.AgentTraeX, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentTraeX, parser.ProviderConfig{
 		Roots: []string{root}, Machine: "local",
 	})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	result, err := engine.codexCheckpointFingerprint(
+	result, err := engine.files.CodexCheckpointFingerprint(
 		t.Context(), sources[0], parser.DiscoveredFile{
 			Agent:          parser.AgentTraeX,
 			Path:           path,
@@ -369,7 +327,7 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	require.Equal(t, codexCheckpointUnchanged, result.decision,
+	require.Equal(t, sourcefile.CodexCheckpointUnchanged, result.Decision,
 		"a cold TraeX worker should reuse the checkpoint it persisted")
 }
 
@@ -442,6 +400,68 @@ func TestCodexCheckpointStaleCannotResumeFromNewerDBOffset(t *testing.T) {
 	require.Len(t, messages, 2)
 	require.Equal(t, "gpt-5.5", messages[1].Model,
 		"resume seed must describe the same prefix as the DB byte offset")
+}
+
+func TestCodexCommandFailures(t *testing.T) {
+	t.Parallel()
+	const uuid = "11111111-2222-4333-8444-555555555501"
+	const id = "codex:" + uuid
+	const file = "rollout-2026-12-28T10-00-00-" + uuid + ".jsonl"
+	data, err := os.ReadFile("../parser/testdata/data-version-corpus/codex/2026/12/28/" + file)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	require.Len(t, lines, 8)
+	root := t.TempDir()
+	path := filepath.Join(root, file)
+	d := openTestDB(t)
+	cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	check := func(want int) *db.Session {
+		t.Helper()
+		e := NewEngine(t.Context(), d, cfg)
+		defer e.Close()
+		require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+		s, err := d.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		require.Equal(t, want, s.ToolFailureSignalCount)
+		return s
+	}
+	contextLine := `{"type":"turn_context","payload":{"model":"gpt-5.5"}}`
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[0], contextLine, lines[1], lines[2], lines[3])), 0o600))
+	check(1)
+	// Replay the first exit and fail the same command under a new ID.
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines[4:6]...)))
+	check(2)
+	// Resume the successful command and script output from the on-disk checkpoint.
+	archive := d.Path()
+	require.NoError(t, d.Close())
+	d = dbtest.OpenTestDBAt(t, archive)
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines[6:]...)))
+	resumed := check(2)
+	require.True(t, resumed.LastWriteIncremental)
+	require.Zero(t, resumed.FinalFailureStreak)
+	msgs, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	require.Equal(t, "completed", msgs[1].ToolCalls[0].ResultEvents[0].Status)
+	for i, command := range []string{"first", "second"} {
+		require.Len(t, msgs[i+2].ToolCalls, 1)
+		call := msgs[i+2].ToolCalls[0]
+		require.Equal(t, command, call.ToolUseID)
+		require.Equal(t, new("errored"), call.ObservedOutcome)
+		require.Equal(t, "gpt-5.5", msgs[i+2].Model)
+		require.Equal(t, "[Bash]\n$ sh -c 'make check'", msgs[i+2].Content)
+	}
+	requireCodexFreshImportParity(t, d, cfg, id)
+	// A background command finishes after the successful command and script.
+	// The three identical failures are not consecutive model calls.
+	late := strings.Replace(lines[5], `"second"`, `"third"`, 1)
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(late)))
+	s := check(3)
+	require.Zero(t, s.ToolRetryCount)
+	require.Zero(t, s.ConsecutiveFailureMax)
 }
 
 func TestCodexCheckpointColdRestartResumeParity(t *testing.T) {

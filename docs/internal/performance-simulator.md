@@ -148,7 +148,7 @@ edited text. Thus a session-row-only detector cannot silently pass the workload.
 
 Additional observations distinguish the SQLite read paths:
 
-- `warm_metadata_scan`: streamed session/project watermarks.
+- `warm_metadata_scan`: streamed session timestamps.
 - `warm_full_digest_scan`: streamed metadata with child identity checks.
 - `warm_session_poll`: per-session composite timestamp reads for active
   sessions.

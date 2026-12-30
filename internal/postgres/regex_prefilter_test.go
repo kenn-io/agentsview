@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func TestRegexPrefilter(t *testing.T) {
@@ -23,14 +24,14 @@ func TestRegexPrefilter(t *testing.T) {
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
 			pb := &paramBuilder{}
-			assert.Equal(t, tc.clause, pgPrefilterClause("body", db.RegexRequiredText(regexp.MustCompile(tc.pattern)), pb))
+			assert.Equal(t, tc.clause, pgPrefilterClause("body", searchdb.RegexRequiredText(regexp.MustCompile(tc.pattern)), pb))
 			assert.Equal(t, tc.args, pb.args)
 		})
 	}
 	assert.Equal(t, `[aA]\.\\\[\]\^\$ 19`, pgFoldedPattern(`a.\[]^$ 19`))
 	pb := &paramBuilder{}
 	long := regexp.MustCompile(`(?i)` + strings.Repeat("a", 70000))
-	assert.Equal(t, "body ~ $1", pgPrefilterClause("body", db.RegexRequiredText(long), pb))
+	assert.Equal(t, "body ~ $1", pgPrefilterClause("body", searchdb.RegexRequiredText(long), pb))
 	assert.Equal(t, []any{strings.Repeat("[aA]", 64)}, pb.args)
 	pb = &paramBuilder{}
 	pgPrefilterClause("body", []db.RegexText{{Text: strings.Repeat("a", 63) + "é", Fold: true}}, pb)

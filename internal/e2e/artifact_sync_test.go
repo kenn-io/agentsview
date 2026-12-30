@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
@@ -133,7 +134,7 @@ func TestArtifactSyncTwoInstanceFolder(t *testing.T) {
 	assert.Equal(t, updatedSource, preservedSource)
 
 	controlDataDir := t.TempDir()
-	controlDB, err := db.Open(t.Context(), filepath.Join(controlDataDir, "sessions.db"))
+	controlDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(controlDataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, controlDB.ConfigureArtifactLocalMachine(t.Context(), "control"))
 	require.NoError(t, controlDB.Close())
@@ -146,7 +147,7 @@ type artifactSyncNode struct {
 	providerRoot string
 	machine      string
 	origin       string
-	database     *db.DB
+	database     *archivedb.DB
 	engine       *agentsync.Engine
 }
 
@@ -172,7 +173,7 @@ func newArtifactSyncNode(
 
 func (n *artifactSyncNode) open(t *testing.T) {
 	t.Helper()
-	database, err := db.Open(t.Context(), n.databasePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), n.databasePath))
 	require.NoError(t, err)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), n.machine))
 	n.database = database
@@ -224,7 +225,7 @@ func syncArtifactNode(
 
 func assertArtifactSessionVisible(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	sessionID string,
 	query string,
 	messageCount int,

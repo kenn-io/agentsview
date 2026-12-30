@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -163,7 +165,7 @@ func TestScheduledReconcileWorkIsClaudeCardinalityIndependent(t *testing.T) {
 
 		deleted, err := database.GetSessionFull(t.Context(), cowork[2].id)
 		require.NoError(t, err)
-		assertSourceMissingState(t, deleted)
+		syncfixture.AssertSourceMissingState(t, deleted)
 		for _, id := range claudeIDs {
 			active, err := database.GetSession(t.Context(), id)
 			require.NoError(t, err)
@@ -174,38 +176,22 @@ func TestScheduledReconcileWorkIsClaudeCardinalityIndependent(t *testing.T) {
 }
 
 func TestSourceHashSkipMutationWorkIsArchiveCardinalityIndependent(t *testing.T) {
-	type workCounts struct {
-		insert int
-		remove int
-	}
-	observed := make(map[int]workCounts)
-	for _, cacheSize := range []int{8, 8000} {
-		t.Run(fmt.Sprintf("%d_entries", cacheSize), func(t *testing.T) {
-			database := openTestDB(t)
-			engine := NewEngine(t.Context(), database, EngineConfig{})
-			t.Cleanup(engine.Close)
-			entries := make(map[string]int64, cacheSize)
-			for i := range cacheSize {
-				entries[fmt.Sprintf(
-					"/archive/session-%05d.jsonl?source_hash=old", i,
-				)] = 1
-			}
-			engine.InjectSkipCache(entries)
+	t.Parallel()
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{})
+	t.Cleanup(engine.Close)
+	const base = "/archive/session.jsonl?source_hash="
+	engine.InjectSkipCache(map[string]int64{base + "old": 1})
+	// The index does not know this entry of the same source. Code that scans the
+	// cache for older entries finds and removes it; an index lookup does not.
+	engine.writer.SkipCache[base+"unindexed"] = 1
 
-			const base = "/archive/session-00000.jsonl?source_hash="
-			insertWork := engine.cacheSkip(base+"new", 2)
-			removeWork := engine.clearSkip(t.Context(), base+"new")
+	engine.writer.CacheSkip(base+"new", 2)
+	assert.Equal(t, map[string]int64{base + "new": 2, base + "unindexed": 1},
+		engine.SnapshotSkipCache(), "an insert must replace only the indexed entry")
 
-			assert.Len(t, engine.SnapshotSkipCache(), cacheSize-1)
-			observed[cacheSize] = workCounts{
-				insert: insertWork,
-				remove: removeWork,
-			}
-		})
-	}
-
-	assert.Equal(t, observed[8], observed[8000],
-		"one watcher mutation must do the same sibling work at every archive size")
+	engine.files.ClearSkip(t.Context(), base+"new")
+	assert.Equal(t, map[string]int64{base + "unindexed": 1},
+		engine.SnapshotSkipCache(), "a removal must not scan the cache")
 }
 
 // TestWarmFullSyncDoesNoBulkWriteWork verifies that a second full
@@ -429,14 +415,14 @@ func TestWarmFullSyncDoesNotRehashClaudeArchive(t *testing.T) {
 
 			var mu gosync.Mutex
 			reads := 0
-			restore := computeFileHashPrefix
-			computeFileHashPrefix = func(path string, size int64) (string, error) {
+			restore := sourcefile.FreshnessHashPrefix
+			sourcefile.FreshnessHashPrefix = func(path string, size int64) (string, error) {
 				mu.Lock()
 				reads++
 				mu.Unlock()
 				return restore(path, size)
 			}
-			t.Cleanup(func() { computeFileHashPrefix = restore })
+			t.Cleanup(func() { sourcefile.FreshnessHashPrefix = restore })
 
 			// Each pass leaves the archive untouched on disk. The first warm
 			// pass may content-verify once to earn verified-source trust; every

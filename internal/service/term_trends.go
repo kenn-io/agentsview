@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // TermTrendsRequest asks for term-frequency counts over time. Each entry in
@@ -21,7 +22,7 @@ type TermTrendsRequest struct {
 // through unresolved.
 func BuildTermTrendsQuery(
 	req TermTrendsRequest, now time.Time,
-) (db.AnalyticsFilter, []db.TrendTermInput, string, error) {
+) (db.AnalyticsFilter, []analyticsdb.TrendTermInput, string, error) {
 	f, err := BuildAnalyticsFilter(req.AnalyticsRequest, now)
 	if err != nil {
 		return db.AnalyticsFilter{}, nil, "", err
@@ -30,7 +31,7 @@ func BuildTermTrendsQuery(
 	if err != nil {
 		return db.AnalyticsFilter{}, nil, "", err
 	}
-	terms, err := db.ParseTrendTerms(req.Terms)
+	terms, err := analyticsdb.ParseTrendTerms(req.Terms)
 	if err != nil {
 		return db.AnalyticsFilter{}, nil, "", &AnalyticsInputError{Msg: err.Error()}
 	}
@@ -39,7 +40,7 @@ func BuildTermTrendsQuery(
 
 func (b *directBackend) TermTrends(
 	ctx context.Context, req TermTrendsRequest,
-) (*db.TrendsTermsResponse, error) {
+) (*analyticsdb.TrendsTermsResponse, error) {
 	f, terms, granularity, err := BuildTermTrendsQuery(req, time.Now())
 	if err != nil {
 		return nil, err

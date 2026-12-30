@@ -21,7 +21,7 @@ type RemoteSyncStatus struct {
 
 // RecordRemoteSyncOutcome retains the last success when a pass fails.
 func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.Time, summary string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	okKey := remoteSyncOKPrefix + host
@@ -45,7 +45,7 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 // RemoteSyncStatuses returns all recorded remote host states.
 func (db *DB) RemoteSyncStatuses(ctx context.Context) (map[string]RemoteSyncStatus, error) {
 	statuses := make(map[string]RemoteSyncStatus)
-	rows, err := db.getReader().QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE key GLOB 'remote_sync_ok:*' OR key GLOB 'remote_sync_error:*'`)
+	rows, err := db.Reader().QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE key GLOB 'remote_sync_ok:*' OR key GLOB 'remote_sync_error:*'`)
 	if err != nil {
 		return nil, err
 	}

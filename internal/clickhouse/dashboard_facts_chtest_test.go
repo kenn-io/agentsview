@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
@@ -19,12 +20,12 @@ import (
 
 // dashboardPanels are the panel responses dashboard facts feed.
 type dashboardPanels struct {
-	Activity db.ActivityResponse
-	Shape    db.SessionShapeResponse
-	Velocity db.VelocityResponse
-	Tools    db.ToolsAnalyticsResponse
-	Skills   db.SkillsAnalyticsResponse
-	Signals  db.SignalsAnalyticsResponse
+	Activity analyticsdb.ActivityResponse
+	Shape    analyticsdb.SessionShapeResponse
+	Velocity analyticsdb.VelocityResponse
+	Tools    analyticsdb.ToolsAnalyticsResponse
+	Skills   analyticsdb.SkillsAnalyticsResponse
+	Signals  analyticsdb.SignalsAnalyticsResponse
 }
 
 // Panels read from the facts push stores must equal panels that scan the
@@ -116,12 +117,12 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 	hourFilter := filter
 	hourFilter.Hour = new(10)
 	type panelReader interface {
-		GetAnalyticsActivity(context.Context, db.AnalyticsFilter, string) (db.ActivityResponse, error)
-		GetAnalyticsSessionShape(context.Context, db.AnalyticsFilter) (db.SessionShapeResponse, error)
-		GetAnalyticsVelocity(context.Context, db.AnalyticsFilter) (db.VelocityResponse, error)
-		GetAnalyticsTools(context.Context, db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error)
-		GetAnalyticsSkills(context.Context, db.AnalyticsFilter, string) (db.SkillsAnalyticsResponse, error)
-		GetAnalyticsSignals(context.Context, db.AnalyticsFilter) (db.SignalsAnalyticsResponse, error)
+		GetAnalyticsActivity(context.Context, db.AnalyticsFilter, string) (analyticsdb.ActivityResponse, error)
+		GetAnalyticsSessionShape(context.Context, db.AnalyticsFilter) (analyticsdb.SessionShapeResponse, error)
+		GetAnalyticsVelocity(context.Context, db.AnalyticsFilter) (analyticsdb.VelocityResponse, error)
+		GetAnalyticsTools(context.Context, db.AnalyticsFilter) (analyticsdb.ToolsAnalyticsResponse, error)
+		GetAnalyticsSkills(context.Context, db.AnalyticsFilter, string) (analyticsdb.SkillsAnalyticsResponse, error)
+		GetAnalyticsSignals(context.Context, db.AnalyticsFilter) (analyticsdb.SignalsAnalyticsResponse, error)
 	}
 	readFrom := func(store panelReader, filter db.AnalyticsFilter) dashboardPanels {
 		t.Helper()
@@ -161,7 +162,7 @@ func TestDashboardFactsMatchMessageScans(t *testing.T) {
 	// The fixture reaches every fact: only the non-system marker prompt
 	// counts, the hook and tool output rows are messages but not prompts.
 	assert.Equal(t, 1, withFacts.Signals.QualityHealth.Totals.FrustrationMarkerCount)
-	var day *db.ActivityEntry
+	var day *analyticsdb.ActivityEntry
 	for i := range withFacts.Activity.Series {
 		if withFacts.Activity.Series[i].Date == "2026-03-02" {
 			day = &withFacts.Activity.Series[i]

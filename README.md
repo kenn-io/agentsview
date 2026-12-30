@@ -364,6 +364,7 @@ local Amp thread JSON files.
 | Agent                 | Session Directory                                                                                                                                                                                                                                    |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | `<repo>/.aider.chat.history.md` (per repo; opt in with `AIDER_DIR` or `agents.aider.dirs`)                                                                                                                                                           |
+| Alma                  | `~/Library/Application Support/alma/` (macOS), `~/.config/alma/` (Linux), `%APPDATA%\alma\` (Windows), `~/.local/share/alma/` (server)                                                                                                               |
 | Amp (deprecated)      | `~/.local/share/amp/threads/` (historical local thread JSON only)                                                                                                                                                                                    |
 | Augure Code           | `~/.augure/sessions/`                                                                                                                                                                                                                                |
 | Augure Desktop        | `~/.augure-desktop/` (macOS/Linux), `%LOCALAPPDATA%\augure-desktop\` (Windows)                                                                                                                                                                       |
@@ -403,6 +404,7 @@ local Amp thread JSON files.
 | Mistral Vibe          | `~/.vibe/logs/session/`                                                                                                                                                                                                                              |
 | Muse Code             | `~/.local/share/muse/sessions/` (`$XDG_DATA_HOME/muse/sessions/` when `XDG_DATA_HOME` is set)                                                                                                                                                        |
 | Muse Personal         | `~/agents/agent-<uuid>/sessions/` on your Muse's hosted machine                                                                                                                                                                                      |
+| Octop                 | `~/.octop/octop.db` (`$OCTOP_HOME/octop.db` when `OCTOP_HOME` is set)                                                                                                                                                                                |
 | OpenClaw              | `~/.openclaw/agents/`                                                                                                                                                                                                                                |
 | OpenCode              | `~/.local/share/opencode/`                                                                                                                                                                                                                           |
 | Open Code Review      | `~/.opencodereview/sessions/`                                                                                                                                                                                                                        |
@@ -412,6 +414,7 @@ local Amp thread JSON files.
 | OhMyPi                | `~/.omp/agent/sessions/`                                                                                                                                                                                                                             |
 | Omnigent              | `~/.omnigent/chat.db`                                                                                                                                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                                                                                                              |
+| Pi Roam               | `~/Library/Application Support/Pi/pis/` (macOS), `~/.local/share/pi/pis/` (Linux), `~/AppData/Local/Pi/pis/` (Windows)                                                                                                                               |
 | fx                    | `~/.fx/sessions/`                                                                                                                                                                                                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                                                                                                                   |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                                                                                                           |
@@ -427,6 +430,7 @@ local Amp thread JSON files.
 | QwenPaw               | `~/.copaw/workspaces/`, `~/.qwenpaw/workspaces/`                                                                                                                                                                                                     |
 | Reasonix              | `~/.reasonix/`, `%APPDATA%\\reasonix\\` (Windows)                                                                                                                                                                                                    |
 | RooCode               | `~/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/` (macOS), `~/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/` (Linux), `%APPDATA%\\Code\\User\\globalStorage\\rooveterinaryinc.roo-cline\\` (Windows) |
+| Rovo CLI              | `~/.rovo/sessions/` and `~/.rovodev/sessions/` (Rovo Dev CLI)                                                                                                                                                                                        |
 | VSCode Copilot        | `~/Library/Application Support/Code/User/` (macOS)                                                                                                                                                                                                   |
 | Visual Studio Copilot | `%LOCALAPPDATA%\\Temp\\VSGitHubCopilotLogs\\traces\\` (Windows), `~/Library/Caches/VSGitHubCopilotLogs/traces/` (macOS), `~/.cache/VSGitHubCopilotLogs/traces/` (Linux)                                                                              |
 | Windsurf              | `~/Library/Application Support/Windsurf/User/` (macOS), `~/.config/Windsurf/User/` (Linux), `%APPDATA%\\Windsurf\\User\\` (Windows)                                                                                                                  |
@@ -808,8 +812,8 @@ make e2e            # Playwright E2E tests
 
 `make bench-backends` requires Docker. It starts a PostgreSQL container with
 testcontainers, mirrors the same SQLite fixture into PostgreSQL, and benchmarks
-the shared `db.Store` read queries for relative comparison. The default fixture
-is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
+the shared `archivedb.Store` read queries for relative comparison. The default
+fixture is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
 `BENCH_BACKENDS_MESSAGES_PER_SESSION` to scale it. When the Docker CLI uses a
 non-default socket, export `DOCKER_HOST` for that socket before running the
 benchmark.

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
@@ -74,7 +75,7 @@ func TestSessionUsageWithSubagentsCombinesCostAcrossDescendants(t *testing.T) {
 	agentBRow.CacheReadTokens = 80
 
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", Agent: "claude", Project: "app",
 				TotalOutputTokens: 10, PeakContextTokens: 900,
@@ -158,7 +159,7 @@ func TestSessionUsageWithSubagentsStopsAggregationAfterRowsLoad(t *testing.T) {
 	store := &cancelAfterRowsStore{
 		cancelContext: ctx,
 		rollupStore: &rollupStore{
-			usages: map[string]*db.SessionUsage{
+			usages: map[string]*usagedb.SessionUsage{
 				"root": {SessionID: "root", HasTokenData: true},
 			},
 			children: map[string][]db.Session{
@@ -175,9 +176,9 @@ func TestSessionUsageWithSubagentsStopsAggregationAfterRowsLoad(t *testing.T) {
 }
 
 func TestSessionUsageTokenTotalsStopsDuringProjection(t *testing.T) {
-	breakdown := make([]db.SessionUsageBreakdownEntry, 2_000)
+	breakdown := make([]usagedb.SessionUsageBreakdownEntry, 2_000)
 	for i := range breakdown {
-		breakdown[i] = db.SessionUsageBreakdownEntry{
+		breakdown[i] = usagedb.SessionUsageBreakdownEntry{
 			InputTokens: 1, OutputTokens: 1,
 		}
 	}
@@ -185,22 +186,22 @@ func TestSessionUsageTokenTotalsStopsDuringProjection(t *testing.T) {
 		Context: t.Context(), armed: true, remaining: 100,
 	}
 
-	totals, complete, err := service.SessionUsageTokenTotals(ctx, &db.SessionUsage{
+	totals, complete, err := service.SessionUsageTokenTotals(ctx, &usagedb.SessionUsage{
 		HasTokenData: true, TotalOutputTokens: len(breakdown),
 		BreakdownCount: len(breakdown), Breakdown: breakdown,
 	})
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.False(t, complete)
-	assert.Equal(t, db.UsageTotals{}, totals)
+	assert.Equal(t, usagedb.UsageTotals{}, totals)
 }
 
 func TestSessionUsageTokenTotalsRejectsPartialBreakdownMaterialization(t *testing.T) {
 	totals, complete, err := service.SessionUsageTokenTotals(
-		t.Context(), &db.SessionUsage{
+		t.Context(), &usagedb.SessionUsage{
 			HasTokenData: true, TotalOutputTokens: 7, PeakContextTokens: 11,
 			BreakdownCount: 2, TokenBreakdownComplete: true,
-			Breakdown: []db.SessionUsageBreakdownEntry{{
+			Breakdown: []usagedb.SessionUsageBreakdownEntry{{
 				InputTokens: 11, OutputTokens: 7,
 			}},
 		})
@@ -218,7 +219,7 @@ func TestSessionUsageTokenTotalsRejectsPartialBreakdownMaterialization(t *testin
 // aggregate still counts.
 func TestSessionUsageWithSubagentsCountsRowlessSessionsFromAggregates(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", HasTokenData: true, TotalOutputTokens: 7,
 			},
@@ -250,12 +251,12 @@ func TestSessionUsageWithSubagentsCountsRowlessSessionsFromAggregates(t *testing
 }
 
 func TestSessionUsageWithSubagentsReturnsOwnUsageWithoutDescendants(t *testing.T) {
-	own := &db.SessionUsage{
+	own := &usagedb.SessionUsage{
 		SessionID: "root", HasCost: true,
 		Cost: money.MustParseDollars("1"), BreakdownCount: 1,
 	}
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{"root": own},
+		usages: map[string]*usagedb.SessionUsage{"root": own},
 		rows: []activity.UsageRow{
 			usageRow("root", "opus", "2026-07-30T10:00:00Z", 0, "99"),
 		},
@@ -279,7 +280,7 @@ func TestSessionUsageWithSubagentsIsMissingWhenSessionIsMissing(t *testing.T) {
 
 func TestSessionUsageWithSubagentsTerminatesOnCycles(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root", HasTokenData: true},
 		},
 		children: map[string][]db.Session{
@@ -301,7 +302,7 @@ func TestSessionUsageWithSubagentsTerminatesOnCycles(t *testing.T) {
 
 func TestSessionUsageWithSubagentsDescendsThroughNonSubagentLinks(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root", HasTokenData: true},
 		},
 		children: map[string][]db.Session{
@@ -329,7 +330,7 @@ func TestSessionUsageWithSubagentsDescendsThroughNonSubagentLinks(t *testing.T) 
 
 func TestSessionUsageWithSubagentsWithholdsUsageWhenRootIsUnavailable(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root", HasTokenData: false},
 		},
 		children: map[string][]db.Session{
@@ -354,7 +355,7 @@ func TestSessionUsageWithSubagentsWithholdsUsageWhenRootIsUnavailable(t *testing
 
 func TestSessionUsageWithSubagentsWithholdsUsageForUncoveredChild(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", HasTokenData: true, HasCost: true,
 				TotalOutputTokens: 10, BreakdownCount: 1,
@@ -386,7 +387,7 @@ func TestSessionUsageWithSubagentsWithholdsUsageForUncoveredChild(t *testing.T) 
 
 func TestSessionUsageWithRequiredSubagentsReconcilesRootOnlyRows(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", HasTokenData: true, HasCost: true,
 				TotalOutputTokens: 20, BreakdownCount: 1,
@@ -418,7 +419,7 @@ func TestSessionUsageWithSubagentsWithholdsIncompleteCost(t *testing.T) {
 	unpriced := usageRow("agent-a", "mystery", "2026-07-30T10:01:00Z", 0, "0")
 	unpriced.Priced = false
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", HasCost: true,
 				Cost: money.MustParseDollars("1"), BreakdownCount: 1,
@@ -448,7 +449,7 @@ func TestSessionUsageWithSubagentsCombinesCostProvenance(t *testing.T) {
 	reported := usageRow("agent-a", "opus", "2026-07-30T10:01:00Z", 0, "2")
 	reported.CostSource = export.CostSourceReported
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{"root": {SessionID: "root"}},
+		usages: map[string]*usagedb.SessionUsage{"root": {SessionID: "root"}},
 		children: map[string][]db.Session{
 			"root": {{ID: "agent-a", RelationshipType: "subagent"}},
 		},
@@ -468,7 +469,7 @@ func TestSessionUsageWithSubagentsCombinesCostProvenance(t *testing.T) {
 func TestSessionUsageWithSubagentsKeepsCostOnlyCarrierOutOfUsage(t *testing.T) {
 	reportedTotal := money.MustParseDollars("0.03")
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", Agent: "copilot", HasCost: true,
 				Cost: reportedTotal, CostSource: export.CostSourceReported,
@@ -506,7 +507,7 @@ func TestSessionUsageWithSubagentsKeepsCostOnlyCarrierOutOfUsage(t *testing.T) {
 
 func TestSessionUsageWithSubagentsPropagatesChildLookupError(t *testing.T) {
 	store := &rollupStore{
-		usages:   map[string]*db.SessionUsage{"root": {SessionID: "root"}},
+		usages:   map[string]*usagedb.SessionUsage{"root": {SessionID: "root"}},
 		childErr: map[string]error{"root": errors.New("child lookup failed")},
 	}
 
@@ -521,12 +522,12 @@ func TestSessionUsageWithSubagentsPropagatesChildLookupError(t *testing.T) {
 // deduplicated across transcripts.
 func TestSessionUsageWithSubagentsFallsBackToPerSessionTotals(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", Agent: "claude",
 				HasCost: true, Cost: money.MustParseDollars("1"),
 				Models: []string{"opus"}, BreakdownCount: 1,
-				Breakdown: []db.SessionUsageBreakdownEntry{
+				Breakdown: []usagedb.SessionUsageBreakdownEntry{
 					{Ordinal: 1, Source: "message", Model: "opus"},
 				},
 			},
@@ -534,7 +535,7 @@ func TestSessionUsageWithSubagentsFallsBackToPerSessionTotals(t *testing.T) {
 				SessionID: "agent-a",
 				HasCost:   true, Cost: money.MustParseDollars("2"),
 				Models: []string{"sonnet"}, BreakdownCount: 1,
-				Breakdown: []db.SessionUsageBreakdownEntry{
+				Breakdown: []usagedb.SessionUsageBreakdownEntry{
 					{Ordinal: 1, Source: "message", Model: "sonnet"},
 				},
 			},

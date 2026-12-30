@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -23,7 +24,7 @@ func TestRemoteClaudeDAGCollisionPreservesAttachedFreshness(t *testing.T) {
 				ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
 			}}
 			require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-			require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{{Provenance: owner, Target: "target"}}))
+			require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: owner, Target: "target"}}))
 			for _, native := range []string{"forked", "forked-i"} {
 				var provenance *db.ArchiveSessionProvenance
 				if native == collision {

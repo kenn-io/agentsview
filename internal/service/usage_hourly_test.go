@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -136,7 +137,7 @@ func TestHTTPBackend_UsageHourly_RoundtripAndVersionGate(t *testing.T) {
 	assert.Equal(t, 400, h1.OutputTokens)
 	assert.Equal(t, int64(9_000), h1.TotalCost.Microdollars)
 	require.Len(t, h1.AgentBreakdowns, 2)
-	byAgent := make(map[string]db.AgentBreakdown, len(h1.AgentBreakdowns))
+	byAgent := make(map[string]usagedb.AgentBreakdown, len(h1.AgentBreakdowns))
 	for _, ab := range h1.AgentBreakdowns {
 		byAgent[ab.Agent] = ab
 	}

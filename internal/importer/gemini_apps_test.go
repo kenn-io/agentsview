@@ -10,9 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 const sanitizedGeminiAppsImportHTML = `<!doctype html>
@@ -150,7 +152,7 @@ func geminiAppsImportDocument(cells ...string) string {
 		strings.Join(cells, "") + `</body></html>`
 }
 
-func geminiAppsSessionIDs(t *testing.T, d *db.DB) map[string]bool {
+func geminiAppsSessionIDs(t *testing.T, d *archivedb.DB) map[string]bool {
 	t.Helper()
 	page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
 	require.NoError(t, err)
@@ -264,8 +266,8 @@ func TestImportGeminiAppsReimportAfterStorageSettingChange(t *testing.T) {
 			// A handle only tightens its setting, so each import opens the
 			// archive again, as a restart would.
 			path := filepath.Join(t.TempDir(), "sessions.db")
-			open := func(policy config.ArchiveContent) *db.DB {
-				d, err := db.Open(t.Context(), path)
+			open := func(policy config.ArchiveContent) *archivedb.DB {
+				d, err := archivedb.Wrap(db.Open(t.Context(), path))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, d.Close()) })
 				d.SetArchiveContent(policy)
@@ -537,12 +539,12 @@ func TestImportGeminiAppsDeletedOccurrenceBeyondLimitKeepsFirstAnswer(t *testing
 	require.NoError(t, err)
 	require.Equal(t, lastPosition+1, initial.Imported)
 	at := time.Date(2025, time.January, 2, 19, 4, 5, 0, time.UTC)
-	require.NoError(t, d.DeleteSession(ctx, parser.GeminiAppsTakeoutID(at, lastPosition)))
+	require.NoError(t, d.DeleteSession(ctx, webchat.GeminiAppsTakeoutID(at, lastPosition)))
 
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(last)), 0o644))
 	reimport, err := importGeminiApps(ctx, d, root, time.UTC, nil)
 	require.NoError(t, err)
-	firstID := parser.GeminiAppsTakeoutID(at, 0)
+	firstID := webchat.GeminiAppsTakeoutID(at, 0)
 	assert.Equal(t, []ImportRefusal{{
 		SessionID: firstID, Title: "same", Reason: RefusalDiverged,
 		Detail: "content changed for an ambiguous Gemini activity",
@@ -675,7 +677,7 @@ func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
 		assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P50, 0)
 		assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P90, 0)
 		assert.InDelta(t, 60.0, v.Overall.TurnCycleSec.P50, 0)
-		stats, err := d.GetSessionStats(ctx, db.StatsFilter{Since: "2025-01-01", Until: "2025-01-03", IncludeOneShot: true})
+		stats, err := d.GetSessionStats(ctx, analyticsdb.StatsFilter{Since: "2025-01-01", Until: "2025-01-03", IncludeOneShot: true})
 		require.NoError(t, err)
 		assert.InDelta(t, 60.0, stats.Velocity.FirstResponseSeconds.P50, 0)
 	}

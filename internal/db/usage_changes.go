@@ -1,16 +1,15 @@
 package db
 
 import (
-	"context"
 	"fmt"
 	"strings"
 )
 
 const (
-	archiveMetadataUsageChangeRevisionKey     = "usage_change_revision"
-	archiveMetadataUsagePricingRevisionKey    = "usage_pricing_revision"
-	archiveMetadataAnalyticsChangeRevisionKey = "analytics_change_revision"
-	archiveMetadataSearchChangeRevisionKey    = "search_change_revision"
+	ArchiveMetadataUsageChangeRevisionKey     = "usage_change_revision"
+	ArchiveMetadataUsagePricingRevisionKey    = "usage_pricing_revision"
+	ArchiveMetadataAnalyticsChangeRevisionKey = "analytics_change_revision"
+	ArchiveMetadataSearchChangeRevisionKey    = "search_change_revision"
 )
 
 const searchTokenSQL = `
@@ -27,19 +26,19 @@ const counterTemplate = `
 // Full replacements need this when only derived dialogue changes: transcript
 // equality ignores dialogue, and the replacement does not fire UPDATE triggers.
 func bumpSearchChangeRevisionTx(tx transactionQueries) error {
-	if _, err := tx.Exec(strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataSearchChangeRevisionKey)); err != nil {
+	if _, err := tx.Exec(strings.ReplaceAll(counterTemplate, "{{counter}}", ArchiveMetadataSearchChangeRevisionKey)); err != nil {
 		return fmt.Errorf("advancing search change revision: %w", err)
 	}
 	return nil
 }
 
 // Replace triggers atomically with column migrations.
-var usageChangeJournalTriggerDropsSQL, usageChangeJournalTriggerSQL = usageChangeJournalSQL()
+var UsageChangeJournalTriggerDropsSQL, UsageChangeJournalTriggerSQL = usageChangeJournalSQL()
 
 func usageChangeJournalSQL() (string, string) {
-	counterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataUsageChangeRevisionKey)
-	analyticsCounterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataAnalyticsChangeRevisionKey)
-	searchCounterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataSearchChangeRevisionKey)
+	counterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", ArchiveMetadataUsageChangeRevisionKey)
+	analyticsCounterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", ArchiveMetadataAnalyticsChangeRevisionKey)
+	searchCounterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", ArchiveMetadataSearchChangeRevisionKey)
 	const pricingRevisionBody = `
  INSERT INTO archive_metadata (key, value)
   VALUES ('usage_pricing_revision', (
@@ -208,20 +207,4 @@ func dashboardTriggerSQL() string {
 		}
 	}
 	return sql.String()
-}
-
-// UsageChangeRevision returns the trigger-maintained revision for usage facts,
-// session filter dimensions, Activity session columns, and pricing catalog
-// writes. Revision 0 means no history. Readers must pair it with database_id
-// because rebuilt archives restart the counter.
-func (db *DB) UsageChangeRevision(ctx context.Context) (int64, error) {
-	return db.archiveJournalRevision(ctx, archiveMetadataUsageChangeRevisionKey, "usage change")
-}
-
-// LoadUsageChanges returns the IDs with a latest usage change in
-// (afterRevision, throughRevision], including hard-deleted sessions.
-// Pricing writes advance the revision without journaling a session.
-// A window with afterRevision greater than throughRevision is rejected.
-func (db *DB) LoadUsageChanges(ctx context.Context, afterRevision, throughRevision int64) ([]string, error) {
-	return db.loadSessionJournalChanges(ctx, "usage_session_changes", "usage", afterRevision, throughRevision)
 }

@@ -17,7 +17,14 @@
     autoFile?: boolean;
   }
 
-  let { fingerprint, kind, issue = null, filing = null, canFile, autoFile = false }: Props = $props();
+  let {
+    fingerprint,
+    kind,
+    issue = null,
+    filing = null,
+    canFile,
+    autoFile = false,
+  }: Props = $props();
 
   let linking = $state(false);
   let ref = $state("");
@@ -94,7 +101,10 @@
         onkeydown={(event) => {
           if (isComposingKey(event)) return;
           if (event.key === "Enter") void link();
-          if (event.key === "Escape") cancel();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            cancel();
+          }
         }}
       />
       <Button size="sm" label={m.friction_issue_link_submit()} {busy} onclick={() => void link()} />

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -101,7 +102,7 @@ func normalizeCheckpointName(name string) (string, error) {
 }
 
 func checkpointSequence(filename string) (int, error) {
-	sequence, err := db.ParseArtifactCheckpointSequence(filename)
+	sequence, err := artifactdb.ParseArtifactCheckpointSequence(filename)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrArtifactInvalid, err)
 	}

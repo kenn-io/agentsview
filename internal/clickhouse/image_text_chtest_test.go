@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document/ocr"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -28,7 +30,7 @@ func inlineImage(payload string) string {
 // callContent and whose call at ordinal 3 returns eventContent as a result
 // event. Its name matches the event image's text, so that image's anchor
 // must win over the name match.
-func writeImageSession(t *testing.T, local *db.DB, callContent, eventContent, ts string) {
+func writeImageSession(t *testing.T, local *archivedb.DB, callContent, eventContent, ts string) {
 	t.Helper()
 	sess := fixtureSession(imageSessionID, "image", "show screenshots", ts, 4)
 	sess.UserMessageCount = 2
@@ -73,9 +75,10 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	search := func(t *testing.T, read interface {
-		Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error)
+		Search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error)
 		SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error)
-	}, query, pattern string) (global, substring, regex []searchHit) {
+	}, query, pattern string,
+	) (global, substring, regex []searchHit) {
 		t.Helper()
 		page, err := read.Search(ctx, db.SearchFilter{Query: query, Limit: 20})
 		require.NoError(t, err)
@@ -155,8 +158,10 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	require.Len(t, page.Results, 1)
 	assert.Equal(t, "invoice 4827", page.Results[0].Snippet)
 	for project, want := range map[string]int{"image": 1, "alpha": 0} {
-		page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Project: project,
-			DateFrom: "2026-01-01", DateTo: "2026-12-31", Limit: 5})
+		page, err := store.Search(ctx, db.SearchFilter{
+			Query: "invoice", Project: project,
+			DateFrom: "2026-01-01", DateTo: "2026-12-31", Limit: 5,
+		})
 		require.NoError(t, err)
 		assert.Len(t, page.Results, want, "project %s", project)
 	}

@@ -18,7 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -162,7 +162,7 @@ func newActivityUsageBenchFixture(b *testing.B, spec activityUsageBenchSpec) *ac
 					%s AS is_copilot
 				FROM numbers(%d, %d)
 			)`,
-			chSQLString(db.CopilotReportedCostSource),
+			chSQLString(usagedb.CopilotReportedCostSource),
 			spec.sessions,
 			spanSeconds-3600, spec.sessions,
 			claudeNonColonEnd,

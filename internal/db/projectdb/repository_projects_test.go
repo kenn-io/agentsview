@@ -1,0 +1,315 @@
+package projectdb
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"go.kenn.io/agentsview/internal/db/coretest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/worktree"
+)
+
+func TestRepositoryProjectUpgradeOnOpen(t *testing.T) {
+	for _, archiveOnly := range []bool{false, true} {
+		name := "local"
+		if archiveOnly {
+			name = "archive_only"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			path := d.Path()
+			main, mainObs := coretest.RepositorySession("main", "sample", "https://example.com/team/sample-dev.git")
+			mainObs.RepositoryPath = main.Cwd
+			mainObs.WorktreeRelationship = export.WorktreeMain
+			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, main, mainObs, main.Project))
+			for _, id := range []string{"old", "assigned", "mapped"} {
+				s, obs := coretest.RepositorySession(id, "pr123", "https://example.com/team/sample-dev.git")
+				s.Cwd = "/unavailable/" + id
+				obs.RootPath = s.Cwd
+				require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+				// Simulate the effective labels stored by the released importer.
+				require.NoError(t, d.UpsertSession(ctx, s))
+			}
+			_, err := d.AssignSessionProject(ctx, "assigned", "curated")
+			require.NoError(t, err)
+			_, err = d.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+				Machine: "remote", PathPrefix: "/unavailable/mapped", Layout: db.WorktreeMappingLayoutExplicit,
+				Project: "pr123", Enabled: true,
+			})
+			require.NoError(t, err)
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "old", Ordinal: 0, Role: "user", Content: "Archived conversation."}}))
+			before, err := d.GetAllMessages(ctx, "old")
+			require.NoError(t, err)
+			require.Len(t, before, 1)
+			snapshots, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"old", "assigned", "mapped"})
+			require.NoError(t, err)
+			if archiveOnly {
+				require.NoError(t, d.EnableArchiveOnly(ctx))
+			}
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `DROP TABLE repository_project_names;
+					DELETE FROM stats WHERE key = 'repository_projects_repaired'`)
+				return err
+			}))
+			require.NoError(t, d.Close())
+
+			reader, err := db.OpenReadOnly(ctx, path)
+			require.NoError(t, err)
+			old, err := reader.GetSessionFull(ctx, "old")
+			require.NoError(t, err)
+			require.NotNil(t, old)
+			assert.Equal(t, "pr123", old.Project, "read-only opens never run repairs")
+			require.NoError(t, reader.Close())
+
+			upgradedCore, err := db.Open(ctx, path)
+			require.NoError(t, err)
+			upgraded := New(upgradedCore)
+			t.Cleanup(func() { _ = upgraded.Close() })
+			for id, project := range map[string]string{"old": "sample", "assigned": "curated", "mapped": "pr123"} {
+				got, err := upgraded.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, got)
+				assert.Equal(t, project, got.Project, id)
+			}
+			after, err := upgraded.GetAllMessages(ctx, "old")
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "upgrade preserves transcripts and message identities without source files")
+			afterSnapshots, err := upgraded.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"old", "assigned", "mapped"})
+			require.NoError(t, err)
+			assert.Equal(t, snapshots, afterSnapshots)
+			require.NoError(t, upgraded.Close())
+
+			var repairRuns int
+			reopened, err := db.OpenWithProgress(ctx, path, config.ArchiveContentFull, func(progress db.OpenProgress) {
+				if progress.Detail == "Repairing repository project names" {
+					repairRuns++
+				}
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reopened.Close() })
+			assert.Zero(t, repairRuns, "later opens must not scan the archive again")
+			got, err := reopened.GetSessionFull(ctx, "old")
+			require.NoError(t, err)
+			assert.Equal(t, "sample", got.Project)
+		})
+	}
+}
+
+func TestRepositoryProjectUpgradeRetriesAfterCancellation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	path := d.Path()
+	s, obs := coretest.RepositorySession("old", "pr123", "https://example.com/team/sample.git")
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+	require.NoError(t, d.UpsertSession(ctx, s))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = 'repository_projects_repaired'`)
+		return err
+	}))
+	require.NoError(t, d.Close())
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	failed, err := db.OpenWithProgress(canceled, path, config.ArchiveContentFull, func(progress db.OpenProgress) {
+		if progress.Detail == "Repairing repository project names" {
+			cancel()
+		}
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, failed)
+	reader, err := db.OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	got, err := reader.GetSessionFull(ctx, "old")
+	require.NoError(t, err)
+	assert.Equal(t, "pr123", got.Project)
+	require.NoError(t, reader.Close())
+
+	retried, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = retried.Close() })
+	got, err = retried.GetSessionFull(ctx, "old")
+	require.NoError(t, err)
+	assert.Equal(t, "sample", got.Project)
+}
+
+func TestRepositoryProjectAttribution(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	// The checkout name is an established alias for this repository.
+	main, mainObs := coretest.RepositorySession("main", "sample", "https://example.com/team/sample-dev.git")
+	mainObs.RepositoryPath = "/workspace/sample"
+	mainObs.WorktreeRelationship = export.WorktreeMain
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, main, mainObs, "sample"))
+	_, err := d.AssignSessionProject(ctx, main.ID, "curated")
+	require.NoError(t, err)
+
+	s, obs := coretest.RepositorySession("worktree", "sample_root_package", "git@example.com:team/sample-dev.git")
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+	got, err := d.GetSessionFull(ctx, s.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "sample", got.Project)
+	snapshots, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
+	require.NoError(t, err)
+	assert.Equal(t, "sample_root_package", snapshots[s.ID].Project, "keep the producer's project evidence")
+
+	// Reimports must not restore the worktree label.
+	result, err := d.WriteSessionBatchContext(ctx, []db.SessionBatchWrite{{
+		Session: s, IdentityObservation: obs, IdentitySnapshotProject: &s.Project,
+	}})
+	require.NoError(t, err)
+	require.Equal(t, 1, result.WrittenSessions)
+	got, err = d.GetSessionFull(ctx, s.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "sample", got.Project)
+
+	_, err = d.AssignSessionProject(ctx, s.ID, "chosen")
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+	got, err = d.GetSessionFull(ctx, s.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "chosen", got.Project)
+	_, err = d.RestoreSessionProjectsFromIdentitySnapshots(ctx)
+	require.NoError(t, err)
+	got, err = d.GetSessionFull(ctx, s.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "chosen", got.Project)
+	cleared, err := d.ClearSessionProjectAssignment(ctx, s.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "sample", cleared.Project)
+}
+
+func TestRepositoryProjectAttributionPreservesFolderRules(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		enabled    bool
+		configured bool
+		project    string
+		repairs    int
+	}{
+		{"enabled archive rule", true, false, "pr123", 0},
+		{"disabled archive rule", false, false, "sample", 1},
+		{"configured rule", false, true, "pr123", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			s, obs := coretest.RepositorySession("mapped", "pr123", "https://example.com/team/sample.git")
+			_, err := d.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
+				Machine: "remote", PathPrefix: "/workspace", Layout: db.WorktreeMappingLayoutExplicit,
+				Project: "pr123", Enabled: tc.enabled,
+			})
+			require.NoError(t, err)
+			if tc.configured {
+				d.SetConfiguredWorktreeMappings("remote", []worktree.Rule{
+					{PathPrefix: "/workspace", Layout: worktree.LayoutExplicit, Project: "pr123"},
+				})
+			}
+			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+			got, err := d.GetSessionFull(ctx, s.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, tc.project, got.Project, "only enabled rules take priority during import")
+
+			// Repeat through repair with the label retained by older importers.
+			require.NoError(t, d.UpsertSession(ctx, s))
+			preview, err := d.PreviewRepositoryProjects(ctx, "")
+			require.NoError(t, err)
+			assert.Equal(t, tc.repairs, preview.Sessions)
+			applied, err := d.RepairRepositoryProjects(ctx, "")
+			require.NoError(t, err)
+			assert.Equal(t, preview, applied)
+			got, err = d.GetSessionFull(ctx, s.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.project, got.Project, "only enabled rules take priority during repair")
+		})
+	}
+}
+
+func TestRepositoryProjectAttributionPreservesKnownCheckoutOnReparse(t *testing.T) {
+	for _, relationship := range []export.WorktreeRelationship{export.WorktreeMain, export.WorktreeLinked} {
+		for _, mode := range []string{"ordinary", "batch"} {
+			t.Run(string(relationship)+"/"+mode, func(t *testing.T) {
+				d := testDB(t)
+				ctx := t.Context()
+				remote := "https://example.com/team/sample.git"
+				seed, seedObs := coretest.RepositorySession("remote", "pr123", remote)
+				require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, seed, seedObs, seed.Project))
+				s, obs := coretest.RepositorySession("known", "checkout_alias", remote)
+				obs.RepositoryPath = "/workspace/checkout_alias"
+				obs.WorktreeRelationship = relationship
+				require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+				before, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
+				require.NoError(t, err)
+
+				// A later parse still records the remote, but the checkout is gone.
+				obs.RepositoryPath = ""
+				obs.WorktreeRelationship = export.WorktreeUnknown
+				if mode == "ordinary" {
+					require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+				} else {
+					result, err := d.WriteSessionBatchContext(ctx, []db.SessionBatchWrite{{
+						Session: s, IdentityObservation: obs, IdentitySnapshotProject: &s.Project,
+					}})
+					require.NoError(t, err)
+					require.Equal(t, 1, result.WrittenSessions)
+				}
+				got, err := d.GetSessionFull(ctx, s.ID)
+				require.NoError(t, err)
+				assert.Equal(t, "checkout_alias", got.Project)
+				after, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
+				require.NoError(t, err)
+				assert.Equal(t, before, after, "keep the known checkout evidence")
+				repair, err := d.RepairRepositoryProjects(ctx, "")
+				require.NoError(t, err)
+				assert.Zero(t, repair.Sessions)
+				_, err = d.RestoreSessionProjectsFromIdentitySnapshots(ctx)
+				require.NoError(t, err)
+				got, err = d.GetSessionFull(ctx, s.ID)
+				require.NoError(t, err)
+				assert.Equal(t, "checkout_alias", got.Project, "reparse and rebuild agree")
+			})
+		}
+	}
+}
+
+func TestRepositoryProjectAttributionRequiresProducerRemote(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	s, obs := coretest.RepositorySession("missing", "pr123", "")
+	obs.GitRemote = "https://example.com/team/sample.git"
+	obs.RemoteResolution = "resolved"
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(t.Context(), s, obs, s.Project))
+	got, err := d.GetSessionFull(t.Context(), s.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "pr123", got.Project, "host discovery alone must not relabel historical sessions")
+}
+
+func TestRepositoryProjectAmbiguousCheckoutNames(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	for _, project := range []string{"alias_one", "alias_two"} {
+		s, obs := coretest.RepositorySession(project, project, "https://example.com/team/sample.git")
+		obs.RepositoryPath = s.Cwd
+		obs.WorktreeRelationship = export.WorktreeMain
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+	}
+	s, obs := coretest.RepositorySession("ambiguous", "pr123", "https://example.com/team/sample.git")
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+	preview, err := d.PreviewRepositoryProjects(ctx, "")
+	require.NoError(t, err)
+	assert.Zero(t, preview.Sessions)
+	assert.Equal(t, 1, preview.AmbiguousSessions)
+	got, err := d.GetSessionFull(ctx, s.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "pr123", got.Project)
+}

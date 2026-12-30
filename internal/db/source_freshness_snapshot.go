@@ -59,7 +59,7 @@ func (db *DB) LoadSourceFreshnessSnapshot(ctx context.Context, agents []parser.A
 		statHash: map[SessionSourcePath]uint64{},
 		rows:     map[SessionSourcePath]*sourceFreshnessRow{},
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("beginning source freshness snapshot: %w", err)
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/requestsign"
@@ -58,7 +59,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 	client, err := signer.Client(ts.Client())
 	require.NoError(t, err)
 	started := time.Now().UTC().Format(time.RFC3339)
-	_, err = srv.db.(*db.DB).WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "stream-session", Project: "sample", Machine: "test", Agent: "claude", StartedAt: &started}}})
+	_, err = srv.db.(*archivedb.DB).WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "stream-session", Project: "sample", Machine: "test", Agent: "claude", StartedAt: &started}}})
 	require.NoError(t, err)
 	// Each reconnect goes through the native transport with a fresh nonce.
 	for range 2 {
@@ -142,7 +143,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, denied.StatusCode)
 	srv.cfg.AcceptSessionPush, srv.cfg.RequireAuth = false, false
 	var eventCount int
-	require.NoError(t, srv.db.(*db.DB).Reader().QueryRow(t.Context(), "SELECT count(*) FROM recall_query_events").Scan(&eventCount))
+	require.NoError(t, srv.db.(*archivedb.DB).Reader().QueryRow(t.Context(), "SELECT count(*) FROM recall_query_events").Scan(&eventCount))
 	assert.Zero(t, eventCount, "restricted recall requests must never write the query ledger")
 	// Native credentials can change while a signed body is still in flight.
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+externalPrefix+"/api/v1/version", strings.NewReader("{}"))

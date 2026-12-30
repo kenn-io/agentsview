@@ -4,13 +4,13 @@ import (
 	"context"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/telemetry"
 )
 
-func startSetupTelemetry(ctx context.Context, reporter *telemetry.Reporter, cfg config.Config, database *db.DB, broadcaster *server.Broadcaster) func() {
+func startSetupTelemetry(ctx context.Context, reporter *telemetry.Reporter, cfg config.Config, database *archivedb.DB, broadcaster *server.Broadcaster) func() {
 	if !reporter.Enabled() {
 		return func() {}
 	}
@@ -28,7 +28,7 @@ func startSetupTelemetry(ctx context.Context, reporter *telemetry.Reporter, cfg 
 	}
 }
 
-func runSetupTelemetry(ctx context.Context, interval time.Duration, cfg config.Config, database *db.DB, broadcaster *server.Broadcaster, send func() error) {
+func runSetupTelemetry(ctx context.Context, interval time.Duration, cfg config.Config, database *archivedb.DB, broadcaster *server.Broadcaster, send func() error) {
 	subscribed, unsubscribe := broadcaster.Subscribe()
 	defer unsubscribe()
 	ticker := time.NewTicker(interval)

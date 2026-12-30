@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/remotesync"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // RunServeProcess is the body of `agentsview remote-sync serve`. It owns
@@ -52,15 +53,19 @@ func RunServeProcess(op Op, stdin io.Reader, stderr io.Writer) int {
 }
 
 func reportServeError(stderr io.Writer, serveErr *ServeError) int {
-	_ = json.MarshalWrite(stderr, serveErr)
-	_, _ = io.WriteString(stderr, "\n")
+	// The message can quote a path that is not valid UTF-8. The line must
+	// still reach the collector, which reads it as a ServeError.
+	_, _ = io.WriteString(stderr, stringutil.JSONObject(
+		[2]string{"code", string(serveErr.Code)},
+		[2]string{"message", serveErr.Message},
+	)+"\n")
 	return ServeExitCode
 }
 
 // WriteProbe prints the ProbeResult line for this binary.
 func WriteProbe(w io.Writer, version string) error {
 	if err := json.MarshalWrite(w, ProbeResult{
-		Version: version, ProtocolVersion: remotesync.ProtocolVersion,
+		Version: version, ProtocolVersion: remotesync.ProtocolVersion, DirectoryIdentities: true,
 	}); err != nil {
 		return err
 	}
