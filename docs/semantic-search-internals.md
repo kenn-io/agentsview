@@ -706,9 +706,14 @@ covers the invariants.
 
 ## Error taxonomy
 
-Hybrid requests from the palette, CLI, and MCP opt into one keyword-only retry
-after `ErrSemanticUnavailable` or `ErrSemanticTransient`. A successful retry
-returns `effective_mode: hybrid_keyword` and a reason in `note`. Semantic-only
+SQLite runs both hybrid lookups concurrently and, with `allow_keyword_fallback`,
+cancels a late lookup after 10 seconds once the other yields a message that
+still exists in the archive.
+
+After `ErrSemanticUnavailable` or `ErrSemanticTransient`, hybrid requests from
+the palette, CLI, and MCP let the keyword lookup finish or run it
+once if it never started. The response reports
+`effective_mode: hybrid_keyword` and a reason in `note`. Semantic-only
 requests and HTTP callers that leave `allow_keyword_fallback` off still receive
 the errors below.
 

@@ -23,7 +23,7 @@ export type GetApiV1SearchContentParams = {
    */
   mode?: GetApiV1SearchContentMode;
   /**
-   * Return hybrid keyword matches when semantic search is unavailable
+   * Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
    */
   allow_keyword_fallback?: boolean;
   /**

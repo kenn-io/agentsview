@@ -62,8 +62,7 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 				KeywordOnly: tc.keywordOnly,
 			})
 			if tc.name == "hybrid" {
-				assert.False(t, searcher.hadDeadline, "semantic search ran before the keyword deadline")
-				assert.Positive(t, searcher.calls, "semantic search ran before the keyword scan")
+				assert.False(t, searcher.hadDeadline, "semantic search must not inherit the keyword deadline")
 			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
@@ -108,7 +107,7 @@ func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	defer cancel()
 	_, err = d.SearchContent(ctx, db.ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Positive(t, searcher.calls, "semantic search runs before the FTS probe")
+	assert.Positive(t, searcher.calls, "semantic search runs while the FTS probe waits")
 	assert.NoError(t, ctx.Err(), "the keyword deadline expired before the caller deadline")
 }
 

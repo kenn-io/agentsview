@@ -14,43 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type deletingHybridSearcher struct {
-	fakeVectorSearcher
-	db      *Searcher
-	deleted bool
-}
-
-func (s *deletingHybridSearcher) ResolveMessageUnits(ctx context.Context, refs []db.MessageRef) ([]db.UnitRef, error) {
-	if !s.deleted {
-		_, err := s.db.Writer().ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND ordinal = ?`, refs[0].SessionID, refs[0].Ordinal)
-		if err != nil {
-			return nil, err
-		}
-		s.deleted = true
-	}
-	return s.fakeVectorSearcher.ResolveMessageUnits(ctx, refs)
-}
-
-func TestHybridFTSLegRestartDiscardsStaleRows(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	coretest.RequireFTS(t, d.DB)
-	coretest.SeedSearchSession(t, d.DB, "session", "project", [][2]string{
-		{"assistant", "alpha bravo"},
-		{"assistant", "alpha bravo"},
-		{"assistant", "alpha bravo"},
-	})
-	searcher := &deletingHybridSearcher{db: d, units: []db.UnitRef{{
-		DocKey: "first", SessionID: "session", OrdinalStart: 0, OrdinalEnd: 1,
-	}}}
-	leg, err := d.hybridFTSLeg(t.Context(), db.ContentSearchFilter{Pattern: "alpha bravo", Mode: "hybrid"}, searcher, 2)
-	require.NoError(t, err)
-	assert.True(t, searcher.deleted)
-	require.Len(t, leg.ranked, 2)
-	assert.Equal(t, 1, leg.display[leg.ranked[0].Key].ordinal)
-	assert.Equal(t, 2, leg.display[leg.ranked[1].Key].ordinal)
-}
-
 // TestSearchContentHybridNoSearcherUnavailable pins the same capability gate
 // as "semantic": hybrid needs a wired VectorSearcher regardless of FTS
 // availability, and reports ErrSemanticUnavailable when none is wired.
@@ -823,10 +786,13 @@ func TestSearchContentHybridFTSLegScopeExcludedRowsRefill(t *testing.T) {
 		},
 	}})
 
-	for _, pattern := range []string{"zebra", `"zebra" OR "absent"`} {
-		t.Run(pattern, func(t *testing.T) {
+	for _, tc := range []struct {
+		pattern     string
+		keywordOnly bool
+	}{{"zebra", false}, {"zebra", true}, {`"zebra" OR "absent"`, false}} {
+		t.Run(tc.pattern, func(t *testing.T) {
 			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
-				Pattern: pattern, Mode: "hybrid", Scope: "subordinate", Limit: 10,
+				Pattern: tc.pattern, Mode: "hybrid", Scope: "subordinate", Limit: 10, KeywordOnly: tc.keywordOnly,
 			})
 			require.NoError(t, err, "SearchContent hybrid")
 			require.Len(t, page.Matches, 1,

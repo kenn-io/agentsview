@@ -284,7 +284,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 		Description: "Search raw session text, including thinking, tool inputs, and results. " +
 			"Prefer mode hybrid (semantic similarity plus keywords) for finding " +
 			"prior work and answering contextual questions, especially when the exact wording is unknown. " +
-			"Hybrid returns keyword matches with effective_mode hybrid_keyword and a note when search by meaning is unavailable. " +
+			"Read the hybrid search note: effective_mode hybrid_keyword means keyword matches only, and hybrid_semantic means matches by meaning only. " +
 			"Use terms when every literal term must occur within one " +
 			"user/assistant exchange, or fully quoted substring text or regex for exact error messages, identifiers, and code fragments. " +
 			"Use concepts with two to five semantic ideas to keep only sessions with evidence for every idea; concepts always use semantic mode. " +

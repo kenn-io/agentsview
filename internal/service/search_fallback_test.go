@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,4 +82,112 @@ func TestHTTPBackendHybridKeywordFallback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
 	assert.NotEmpty(t, result.Note)
+}
+
+type timedHybridSearcher struct {
+	conceptVectorSearcher
+	wait             time.Duration
+	failure, unitErr error
+}
+
+func (s *timedHybridSearcher) PrepareSemanticSearch(ctx context.Context, query string) (db.VectorSearchPage, int, error) {
+	select {
+	case <-ctx.Done():
+		return nil, 0, ctx.Err()
+	case <-time.After(s.wait):
+	}
+	if s.failure != nil {
+		return nil, 0, s.failure
+	}
+	return s.conceptVectorSearcher.PrepareSemanticSearch(ctx, query)
+}
+
+func (s *timedHybridSearcher) ResolveMessageUnits(ctx context.Context, refs []db.MessageRef) ([]db.UnitRef, error) {
+	if s.unitErr != nil {
+		return nil, s.unitErr
+	}
+	return s.conceptVectorSearcher.ResolveMessageUnits(ctx, refs)
+}
+
+func TestHybridFallbackWithContext(t *testing.T) {
+	t.Parallel()
+	hit := []db.VectorHit{{SessionID: "found"}}
+	gone := []db.VectorHit{{SessionID: "found", Ordinal: 5, OrdinalStart: 5, OrdinalEnd: 5}}
+	for _, tc := range []struct {
+		name                 string
+		hits                 []db.VectorHit
+		failure, unitErr     error
+		emptyWords, strict   bool
+		words, meaning, want int
+		mode, note           string
+	}{
+		{name: "all word slots busy", hits: hit, words: 15, want: 10, mode: "hybrid_semantic", note: "word lookup took too long"},
+		{name: "meaning blocked", meaning: 15, want: 10, mode: "hybrid_keyword", note: "longer than 10 seconds"},
+		{name: "no meaning matches", words: 15, want: 15},
+		{name: "message gone", hits: gone, words: 15, want: 15},
+		{name: "failure after words", failure: db.ErrSemanticTransient, meaning: 5, want: 5, mode: "hybrid_keyword", note: db.SemanticTransientReason},
+		{name: "failure after empty words", failure: db.ErrSemanticTransient, emptyWords: true, meaning: 5, want: 5, mode: "hybrid_keyword", note: db.SemanticTransientReason},
+		{name: "failure before words", failure: db.ErrSemanticTransient, words: 8, meaning: 5, want: 8, mode: "hybrid_keyword", note: db.SemanticTransientReason},
+		{name: "strict failure", failure: db.ErrSemanticTransient, strict: true, meaning: 5, want: 5},
+		{name: "unavailable units", failure: db.ErrSemanticUnavailable, unitErr: db.ErrSemanticUnavailable, meaning: 5, want: 5, mode: "hybrid_keyword", note: "not set up"},
+		{name: "slow meaning", hits: hit, emptyWords: true, meaning: 121, want: 121},
+		{name: "strict slow meaning", hits: hit, emptyWords: true, strict: true, meaning: 121, want: 121},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			if !d.HasFTS(t.Context()) {
+				t.Skip("fts5 not available")
+			}
+			seedServiceSearchSession(t, d, "found", "project", "needle")
+			req := service.ContentSearchRequest{Pattern: "needle", Mode: "hybrid", KeywordFallback: !tc.strict, Context: 1}
+			if tc.emptyWords {
+				req.Pattern = "absent"
+			}
+			if tc.meaning > 120 {
+				req.Context = 0
+			}
+			d.SetVectorSearcher(&timedHybridSearcher{
+				wait: time.Duration(tc.meaning) * time.Second, failure: tc.failure, unitErr: tc.unitErr,
+				conceptVectorSearcher: conceptVectorSearcher{hits: map[string][]db.VectorHit{req.Pattern: tc.hits}, ks: make(map[string][]int)},
+			})
+			synctest.Test(t, func(t *testing.T) {
+				holdSlots := func(seconds int) {
+					for range db.FTSSearchSlots {
+						release, ok := d.FTSSearches.TryAcquire(db.FTSSearchSlots)
+						if assert.True(t, ok) {
+							time.AfterFunc(time.Duration(seconds)*time.Second, release)
+						}
+					}
+				}
+				if tc.words > 0 {
+					holdSlots(tc.words)
+				} else if tc.failure != nil {
+					// Occupy every slot after words finish so a retry would delay the answer.
+					time.AfterFunc(time.Second, func() { holdSlots(30) })
+				}
+				start := time.Now()
+				result, err := service.NewDirectBackend(d, nil).SearchContent(t.Context(), req)
+				assert.Equal(t, time.Duration(tc.want)*time.Second, time.Since(start))
+				if tc.failure != nil && tc.strict {
+					require.ErrorIs(t, err, tc.failure)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.mode, result.EffectiveMode)
+				if tc.note != "" {
+					assert.Contains(t, result.Note, tc.note)
+				}
+				if tc.emptyWords && tc.failure != nil {
+					assert.Empty(t, result.Matches)
+					return
+				}
+				require.Len(t, result.Matches, 1)
+				assert.Equal(t, 0, result.Matches[0].Ordinal)
+				if req.Context > 0 {
+					require.Len(t, result.Matches[0].ContextAfter, 1)
+					assert.Equal(t, "understood", result.Matches[0].ContextAfter[0].Content)
+				}
+			})
+		})
+	}
 }

@@ -555,21 +555,28 @@ func (a searcherAdapter) PrepareProjectConceptSearch(ctx context.Context, query 
 	return a.prepareSemanticSearch(ctx, query, true)
 }
 
-func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string, keepWindow bool) (db.VectorSearchPage, int, error) {
+func (a searcherAdapter) checkActive(ctx context.Context) error {
 	stale, err := a.ix.StaleActive(ctx, a.space, "")
 	if err != nil {
 		// StaleActive shares Search's error taxonomy (notably
 		// vector.ErrMirrorVersionMismatch from a version-mismatched
 		// read-only vectors.db), so it is translated the same way;
 		// errors outside the taxonomy pass through with this context.
-		return nil, 0, translateSearchError(
+		return translateSearchError(
 			fmt.Errorf("checking embedding index staleness: %w", err))
 	}
 	if stale {
-		return nil, 0, staleIndexError(ctx, a.ix, a.space, translateSearchError,
+		return staleIndexError(ctx, a.ix, a.space, translateSearchError,
 			"index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
 	}
 
+	return nil
+}
+
+func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string, keepWindow bool) (db.VectorSearchPage, int, error) {
+	if err := a.checkActive(ctx); err != nil {
+		return nil, 0, err
+	}
 	search, err := a.ix.PrepareSearch(ctx, a.enc, query, keepWindow)
 	if err != nil {
 		return nil, 0, translateSearchError(err)
@@ -595,15 +602,14 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 	}, a.ix.MaxSearchCandidates(), nil
 }
 
-// ResolveMessageUnits implements db.VectorSearcher by delegating to the
-// index's resolver, translating its error taxonomy (notably
-// vector.ErrMirrorVersionMismatch from a version-mismatched read-only
-// vectors.db) the same way PrepareSemanticSearch does. It needs no staleness
-// gate of its own: the hybrid path always calls PrepareSemanticSearch, which
-// enforces the gate, before resolving FTS hits.
+// ResolveMessageUnits checks the index independently because hybrid search
+// groups word matches while the semantic lookup is still running.
 func (a searcherAdapter) ResolveMessageUnits(
 	ctx context.Context, refs []db.MessageRef,
 ) ([]db.UnitRef, error) {
+	if err := a.checkActive(ctx); err != nil {
+		return nil, err
+	}
 	units, err := a.ix.ResolveMessageUnits(ctx, refs)
 	if err != nil {
 		return nil, translateSearchError(err)
