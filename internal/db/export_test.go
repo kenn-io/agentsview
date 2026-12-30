@@ -46,6 +46,7 @@ var (
 	FinishDeferredAutomationAuditForTest                = (*DB).finishDeferredAutomationAudit
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
 	ApplyToolCallResultUpdateTxForTest                  = applyToolCallResultUpdateTx
+	BackfillClaudeOutputBatchLockedForTest              = backfillClaudeOutputBatchLocked
 	BackfillPRLinksBatchForTest                         = (*DB).backfillPRLinksBatch
 	BackfillSessionTokenCoverageLockedForTest           = (*DB).backfillSessionTokenCoverageLocked
 	BackfillToolCallAgentStateTxForTest                 = backfillToolCallAgentStateTx
