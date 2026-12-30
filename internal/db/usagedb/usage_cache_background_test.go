@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -356,7 +357,7 @@ func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
 	through, err := database.SessionDeletionPublicationRevision(t.Context())
 	require.NoError(t, err)
 	require.Positive(t, through)
-	assert.Equal(t, fmt.Sprint(through), readUsageCacheMetadata(t, cache.DB)[UsageCacheMetadataDeletionRevision],
+	assert.Equal(t, strconv.FormatInt(through, 10), readUsageCacheMetadata(t, cache.DB)[UsageCacheMetadataDeletionRevision],
 		"exports should not replay deletions already swept by a warm backfill")
 }
 
