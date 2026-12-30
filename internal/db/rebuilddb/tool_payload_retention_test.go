@@ -3,6 +3,8 @@ package rebuilddb
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +20,128 @@ import (
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestToolPayloadRetentionLegacyOutput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	d.ToolPayloadRetentionDays = 30
+	now := time.Now().UTC()
+	cases := []struct {
+		agent, role string
+		system      bool
+	}{
+		{"roocode", "user", true},
+		{string(parser.AgentKiloLegacy), "system", true},
+		{"gptme", "assistant", false},
+	}
+	for _, tc := range cases {
+		for _, version := range []int{104, 105} {
+			id := tc.agent + strconv.Itoa(version)
+			coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.Agent = tc.agent })
+			require.NoError(t, d.SetSessionDataVersion(ctx, id, version))
+			for i, stamp := range []string{coretest.TsZero, now.Format(time.RFC3339), "", coretest.TsZero} {
+				m := db.Message{
+					SessionID: id, Ordinal: i, Role: tc.role, IsSystem: tc.system, Content: "body",
+					DialogueText: new("body"), ContentLength: 4, Timestamp: stamp,
+				}
+				if i == 3 {
+					m.IsSystem, m.Model = false, "model"
+				}
+				coretest.InsertMessages(t, d.DB, m)
+			}
+		}
+	}
+	n, err := d.ExpireToolPayloads(ctx, now)
+	require.NoError(t, err)
+	assert.Equal(t, len(cases), n)
+	for _, tc := range cases {
+		for _, version := range []int{104, 105} {
+			id := tc.agent + strconv.Itoa(version)
+			rows, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, rows, 4)
+			for i, row := range rows {
+				if version == 104 && i == 0 {
+					assert.Empty(t, row.Content, id)
+					assert.Nil(t, row.DialogueText, id)
+					assert.Zero(t, row.ContentLength, id)
+				} else {
+					assert.Equal(t, "body", row.Content, id)
+				}
+			}
+		}
+	}
+	n, err = d.ExpireToolPayloads(ctx, now)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+}
+
+func TestToolPayloadRetentionOffloadedImages(t *testing.T) {
+	t.Parallel()
+	for _, share := range []string{"none", "prompt", "recent", "undated", "expired import"} {
+		t.Run(share, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := testDB(t)
+			dir := t.TempDir()
+			d.SetAssetsDir(dir)
+			d.SetToolResultImages(config.ToolResultImagesOffload)
+			now := time.Now().UTC()
+			m := coretest.TestImageMessage("old")
+			m.Timestamp = coretest.TsZero
+			if share == "expired import" {
+				d.ToolPayloadRetentionDays = 30
+				receipt, write := coretest.SessionPushFixture("old")
+				write.Messages = []db.Message{m}
+				created, err := d.ApplySessionPush(ctx, receipt, write)
+				require.NoError(t, err)
+				require.True(t, created)
+				rows, err := d.GetAllMessages(ctx, "old")
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Len(t, rows[0].ToolCalls, 1)
+				assert.Empty(t, rows[0].ToolCalls[0].ResultContent)
+				files, err := os.ReadDir(dir)
+				require.NoError(t, err)
+				require.Empty(t, files)
+				return
+			}
+			coretest.InsertSession(t, d.DB, "old", "project")
+			coretest.InsertMessages(t, d.DB, m)
+			files, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			path := filepath.Join(dir, files[0].Name())
+			coretest.InsertSession(t, d.DB, "other", "project")
+			switch share {
+			case "prompt":
+				coretest.InsertMessages(t, d.DB, db.Message{
+					SessionID: "other", Role: "user",
+					Content: "![image](asset://" + files[0].Name() + ")", Timestamp: coretest.TsZero,
+				})
+			case "recent", "undated":
+				recent := coretest.TestImageMessage("other")
+				if share == "recent" {
+					recent.Timestamp = now.Format(time.RFC3339)
+				}
+				coretest.InsertMessages(t, d.DB, recent)
+			}
+			unrelated := filepath.Join(dir, strings.Repeat("a", 64)+".png")
+			require.NoError(t, os.WriteFile(unrelated, []byte("unrelated"), 0o600))
+			d.ToolPayloadRetentionDays = 30
+			n, err := d.ExpireToolPayloads(ctx, now)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			assert.FileExists(t, unrelated)
+			if share == "none" {
+				assert.NoFileExists(t, path)
+			} else {
+				assert.FileExists(t, path)
+			}
+		})
+	}
+}
 
 func TestToolPayloadRetention(t *testing.T) {
 	t.Parallel()
@@ -400,6 +524,8 @@ func TestToolPayloadRetentionImportedProse(t *testing.T) {
 		{"claude", "mcp__example__lookup", "Tool", `{"query":"private"}`, generic, "Before.\nAfter.", "", generic},
 		{"rovo", "mcp__example__lookup", "Tool", `{"query":"private"}`, generic, "Before.\nAfter.", "", generic},
 		{"claude", "Bash", "Bash", `{"command":"echo test"}`, prose + "\n[Bash]\n$ echo test", prose, "", prose + "\n[Bash]"},
+		{"claude", "Bash", "Bash", "", "[Bash]\n[Bash]\n$ private-command", "[Bash]", "", "[Bash]\n[Bash]"},
+		{"claude", "AskUserQuestion", "Tool", "", "[Question: AskUserQuestion]\n[Question: AskUserQuestion]\n  private question\n    - option", "[Question: AskUserQuestion]", "", "[Question: AskUserQuestion]\n[Question]"},
 		{"piebald", "Bash", "Bash", `{"command":"echo test"}`, "Answer.", "Answer.", "Reasoning.", "Answer."},
 	} {
 		t.Run(tc.agent+"/"+tc.tool, func(t *testing.T) {

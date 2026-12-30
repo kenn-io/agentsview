@@ -60,7 +60,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	if err := w.ObserveRepositoryTouches(ctx, session, dbMsgs); err != nil {
 		return err
 	}
-	dbMsgs, _ = w.DB.ProjectToolResultImagesWithPolicy(dbMsgs, w.ToolResultImages)
+	dbMsgs, _ = w.DB.ProjectToolResultImagesForWrite(dbMsgs, w.ToolResultImages, w.DB.ToolPayloadWriteCutoff(ctx))
 	// The incremental append path bypasses PrepareSessionWrite, so run
 	// the central validation/sanitization pass on the new message rows
 	// here to keep coverage uniform across write paths. The fix counts

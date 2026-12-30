@@ -191,6 +191,11 @@ statuses, result lengths and links. The next push carries the changes to
 PostgreSQL, CockroachDB and ClickHouse mirrors. SQLite reuses freed space.
 To shrink the file, see [storage maintenance](/docs/data/#storage-maintenance).
 
+Expiry removes offloaded tool images only when no remaining message or tool
+result references them. Some older archives stored tool output as ordinary
+prompts or replies. If the archive cannot distinguish those rows from
+conversation text, age-based expiry keeps them.
+
 Back up the archive before enabling expiry. Increasing the window or disabling
 it cannot restore removed content on its own. Original agent files, raw
 archives and backups are unchanged. As with `"transcripts"`, ordinary message

@@ -817,13 +817,6 @@ func dropCopiedToolContentTx(
 		label string
 		sql   string
 	}{
-		// RooCode and Kilo Legacy stored unpaired tool output as system-flagged
-		// user or system rows.
-		{"unmarked RooCode and Kilo Legacy tool output", `
-			UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
-			WHERE is_system = 1 AND session_id` +
-			inUnmarked(`'`+string(parser.AgentRooCode)+`', '`+
-				string(parser.AgentKiloLegacy)+`'`)},
 		// Zencoder stored system blocks embedded in tool results as
 		// system-flagged user rows, just like ordinary system notices.
 		{"unmarked Zencoder tool output", `
@@ -839,12 +832,6 @@ func dropCopiedToolContentTx(
 			inUnmarked(`'`+string(parser.AgentCodex)+`', '`+
 				string(parser.AgentTraeX)+`', '`+
 				string(parser.AgentAugureCode)+`'`)},
-		// gptme stored tool output as assistant rows without a model, while
-		// model replies carry the model name.
-		{"unmarked gptme tool output", `
-			UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
-			WHERE role = 'assistant' AND model = '' AND session_id` +
-			inUnmarked(`'`+string(parser.AgentGptme)+`'`)},
 		// OpenHands stored unpaired observations as user rows that are
 		// indistinguishable from prompts, so every user row loses its text.
 		{"unmarked OpenHands tool output", `
@@ -1140,14 +1127,14 @@ func redactCopiedToolSummaries(content, dialogue string, calls []ToolCall, agent
 	// text blocks separately. A distinct dialogue projection identifies
 	// quoted labels even at the start of a line. The exact replacement
 	// pass still removes quoted commands from both fields.
-	var prose map[string]bool
+	var prose map[string]int
 	if agent == parser.AgentClaude || agent == parser.AgentOpenClaude ||
 		agent == parser.AgentCowork || agent == parser.AgentClaudeAI {
-		prose = make(map[string]bool)
+		prose = make(map[string]int)
 		if dialogue != content {
 			for line := range strings.SplitSeq(dialogue, "\n") {
 				if strings.HasPrefix(line, "[") {
-					prose[line] = true
+					prose[line]++
 				}
 			}
 		}
@@ -1167,7 +1154,7 @@ func redactCopiedToolSummaries(content, dialogue string, calls []ToolCall, agent
 // Keep exact renderings on the normal replacement path; for an unrecognized
 // rendering, retain preceding prose and the tool label, discarding the tail
 // because arguments and subsequent prose cannot be separated reliably.
-func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType, prose map[string]bool) string {
+func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType, prose map[string]int) string {
 	type knownRendering struct {
 		full     string
 		complete bool
@@ -1238,8 +1225,17 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 		index += offset
 		tail := content[index:]
 		if prose != nil {
-			line, _, _ := strings.Cut(tail, "\n")
-			if index > 0 && content[index-1] != '\n' || prose[line] {
+			line, next, _ := strings.Cut(tail, "\n")
+			if index > 0 && content[index-1] != '\n' {
+				offset = index + len(line)
+				continue
+			}
+			// A quoted header protects one occurrence, never the real
+			// command or question block sharing that header.
+			continuation := strings.HasPrefix(line, "[Bash") && strings.HasPrefix(next, "$ ") ||
+				strings.HasPrefix(line, "[Question:") && strings.HasPrefix(next, "  ")
+			if prose[line] > 0 && !continuation {
+				prose[line]--
 				offset = index + len(line)
 				continue
 			}

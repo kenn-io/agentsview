@@ -52,11 +52,6 @@ func (w *Writer) writeStagedFullParse(
 	ctx context.Context, s db.Session, msgs []db.Message, pw PendingWrite,
 	write *db.SessionBatchWrite,
 ) error {
-	if pw.Staged != nil {
-		if err := pw.Staged.PublishToolResultImages(ctx); err != nil {
-			return err
-		}
-	}
 	positions := StagedToolCallPositions(msgs)
 	if cutoff := w.DB.ToolPayloadWriteCutoff(ctx); !cutoff.IsZero() {
 		expired := make(map[int]bool)
@@ -79,6 +74,11 @@ func (w *Writer) writeStagedFullParse(
 			}
 		}
 		positions = sourcePositions
+	}
+	if pw.Staged != nil {
+		if err := pw.Staged.PublishToolResultImages(ctx, positions); err != nil {
+			return err
+		}
 	}
 	imagePolicy := w.ToolResultImages
 	if write != nil {

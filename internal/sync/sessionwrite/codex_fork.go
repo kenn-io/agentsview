@@ -409,7 +409,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 						call.ResultContent, call.ResultContentLength = saved.ResultContent, saved.ResultContentLength
 						state.PreserveHistory = true
 						if staged != nil {
-							if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], call); err != nil {
+							if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], current.message.Timestamp, call); err != nil {
 								return c, nil, nil, err
 							}
 						}
@@ -465,7 +465,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 						}
 					}
 					if staged != nil {
-						if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], call); err != nil {
+						if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], current.message.Timestamp, call); err != nil {
 							return c, nil, nil, err
 						}
 					}
@@ -518,7 +518,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if staged != nil {
 			for j := range m.ToolCalls {
 				key := fmt.Sprintf("fork:%d:%d", m.Ordinal, j)
-				if err := staged.stageForkCall(ctx, key, &m.ToolCalls[j]); err != nil {
+				if err := staged.stageForkCall(ctx, key, m.Timestamp, &m.ToolCalls[j]); err != nil {
 					return c, nil, nil, err
 				}
 				savedKeys = append(savedKeys, key)

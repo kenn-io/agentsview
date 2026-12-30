@@ -640,13 +640,13 @@ func (s *CodexStagingSink) AppendToolResultEvent(ctx context.Context,
 }
 
 // PublishToolResultImages moves staged inline images after session acceptance.
-func (s *CodexStagingSink) PublishToolResultImages(ctx context.Context) error {
+func (s *CodexStagingSink) PublishToolResultImages(ctx context.Context, retainedCalls map[string]db.StagedToolCallPosition) error {
 	if s.ToolResultImages != config.ToolResultImagesOffload ||
 		s.Database == nil || s.Database.ArchiveContent().OmitsToolContent() {
 		return nil
 	}
 	rows, err := s.Scratch.QueryContext(ctx, `
-		SELECT seq
+		SELECT seq, call_key
 		FROM stage_events
 		ORDER BY seq`)
 	if err != nil {
@@ -657,12 +657,15 @@ func (s *CodexStagingSink) PublishToolResultImages(ctx context.Context) error {
 	var seqs []int64
 	for rows.Next() {
 		var seq int64
-		if err := rows.Scan(&seq); err != nil {
+		var key string
+		if err := rows.Scan(&seq, &key); err != nil {
 			_ = rows.Close()
 			s.fail(err)
 			return s.stageErr
 		}
-		seqs = append(seqs, seq)
+		if _, retained := retainedCalls[key]; retained {
+			seqs = append(seqs, seq)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -860,7 +863,7 @@ func (s *CodexStagingSink) forkResultEvents(ctx context.Context, key string) ([]
 
 // stageForkCall keeps only event metadata in the reconciled transcript. Payloads
 // remain in scratch, including saved calls that are absent from the source.
-func (s *CodexStagingSink) stageForkCall(ctx context.Context, key string, call *db.ToolCall) error {
+func (s *CodexStagingSink) stageForkCall(ctx context.Context, key, timestamp string, call *db.ToolCall) error {
 	if _, err := s.Scratch.ExecContext(ctx, `DELETE FROM stage_events WHERE call_key=?`, key); err != nil {
 		return err
 	}
@@ -884,7 +887,7 @@ func (s *CodexStagingSink) stageForkCall(ctx context.Context, key string, call *
 	imagePolicy, assetsDir := s.ToolResultImages, ""
 	if s.Database != nil {
 		assetsDir = s.Database.AssetsDir()
-		if imagePolicy == config.ToolResultImagesOffload && s.Database.ArchiveContent().OmitsToolContent() {
+		if imagePolicy == config.ToolResultImagesOffload && (s.Database.ArchiveContent().OmitsToolContent() || db.ToolPayloadExpired(timestamp, s.Database.ToolPayloadWriteCutoff(ctx))) {
 			imagePolicy = config.ToolResultImagesDrop
 		}
 	}

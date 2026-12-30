@@ -1718,7 +1718,8 @@ func (db *DB) insertMessages(ctx context.Context,
 			return err
 		}
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
 
@@ -1962,9 +1963,8 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-
 	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
 	update.SubagentLinks = db.subagentLinksForStorage(update.SubagentLinks)
@@ -2319,7 +2319,8 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	msgs = append([]Message(nil), msgs...)
 	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
 		return err
@@ -2707,7 +2708,8 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
 	policy config.ToolResultImages,
 ) error {
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	if len(msgs) > 0 {
 		msgs = append([]Message(nil), msgs...)
 		if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {

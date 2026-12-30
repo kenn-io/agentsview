@@ -80,7 +80,7 @@ type SessionBatchWrite struct {
 	ResultsFiltered bool
 }
 
-func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
+func (db *DB) projectSessionBatchMessages(write SessionBatchWrite, cutoff time.Time) []Message {
 	policy := db.ToolResultImages()
 	if write.ToolResultImages != nil {
 		policy = *write.ToolResultImages
@@ -89,7 +89,7 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 	if !write.ResultsFiltered {
 		messages = db.FilterBlockedResults(messages)
 	}
-	projected, _ := db.ProjectToolResultImagesWithPolicy(messages, policy)
+	projected, _ := db.ProjectToolResultImagesForWrite(messages, policy, cutoff)
 	return projected
 }
 
@@ -109,7 +109,7 @@ func (db *DB) FilterBlockedResults(messages []Message) []Message {
 
 // storageSessionBatchWrite applies the archive's image, content, and usage-only policies to a sanitized write before the transaction writes it.
 func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time) SessionBatchWrite {
-	write.Messages = db.projectSessionBatchMessages(write)
+	write.Messages = db.projectSessionBatchMessages(write, cutoff)
 	if db.ArchiveContent().OmitsToolContent() {
 		write.Signals.ToolObservations = []ToolObservation{}
 	}

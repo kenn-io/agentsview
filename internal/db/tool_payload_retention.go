@@ -3,15 +3,28 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+// Before the tool-output marker, RooCode and Kilo Legacy flagged output
+// as system content. gptme recorded it as an assistant row without a model.
+// Do not apply the transcript-only fallback for indistinguishable prompts
+// and replies to a full archive.
+var storedToolOutput = `(m.role = 'tool' OR m.source_subtype = '` + parser.SourceSubtypeToolResult + `'
+ OR ((m.is_system = 1 OR (m.role = 'assistant' AND m.model = '')) AND EXISTS (
+    SELECT 1 FROM sessions s WHERE s.id = m.session_id
+    AND s.data_version < ` + strconv.Itoa(ToolOutputMarkerDataVersion) + `
+    AND ((m.is_system = 1 AND s.agent IN ('` + string(parser.AgentRooCode) + `','` + string(parser.AgentKiloLegacy) + `'))
+     OR (m.role = 'assistant' AND m.model = '' AND s.agent = '` + string(parser.AgentGptme) + `'))
+ )))`
+
 // Use the same owner for the call, its summary and every result event, even
 // when the provider reuses a tool ID. Compare instants, not RFC3339 strings.
-const expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_tool_payload_expired(m.timestamp, ?) AND (
-	((m.role = 'tool' OR m.source_subtype = '` + parser.SourceSubtypeToolResult + `')
+var expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_tool_payload_expired(m.timestamp, ?) AND (
+	(` + storedToolOutput + `
 		AND (octet_length(m.content)>0 OR octet_length(m.dialogue_text)>0))
 	OR EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id=m.id
 		AND (tc.rendering_end IS NOT 0 OR octet_length(tc.input_json)>0 OR octet_length(tc.result_content)>0))
@@ -38,7 +51,7 @@ func (db *DB) ToolPayloadExpiryPage(ctx context.Context, cutoff time.Time, after
 // ExpireToolPayloadsTx rechecks eligibility under the writer lock. Preserve
 // event identities, lengths, status and the metadata used to join late results.
 func ExpireToolPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string, cutoff time.Time) (bool, error) {
-	const eligible = "m.session_id=? AND " + expiredToolMessage
+	eligible := "m.session_id=? AND " + expiredToolMessage
 	args := []any{sessionID, cutoff.UnixMicro()}
 	var found bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM messages m WHERE `+eligible+`)`, args...).Scan(&found); err != nil || !found {
@@ -82,8 +95,8 @@ func dropStoredToolContentTx(ctx context.Context, tx *sql.Tx, sessions string, c
 			rendering_start = 0, rendering_end = 0, input_json = NULL, result_content = NULL WHERE ` + calls,
 		`DELETE FROM tool_call_occurrence_agent_state WHERE ` + state,
 		`UPDATE tool_result_events SET content = '' WHERE ` + events,
-		`UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
-			WHERE (role = 'tool' OR source_subtype = '` + parser.SourceSubtypeToolResult + `') AND ` + messages,
+		`UPDATE messages AS m SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
+			WHERE ` + storedToolOutput + ` AND ` + messages,
 	} {
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 			return err

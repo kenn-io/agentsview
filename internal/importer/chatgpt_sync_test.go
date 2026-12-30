@@ -1577,6 +1577,36 @@ func TestSyncChatGPTUpdatesArchivedToolCalls(t *testing.T) {
 	}
 }
 
+func TestSyncChatGPTModelAfterToolPayloadExpiry(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	d.ToolPayloadRetentionDays = 30
+	ctx := t.Context()
+	body := chatGPTChainConvID(chatGPTSyncID, chatGPTNodeSpec{"user", "text", "Plan lunch"},
+		chatGPTNodeSpec{"assistant", "code", "lunch"})
+	body = strings.Replace(body, `"content":{"content_type":"code"`, `"recipient":"web","content":{"content_type":"code"`, 1)
+	for i := range 3 {
+		result, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(body, "[]")))
+		require.NoError(t, err)
+		require.Len(t, result.Messages, 2)
+		if i > 0 {
+			d.ToolPayloadRetentionDays = 0
+			result.Messages[1].Model = "model-a"
+		}
+		_, err = syncChatGPTConversation(ctx, d, result)
+		require.NoError(t, err)
+		rows, err := d.GetAllMessages(ctx, result.Session.ID)
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		require.Len(t, rows[1].ToolCalls, 1)
+		assert.Empty(t, rows[1].ToolCalls[0].InputJSON)
+		assert.Empty(t, replacedCopies(t, d, result.Session.ID))
+		if i > 0 {
+			assert.Equal(t, "model-a", rows[1].Model)
+		}
+	}
+}
+
 func TestSyncChatGPTAppendAfterToolPayloadExpiry(t *testing.T) {
 	t.Parallel()
 	for _, days := range []int{30, 0} {

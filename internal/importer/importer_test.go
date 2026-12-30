@@ -3630,6 +3630,13 @@ func TestImportChatGPTRestoresRequestInputs(t *testing.T) {
 	assert.Equal(t, restored, inputs())
 	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
 
+	details := 0
+	_, err = syncChatGPT(t.Context(), full, chatGPTSyncFetch(t, "1706745720", strings.Trim(conv, "[]"), &details), BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+	assert.Empty(t, replacedCopies(t, full, "chatgpt:"+chatGPTSyncID))
+	assert.Equal(t, restored, inputs())
+
 	f.write(t, strings.Replace(conv, `"text":"lunch"`, `"text":"dinner"`, 1))
 	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
 	assert.Equal(t, restored, inputs())

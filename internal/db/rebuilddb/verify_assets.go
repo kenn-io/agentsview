@@ -124,6 +124,10 @@ func (store *Rebuild) removeUnreferencedAssets(ctx context.Context) error {
 			candidates[entry.Name()] = true
 		}
 	}
+	return store.removeUnreferencedAssetFiles(ctx, candidates)
+}
+
+func (store *Rebuild) removeUnreferencedAssetFiles(ctx context.Context, candidates map[string]bool) error {
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -149,7 +153,10 @@ func (store *Rebuild) removeUnreferencedAssets(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(directory)
+	root, err := os.OpenRoot(store.AssetsDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

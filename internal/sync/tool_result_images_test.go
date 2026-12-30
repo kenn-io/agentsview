@@ -152,6 +152,57 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 	}
 }
 
+func TestToolPayloadExpiryOffloadResync(t *testing.T) {
+	t.Parallel()
+	for _, threshold := range []int64{1, 1 << 30} {
+		t.Run(strconv.FormatInt(threshold, 10), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			const id = "019eb791-cf7d-75c1-8439-9ed74c122b06"
+			const stamp = "2024-01-01T10:00:00Z"
+			root := t.TempDir()
+			day := filepath.Join(root, "2024", "01", "01")
+			require.NoError(t, os.MkdirAll(day, 0o755))
+			path := filepath.Join(day, "rollout-2024-01-01T10-00-00-"+id+".jsonl")
+			source := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON(id, root, "user", stamp),
+				testjsonl.CodexMsgJSON("user", "show image", stamp),
+				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{}`, stamp),
+				testjsonl.CodexFunctionCallOutputJSON("call", json.RawMessage(`[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`), stamp),
+			)
+			require.NoError(t, os.WriteFile(path, []byte(source), 0o600))
+			d := openTestDB(t)
+			dir := t.TempDir()
+			engine := NewEngine(ctx, d, EngineConfig{
+				Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+				ToolResultImages: config.ToolResultImagesOffload, AssetsDir: dir, StagedCodexParseMinBytes: threshold,
+				DisableFilesystemProjectDiscovery: true,
+			})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			assets := func(want int) {
+				t.Helper()
+				files, err := os.ReadDir(dir)
+				require.NoError(t, err)
+				require.Len(t, files, want)
+			}
+			assets(1)
+			d.ToolPayloadRetentionDays = 30
+			temp, stats, err := engine.ResyncBuild(ctx, nil)
+			require.NoError(t, err)
+			require.False(t, stats.Aborted)
+			assets(1) // The live archive still needs the image.
+			installed, err := engine.SwapResyncDatabase(ctx, temp)
+			require.NoError(t, err)
+			require.True(t, installed)
+			assets(0)
+			// A new parse under the same policy must not recreate it.
+			require.True(t, engine.ResyncAll(ctx, nil).ArchiveRebuilt)
+			assets(0)
+		})
+	}
+}
+
 func TestCodexImageRetentionAcrossFullAndLateResults(t *testing.T) {
 	for _, mode := range []config.ToolResultImages{config.ToolResultImagesDrop, config.ToolResultImagesOffload} {
 		t.Run(string(mode), func(t *testing.T) {

@@ -1075,7 +1075,7 @@ func (e *Engine) resyncBuildLocked(
 
 	// Orphans and trash are copied with ATTACH, bypassing the write projection.
 	if len(copiedSessionIDs) > 0 && newDB.ToolPayloadRetentionDays > 0 {
-		if _, err := newDB.ExpireToolPayloads(ctx, time.Now()); err != nil {
+		if _, err := newDB.ExpireToolPayloadRows(ctx, time.Now()); err != nil {
 			newDB.Close()
 			removeTempDB(tempPath)
 			restoreSkipCache()

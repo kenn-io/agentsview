@@ -2562,6 +2562,10 @@ func (e *Engine) swapResyncDatabaseLocked(
 	ops = ops.withDefaults()
 	origDB := e.writer.DB
 	origPath := origDB.Path()
+	cleanup, err := origDB.ExpiredToolImageCleanup(ctx, time.Now())
+	if err != nil {
+		return false, fmt.Errorf("collecting expired tool images before swap: %w", err)
+	}
 	reportResyncPhase := func(phase Phase, detail string) {
 		e.reportProgress(onProgress, Progress{
 			Phase: phase, Detail: detail, Resync: true,
@@ -2653,6 +2657,11 @@ func (e *Engine) swapResyncDatabaseLocked(
 		}
 	}
 	stats.ArchiveRebuilt = true
+	if cleanup != nil {
+		if err := cleanup(ctx); err != nil {
+			return true, fmt.Errorf("removing expired tool images after swap: %w", err)
+		}
+	}
 	return true, nil
 }
 

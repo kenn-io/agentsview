@@ -596,6 +596,13 @@ func upsertChatGPTConversation(
 	// The transcript changed, so stored quality signals and secret findings
 	// describe the older history. Clear them to version zero in the same
 	// write so the signal backfill recomputes them from the new rows.
+	// Completing a model or source identity must not rehydrate tool inputs
+	// that sync excluded from the comparison. Appends still use the source.
+	for _, i := range filled {
+		if sync && archived[i].ToolPayloadStripped() {
+			msgs[i].ToolCalls = canonical[i].ToolCalls
+		}
+	}
 	rows := syncedFillRows(archived, msgs, filled, sync)
 	rows = append(rows, msgs[len(archived):]...)
 	if err := appendSyncedMessages(
@@ -755,26 +762,33 @@ func canonicalChatGPTConversation(
 		out[i].ToolCalls = slices.Clone(out[i].ToolCalls)
 	}
 	db.ValidateAndSanitize(&sess, out, nil)
+	// Explicit imports can restore individual inputs without changing the
+	// stripped marker. Compare restored fields and omit only missing ones.
+	if syncHistory != nil {
+		for i := range min(len(syncHistory), len(out)) {
+			old := syncHistory[i]
+			if !old.ToolPayloadStripped() || !sameTurn(old, out[i]) {
+				continue
+			}
+			for j := range min(len(old.ToolCalls), len(out[i].ToolCalls)) {
+				if old.ToolCalls[j].InputJSON == "" {
+					out[i].ToolCalls[j].InputJSON = ""
+				}
+				if old.ToolCalls[j].ResultContent == "" {
+					out[i].ToolCalls[j].ResultContent = ""
+				}
+			}
+		}
+	}
 	if localDB, ok := store.(*archivedb.DB); ok {
-		out, _ = localDB.ProjectToolResultImagesWithPolicy(
+		out, _ = localDB.ProjectToolResultImagesForComparison(
 			localDB.FilterBlockedResults(out), localDB.ToolResultImages(),
 		)
 		if syncHistory == nil {
 			return localDB.ProjectSessionForStorage(sess, out)
 		}
 	}
-	policy := storeArchiveContent(store)
-	if syncHistory != nil && !policy.OmitsToolContent() {
-		// The stripped marker survives a change to the retention window.
-		// Project only those turns so edits to recent results still count.
-		for i := range min(len(syncHistory), len(out)) {
-			if syncHistory[i].ToolPayloadStripped() && sameTurn(syncHistory[i], out[i]) {
-				_, row := db.ProjectSessionForStoragePolicy(sess, out[i:i+1], config.ArchiveContentTranscripts)
-				copy(out[i:i+1], row)
-			}
-		}
-	}
-	return db.ProjectSessionForStoragePolicy(sess, out, policy)
+	return db.ProjectSessionForStoragePolicy(sess, out, storeArchiveContent(store))
 }
 
 // rewriteSessionMessages replaces a chat's stored messages without the
