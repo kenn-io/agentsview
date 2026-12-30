@@ -47,7 +47,11 @@ func testReader(t *testing.T, url, model string) *LocalReader {
 	r.install = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		dir, err := embedlocal.DefaultDir()
 		require.NoError(t, err)
-		require.Equal(t, filepath.Join(dir, "ocr-v2"), opts.DataDir)
+		if model == embedlocal.TinyOCRModel {
+			require.Equal(t, filepath.Join(dir, "ocr-tiny"), opts.DataDir)
+		} else {
+			require.Equal(t, filepath.Join(dir, "ocr"), opts.DataDir)
+		}
 		require.Equal(t, model, opts.Model)
 		ok, err := opts.Confirm(ctx, 1_400_000_000)
 		require.NoError(t, err)

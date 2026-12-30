@@ -3504,9 +3504,10 @@ Restart the daemon. AgentsView chooses a local reader once per daemon run:
 
 - On Apple silicon or when `nvidia-smi` reports a visible NVIDIA card, it uses
   GLM-OCR (about 1.4 GB).
-- Elsewhere it uses PP-OCRv6 tiny on one CPU core by default. This includes
-  machines where the NVIDIA check fails or `CUDA_VISIBLE_DEVICES` is empty or
-  `-1`. Tiny reads only horizontal text and can miss small print and IDs.
+- On other Windows and Linux computers, it uses PP-OCRv6 tiny on one CPU core
+  by default. This includes machines where the NVIDIA check fails or
+  `CUDA_VISIBLE_DEVICES` is empty or `-1`. Tiny reads only horizontal text and
+  can miss small print and IDs.
 
 At the first unread PNG or JPEG, AgentsView downloads the reader and a separate
 copy of Kennembed so you can still search by meaning while it reads images.
