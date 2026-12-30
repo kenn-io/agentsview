@@ -91,6 +91,7 @@
     pending={analytics.querying.sessionShape}
     error={analytics.errors.sessionShape}
     onRetry={() => analytics.fetchSessionShape()}
+    skeleton={{ kind: "bars" }}
   />
   {#if activeBuckets.length > 0}
     <div class="bar-chart">

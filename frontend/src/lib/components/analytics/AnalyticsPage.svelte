@@ -23,6 +23,7 @@
   import SessionHealthSection from "./SessionHealthSection.svelte";
   import TopSessions from "./TopSessions.svelte";
   import ActiveFilters from "./ActiveFilters.svelte";
+  import SelectionChips from "./SelectionChips.svelte";
   import SessionFilterControl from "../filters/SessionFilterControl.svelte";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
   import FilterDropdown from "../usage/FilterDropdown.svelte";
@@ -207,8 +208,7 @@
       isPinned: analytics.isPinned,
       windowDays: analytics.windowDays,
       selectedDate: analytics.selectedDate,
-      selectedDow: analytics.selectedDow,
-      selectedHour: analytics.selectedHour,
+      weekHours: [...analytics.selectedWeekHours],
     });
   }
 
@@ -318,10 +318,12 @@
   let exporting = $state(false);
 
   async function handleExportCSV() {
-    const day = analytics.selectedDate;
+    const selected = analytics.selectedDate
+      ? { from: analytics.selectedDate, to: analytics.selectedDate }
+      : analytics.selectedActivityRange;
     const data = {
-      from: day ?? analytics.from,
-      to: day ?? analytics.to,
+      from: selected?.from ?? analytics.from,
+      to: selected?.to ?? analytics.to,
       summary: analytics.summary,
       activity: analytics.activity,
       projects: analytics.projects,
@@ -329,9 +331,9 @@
       velocity: analytics.velocity,
       activityFailed: false,
     };
-    // The timeline keeps the full range while a day is selected, so the
-    // day's Activity table needs its own read.
-    if (day) {
+    // The timeline keeps the full range while days are selected, so their
+    // Activity table needs its own read.
+    if (selected) {
       exporting = true;
       data.activity = await AnalyticsService.getApiV1AnalyticsActivity({
         ...analytics.filterParams(),
@@ -391,8 +393,7 @@
       analytics.termination ||
       analytics.minUserMessages > 0 ||
       analytics.recentlyActive ||
-      analytics.selectedDow !== null ||
-      analytics.selectedHour !== null,
+      analytics.selectedWeekHours.size > 0,
     ),
   );
 
@@ -460,7 +461,7 @@
     const headerMinUserMessages = sessions.filters.minUserMessages;
     const headerIncludeOneShot = sessions.filters.includeOneShot;
     const headerIncludeAutomated = sessions.filters.includeAutomated;
-    const headerDay = sessions.listDay;
+    const headerDays = sessions.listDays;
 
     const curProject = untrack(() => analytics.project);
     const curMachine = untrack(() => analytics.machine);
@@ -472,12 +473,20 @@
     const curIncludeOneShot = untrack(() => analytics.includeOneShot);
     const curIncludeAutomated = untrack(() => analytics.includeAutomated);
     const curAutomatedScope = untrack(() => analytics.automatedScope);
-    const curSelectedDate = untrack(() => analytics.selectedDate);
+    const curSelectedDays = untrack(() =>
+      analytics.selectedDate
+        ? { from: analytics.selectedDate, to: analytics.selectedDate }
+        : analytics.selectedActivityRange,
+    );
 
     let changed = false;
-    // A heatmap day lasts only while the session list still shows it.
-    if (curSelectedDate !== null && headerDay !== curSelectedDate) {
+    // Selected days last only while the session list still shows them.
+    if (
+      curSelectedDays !== null &&
+      (headerDays?.from !== curSelectedDays.from || headerDays.to !== curSelectedDays.to)
+    ) {
       analytics.selectedDate = null;
+      analytics.selectedActivityRange = null;
       changed = true;
     }
     if (curProject !== headerProject) {
@@ -695,6 +704,7 @@
       onToggle={(name) => analytics.toggleModel(name)}
       onSelectAll={() => analytics.clearModel()}
     />
+    <SelectionChips />
     <button
       class="export-btn"
       onclick={handleExportCSV}

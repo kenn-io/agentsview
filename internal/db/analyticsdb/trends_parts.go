@@ -77,7 +77,7 @@ func SetTrendPartsReadObserver(observe func([]string)) func() {
 
 // TrendsFromParts reuses session contributions when the selection permits it.
 func TrendsFromParts(ctx context.Context, disk *kept.Disk, identity string, f db.AnalyticsFilter, terms []TrendTermInput, granularity string, src TrendPartsSource) (TrendsTermsResponse, bool, error) {
-	if disk == nil || !disk.Enabled() || identity == "" || f.Hour != nil || len(f.MessageScopeFilter().Models) != 0 || f.Timezone == "Local" || f.ActiveSince != "" || db.TerminationUsesTime(f.Termination) {
+	if disk == nil || !disk.Enabled() || identity == "" || f.Hour != nil || f.WeekHours.Active() || len(f.MessageScopeFilter().Models) != 0 || f.Timezone == "Local" || f.ActiveSince != "" || db.TerminationUsesTime(f.Termination) {
 		return TrendsTermsResponse{}, false, nil
 	}
 	versions, err := src.TrendSessionVersions(ctx, f)

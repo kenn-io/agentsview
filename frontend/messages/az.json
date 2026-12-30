@@ -775,12 +775,6 @@
   "analytics_activity_empty": "Fəaliyyət məlumatları yoxdur",
   "analytics_activity_title": "Fəaliyyət",
   "analytics_heatmap_showing_recent_year": "Ən son il göstərilir",
-  "analytics_hour_of_week_day_label": "Həftənin günü",
-  "analytics_hour_of_week_all_days": "Bütün günlər",
-  "analytics_hour_of_week_hour_label": "Günün saatı",
-  "analytics_hour_of_week_all_hours": "Bütün saatlar",
-  "analytics_hour_of_week_no_matching_days": "Uyğun gün yoxdur",
-  "analytics_hour_of_week_no_matching_hours": "Uyğun saat yoxdur",
   "analytics_hour_of_week_tooltip": [
     {
       "declarations": [

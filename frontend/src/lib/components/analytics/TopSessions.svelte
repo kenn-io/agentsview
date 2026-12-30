@@ -119,6 +119,7 @@
     pending={analytics.querying.topSessions}
     error={analytics.errors.topSessions}
     onRetry={() => analytics.fetchTopSessions()}
+    height={404}
   />
   {#if analytics.topSessions && analytics.topSessions.sessions.length > 0}
     <div class="session-list" {@attach overlayScrollbars({ axis: "y" })}>
@@ -160,6 +161,7 @@
 
 <style>
   .top-sessions-container {
+    container-type: inline-size;
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -178,7 +180,20 @@
     color: var(--text-primary);
   }
 
+  /* The badge does not fit beside the title and all three choices here. Keep
+     two lines with or without it. */
+  @container (max-width: 500px) {
+    .top-header {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+    }
+  }
+
   .header-controls {
+    /* Room for the status badge, which only some selections show. */
+    min-height: 28px;
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -223,6 +238,7 @@
   }
 
   .toggle-btn {
+    white-space: nowrap;
     padding: 2px 8px;
     font-size: 11px;
     font-weight: 500;

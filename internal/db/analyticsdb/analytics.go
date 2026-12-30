@@ -350,6 +350,20 @@ func sqliteAnalyticsWhereSQL(
 				"CAST("+hourExpr+" AS INTEGER) = ?")
 			args = append(args, *f.Hour)
 		}
+		if f.WeekHours.Active() {
+			dowExpr, hourExpr := "strftime('%w', m.timestamp)", "strftime('%H', m.timestamp)"
+			if modifier != "" {
+				dowExpr = "strftime('%w', m.timestamp, '" + modifier + "')"
+				hourExpr = "strftime('%H', m.timestamp, '" + modifier + "')"
+			}
+			indexes := f.WeekHours.Indexes()
+			preds = append(preds,
+				"((CAST("+dowExpr+" AS INTEGER) + 6) % 7) * 24 + CAST("+hourExpr+
+					" AS INTEGER) IN (?"+strings.Repeat(",?", len(indexes)-1)+")")
+			for _, index := range indexes {
+				args = append(args, index)
+			}
+		}
 		where += " AND EXISTS (SELECT 1 FROM messages m WHERE " +
 			strings.Join(preds, " AND ") + ")"
 	}
@@ -1690,6 +1704,7 @@ func (store *Analytics) getAnalyticsHourOfWeekFilteredByModel(
 	scopeFilter := f
 	scopeFilter.DayOfWeek = nil
 	scopeFilter.Hour = nil
+	scopeFilter.WeekHours = db.WeekHours{}
 	scope, err := store.resolveAnalyticsMessageScope(
 		ctx, sessionIDs, scopeFilter, false,
 	)

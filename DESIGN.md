@@ -109,8 +109,9 @@ App-level glue that remains local:
     1. Failed with nothing loaded: `LoadError`, a kit-ui error `Notice` with the
        failure detail and Retry. It replaces the content.
     1. Loading with nothing loaded: `LoadingState`, a kit-ui `EmptyState` with a
-       `Spinner`. Pages with a skeleton in the loaded layout (Activity, Quality)
-       keep the skeleton.
+       `Spinner`. Pages with a skeleton in the loaded layout (Activity, Quality,
+       Analytics) keep the skeleton. An Analytics panel's skeleton has the height
+       the panel had before the reload, so a filter change does not move the page.
     1. Loaded with no rows: kit-ui `EmptyState`.
     1. Loaded: the content. When a refresh or next page fails, keep the content
        and put `LoadError` above it, or where the next page would go, until a

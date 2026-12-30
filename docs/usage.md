@@ -186,11 +186,14 @@ showing the full date range. The selected cell gets a highlighted border, and an
 active filter chip appears in the toolbar. Click the same cell again or dismiss
 the filter chip to clear the filter.
 
+Drag from one day to another to select every date between them. The activity
+timeline highlights the same dates, and the hour of week heatmap shows only
+those days. Select the same dates again or press `Esc` to clear them.
+
 The session list shows every session active on that day, while the dashboard
 counts a session on the day it started.
 
-While a day is selected, [Export CSV](#csv-export) downloads only that day's
-data.
+While days are selected, [Export CSV](#csv-export) downloads only their data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
@@ -198,6 +201,13 @@ data.
 
 This 7x24 grid shows when you use agents most. Rows represent days of the week,
 columns represent hours, and color intensity reflects message volume.
+
+Drag across cells to filter the dashboard to those hours. Drag across day or
+hour labels to select whole days or hours. Select a day label and then an hour
+label, in either order, to pick the hour where they cross. Hold `Ctrl` or `Cmd` while you select
+to add or remove a block. Select the same block again to clear the filter. From
+the keyboard, hold `Shift` with the arrow keys to select a block and press `Esc`
+to clear it.
 
 ![Hour of week heatmap](/docs/assets/generated/screenshots/hour-of-week.png)
 
