@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // Archives parsed before version 171 stored each record of a split response
@@ -140,11 +141,14 @@ func TestClaudeSplitResponseUpgradeKeepsSavedMessages(t *testing.T) {
 	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	emitter := &syncfixture.Emitter{}
+	cfg.Emitter = emitter
 	upgraded := sync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(upgraded.Close)
 	stats := upgraded.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	assert.Zero(t, stats.Synced)
+	assert.Equal(t, 2, stats.Synced)
+	assert.Contains(t, emitter.Scopes(), "sessions")
 	for _, sessionID := range []string{id, goneID} {
 		session, err := reopened.GetSession(ctx, sessionID)
 		require.NoError(t, err)

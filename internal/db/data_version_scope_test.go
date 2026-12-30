@@ -484,8 +484,10 @@ func TestSplitResponseUpgradeScope(t *testing.T) {
 	var queued bool
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT sync_marker >= ? FROM sessions WHERE id = 'distinct'", marker).Scan(&queued))
 	assert.True(t, queued, "the label edit must still be eligible for the next push")
-	for range 2 {
-		require.NoError(t, d.CorrectUnreachedClaudeOutput(ctx))
+	for _, want := range []int{2, 0} {
+		corrected, err := d.CorrectClaudeOutputTotals(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, want, corrected)
 		check("gone", 10, db.DataVersion)
 		check("older", 10, db.DataVersion-1)
 	}

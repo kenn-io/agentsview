@@ -6493,16 +6493,19 @@ func (e *Engine) syncAllLocked(
 		Phase:         PhaseSyncing,
 		SessionsTotal: progressTotal,
 	})
-
+	upgradePass := recordSyncState && since.IsZero() && !e.files.Ephemeral
+	var corrected int
+	var correctErr error
+	if upgradePass {
+		corrected, correctErr = e.writer.DB.CorrectClaudeOutputTotals(ctx)
+	}
 	tWorkers := time.Now()
-	// Discovery deduplicates sources before their freshness checks and writes.
-	// Cross-source parent-inventory demotions run after the workers finish.
+	// Discovery deduplicates sources before freshness checks; parent demotions follow the workers.
 	if e.soleArchiveWriter.Load() {
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Batched writes bypass the pass gate. Keep the daemon's startup pass
-	// interruptible so live watcher changes can take the lock between files.
+	// Avoid batching at daemon startup so watched changes can take the lock between files.
 	fullPass := since.IsZero() && scope == nil
 	startup := ctx.Value(startupReconciliationKey{}) == true
 	if writeMode == sessionwrite.ModeDefault &&
@@ -6524,6 +6527,11 @@ func (e *Engine) syncAllLocked(
 	}
 	ctx = e.withPassGate(ctx, writeMode)
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
+	stats.RecordSynced(corrected)
+	if correctErr != nil {
+		stats.RecordFailed()
+		log.Printf("correcting Claude output totals: %v", correctErr)
+	}
 	stats.filesDiscovered = fileCount
 	postFilesTurn, err := HoldWriteTurn(context.WithoutCancel(ctx))
 	if err != nil {
@@ -6801,14 +6809,6 @@ func (e *Engine) syncAllLocked(
 		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 	}
 	stats.recordS3ListingErrors(listings())
-	upgradePass := recordSyncState && since.IsZero() && !e.files.Ephemeral
-	var correctErr error
-	if upgradePass {
-		if correctErr = e.writer.DB.CorrectUnreachedClaudeOutput(ctx); correctErr != nil {
-			stats.RecordFailed()
-			log.Printf("correcting Claude output totals: %v", correctErr)
-		}
-	}
 	// Fold anomalies into a copy so LastSyncStats matches the CLI after the deferred merge.
 	persisted := stats
 	persisted.rebuildSuccessfulSources = nil
