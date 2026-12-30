@@ -1286,9 +1286,11 @@ fallback return the errors below.
 Hybrid searches in the command palette, CLI, and MCP return keyword matches when
 search by meaning is unavailable, including when the embeddings server fails or
 times out. The response includes `effective_mode: hybrid_keyword` and a `note`
-explaining why. Semantic-only searches and HTTP requests without
-`allow_keyword_fallback=true` still return an error: HTTP 501 if search by
-meaning isn't available or 503 if the embeddings request failed.
+explaining why. After 10 seconds, these local searches return whichever lookup
+has matches first, with a note and `effective_mode` set to `hybrid_keyword` for
+words or `hybrid_semantic` for meaning. Semantic-only searches and HTTP requests
+without `allow_keyword_fallback=true` still return an error: HTTP 501 if search
+by meaning isn't available or 503 if the embeddings request failed.
 
 ## PostgreSQL
 

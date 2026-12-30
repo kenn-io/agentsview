@@ -53,8 +53,8 @@ and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.
 
-`DB.Search` and archive-wide content searches in FTS or hybrid mode share an FTS
-lane capped at three concurrent searches. Archive-wide substring, terms, and
+`DB.Search`, archive-wide FTS content searches, and the word lookup in
+archive-wide hybrid searches share three FTS slots. Archive-wide substring, terms, and
 regex content scans share a separate lane capped at three concurrent scans. The
 three FTS slots, three content-scan slots, and three bulk-read slots leave two
 of the eleven reader connections available for quick reads.

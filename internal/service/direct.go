@@ -1512,6 +1512,7 @@ func (b *directBackend) SearchContent(
 	}
 	req.ProjectKey = ""
 	filter := db.ContentSearchFilter{
+		AllowPartial:       req.KeywordFallback,
 		Pattern:            req.Pattern,
 		Mode:               req.Mode,
 		Sources:            req.Sources,
@@ -1558,18 +1559,24 @@ func (b *directBackend) SearchContent(
 		page, err = b.db.SearchContent(ctx, filter)
 	}
 	var effectiveMode, note string
-	if reason, ok := keywordFallbackReason(err); ok && req.Mode == "hybrid" && req.KeywordFallback {
-		filter.KeywordOnly, effectiveMode, note = true, "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Returned hybrid keyword matches only."
+	if reason, ok := keywordFallbackReason(cmp.Or(err, page.SemanticErr)); ok && req.Mode == "hybrid" && req.KeywordFallback {
+		effectiveMode, note = "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Showing word matches only."
 		if named, ok := b.db.(db.MemoryBackendNamer); !ok || named.MemoryBackendName() == "cockroach" {
 			note += " Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
 		}
 		if reason == "not set up" {
 			note += " To enable search by meaning, run `agentsview index embeddings build` or turn it on in Settings → Embeddings → Turn on."
 		}
-		page, err = b.db.SearchContent(ctx, filter)
+		if err != nil {
+			filter.KeywordOnly = true
+			page, err = b.db.SearchContent(ctx, filter)
+		}
 	}
 	if err != nil {
 		return nil, err
+	}
+	if page.KeywordLate {
+		effectiveMode, note = "hybrid_semantic", "The word lookup took too long. Showing matches by meaning only, so messages with your exact words may be missing."
 	}
 	for i := range page.Matches {
 		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {

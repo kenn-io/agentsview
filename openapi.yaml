@@ -22391,12 +22391,12 @@ paths:
               - semantic
               - hybrid
             type: string
-        - description: Return hybrid keyword matches when semantic search is unavailable
+        - description: Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
           explode: false
           in: query
           name: allow_keyword_fallback
           schema:
-            description: Return hybrid keyword matches when semantic search is unavailable
+            description: Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
             type: boolean
         - description: "Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)"
           explode: false

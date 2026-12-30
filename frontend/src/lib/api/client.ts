@@ -30,7 +30,7 @@ import {
   stringField,
 } from "./runtime.js";
 import { reportTelemetry } from "../utils/telemetry.js";
-import type { BrowserHost } from "./browserHost.js";
+import { type BrowserHost, getBrowserHost } from "./browserHost.js";
 
 export interface SyncHandle {
   abort: () => void;
@@ -184,7 +184,8 @@ function connectLive(session?: string): LiveSource {
       }),
     );
   };
-  if (typeof SharedWorker !== "undefined") {
+  // WebView2 can keep an unresponsive worker alive across desktop window reloads.
+  if (typeof SharedWorker !== "undefined" && !getBrowserHost()) {
     const worker = new SharedWorker(new URL("./live.worker.ts", import.meta.url), {
       type: "module",
       name: base,

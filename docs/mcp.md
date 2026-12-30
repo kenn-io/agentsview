@@ -367,11 +367,14 @@ especially when you do not know the exact wording. Hybrid combines semantic
 similarity with keyword matching, and you can pass `context` to include
 surrounding messages. If search by meaning is unavailable, hybrid falls back to
 its keyword matches and returns `effective_mode: "hybrid_keyword"` alongside a
-`note` next to `coverage` explaining why. On SQLite, PostgreSQL, and ClickHouse,
+`note` next to `coverage` explaining why. After 10 seconds, local hybrid
+search returns the first usable matches and says whether they came from
+words alone (`hybrid_keyword`) or meaning alone (`hybrid_semantic`).
+On SQLite, PostgreSQL, and ClickHouse,
 keyword matches for queries without Chinese, Japanese, or Korean text rank
 messages containing every query word first, followed by messages with fewer
 matches. Preserve `scope`, inclusion, and current-session filters. Disclose
-keyword-only results once. For exact errors, identifiers, or code fragments, use
+partial results once. For exact errors, identifiers, or code fragments, use
 fully quoted substring text or a regex instead. The default mode remains
 substring.
 
