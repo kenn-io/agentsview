@@ -228,6 +228,8 @@ func (s *Server) humaSearchContent(
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
+		// An index rebuild or an unreachable embeddings endpoint can clear
+		// on its own. Both return 503; 501 means search is disabled.
 		if errors.Is(err, searchdb.ErrSearchRebuilding) {
 			return nil, apiErrorWithCode(http.StatusServiceUnavailable, "search_rebuilding", err.Error())
 		}

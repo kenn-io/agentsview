@@ -1,6 +1,6 @@
 import { debounce, Setting } from "@kenn-io/kit-ui";
 import { SearchService } from "../api/generated/index.js";
-import { ApiError, TransportError, getServerUrl, isAbortError, isTransient } from "../api/runtime.js";
+import { ApiError, getServerUrl, isAbortError, isTransient } from "../api/runtime.js";
 import type { DbSearchResult as SearchResult } from "../api/generated/index.js";
 import type { GetApiV1SearchParams } from "../api/generated/models/getApiV1SearchParams.js";
 import { resolveRange, type RangeSelection } from "../components/shared/rangeSelection.js";
@@ -427,7 +427,7 @@ export class SearchStore {
       if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) {
         return;
       }
-      if (isSearchRebuilding(error) || (background && error instanceof TransportError)) {
+      if (isSearchRebuilding(error)) {
         this.rebuildTimer = setTimeout(() => {
           this.rebuildTimer = null;
           if (getServerUrl() === server) void this.executeSearch(query, project, true);

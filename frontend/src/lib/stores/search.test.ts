@@ -493,13 +493,9 @@ describe("SearchStore", () => {
     store.setMode("hybrid");
     searchService.getApiV1SearchContent
       .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
-      .mockRejectedValueOnce(new TransportError(new TypeError("offline")))
       .mockResolvedValueOnce(contentResult([contentMatch("match", 1, 1)]));
     store.search("needle", "alpha");
     await runDebounce();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(store.error?.detail).toBe("Rebuilding");
-    expect(reportErrorShown).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(searchService.getApiV1SearchContent).toHaveBeenLastCalledWith(
       expect.objectContaining({ pattern: "needle", mode: "hybrid", project: "alpha" }),
@@ -507,6 +503,19 @@ describe("SearchStore", () => {
     );
     expect(store.error).toBeNull();
     expect(store.results[0]?.session_id).toBe("match");
+  });
+
+  it("stops rebuild checks when the connection fails", async () => {
+    const store = createSearchStore(memoryStorage());
+    store.setMode("hybrid");
+    searchService.getApiV1SearchContent
+      .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
+      .mockRejectedValueOnce(new TransportError(new TypeError("offline")));
+    store.search("needle");
+    await runDebounce();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(store.error?.detail).toBe("offline");
+    expect(searchService.getApiV1SearchContent).toHaveBeenCalledTimes(2);
   });
 
   it.each(["clear", "new query"] as const)("stops rebuild checks on %s", async (action) => {

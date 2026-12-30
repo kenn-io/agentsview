@@ -1,6 +1,7 @@
 package searchdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -2007,10 +2008,7 @@ func (store *Searcher) searchContentHybrid(
 	var searcher db.VectorSearcher
 	if !f.KeywordOnly {
 		if searcher = store.GetVectorSearcher(); searcher == nil {
-			if err := store.VectorUnavailableError(); err != nil {
-				return db.ContentSearchPage{}, err
-			}
-			return db.ContentSearchPage{}, db.ErrSemanticUnavailable
+			return db.ContentSearchPage{}, cmp.Or(store.VectorUnavailableError(), db.ErrSemanticUnavailable)
 		}
 	}
 	if !store.HasFTS(ctx) {
@@ -2018,6 +2016,9 @@ func (store *Searcher) searchContentHybrid(
 			return db.ContentSearchPage{}, err
 		}
 		return db.ContentSearchPage{}, store.FTSUnavailableError(errFTSUnavailable)
+	}
+	if _, err := store.prepareMessageFTSQuery(ctx, f.Pattern); err != nil {
+		return db.ContentSearchPage{}, err
 	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
 	var vecLeg hybridLeg
