@@ -290,29 +290,45 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 	}
 }
 
-func TestRemoteSyncRecordsRejectionAfterBusySave(t *testing.T) {
+func TestRemoteSyncRecordsOutcomeAfterBusySave(t *testing.T) {
 	t.Parallel()
-	database, hs := newMirrorSync(t, newMirrorTestRemote(t), t.TempDir())
-	hs.runPrepare = func(context.Context) (*PreparedRemote, error) {
-		return nil, &StatusError{Code: http.StatusUnauthorized}
-	}
-	synctest.Test(t, func(t *testing.T) {
-		pass, cancel := context.WithTimeout(t.Context(), time.Hour)
-		defer cancel()
-		ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
-			select {
-			case <-lockCtx.Done():
-				return nil, lockCtx.Err()
-			case <-time.After(6 * time.Second):
-				return func() {}, nil
+	for _, tc := range []struct {
+		name  string
+		limit time.Duration
+		want  string
+	}{
+		{"rejected token", time.Hour, "rejected the sync token"},
+		{"expired sync", time.Second, "ran out of time before importing sessions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database, hs := newMirrorSync(t, newMirrorTestRemote(t), t.TempDir())
+			hs.runPrepare = func(ctx context.Context) (*PreparedRemote, error) {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(2 * time.Second):
+					return nil, &StatusError{Code: http.StatusUnauthorized}
+				}
 			}
+			synctest.Test(t, func(t *testing.T) {
+				pass, cancel := context.WithTimeout(t.Context(), tc.limit)
+				defer cancel()
+				ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
+					select {
+					case <-lockCtx.Done():
+						return nil, lockCtx.Err()
+					case <-time.After(20 * time.Second):
+						return func() {}, nil
+					}
+				})
+				_, err := hs.Run(ctx)
+				require.Error(t, err)
+			})
+			statuses, err := database.RemoteSyncStatuses(t.Context())
+			require.NoError(t, err)
+			assert.Contains(t, statuses[hs.Host].LastError, tc.want)
 		})
-		_, err := hs.Run(ctx)
-		require.ErrorAs(t, err, new(*StatusError))
-	})
-	statuses, err := database.RemoteSyncStatuses(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, statuses[hs.Host].LastError, "rejected the sync token")
+	}
 }
 
 func TestRemoteSyncPrepareErrorsAtTimeLimit(t *testing.T) {
