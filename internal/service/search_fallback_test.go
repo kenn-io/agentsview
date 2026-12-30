@@ -93,6 +93,7 @@ type timedHybridSearcher struct {
 func (s *timedHybridSearcher) PrepareSemanticSearch(ctx context.Context, query string) (db.VectorSearchPage, int, error) {
 	select {
 	case <-ctx.Done():
+		time.Sleep(time.Second) // Model cleanup before the canceled lookup releases its reader.
 		return nil, 0, ctx.Err()
 	case <-time.After(s.wait):
 	}
@@ -129,7 +130,7 @@ func TestHybridFallbackWithContext(t *testing.T) {
 		{name: "word timeout before hit", hits: hit, words: 122, meaning: 121, want: 121, mode: "hybrid_semantic"},
 		{name: "word timeout without hit", words: 122, meaning: 121, want: 121, wantErr: context.DeadlineExceeded},
 		{name: "all word slots busy", hits: hit, words: 15, want: 10, mode: "hybrid_semantic", note: "word lookup took too long"},
-		{name: "meaning blocked", meaning: 15, want: 10, mode: "hybrid_keyword", note: "longer than 10 seconds"},
+		{name: "meaning blocked", meaning: 15, want: 11, mode: "hybrid_keyword", note: "longer than 10 seconds"},
 		{name: "no meaning matches", words: 15, want: 15},
 		{name: "message gone", hits: gone, words: 15, want: 15},
 		{name: "failure after words", failure: db.ErrSemanticTransient, meaning: 5, want: 5, mode: "hybrid_keyword", note: db.SemanticTransientReason},

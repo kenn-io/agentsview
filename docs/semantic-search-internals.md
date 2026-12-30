@@ -706,9 +706,7 @@ covers the invariants.
 
 ## Error taxonomy
 
-SQLite runs both hybrid lookups concurrently and, with `allow_keyword_fallback`,
-cancels a late lookup after 10 seconds once the other yields a message that
-still exists in the archive.
+SQLite runs both hybrid lookups concurrently.
 
 After `ErrSemanticUnavailable` or `ErrSemanticTransient`, hybrid requests from
 the palette, CLI, and MCP let the keyword lookup finish or run it

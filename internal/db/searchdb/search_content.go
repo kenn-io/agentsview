@@ -153,7 +153,7 @@ func (store *Searcher) SearchContent(
 		if ctx.Err() != nil {
 			return db.ContentSearchPage{}, ctx.Err()
 		}
-		if err == nil && !f.KeywordOnly {
+		if err == nil {
 			// Start the follow-up budget when the page is ready.
 			_, cancel := WithContentScanDeadline(ctx)
 			cancel()
@@ -2066,6 +2066,9 @@ func (store *Searcher) searchContentHybrid(
 	}(keyword)
 	defer func() {
 		cancel()
+		if semantic != nil {
+			<-semantic
+		}
 		if keyword != nil {
 			<-keyword
 		}
@@ -2075,8 +2078,6 @@ func (store *Searcher) searchContentHybrid(
 	late := false
 	for {
 		select {
-		case <-ctx.Done():
-			return db.ContentSearchPage{}, ctx.Err()
 		case <-timeout:
 			late = true
 		case vectors = <-semantic:
@@ -2091,7 +2092,7 @@ func (store *Searcher) searchContentHybrid(
 			}
 		}
 		complete := semantic == nil && keyword == nil
-		if !complete && (!late || len(vectors.ranked)+len(words.ranked) == 0) {
+		if !complete && !late {
 			continue
 		}
 		page, err := store.mergeHybrid(ctx, f, vectors.hybridLeg, words.hybridLeg)
