@@ -1486,10 +1486,19 @@ func createPartialIndexesPG(ctx context.Context, db pgSessionExecer) error {
 
 type toolSearchIndexPG struct{ name, table, expression string }
 
+const toolEventIndexPG = "idx_tool_result_events_content_trgm"
+
+// Large inline images contain nearly every trigram. Keep their bytes out of
+// the index and its rechecks, leaving the original event for transcript reads.
+// Explicit casts match the expression PostgreSQL returns from pg_get_expr.
+func toolEventTextPG(column string) string {
+	return `regexp_replace(` + column + `, 'data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=_-]{200,}'::text, ' '::text, 'gi'::text)`
+}
+
 var toolSearchIndexesPG = []toolSearchIndexPG{
 	{"idx_tool_calls_input_trgm", "tool_calls", "input_json"},
 	{"idx_tool_calls_result_trgm", "tool_calls", "result_content"},
-	{"idx_tool_result_events_content_trgm", "tool_result_events", "content"},
+	{toolEventIndexPG, "tool_result_events", toolEventTextPG("content")},
 }
 
 func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
@@ -1636,24 +1645,30 @@ func toolSearchIndexesReady(ctx context.Context, db hostedQuerier, schema string
 
 func toolSearchIndexReady(ctx context.Context, db hostedQuerier, schema string, index toolSearchIndexPG) (bool, error) {
 	var valid, matches bool
+	var expression string
 	err := db.QueryRowContext(ctx, `SELECT i.indisvalid,
-		COALESCE(am.amname = 'gin' AND tbl.relname = $3 AND a.attname = $4
+		COALESCE(am.amname = 'gin' AND tbl.relname = $3
 		AND i.indnkeyatts = 1 AND i.indnatts = 1 AND i.indpred IS NULL
-		AND i.indexprs IS NULL AND opc.opcname = 'gin_trgm_ops', FALSE)
+		AND opc.opcname = 'gin_trgm_ops', FALSE),
+		COALESCE(pg_get_expr(i.indexprs, i.indrelid), a.attname::text, '')
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_index i ON i.indexrelid = c.oid
 		JOIN pg_class tbl ON tbl.oid = i.indrelid
 		JOIN pg_am am ON am.oid = c.relam
 		LEFT JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = i.indkey[0]
 		LEFT JOIN pg_opclass opc ON opc.oid = i.indclass[0]
-		WHERE n.nspname = $1 AND c.relname = $2`, schema, index.name, index.table, index.expression).Scan(&valid, &matches)
+		WHERE n.nspname = $1 AND c.relname = $2`, schema, index.name, index.table).Scan(&valid, &matches, &expression)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !matches {
+	// Only the original raw-content index is eligible for replacement.
+	if matches && index.name == toolEventIndexPG && expression == "content" {
+		return false, nil
+	}
+	if !matches || expression != index.expression {
 		return false, fmt.Errorf("index %s has a different definition", index.name)
 	}
 	return valid, nil

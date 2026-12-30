@@ -207,6 +207,11 @@ hosted provisioning do not build these indexes. Very short searches can still
 scan. Very common terms can be slower after indexing, especially when paging
 through many matches that PostgreSQL must recheck.
 
+If you built the indexes with an earlier version, run the command again to
+replace the tool result event index. Indexed searches skip inline image data
+URLs with at least 200 base64 characters. Text around the images stays
+searchable, and the transcript keeps the original images.
+
 To keep PostgreSQL current automatically, run the foreground watcher:
 
 ```bash

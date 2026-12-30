@@ -243,7 +243,11 @@ func (s *Store) searchContentSubstringPG(
 		if !f.FailedOnly {
 			branches = append(branches, pgToolResultContentBranch(f, escapedPat, pb)+pgToolCallFilter(f, pb))
 		}
-		branches = append(branches, pgToolResultEventsBranch(f, escapedPat, pb)+pgToolEventFilter(f, pb))
+		eventText, err := s.toolEventSearchText(ctx)
+		if err != nil {
+			return db.ContentSearchPage{}, err
+		}
+		branches = append(branches, pgToolResultEventsBranch(f, eventText, escapedPat, pb)+pgToolEventFilter(f, pb))
 		if pgImageTextSearched(f) {
 			predicate := fmt.Sprintf("it.text ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", pb.add("%"+escapedPat+"%"))
 			branches = append(branches, pgFilteredImageText(f, pb, pgImageTextBranches(f, predicate, "snippet", ""))...)
@@ -443,9 +447,26 @@ func pgToolResultContentBranch(
 		ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 }
 
+// Keep using the raw column on older mirrors and during concurrent builds.
+// Applying regexp_replace without the matching index would scan every event.
+func (s *Store) toolEventSearchText(ctx context.Context) (string, error) {
+	if s.cockroach {
+		return "tre.content", nil
+	}
+	var ready bool
+	err := s.pg.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_index WHERE indexrelid = to_regclass($1)
+		AND indrelid = 'tool_result_events'::regclass AND indisvalid
+		AND pg_get_expr(indexprs, indrelid) = $2)`, toolEventIndexPG, toolEventTextPG("content")).Scan(&ready)
+	if err != nil || !ready {
+		return "tre.content", err
+	}
+	return toolEventTextPG("tre.content"), nil
+}
+
 // pgToolResultEventsBranch matches tool_result_events.content.
 func pgToolResultEventsBranch(
-	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
+	f db.ContentSearchFilter, eventText, escapedPat string, pb *paramBuilder,
 ) string {
 	eventAnchorJoin := searchdb.MirrorToolEventJoinSQL()
 	ilikePat := "%" + escapedPat + "%"
@@ -458,14 +479,14 @@ func pgToolResultEventsBranch(
 			'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 			tre.tool_call_message_ordinal AS ordinal,
 			tre.timestamp AS ts,
-			tre.content AS snippet, 3 AS src, tre.id AS row_id,
+			%[1]s AS snippet, 3 AS src, tre.id AS row_id,
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts
 		FROM tool_result_events tre
 		JOIN sessions s ON s.id = tre.session_id
 		JOIN scoped sc ON sc.id = tre.session_id
 		`+eventAnchorJoin+`
-		WHERE tre.content ILIKE '%%'||%s||'%%' ESCAPE E'\\'`,
-		ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		WHERE %[1]s ILIKE '%%'||%[2]s||'%%' ESCAPE E'\\'`,
+		eventText, ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 }
 
 // scanPGContentMatches runs query and assembles a ContentSearchPage. The
@@ -647,8 +668,12 @@ func (s *Store) pgRegexCandidateRows(
 			branches = append(branches,
 				pgToolResultContentCandidateBranch(f, lit, pb)+pgToolCallFilter(f, pb))
 		}
+		eventText, err := s.toolEventSearchText(ctx)
+		if err != nil {
+			return nil, err
+		}
 		branches = append(branches,
-			pgToolResultEventsCandidateBranch(f, lit, pb)+pgToolEventFilter(f, pb))
+			pgToolResultEventsCandidateBranch(f, eventText, lit, pb)+pgToolEventFilter(f, pb))
 		if pgImageTextSearched(f) {
 			branches = append(branches, pgFilteredImageText(f, pb, pgImageTextBranches(
 				f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))...)
@@ -800,13 +825,24 @@ func pgToolResultContentCandidateBranch(
 
 // pgToolResultEventsCandidateBranch: candidate tool_result_events.content rows.
 func pgToolResultEventsCandidateBranch(
-	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
+	f db.ContentSearchFilter, eventText string, lit []db.RegexText, pb *paramBuilder,
 ) string {
 	eventAnchorJoin := searchdb.MirrorToolEventJoinSQL()
-	prefilter := pgPrefilterClause("tre.content", lit, pb)
+	prefilter := pgPrefilterClause(eventText, lit, pb)
 	prefilter += " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
-	return "\n\t\tSELECT tre.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,\n\t\t\ttre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,\n\t\t\ttre.content AS body, 3 AS src, tre.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM tool_result_events tre\n\t\tJOIN sessions s ON s.id = tre.session_id\n\t\tJOIN scoped sc ON sc.id = tre.session_id\n" + eventAnchorJoin + "\n\t\tWHERE " + prefilter
+	return `
+		SELECT tre.session_id, s.project, s.agent,
+			s.transcript_revision,
+			'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
+			tre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,
+			` + eventText + ` AS body, 3 AS src, tre.id AS row_id, FALSE AS legacy_thinking,
+			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts
+		FROM tool_result_events tre
+		JOIN sessions s ON s.id = tre.session_id
+		JOIN scoped sc ON sc.id = tre.session_id
+		` + eventAnchorJoin + `
+		WHERE ` + prefilter
 }
 
 // pgImageTextBranches search extracted image text as more tool_result content,

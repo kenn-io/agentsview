@@ -545,6 +545,46 @@ func TestPGSearchContentToolResultEvents(t *testing.T) {
 	assert.Equal(t, "tool_result", got.Matches[0].Location)
 }
 
+func TestPGToolSearchInlineImages(t *testing.T) {
+	t.Parallel()
+	store := setupContentSearch(t)
+	ctx := t.Context()
+	pg := store.DB()
+	insertCSSession(t, store, "images", "project", "codex",
+		"2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+	insertCSMessage(t, store, "images", 0, "assistant", "running", "2026-05-01T10:00:00Z", false)
+	insertCSToolCall(t, store, "images", 0, 0, "exec", "call", "{}", "")
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 1<<17)
+	content := "before (" + image + ") middle (" + image + ") after"
+	insertCSToolResultEvent(t, store, "images", 0, 0, 0, "call", content)
+	_, err := pg.ExecContext(ctx, `CREATE INDEX idx_tool_result_events_content_trgm
+		ON tool_result_events USING gin (content gin_trgm_ops) WITH (fastupdate = off)`)
+	require.NoError(t, err)
+	search := func(mode, pattern string) []db.ContentMatch {
+		t.Helper()
+		page, err := store.SearchContent(ctx, db.ContentSearchFilter{
+			Pattern: pattern, Mode: mode, Sources: []string{"tool_result"},
+		})
+		require.NoError(t, err)
+		return page.Matches
+	}
+	require.Len(t, search("substring", "payloadA"), 1)
+	require.NoError(t, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
+	require.NoError(t, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
+	for _, mode := range []string{"substring", "literal", "regex"} {
+		assert.Empty(t, search(mode, "payloadA"), mode)
+		for _, word := range []string{"before", "middle", "after"} {
+			matches := search(mode, word)
+			require.Len(t, matches, 1, mode)
+			assert.Contains(t, matches[0].Snippet, word)
+			assert.NotContains(t, matches[0].Snippet, "payloadA")
+		}
+	}
+	var stored string
+	require.NoError(t, pg.QueryRowContext(ctx, "SELECT content FROM tool_result_events").Scan(&stored))
+	assert.Equal(t, content, stored)
+}
+
 // TestPGSearchContentToolResultDedup verifies dedup: when a tool_use_id has
 // result events, only the events branch matches, not result_content.
 func TestPGSearchContentToolResultDedup(t *testing.T) {
@@ -1582,4 +1622,42 @@ func TestPGKeywordIndexes(t *testing.T) {
 		require.Empty(t, op)
 		check("搜索", 2)
 	})
+}
+
+// Every trigram of the absent hex token occurs in each 2 MiB image.
+func BenchmarkPGToolSearchInlineImages(b *testing.B) {
+	for _, images := range []int{2, 16} {
+		b.Run(fmt.Sprintf("images=%d", images), func(b *testing.B) {
+			ctx := b.Context()
+			_, store := prepareUsageSchema(b, contentSearchSchema)
+			pg := store.DB()
+			_, err := pg.ExecContext(ctx, `
+				INSERT INTO sessions(id,machine,project,agent,started_at,message_count,user_message_count)
+				VALUES ('images','machine','project','codex',now(),20000,2);
+				INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,source,status,content)
+				SELECT 'images',n,'stdout','ok','ordinary output '||n FROM generate_series(1,20000) n`)
+			require.NoError(b, err)
+			_, err = pg.ExecContext(ctx, `
+				INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,source,status,content)
+				SELECT 'images',20000+n,'stdout','ok','data:image/png;base64,'||payload
+				FROM generate_series(1,$1::int) n CROSS JOIN
+				(SELECT string_agg(md5(i::text),'') AS payload FROM generate_series(1,65536) i) img`, images)
+			require.NoError(b, err)
+			_, err = pg.ExecContext(ctx, `CREATE INDEX idx_tool_result_events_content_trgm
+				ON tool_result_events USING gin (content gin_trgm_ops) WITH (fastupdate = off);
+				ANALYZE sessions, tool_result_events`)
+			require.NoError(b, err)
+			filter := db.ContentSearchFilter{Pattern: "abcdef9876543210", Mode: "substring", Sources: []string{"tool_result"}}
+			search := func(b *testing.B) {
+				for b.Loop() {
+					page, err := store.SearchContent(b.Context(), filter)
+					require.NoError(b, err)
+					require.Empty(b, page.Matches)
+				}
+			}
+			b.Run("raw", search)
+			require.NoError(b, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
+			b.Run("filtered", search)
+		})
+	}
 }
