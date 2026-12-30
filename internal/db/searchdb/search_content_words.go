@@ -238,7 +238,7 @@ type contentWordFilter struct {
 }
 
 func (f contentWordFilter) fullWhere(q contentWords) (string, []any) {
-	where := f.where + strings.Repeat(` AND agentsview_phrase_match(COALESCE(m.dialogue_text, m.content), ?)`, len(q.phrases))
+	where := f.where + strings.Repeat(` AND agentsview_phrase_match(agentsview_search_text(COALESCE(m.dialogue_text, m.content)), ?)`, len(q.phrases))
 	args := make([]any, 0, len(f.args)+len(q.phrases))
 	args = append(args, f.args...)
 	for _, phrase := range q.phrases {
@@ -1900,7 +1900,7 @@ func hydrateContentWordPage(
 	if err != nil {
 		return nil, err
 	}
-	body := "COALESCE(m.dialogue_text, m.content)"
+	body := "agentsview_search_text(COALESCE(m.dialogue_text, m.content))"
 	if f.Mode == "hybrid" {
 		body = "''"
 	}
@@ -2039,10 +2039,10 @@ func (store *Searcher) searchContentWords(
 func (store *Searcher) literalWordRows(ctx context.Context, tx *sql.Tx, f db.ContentSearchFilter, q contentWords, filter contentWordFilter, sessions *db.ContentSessions, offset, need int) ([]db.ContentMatch, error) {
 	var out []db.ContentMatch
 	fts := messageFTSQuery{literals: q.terms}
-	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
+	predicate, args := fts.literalWhere("agentsview_search_text(COALESCE(m.dialogue_text, m.content))")
 	const query = `SELECT m.session_id, s.project, s.agent, s.transcript_revision,
 		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
-		COALESCE(m.dialogue_text, m.content), '', ?
+		agentsview_search_text(COALESCE(m.dialogue_text, m.content)), '', ?
 		FROM messages m JOIN sessions s ON s.id = m.session_id
 		WHERE %s AND %s AND m.%s
 		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id

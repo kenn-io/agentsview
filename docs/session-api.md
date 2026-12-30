@@ -1095,16 +1095,17 @@ When source files are available, AgentsView reparses existing sessions from
 these providers. Other providers and parser paths, sessions without source
 files, imported v4 artifacts, and unpaired OpenHands observations keep
 searching their stored content as `message` hits. On the first writable open,
-SQLite refreshes its full-text indexes once; startup waits for this scan, and
-later opens reuse the indexes. Every message indexes its full rendered text in
-`rendered` and `COALESCE(dialogue_text, content)` in `content`. Ordinary
+SQLite refreshes its full-text indexes once. The daemon runs this scan in
+the background. Full-text and ranked multiword searches are temporarily
+unavailable during the scan. Later opens reuse the indexes. SQLite indexes
+the rendered text in `rendered` and the searchable dialogue in `content`. Ordinary
 session search matches `rendered` unless your query names an FTS column, while
 FTS content search and hybrid's keyword leg match `content`. Session-search
 ordering may shift as a result. After upgrading, the first ClickHouse push is a
 full push to populate dialogue.
 
-Substring, literal, and regex content searches skip inline image data URLs
-with at least 200 base64 characters. The search treats each URL as a space,
+Substring, literal, regex, and keyword content searches skip inline image
+data URLs with at least 200 base64 characters. Each URL counts as a space,
 so text on either side remains searchable. This applies to messages,
 reasoning, tool inputs, tool result summaries, and individual result events.
 The archive and transcript still contain the original images. Searches may

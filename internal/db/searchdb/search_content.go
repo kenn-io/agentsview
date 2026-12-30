@@ -1534,7 +1534,7 @@ func (store *Searcher) searchContentFTS(
 	query := fmt.Sprintf(`
 		SELECT m.session_id, s.project, s.agent,
 			s.transcript_revision, 'message', m.role, '',
-			m.ordinal, COALESCE(m.timestamp,'') AS ts, COALESCE(m.dialogue_text, m.content) AS snippet,
+			m.ordinal, COALESCE(m.timestamp,'') AS ts, agentsview_search_text(COALESCE(m.dialogue_text, m.content)) AS snippet,
 			%s AS term_hits, 0
 		FROM %s JOIN sessions s ON s.id = m.session_id
 		WHERE %s AND %s AND m.%s
@@ -2355,7 +2355,7 @@ func (store *Searcher) enrichHybridMatches(
 		}
 		content := info.content
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
-			content = info.dialogueContent
+			content = searchtext.WithoutInlineImages(info.dialogueContent)
 			stemQuery := d.stemQuery
 			if d.matchedWords > 0 {
 				if start, end, found := wordSnippetSpan(content, f.Pattern, targets); found {

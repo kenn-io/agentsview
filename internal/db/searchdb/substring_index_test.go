@@ -1705,6 +1705,11 @@ func TestSubstringInlineImages(t *testing.T) {
 		CREATE VIEW message_trigram_source AS SELECT id, session_id,
 			COALESCE(dialogue_text, content) AS content, thinking_text AS thinking FROM messages;
 		INSERT INTO message_trigram_fts(message_trigram_fts) VALUES('rebuild');
+		DROP VIEW message_search_content;
+		CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered,
+			COALESCE(dialogue_text, content) AS content FROM messages;
+		INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+		UPDATE stats SET value='3' WHERE key='message_search_corpus_version';
 		UPDATE stats SET value='1:ready' WHERE key='tool_substring_index_ready';
 		UPDATE stats SET value='2:ready' WHERE key='session_name_index_ready';`)
 	require.NoError(t, err)
@@ -1722,6 +1727,12 @@ func TestSubstringInlineImages(t *testing.T) {
 	require.True(t, db.HasSessionNameIndex(ctx, d.Reader()))
 	check()
 	requireSubstringIndexIntact(t, d)
+	page, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: "image png"})
+	require.NoError(t, err)
+	assert.Empty(t, wordHits(page))
+	var rendered int
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages_fts WHERE rendered MATCH 'png'").Scan(&rendered))
+	assert.Equal(t, 1, rendered)
 	var stored string
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT content FROM messages WHERE session_id='tools'").Scan(&stored))
 	require.Equal(t, body, stored)

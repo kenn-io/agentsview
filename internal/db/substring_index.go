@@ -114,7 +114,7 @@ const (
 	ToolSubstringStateKey         = "tool_substring_index_ready"
 	toolSubstringVersion          = "2"
 	toolSubstringReady            = toolSubstringVersion + ":ready"
-	toolSubstringSmallBatchBytes  = 1 << 20
+	defaultSubstringBatchBytes    = 1 << 20
 	toolSubstringPackMinBytes     = 8 << 10
 	toolSubstringLargeHashTrigger = 64 << 10
 	toolSubstringBuildHashSize    = 12 << 20
@@ -123,14 +123,15 @@ const (
 	ToolSubstringDefaultAutomerge = 4
 )
 
-// ToolSubstringBatchRows and toolSubstringLargeBatchBytes bound rows and raw
-// bytes of large (>= 8 KiB) rows per build batch. Packing then ends the batch
+// Each batch has a row limit and separate byte limits for small and large
+// (>= 8 KiB) rows. Packing then ends the batch
 // once it has queued toolSubstringPackedBatchBytes for SQLite. Serial unit
 // tests shrink them and must not call t.Parallel().
 var (
 	ToolSubstringBatchRows              = 1024
+	toolSubstringSmallBatchBytes  int64 = defaultSubstringBatchBytes
 	toolSubstringLargeBatchBytes  int64 = 64 << 20
-	toolSubstringPackedBatchBytes       = toolSubstringSmallBatchBytes
+	toolSubstringPackedBatchBytes       = defaultSubstringBatchBytes
 )
 
 // SetToolSubstringBatchRowsForTest overrides ToolSubstringBatchRows so tests
@@ -782,7 +783,7 @@ func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64) (int64, e
 		if err := rows.Scan(&id, &size); err != nil {
 			return 0, err
 		}
-		if total += size; last != after && total > toolSubstringSmallBatchBytes {
+		if total += size; last != after && total > defaultSubstringBatchBytes {
 			break
 		}
 		last = id

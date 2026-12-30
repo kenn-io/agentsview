@@ -60,10 +60,12 @@ func TestTextIndexSearch(t *testing.T) {
 					VALUES (?, 'project', 'machine', 'claude', ?, ?, 2, 2, 1)`, id, ended, ended)
 				addMessage(id, body, 1)
 			}
+			toolBody := "toolcaption (data:image/png;base64," + strings.Repeat("payloadA", 50) + ") tooltail"
+			exec("INSERT INTO messages (id, session_id, ordinal, role, thinking_text) VALUES (2, 's1', 1, 'assistant', ?)", toolBody)
+			exec("INSERT INTO tool_calls (session_id, input_json, result_content) VALUES ('s2', ?, ''), ('s4', '', ?)", toolBody, toolBody)
+			exec("INSERT INTO tool_result_events (session_id, content) VALUES ('s5', ?)", toolBody)
 			switch state {
 			case "indexed":
-				exec("INSERT INTO tool_calls (session_id, input_json, result_content) VALUES ('s1', 'x', 'x')")
-				exec("INSERT INTO tool_result_events (session_id, content) VALUES ('s1', 'x')")
 				exec("INSERT INTO image_text (session_id, text) VALUES ('s1', 'x')")
 				assertLookupsUseIndexes(t, store)
 			case "being indexed":
@@ -85,6 +87,8 @@ func TestTextIndexSearch(t *testing.T) {
 				f    db.ContentSearchFilter
 				want []string
 			}{
+				{"tool and thinking text", db.ContentSearchFilter{Pattern: "tooltail"}, []string{"s1", "s2", "s4", "s5"}},
+				{"tool and thinking regex", db.ContentSearchFilter{Pattern: "toolcaption", Mode: "regex"}, []string{"s1", "s2", "s4", "s5"}},
 				{"image payload", db.ContentSearchFilter{Pattern: "payloadA"}, []string{}},
 				{"image payload regex", db.ContentSearchFilter{Pattern: "payloadA", Mode: "regex"}, []string{}},
 				{"after image", db.ContentSearchFilter{Pattern: "closingword"}, []string{"s15"}},
@@ -111,6 +115,7 @@ func TestTextIndexSearch(t *testing.T) {
 					require.NoError(t, err)
 					got := []string{}
 					for _, m := range page.Matches {
+						assert.NotContains(t, m.Snippet, "payloadA")
 						got = append(got, m.SessionID)
 					}
 					assert.Equal(t, tc.want, got)
