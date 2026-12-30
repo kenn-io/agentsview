@@ -6257,8 +6257,9 @@ schemas keep their existing ordering behavior.
     `status: "success"` for a command that ran and failed, such as
     [`false`](https://github.com/ingo-eichhorst/Irrlicht/tree/12375a273a289c131a45b4fd3eb1ad6483b4e9d4/replaydata/agents/kiro-cli/scenarios/2-4_self-correction-iteration/recordings)
     (checked 2026-12-30 in the 28 recordings of the pinned Irrlicht commit).
-    They hold no `error`; that value follows Amazon Q Developer CLI's `Error`.
-    Data version 294 reparses Kiro sources in place.
+    They hold no `error`; Amazon Q Developer CLI's agent
+    [writes `error` or `success`](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/agent/src/agent/agent_loop/types.rs#L425-L430)
+    in results of this shape. Data version 294 reparses Kiro sources in place.
 
     Each sub-executions file is its own source; only regular `<id>.jsonl` files
     directly inside `sub-executions` count. A `subSessionId` shaped like a
