@@ -15,8 +15,8 @@
     // normalizeMessagePreview can return "" for empty/null input, so use ||
     // (not ??) to fall through to the project/default fallback.
     const raw =
-      s.display_name
-      ?? (normalizeMessagePreview(s.first_message) || s.project || m.confirm_delete_this_session());
+      s.display_name ??
+      (normalizeMessagePreview(s.first_message) || s.project || m.confirm_delete_this_session());
     return truncate(raw, 60);
   });
 
@@ -25,9 +25,7 @@
   }
 
   function focusDeleteButton() {
-    actionsEl
-      ?.querySelector<HTMLButtonElement>(".confirm-delete-action")
-      ?.focus();
+    actionsEl?.querySelector<HTMLButtonElement>(".confirm-delete-action")?.focus();
   }
 
   // Focus the primary (delete) action once the modal has mounted, after
@@ -55,12 +53,7 @@
 
 {#snippet actions()}
   <span class="confirm-actions" bind:this={actionsEl}>
-    <Button
-      label={m.confirm_delete_cancel()}
-      tone="neutral"
-      surface="outline"
-      onclick={close}
-    />
+    <Button label={m.confirm_delete_cancel()} tone="neutral" surface="outline" onclick={close} />
     <Button
       class="confirm-delete-action"
       label={deleting ? m.confirm_delete_deleting() : m.confirm_delete_move_to_trash()}

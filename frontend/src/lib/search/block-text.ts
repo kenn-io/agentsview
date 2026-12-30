@@ -5,6 +5,7 @@ import {
   enrichSegments,
   parseMessageContent,
   parseTypedPrompt,
+  splitHarnessFolds,
   type PromptSegment,
 } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
@@ -12,6 +13,7 @@ import {
   delegationSubtype,
   isSystemMessage,
   isTypedPrompt,
+  SEARCHABLE_CARD_SUBTYPES,
   splitUserImageLines,
 } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
@@ -78,12 +80,12 @@ export function collectSearchBlocks(
   cache.set(message, blocks);
   if (message.is_compact_boundary) return blocks;
   if (message.is_system) {
-    if (delegationSubtype(message) === "peer_message") {
+    if (SEARCHABLE_CARD_SUBTYPES.has(delegationSubtype(message) ?? "")) {
       blocks.push({
         key: blockKey(message.ordinal, "system", 0),
         ordinal: message.ordinal,
         kind: "system",
-        text: message.content,
+        text: splitHarnessFolds(message.content).text,
       });
     }
     return blocks;

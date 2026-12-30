@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -107,7 +107,7 @@ func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
 		}
 		assert.Equal(t, 7, byModel["example-model"])
 		assert.Equal(t, 3, byModel["<unknown>"])
-		daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC"})
+		daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC"})
 		require.NoError(t, err)
 		assert.Equal(t, 10, daily.Totals.OutputTokens)
 		session, err := database.GetSessionFull(t.Context(), "fx:converted")
@@ -172,7 +172,7 @@ func TestFxV2MixedModelDailyUsage(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
 	t.Cleanup(engine.Close)
 	engine.SyncAllForceParse(t.Context(), nil)
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC", Breakdowns: true})
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC", Breakdowns: true})
 	require.NoError(t, err)
 	require.Len(t, daily.Daily, 1)
 	assert.Equal(t, 10, daily.Totals.InputTokens)

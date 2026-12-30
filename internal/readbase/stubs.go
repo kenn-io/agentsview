@@ -5,61 +5,63 @@ import (
 	"io"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 // ReadOnlyStubs supplies unsupported archive writes for remote stores.
 type ReadOnlyStubs struct{}
 
 func (ReadOnlyStubs) ListRecallEntries(
-	_ context.Context, _ db.RecallQuery,
-) ([]db.RecallEntry, error) {
+	_ context.Context, _ recalldb.RecallQuery,
+) ([]recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) GetRecallEntry(
 	_ context.Context, _ string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) ReviewRecallEntry(
-	_ context.Context, _ string, _ db.RecallReviewAction,
-) (db.RecallEntry, error) {
-	return db.RecallEntry{}, db.ErrReadOnly
+	_ context.Context, _ string, _ recalldb.RecallReviewAction,
+) (recalldb.RecallEntry, error) {
+	return recalldb.RecallEntry{}, db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) QueryRecallEntries(
-	_ context.Context, _ db.RecallQuery,
-) (db.RecallPage, error) {
-	return db.RecallPage{}, db.ErrReadOnly
+	_ context.Context, _ recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
+	return recalldb.RecallPage{}, db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) RecordRecallQueryEvent(
-	_ context.Context, _ db.RecallQueryEvent,
+	_ context.Context, _ recalldb.RecallQueryEvent,
 ) (string, error) {
 	return "", db.ErrReadOnly
 }
 
-func (ReadOnlyStubs) InsertRecallEntry(ctx context.Context, _ db.RecallEntry) (string, error) {
+func (ReadOnlyStubs) InsertRecallEntry(ctx context.Context, _ recalldb.RecallEntry) (string, error) {
 	return "", db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) ImportAcceptedRecallEntriesJSONL(
 	_ context.Context, _ io.Reader,
-) (db.RecallImportResult, error) {
-	return db.RecallImportResult{}, db.ErrReadOnly
+) (recalldb.RecallImportResult, error) {
+	return recalldb.RecallImportResult{}, db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) ImportAcceptedRecallEntriesJSONLWithOptions(
-	_ context.Context, _ io.Reader, _ db.RecallImportOptions,
-) (db.RecallImportResult, error) {
-	return db.RecallImportResult{}, db.ErrReadOnly
+	_ context.Context, _ io.Reader, _ recalldb.RecallImportOptions,
+) (recalldb.RecallImportResult, error) {
+	return recalldb.RecallImportResult{}, db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) IngestEvalTrajectory(
-	_ context.Context, _ db.EvalTrajectoryIngest,
-) (db.EvalTrajectoryIngestResult, error) {
-	return db.EvalTrajectoryIngestResult{}, db.ErrReadOnly
+	_ context.Context, _ recalldb.EvalTrajectoryIngest,
+) (recalldb.EvalTrajectoryIngestResult, error) {
+	return recalldb.EvalTrajectoryIngestResult{}, db.ErrReadOnly
 }
 
 func (ReadOnlyStubs) UpsertSession(ctx context.Context, _ db.Session) error { return db.ErrReadOnly }
@@ -81,19 +83,21 @@ func (ReadOnlyStubs) WriteSessionBatchAtomic(ctx context.Context,
 // MirrorStubs supplies unsupported curation and insight operations.
 type MirrorStubs struct{ ReadOnlyStubs }
 
-func (MirrorStubs) InsertInsight(ctx context.Context, _ db.Insight) (int64, error) {
+func (MirrorStubs) InsertInsight(ctx context.Context, _ annotationdb.Insight) (int64, error) {
 	return 0, db.ErrReadOnly
 }
 
 func (MirrorStubs) DeleteInsight(ctx context.Context, _ int64) error { return db.ErrReadOnly }
 
-func (MirrorStubs) ListInsights(_ context.Context, _ db.InsightFilter) ([]db.Insight, error) {
-	return []db.Insight{}, nil
+func (MirrorStubs) ListInsights(_ context.Context, _ annotationdb.InsightFilter) ([]annotationdb.Insight, error) {
+	return []annotationdb.Insight{}, nil
 }
 
-func (MirrorStubs) GetInsight(_ context.Context, _ int64) (*db.Insight, error) { return nil, nil }
+func (MirrorStubs) GetInsight(_ context.Context, _ int64) (*annotationdb.Insight, error) {
+	return nil, nil
+}
 
-func (MirrorStubs) GetCachedInsight(_ context.Context, _ string) (*db.Insight, error) {
+func (MirrorStubs) GetCachedInsight(_ context.Context, _ string) (*annotationdb.Insight, error) {
 	return nil, nil
 }
 

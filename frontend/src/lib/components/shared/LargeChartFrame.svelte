@@ -16,18 +16,11 @@
     labelGap?: number;
   }
 
-  let {
-    children,
-    xTicks,
-    yTicks,
-    formatX,
-    formatY,
-    labelGap = 4,
-  }: Props = $props();
+  let { children, xTicks, yTicks, formatX, formatY, labelGap = 4 }: Props = $props();
 </script>
 
 <g class="large-chart-frame">
-  <Grid x={false} y yTicks={yTicks} class="grid-line" />
+  <Grid x={false} y {yTicks} class="grid-line" />
   <Axis
     placement="left"
     ticks={yTicks}

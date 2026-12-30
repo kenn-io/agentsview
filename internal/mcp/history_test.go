@@ -20,11 +20,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -181,7 +184,7 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 		{"type":"gemini","timestamp":"2026-04-23T16:12:44Z","content":"Listing","toolCalls":[
 			{"id":"list-1","name":"list_directory","args":{"dir_path":"src"},"displayName":"ReadFolder"}]}
 	]}`), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := providers.New(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(ctx)
 	require.NoError(t, err)
@@ -198,7 +201,7 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, written.Errors)
 	const sid = "gemini:directory"
-	checkReads := func(d *db.DB) {
+	checkReads := func(d *archivedb.DB) {
 		t.Helper()
 		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
 		defer func() {
@@ -315,7 +318,7 @@ func TestGetRecentReads_PagesByFile(t *testing.T) {
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{"path": "write-only"}))
 	require.NoError(t, err)
 	empty := decodeStructured[recentFilesOut](t, res)
-	assert.Equal(t, []db.FileActivity{}, empty.Files)
+	assert.Equal(t, []analyticsdb.FileActivity{}, empty.Files)
 	assert.Nil(t, empty.NextCursor)
 }
 
@@ -774,7 +777,7 @@ func TestGetToolCalls_IncludesResults(t *testing.T) {
 
 type changingCallsService struct {
 	service.SessionService
-	d *db.DB
+	d *archivedb.DB
 }
 
 func (s changingCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
@@ -791,7 +794,7 @@ func (s changingCallsService) ToolCalls(ctx context.Context, id string) (*servic
 type appendAfterToolCallsService struct {
 	service.SessionService
 	t *testing.T
-	d *db.DB
+	d *archivedb.DB
 }
 
 func (s appendAfterToolCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
@@ -875,7 +878,7 @@ func (s *recordingMessageService) Messages(ctx context.Context, id string, filte
 
 type changingMessagesService struct {
 	service.SessionService
-	d     *db.DB
+	d     *archivedb.DB
 	reads int
 }
 
@@ -916,12 +919,12 @@ func (s mismatchedCallsService) ToolCalls(ctx context.Context, id string) (*serv
 func TestGetToolCalls_RejectsMismatchedCall(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		wrap func(service.SessionService, *db.DB) service.SessionService
+		wrap func(service.SessionService, *archivedb.DB) service.SessionService
 	}{
-		{"changed call ID", func(s service.SessionService, d *db.DB) service.SessionService {
+		{"changed call ID", func(s service.SessionService, d *archivedb.DB) service.SessionService {
 			return changingCallsService{SessionService: s, d: d}
 		}},
-		{"changed tool name", func(s service.SessionService, _ *db.DB) service.SessionService {
+		{"changed tool name", func(s service.SessionService, _ *archivedb.DB) service.SessionService {
 			return mismatchedCallsService{SessionService: s}
 		}},
 	} {
@@ -1005,7 +1008,9 @@ func TestGetToolCalls_ResultCursorVersions(t *testing.T) {
 			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: tc.raw})
 			require.NoError(t, err)
 			cursor.Version = 1
-			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			raw, err := encodeToolResultCursor(cursor)
+			require.NoError(t, err)
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: raw})
 			if tc.name == "event" {
 				require.ErrorIs(t, err, service.ErrSourceChanged)
 				require.ErrorContains(t, err, "restart from get_tool_calls with include_results")
@@ -1013,7 +1018,9 @@ func TestGetToolCalls_ResultCursorVersions(t *testing.T) {
 				require.NoError(t, err)
 			}
 			cursor.Version = 3
-			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			raw, err = encodeToolResultCursor(cursor)
+			require.NoError(t, err)
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: raw})
 			require.ErrorContains(t, err, "invalid result_cursor")
 		})
 	}
@@ -1247,64 +1254,36 @@ func TestGetToolCalls_MasksRepositoryInPassword(t *testing.T) {
 	assert.NotContains(t, *out.ToolCalls[0].Input, "octo-org-20261207/sample-service")
 }
 
-func TestGetToolCalls_IncludesResultsAfterDeduplicatedMultiFilePatch(t *testing.T) {
+func TestGetToolCalls_ListsMultiFilePatchOnce(t *testing.T) {
 	ts, d := newTestToolset(t)
-	dbtest.SeedSession(t, d, "multifile-results", "proj")
-	dbtest.SeedMessages(t, d, toolCallMsg(
-		"multifile-results",
-		0,
-		db.ToolCall{
-			ToolUseID:           "patch-1",
-			ToolName:            "apply_patch",
-			Category:            "Edit",
-			InputJSON:           `{"file":"a.go"}`,
-			ResultContent:       "patched files",
-			ResultContentLength: len("patched files"),
-		},
-		db.ToolCall{
-			ToolUseID:           "patch-1",
-			ToolName:            "apply_patch",
-			Category:            "Edit",
-			InputJSON:           `{"file":"b.go"}`,
-			ResultContent:       "patched files",
-			ResultContentLength: len("patched files"),
-		},
-		db.ToolCall{
-			ToolUseID:           "bash-1",
-			ToolName:            "Bash",
-			Category:            "Bash",
-			InputJSON:           `{"command":"go test ./..."}`,
-			ResultContent:       "ok all tests passed",
-			ResultContentLength: len("ok all tests passed"),
-		},
-	))
+	const session = "multifile-results"
+	patch := db.ToolCall{ToolUseID: "patch-1", ToolName: "apply_patch", Category: "Edit", InputJSON: `{"patch":"a.go and b.go"}`}
+	withResult := patch
+	withResult.ResultContent, withResult.ResultContentLength = "patched files", len("patched files")
+	dbtest.SeedSession(t, d, session, "proj")
+	dbtest.SeedMessages(t, d, toolCallMsg(session, 0, patch, withResult, db.ToolCall{
+		ToolUseID: "bash-1", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"go test ./..."}`,
+		ResultContent: "ok all tests passed", ResultContentLength: len("ok all tests passed"),
+	}))
 
-	// Fetch both deduplicated calls with results; the distinct call after the
-	// multi-file patch must resolve to its original stored position without
-	// returning ErrSourceChanged.
-	_, out, err := ts.toolCalls(t.Context(), nil, toolCallsIn{
-		SessionID:      "multifile-results",
-		IncludeResults: true,
-		Limit:          10,
-		MaxResultChars: 10,
-	})
-	require.NoError(t, err)
-	require.Len(t, out.ToolCalls, 2)
-	assert.Equal(t, "apply_patch", out.ToolCalls[0].ToolName)
-	assert.Equal(t, "patched fi", out.ToolCalls[0].Result)
-	assert.Equal(t, "Bash", out.ToolCalls[1].ToolName)
-	assert.Equal(t, "ok all tes", out.ToolCalls[1].Result)
-	require.NotEmpty(t, out.ToolCalls[1].ResultCursor)
+	in := toolCallsIn{SessionID: session, IncludeResults: true, Limit: 1, MaxResultChars: 10}
+	for _, want := range []struct{ tool, first, rest string }{
+		{"apply_patch", "patched fi", "les"},
+		{"Bash", "ok all tes", "ts passed"},
+	} {
+		_, out, err := ts.toolCalls(t.Context(), nil, in)
+		require.NoError(t, err)
+		assert.Equal(t, new(2), out.Total)
+		require.Len(t, out.ToolCalls, 1)
+		assert.Equal(t, want.tool, out.ToolCalls[0].ToolName)
+		assert.Equal(t, want.first, out.ToolCalls[0].Result)
 
-	// Continuation cursor for the distinct call must also point to its original
-	// stored position (index 2) rather than the deduplicated index (index 1).
-	_, cont, err := ts.toolCalls(t.Context(), nil, toolCallsIn{
-		SessionID:      "multifile-results",
-		ResultCursor:   out.ToolCalls[1].ResultCursor,
-		MaxResultChars: 100,
-	})
-	require.NoError(t, err)
-	require.Len(t, cont.ToolCalls, 1)
-	assert.Equal(t, "ts passed", cont.ToolCalls[0].Result)
-	assert.Empty(t, cont.ToolCalls[0].ResultCursor)
+		_, rest, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: session, ResultCursor: out.ToolCalls[0].ResultCursor})
+		require.NoError(t, err)
+		require.Len(t, rest.ToolCalls, 1)
+		assert.Equal(t, want.rest, rest.ToolCalls[0].Result)
+		if out.NextCursor != nil {
+			in.Cursor = *out.NextCursor
+		}
+	}
 }

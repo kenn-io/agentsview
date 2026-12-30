@@ -15,7 +15,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -59,18 +61,18 @@ func pgUsageBenchmarkCases() []pgUsageBenchmarkCase {
 	}
 }
 
-func pgUsageBenchmarkFilter(tc pgUsageBenchmarkCase) db.UsageFilter {
-	return db.UsageFilter{From: tc.from, To: tc.to, Timezone: "UTC", Breakdowns: tc.breakdowns}
+func pgUsageBenchmarkFilter(tc pgUsageBenchmarkCase) usagedb.UsageFilter {
+	return usagedb.UsageFilter{From: tc.from, To: tc.to, Timezone: "UTC", Breakdowns: tc.breakdowns}
 }
 
-func pgUsageBenchmarkValidationFilter() db.UsageFilter {
-	return db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
+func pgUsageBenchmarkValidationFilter() usagedb.UsageFilter {
+	return usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
 }
 
 type pgUsageBenchmarkFixture struct {
 	pgURL            string
 	schema           string
-	local            *db.DB
+	local            *archivedb.DB
 	remote           *Store
 	sync             *Sync
 	expectedSessions int
@@ -110,7 +112,7 @@ func openPGUsageBenchmarkFixture(t testing.TB) *pgUsageBenchmarkFixture {
 		require.NoError(admin.Close())
 	}
 
-	local, err := db.Open(t.Context(), t.TempDir()+"/usage-bench.db")
+	local, err := archivedb.Wrap(db.Open(t.Context(), t.TempDir()+"/usage-bench.db"))
 	require.NoError(err)
 	seedUsageParityFixture(t, local)
 	syncer, err := New(t.Context(), pgURL, schema, local, "bench-machine", true, storage.PusherOptions{})
@@ -146,7 +148,7 @@ func (f *pgUsageBenchmarkFixture) addBulk(t testing.TB, count int) {
 	f.expectedMessages += count * pgUsageBenchmarkBulkMessagesPerSession
 }
 
-func seedPGUsageBenchmarkBulkFixture(t testing.TB, local *db.DB, count int) {
+func seedPGUsageBenchmarkBulkFixture(t testing.TB, local *archivedb.DB, count int) {
 	t.Helper()
 	require.Greater(t, count, 0)
 	require.Zero(t, count%pgUsageBenchmarkBulkDateBuckets, "bulk sessions must divide evenly across date buckets")
@@ -266,7 +268,7 @@ func TestPGUsageBenchmarkFixture(t *testing.T) {
 	require.Zero(t, sessions)
 	require.Zero(t, messages)
 	fixture.prime(t)
-	eligibleUsageInputRows, tokenUsageBytes := measurePGUsageFixture(t, fixture.remote, db.UsageFilter{
+	eligibleUsageInputRows, tokenUsageBytes := measurePGUsageFixture(t, fixture.remote, usagedb.UsageFilter{
 		From: "2026-08-12", To: "2026-08-12", Timezone: "UTC",
 	})
 	require.Equal(t, 4, eligibleUsageInputRows,
@@ -302,10 +304,10 @@ func TestPGUsageBenchmarkActivityOnlySessionCoverage(t *testing.T) {
 	t.Parallel()
 	fixture := openPGUsageBenchmarkFixture(t)
 	fixture.prime(t)
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	for _, backend := range []struct {
 		name  string
-		store db.Store
+		store archivedb.Store
 	}{
 		{name: "sqlite", store: fixture.local},
 		{name: "postgres", store: fixture.remote},
@@ -324,13 +326,13 @@ func TestPGUsageBenchmarkActivityOnlySessionCoverage(t *testing.T) {
 }
 
 type pgUsageCountsOverride struct {
-	db.Store
-	counts db.UsageSessionCounts
+	archivedb.Store
+	counts usagedb.UsageSessionCounts
 }
 
 func (s pgUsageCountsOverride) GetUsageSessionCounts(
-	context.Context, db.UsageFilter,
-) (db.UsageSessionCounts, error) {
+	context.Context, usagedb.UsageFilter,
+) (usagedb.UsageSessionCounts, error) {
 	return s.counts, nil
 }
 
@@ -355,33 +357,33 @@ func TestPGUsageBenchmarkReadPreflightRejectsMismatchedCompleteResult(t *testing
 }
 
 type pgUsageMethodRecorder struct {
-	db.Store
+	archivedb.Store
 	calls []string
 }
 
 func (s *pgUsageMethodRecorder) GetDailyUsage(
-	ctx context.Context, filter db.UsageFilter,
-) (db.DailyUsageResult, error) {
+	ctx context.Context, filter usagedb.UsageFilter,
+) (usagedb.DailyUsageResult, error) {
 	s.calls = append(s.calls, "GetDailyUsage")
 	return s.Store.GetDailyUsage(ctx, filter)
 }
 
 func (s *pgUsageMethodRecorder) GetTopSessionsByCost(
-	ctx context.Context, filter db.UsageFilter, limit int,
-) ([]db.TopSessionEntry, error) {
+	ctx context.Context, filter usagedb.UsageFilter, limit int,
+) ([]usagedb.TopSessionEntry, error) {
 	s.calls = append(s.calls, "GetTopSessionsByCost")
 	return s.Store.GetTopSessionsByCost(ctx, filter, limit)
 }
 
 func (s *pgUsageMethodRecorder) GetUsageSessionCounts(
-	ctx context.Context, filter db.UsageFilter,
-) (db.UsageSessionCounts, error) {
+	ctx context.Context, filter usagedb.UsageFilter,
+) (usagedb.UsageSessionCounts, error) {
 	s.calls = append(s.calls, "GetUsageSessionCounts")
 	return s.Store.GetUsageSessionCounts(ctx, filter)
 }
 
 func (s *pgUsageMethodRecorder) GetUsageMatchingSessionCount(
-	ctx context.Context, filter db.UsageFilter,
+	ctx context.Context, filter usagedb.UsageFilter,
 ) (int, error) {
 	s.calls = append(s.calls, "GetUsageMatchingSessionCount")
 	return s.Store.GetUsageMatchingSessionCount(ctx, filter)
@@ -389,7 +391,7 @@ func (s *pgUsageMethodRecorder) GetUsageMatchingSessionCount(
 
 func (s *pgUsageMethodRecorder) GetSessionUsage(
 	ctx context.Context, sessionID string, includeBreakdown bool,
-) (*db.SessionUsage, error) {
+) (*usagedb.SessionUsage, error) {
 	s.calls = append(s.calls, "GetSessionUsage")
 	return s.Store.GetSessionUsage(ctx, sessionID, includeBreakdown)
 }
@@ -450,7 +452,7 @@ func BenchmarkPGUsageRead(b *testing.B) {
 }
 
 func measurePGUsageFixture(
-	t testing.TB, store *Store, filter db.UsageFilter,
+	t testing.TB, store *Store, filter usagedb.UsageFilter,
 ) (int, int64) {
 	t.Helper()
 	// This counts eligible fixture inputs outside timing, not PostgreSQL execution-plan rows.
@@ -498,7 +500,7 @@ func measurePGUsageFixture(
 	return messageRows + eventRows, tokenUsageBytes
 }
 
-func pgUsageBenchmarkWindow(column string, filter db.UsageFilter) (string, []any) {
+func pgUsageBenchmarkWindow(column string, filter usagedb.UsageFilter) (string, []any) {
 	clauses := make([]string, 0, 2)
 	args := make([]any, 0, 2)
 	if filter.From != "" {

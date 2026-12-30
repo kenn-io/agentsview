@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -73,10 +74,10 @@ func encodeParserOutcome(dst io.Writer, p ParsedManifest) error {
 		w.Errors = append(w.Errors, wireSourceError{e.SourceKey, e.DisplayPath, e.SessionID, jobErrorCode(e.Err), e.Retryable})
 	}
 	for _, r := range p.Outcome.Results {
-		w.SessionPresence = append(w.SessionPresence, r.Result.Session.AggregateTokenPresenceKnown())
+		w.SessionPresence = append(w.SessionPresence, r.Result.Session.AggregateTokenPresenceKnown)
 		messagePresence := make([]wireMessageState, len(r.Result.Messages))
 		for i, m := range r.Result.Messages {
-			messagePresence[i] = wireMessageState{PresenceKnown: m.TokenPresenceKnown(), TokenUsageNil: m.TokenUsage == nil}
+			messagePresence[i] = wireMessageState{PresenceKnown: m.TokenPresenceKnown, TokenUsageNil: m.TokenUsage == nil}
 		}
 		w.MessagePresence = append(w.MessagePresence, messagePresence)
 		for _, m := range r.Result.Messages {
@@ -132,9 +133,9 @@ func decodeParserOutcome(src io.Reader) (ParsedManifest, error) {
 		if len(w.MessagePresence[i]) != len(result.Messages) {
 			return ParsedManifest{}, errParserProtocol
 		}
-		result.Session.RestoreAggregateTokenPresenceKnown(w.SessionPresence[i])
+		result.Session.AggregateTokenPresenceKnown = w.SessionPresence[i]
 		for j := range result.Messages {
-			result.Messages[j].RestoreTokenPresenceKnown(w.MessagePresence[i][j].PresenceKnown)
+			result.Messages[j].TokenPresenceKnown = w.MessagePresence[i][j].PresenceKnown
 			if w.MessagePresence[i][j].TokenUsageNil {
 				result.Messages[j].TokenUsage = nil
 			}
@@ -390,7 +391,7 @@ func RunParserChild(args []string) (bool, int) {
 	for _, e := range m.Manifest.Entries {
 		tree.entries[e.Path] = filepath.Join("/source", filepath.FromSlash(e.Path))
 	}
-	provider, err := NewProviderParser(parser.ProviderFactories(), "hosted")
+	provider, err := NewProviderParser(providers.Factories(), "hosted")
 	if err != nil {
 		return true, 79
 	}

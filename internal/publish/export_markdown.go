@@ -12,6 +12,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/textcut"
 )
 
@@ -479,7 +481,10 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		}
 		str := stringValue(value)
 		if str == "" {
-			raw, _ := json.Marshal(value)
+			raw, err := json.Marshal(value)
+			if err != nil {
+				raw = fmt.Append(nil, value)
+			}
 			str = string(raw)
 		}
 		if str == "" {
@@ -536,7 +541,7 @@ func editDiff(
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
 		if filePath != "" {
-			patch = parser.ApplyPatchSection(patch, filePath)
+			patch = codex.ApplyPatchSection(patch, filePath)
 		}
 		if redact != nil {
 			patch = redact(patch)
@@ -808,8 +813,7 @@ func savedToolMatches(text, agent string, calls []db.ToolCall) ([]markdownMatch,
 func savedToolText(text, agent string, tc *db.ToolCall, excluded [][2]int) (int, string, bool) {
 	input := tc.InputJSON
 	if input == "" && tc.FilePath != "" {
-		raw, _ := json.Marshal(map[string]string{"file_path": tc.FilePath, "path": tc.FilePath})
-		input = string(raw)
+		input = stringutil.JSONObject([2]string{"file_path", tc.FilePath}, [2]string{"path", tc.FilePath})
 	}
 	at, longest, exact := -1, "", false
 	for _, pair := range parser.ToolUseRenderingCandidates(parser.AgentType(agent), tc.Category, tc.ToolName, input) {

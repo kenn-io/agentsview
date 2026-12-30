@@ -32,9 +32,10 @@ harnesses include Claude Code, OpenClaude, Codex, Augure Code, Open Interpreter,
 Augure Desktop, Cline CLI, Crush, CodeBuddy CN, Gemini, Copilot (CLI, VS Code,
 and Visual Studio), Cursor, Cursor IDE, IcodeMate, Qwen Code, DeepSeek TUI and
 Harness, Mistral Vibe, Zed, Warp, OpenCode, Positron, Posit Assistant, Claude
-Cowork, Aider, Antigravity, gptme, Junie, Muse Code, Muse Personal, OMO,
+Cowork, Aider, Antigravity, gptme, Junie, Muse Code, Muse Personal, Octop, OMO,
 StepCode, Kilo, Kimi, Kiro, OpenHands, Goose, Grok, RooCode, Trae, Windsurf, fx,
-Factory Droid, Direct API, and dozens more. Every supported source is listed in
+Factory Droid, Alma, Freebuff Desktop, Pi Roam, Rovo CLI, Direct API, and dozens
+more. Every supported source is listed in
 [session discovery](/docs/configuration/#session-discovery).
 
 Sync

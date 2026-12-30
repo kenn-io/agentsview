@@ -211,9 +211,11 @@ func (d *mirrorDiff) add(entry ManifestEntry) error {
 		if err := d.advance(); err != nil {
 			return err
 		}
-		if info.Size() == entry.Size &&
-			mtimeMicros(info.ModTime().UnixNano()) == mtimeMicros(entry.MtimeNS) {
-			return nil
+		if mtimeMicros(info.ModTime().UnixNano()) == mtimeMicros(entry.MtimeNS) {
+			if entry.Snapshot && matchesSessionSnapshot(local, info.Size(), entry.Size) ||
+				!entry.Snapshot && info.Size() == entry.Size {
+				return nil
+			}
 		}
 	}
 	d.noteCodexIndex(local)

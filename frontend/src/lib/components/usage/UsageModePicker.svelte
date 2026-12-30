@@ -1,8 +1,5 @@
 <script lang="ts">
-  import {
-    SegmentedControl,
-    type SegmentedControlOption,
-  } from "@kenn-io/kit-ui";
+  import { SegmentedControl, type SegmentedControlOption } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import type { UsageMode } from "../../stores/usage.svelte.js";
 

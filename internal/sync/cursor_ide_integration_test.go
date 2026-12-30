@@ -15,10 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // cursorIDESyncBubble is one synthetic cursorDiskKV bubble row.
@@ -95,7 +97,7 @@ func createCursorIDEStateDB(
 
 func newCursorIDESyncEngine(
 	t *testing.T, root string,
-) (*sync.Engine, *db.DB) {
+) (*sync.Engine, *archivedb.DB) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -153,7 +155,7 @@ func TestSyncPathsCursorIDEDeletedComposerTombstonesSession(t *testing.T) {
 		t.Context(), "cursor-ide:deleted-composer",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
 		"source loss must retain the archived transcript")
 	surviving, err := database.GetSessionFull(
@@ -231,7 +233,7 @@ func TestReconcileWatchRootsCursorIDEDeletedMemberTombstonesSession(t *testing.T
 		t.Context(), "cursor-ide:deleted-composer",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	surviving, err := database.GetSessionFull(
 		t.Context(), "cursor-ide:surviving-composer",
 	)
@@ -367,7 +369,7 @@ func TestSyncAllCursorIDEEmptiedContainerRetiresAllMembers(t *testing.T) {
 
 	archived, err := database.GetSessionFull(t.Context(), "cursor-ide:only-composer")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func TestSyncAllCursorIDERenamedComposerWithUnchangedTimestampReparses(
@@ -500,7 +502,7 @@ func TestSyncAllCursorIDEWipedBubblesMarkSourceMissingAndPreserveTranscript(
 
 	archived, err := database.GetSessionFull(t.Context(), "cursor-ide:wiped-composer")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, before.MessageCount, archived.MessageCount,
 		"wiped bubble rows must not truncate the archived transcript")
 }
@@ -747,7 +749,7 @@ func TestResyncAllCursorIDEKeepsArchivedTranscriptOverGapResult(t *testing.T) {
 
 	// Wipe one bubble, then rebuild the archive. During the rebuild e.db is
 	// the fresh database, so the truncation guard must verify against the
-	// original archive (archiveStore); admitting the gap transcript there
+	// original archive (ArchiveStore); admitting the gap transcript there
 	// would put the session into the rebuild and the orphan copy would
 	// never rescue the fuller original.
 	writer, err := sql.Open("sqlite3", dbPath)
@@ -976,7 +978,7 @@ func TestSyncAllCursorIDENullComposerKeepsArchivedTranscript(t *testing.T) {
 
 	archived, err := database.GetSessionFull(t.Context(), "cursor-ide:goes-null-composer")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, before.MessageCount, archived.MessageCount,
 		"a NULL composer value must not truncate the archived transcript")
 	assert.False(t, database.IsSessionExcluded(t.Context(), "cursor-ide:goes-null-composer"),
@@ -1115,7 +1117,7 @@ func execCursorIDEStateDB(t *testing.T, dbPath, query string, args ...any) {
 	require.NoError(t, err)
 }
 
-func cursorIDESessionForTest(t *testing.T, database *db.DB, id string) *db.Session {
+func cursorIDESessionForTest(t *testing.T, database *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	sess, err := database.GetSessionFull(t.Context(), "cursor-ide:"+id)
 	require.NoError(t, err)
@@ -1192,7 +1194,7 @@ func TestReconcileCursorIDEContainerRetainsOnlyChangedMembers(t *testing.T) {
 			assert.Equal(t, 3, cursorIDESessionForTest(t, database, lastID).MessageCount,
 				"a composer rewritten mid-pass must be read after the rewrite")
 			deleted := cursorIDESessionForTest(t, database, "composer-0001")
-			assertSourceMissingState(t, deleted)
+			syncfixture.AssertSourceMissingState(t, deleted)
 			assert.Equal(t, 2, deleted.MessageCount)
 			untouched := cursorIDESessionForTest(t, database, "composer-0002")
 			assert.Equal(t, 2, untouched.MessageCount)

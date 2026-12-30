@@ -1,20 +1,21 @@
 package sync
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -82,13 +83,13 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 			// Pass 1: discovers the missing parent, stores fallback messages with
 			// withheld usage, and returns a defer-only retry for the single path.
 			firstStats, firstErr := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{childPath}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{childPath}}, nil, nil,
 			)
 			require.Error(t, firstErr)
-			assert.True(t, watchBatchDeferOnlyError(firstErr))
+			assert.True(t, filewatch.IsDeferOnly(firstErr))
 			assert.Equal(t, 1, firstStats.Deferred)
 			assert.Equal(t, 1, firstStats.Synced)
-			assert.Equal(t, []string{"replayed parent answer", "child answer"}, messageContents(t, database, id))
+			assert.Equal(t, []string{"replayed parent answer", "child answer"}, syncfixture.MessageContents(t, database, id))
 			assert.Less(t, database.GetSessionDataVersion(t.Context(), id), db.CurrentDataVersion())
 
 			emitsBeforeSettle := emitter.events.Load()
@@ -96,7 +97,7 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 			// Pass 2 (watcher retry while file is unchanged and parent still missing):
 			// settles with zero writes, zero deferred errors, and zero SSE emits.
 			secondStats, secondErr := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{childPath}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{childPath}}, nil, nil,
 			)
 			require.NoError(t, secondErr)
 			assert.Zero(t, secondStats.Deferred)
@@ -113,16 +114,16 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 			)
 			writeCodexRolloutFile(t, childPath, updatedContent, compressed)
 			editStats, editErr := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{childPath}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{childPath}}, nil, nil,
 			)
 			require.Error(t, editErr)
-			assert.True(t, watchBatchDeferOnlyError(editErr))
+			assert.True(t, filewatch.IsDeferOnly(editErr))
 			assert.Equal(t, 1, editStats.Synced)
-			assert.Equal(t, []string{"replayed parent answer", "child answer", "later child answer"}, messageContents(t, database, id))
+			assert.Equal(t, []string{"replayed parent answer", "child answer", "later child answer"}, syncfixture.MessageContents(t, database, id))
 
 			// Settling again after the edit stops the retry loop cleanly.
 			settleAgain, settleErr := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{childPath}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{childPath}}, nil, nil,
 			)
 			require.NoError(t, settleErr)
 			assert.Zero(t, settleAgain.Deferred)
@@ -145,11 +146,11 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 			// Delivering only parentPath must wake the waiting child fork from SQLite
 			// provenance, strip inherited turns, restore child usage, and upgrade it.
 			wakeStats, wakeErr := restarted.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{parentPath}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{parentPath}}, nil, nil,
 			)
 			require.NoError(t, wakeErr)
 			assert.Zero(t, wakeStats.Deferred)
-			assert.Equal(t, []string{"child answer", "later child answer"}, messageContents(t, database, id))
+			assert.Equal(t, []string{"child answer", "later child answer"}, syncfixture.MessageContents(t, database, id))
 			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
 			usage, err := database.GetSessionUsage(t.Context(), id, true)
 			require.NoError(t, err)
@@ -165,7 +166,7 @@ func TestSyncAllSkipsRewritingUnchangedUnresolvedCodexFork(t *testing.T) {
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	root := t.TempDir()
-	writeOrphanCodexFork(t, root, child, parent)
+	syncfixture.WriteOrphanCodexFork(t, root, child, parent)
 
 	database := openTestDB(t)
 	emitter := &countingEmitter{}
@@ -189,71 +190,42 @@ func TestSyncAllSkipsRewritingUnchangedUnresolvedCodexFork(t *testing.T) {
 	assert.Equal(t, emitsAfterFirst, emitter.events.Load())
 }
 
-func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
+func TestDeferOnlyWatchBatchErrorRetriesDeferredPath(t *testing.T) {
 	t.Parallel()
-	t.Run("defer-only acknowledges lifecycle immediately", func(t *testing.T) {
-		t.Parallel()
-		backend := newFakeWatchBackend()
-		gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
-		calls := make(chan WatchBatch, 2)
-		var attempts atomic.Int32
-		const deferredPath = "/tmp/codex-orphan-fork.jsonl"
+	const deferredPath = "/tmp/codex-orphan-fork.jsonl"
+	err := watchBatchReconciliationError(
+		&incompleteReconciliationError{
+			deferred:  1,
+			paths:     []string{deferredPath},
+			deferOnly: true,
+		},
+		nil, nil, true, false, 0,
+	)
+	assert.True(t, filewatch.IsDeferOnly(err),
+		"a defer-only result must let the watcher acknowledge the lifecycle event")
+	retry, ok := filewatch.RetryBatch(err)
+	require.True(t, ok)
+	assert.Equal(t, []string{deferredPath}, retry.Paths)
+	assert.False(t, retry.FullSync)
+}
 
-		w, err := newWatcherWithBackend(
-			0, 0,
-			func(_ context.Context, batch WatchBatch) error {
-				calls <- batch
-				if attempts.Add(1) == 1 {
-					return watchBatchReconciliationError(
-						&incompleteReconciliationError{
-							deferred:  1,
-							paths:     []string{deferredPath},
-							deferOnly: true,
-						},
-						nil, nil, true, false, 0,
-					)
-				}
-				return nil
-			},
-			backend, 16, 1_000,
-		)
-		require.NoError(t, err)
-		w.Start()
-		t.Cleanup(w.Stop)
-
-		w.eventSink.RetainAuthoritative(backendLifecycleToken{gate: gate, generation: 7}, 0)
-
-		first := receiveWatchBatch(t, calls)
-		assert.True(t, first.FullSync)
-		select {
-		case gen := <-gate.acknowledged:
-			assert.Equal(t, uint64(7), gen)
-		case <-time.After(5 * time.Second):
-			require.Fail(t, "timed out waiting for defer-only lifecycle acknowledgement")
-		}
-		second := receiveWatchBatch(t, calls)
-		assert.Equal(t, []string{deferredPath}, second.Paths)
-		assert.Empty(t, second.lifecycleTokens, "acknowledged lifecycle token must not stay on path retry")
-	})
-
-	t.Run("composed defer-only plus hard error withholds lifecycle acknowledgement", func(t *testing.T) {
-		t.Parallel()
-		pathErr := watchBatchReconciliationError(
-			&incompleteReconciliationError{
-				deferred:  1,
-				paths:     []string{"/tmp/deferred.jsonl"},
-				deferOnly: true,
-			},
-			nil, nil, false, false, 0,
-		)
-		rootErr := watchBatchReconciliationError(
-			errors.New("root discovery failed"),
-			nil, []string{"/tmp/root"}, false, false, 0,
-		)
-		composed := composeWatchBatchErrors(pathErr, rootErr)
-		assert.False(t, watchBatchDeferOnlyError(composed),
-			"mixed defer-only and hard errors must not report defer-only")
-	})
+func TestComposedDeferOnlyAndHardErrorIsNotDeferOnly(t *testing.T) {
+	t.Parallel()
+	pathErr := watchBatchReconciliationError(
+		&incompleteReconciliationError{
+			deferred:  1,
+			paths:     []string{"/tmp/deferred.jsonl"},
+			deferOnly: true,
+		},
+		nil, nil, false, false, 0,
+	)
+	rootErr := watchBatchReconciliationError(
+		errors.New("root discovery failed"),
+		nil, []string{"/tmp/root"}, false, false, 0,
+	)
+	composed := composeWatchBatchErrors(pathErr, rootErr)
+	assert.False(t, filewatch.IsDeferOnly(composed),
+		"mixed defer-only and hard errors must not report defer-only")
 }
 
 func TestPollProviderRootsGroupedSettlesOrphanCodexForksAndPreservesHealthySnapshots(t *testing.T) {
@@ -303,7 +275,7 @@ func TestPollProviderRootsGroupedSettlesOrphanCodexForksAndPreservesHealthySnaps
 	// yet both roots keep their metadata snapshots.
 	err := f.engine.PollProviderRootsGrouped(t.Context(), groups, false)
 	require.Error(t, err)
-	assert.True(t, watchBatchDeferOnlyError(err))
+	assert.True(t, filewatch.IsDeferOnly(err))
 	require.EqualValues(t, 2, f.reconciled.Load())
 
 	// Pass 2 (nothing changed): metadata scan finds zero changes, reconciles zero
@@ -333,7 +305,7 @@ func TestPollProviderRootsGroupedSettlesOrphanCodexForksAndPreservesHealthySnaps
 	for i, child := range forkIDs {
 		id := "codex:" + child
 		assert.Equal(t, db.CurrentDataVersion(), f.database.GetSessionDataVersion(t.Context(), id))
-		assert.Equal(t, []string{fmt.Sprintf("child-%d", i)}, messageContents(t, f.database, id))
+		assert.Equal(t, []string{fmt.Sprintf("child-%d", i)}, syncfixture.MessageContents(t, f.database, id))
 	}
 }
 
@@ -367,7 +339,7 @@ func TestPollProviderRootsGroupedKeepsHealthyGroupSnapshotWhenAnotherGroupFails(
 	}
 	err := f.engine.PollProviderRootsGrouped(t.Context(), groups, false)
 	require.Error(t, err)
-	assert.False(t, watchBatchDeferOnlyError(err))
+	assert.False(t, filewatch.IsDeferOnly(err))
 	require.EqualValues(t, 2, f.reconciled.Load())
 
 	// On the next pass, claude must reuse its kept snapshot (0 reconciliations)
@@ -416,10 +388,10 @@ func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
 
 			// Initial pass discovers all unresolved forks and records them.
 			firstStats, firstErr := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: paths}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: paths}, nil, nil,
 			)
 			require.Error(t, firstErr)
-			assert.True(t, watchBatchDeferOnlyError(firstErr))
+			assert.True(t, filewatch.IsDeferOnly(firstErr))
 			assert.Equal(t, count, firstStats.Deferred)
 			assert.Equal(t, count, firstStats.Synced)
 
@@ -428,7 +400,7 @@ func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
 			// Steady-state pass: unchanged work stays 0 writes, 0 emits, 0 deferred
 			// regardless of orphan fork cardinality.
 			settledStats, settledErr := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: paths}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: paths}, nil, nil,
 			)
 			require.NoError(t, settledErr)
 			assert.Zero(t, settledStats.Synced)
@@ -441,13 +413,13 @@ func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
 			deletedPath := paths[0]
 			require.NoError(t, os.Remove(deletedPath))
 			_, delErr := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{deletedPath}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{deletedPath}}, nil, nil,
 			)
 			require.NoError(t, delErr)
 
-			waiters := engine.unresolvedCodexForks.waitersForParent(t.Context(), database, parent)
+			waiters := engine.writer.UnresolvedCodexForks.WaitersForParent(t.Context(), database, parent)
 			for _, w := range waiters {
-				assert.NotEqual(t, filepath.Clean(deletedPath), w.path,
+				assert.NotEqual(t, filepath.Clean(deletedPath), w.Path,
 					"deleted fork must be removed from unresolved waiter index")
 			}
 			assert.Len(t, waiters, count-1)
@@ -456,8 +428,11 @@ func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it changes the page size of the package.
 	requirePollChangeTimes(t)
+	pageSize := pollScanPageSize
+	pollScanPageSize = 2
+	t.Cleanup(func() { pollScanPageSize = pageSize })
 	const parent = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	const child = "019f43cc-4444-4444-8444-444444444444"
 	const ts = "2026-07-08T10:00:00Z"
@@ -470,7 +445,7 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 		deferOnly: true,
 	}
 	joined := fmt.Errorf("sync changed polled paths: %w", errors.Join(deferErr, errors.New("disk read failed")))
-	assert.False(t, watchBatchDeferOnlyError(joined))
+	assert.False(t, filewatch.IsDeferOnly(joined))
 
 	// End-to-end multi-page poll (> pollScanPageSize changed files):
 	// page 1 contains an unresolved Codex fork (defer-only), while page 2
@@ -485,8 +460,8 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 	// Seed an initial empty snapshot so the next poll takes the syncPollScanPaths path.
 	require.NoError(t, f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false))
 
-	// Create 1 orphan fork plus pollScanPageSize healthy files and 1 unreadable
-	// file sorting onto page 2.
+	// The orphan fork and one healthy file fill page 1. The unreadable file
+	// sorts onto page 2.
 	orphanPath := filepath.Join(codexRoot, "2026", "07", "08", "rollout-2026-07-08T00-00-00-"+child+".jsonl")
 	writeCodexRolloutFile(t, orphanPath, testjsonl.JoinJSONL(
 		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", ts),
@@ -497,14 +472,12 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 		testjsonl.CodexMsgJSON("assistant", "child answer", ts),
 		testjsonl.CodexTokenCountJSON(ts, 20, 5, 0),
 	), false)
-	for i := range pollScanPageSize {
-		id := fmt.Sprintf("11111111-1111-4111-8111-%012d", i)
-		p := filepath.Join(codexRoot, "2026", "07", "08", fmt.Sprintf("rollout-2026-07-08T01-%02d-%02d-%s.jsonl", i/60, i%60, id))
-		writeCodexRolloutFile(t, p, testjsonl.JoinJSONL(
-			testjsonl.CodexSessionMetaJSON(id, "/work/project", "user", ts),
-			testjsonl.CodexMsgJSON("assistant", "ok", ts),
-		), false)
-	}
+	const healthyID = "11111111-1111-4111-8111-111111111111"
+	healthyPath := filepath.Join(codexRoot, "2026", "07", "08", "rollout-2026-07-08T01-00-00-"+healthyID+".jsonl")
+	writeCodexRolloutFile(t, healthyPath, testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(healthyID, "/work/project", "user", ts),
+		testjsonl.CodexMsgJSON("assistant", "ok", ts),
+	), false)
 	const failingID = "99999999-9999-4999-8999-999999999999"
 	failingPath := filepath.Join(codexRoot, "2026", "07", "09", "rollout-2026-07-09T23-59-59-"+failingID+".jsonl")
 	writeCodexRolloutFile(t, failingPath, testjsonl.JoinJSONL(
@@ -519,7 +492,7 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 
 	err := f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false)
 	require.Error(t, err)
-	assert.False(t, watchBatchDeferOnlyError(err))
+	assert.False(t, filewatch.IsDeferOnly(err))
 	key := pollScanKey{parser.AgentCodex, filepath.Clean(codexRoot)}
 	f.engine.pollScans.mu.Lock()
 	snapshotLen := len(f.engine.pollScans.snapshots[key])
@@ -530,7 +503,7 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 	// Fix the unreadable file and confirm the next poll syncs it.
 	require.NoError(t, os.Chmod(failingPath, 0o600))
 	require.NoError(t, f.engine.PollProviderRootsGrouped(t.Context(), []ProviderRootsGroup{group}, false))
-	assert.Equal(t, []string{"recovered session"}, messageContents(t, f.database, "codex:"+failingID),
+	assert.Equal(t, []string{"recovered session"}, syncfixture.MessageContents(t, f.database, "codex:"+failingID),
 		"previously failed page-2 session must sync after error clears")
 }
 
@@ -570,8 +543,8 @@ func TestPollProviderRootsGroupedWakesCrossRootCodexForkDuringScopedReconciliati
 	// Pass 1: discovers both roots, stores unresolved fork in liveRoot, keeps snapshots.
 	err := f.engine.PollProviderRootsGrouped(t.Context(), groups, false)
 	require.Error(t, err)
-	assert.True(t, f.engine.isSettledUnresolvedCodexForkOnlyError(err))
-	assert.Equal(t, []string{"replayed parent answer", "child answer"}, messageContents(t, f.database, childID))
+	assert.True(t, f.engine.files.IsSettledUnresolvedCodexForkOnlyError(err))
+	assert.Equal(t, []string{"replayed parent answer", "child answer"}, syncfixture.MessageContents(t, f.database, childID))
 
 	// Simultaneously add parent rollout to archivedRoot AND remove transientPath
 	// from archivedRoot so PollProviderRootsGrouped runs scoped reconciliation
@@ -588,7 +561,7 @@ func TestPollProviderRootsGroupedWakesCrossRootCodexForkDuringScopedReconciliati
 	require.NoError(t, f.engine.PollProviderRootsGrouped(t.Context(), groups, false))
 	assert.Equal(t, db.CurrentDataVersion(), f.database.GetSessionDataVersion(t.Context(), childID),
 		"cross-root waiting fork in liveRoot must resolve when parent appears during scoped archivedRoot reconciliation")
-	assert.Equal(t, []string{"child answer"}, messageContents(t, f.database, childID))
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, f.database, childID))
 	usage, err := f.database.GetSessionUsage(t.Context(), childID, true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)
@@ -604,7 +577,7 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 	})
 	t.Cleanup(engine.Close)
 
-	// A defer-only retry for a path not tracked in unresolvedCodexForks (for
+	// A defer-only retry for a path not tracked in UnresolvedCodexForks (for
 	// example, a fork invalidated by finishCodexParentInventoryBatch after a
 	// parent revert page appeared, or a non-Codex deferred source) must NOT
 	// keep poll snapshots.
@@ -613,15 +586,15 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 		paths:     []string{"/tmp/codex-parent-inventory-changed.jsonl"},
 		deferOnly: true,
 	}
-	assert.True(t, watchBatchDeferOnlyError(untracked))
-	assert.False(t, engine.isSettledUnresolvedCodexForkOnlyError(untracked))
+	assert.True(t, filewatch.IsDeferOnly(untracked))
+	assert.False(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(untracked))
 
 	// Overflowed defer-only retries must also avoid keeping snapshots on pass 1.
 	const trackedPath = "/tmp/tracked-orphan-fork.jsonl"
-	engine.unresolvedCodexForks.record(
-		verifiedSourceKey{agent: parser.AgentCodex, path: trackedPath},
-		verifiedSourceSignature{size: 10, mtime: 100},
-		engine.unresolvedCodexForks.currentEpoch(),
+	engine.writer.UnresolvedCodexForks.Record(
+		sessionwrite.VerifiedSourceKey{Agent: parser.AgentCodex, Path: trackedPath},
+		sessionwrite.VerifiedSourceSignature{Size: 10, Mtime: 100},
+		engine.writer.UnresolvedCodexForks.CurrentEpoch(),
 		"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 		"codex:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 		100,
@@ -631,7 +604,7 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 		paths:     []string{trackedPath},
 		deferOnly: true,
 	}
-	assert.True(t, engine.isSettledUnresolvedCodexForkOnlyError(trackedErr))
+	assert.True(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(trackedErr))
 
 	overflowErr := &incompleteReconciliationError{
 		deferred:  2,
@@ -639,12 +612,12 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 		overflow:  true,
 		deferOnly: true,
 	}
-	assert.False(t, engine.isSettledUnresolvedCodexForkOnlyError(overflowErr))
+	assert.False(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(overflowErr))
 
 	// Invalidating the fork (as finishCodexParentInventoryBatch does when a
 	// parent revert page appears mid-batch) immediately rejects snapshot reuse.
-	engine.unresolvedCodexForks.invalidate(verifiedSourceKey{agent: parser.AgentCodex, path: trackedPath})
-	assert.False(t, engine.isSettledUnresolvedCodexForkOnlyError(trackedErr))
+	engine.writer.UnresolvedCodexForks.Invalidate(sessionwrite.VerifiedSourceKey{Agent: parser.AgentCodex, Path: trackedPath})
+	assert.False(t, engine.files.IsSettledUnresolvedCodexForkOnlyError(trackedErr))
 }
 
 func TestDeferOnlyLostEventsRetryClearsLostEventsFlag(t *testing.T) {
@@ -662,7 +635,7 @@ func TestDeferOnlyLostEventsRetryClearsLostEventsFlag(t *testing.T) {
 		deferOnly: true,
 	}
 	err := watchBatchReconciliationError(cause, nil, []string{root}, true, true, 0)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.False(t, retry.WatchRetryBatch().LostEvents,
 		"defer-only retry after lost-events recovery must not re-force overflow recovery")
@@ -716,11 +689,11 @@ func TestAppendWaitingCodexForkPathsHandlesRemovedParentBeforeReplacement(t *tes
 
 	// Record and settle the orphan fork.
 	_, firstErr := engine.SyncWatchBatchThenRun(
-		t.Context(), WatchBatch{Paths: []string{childPath}}, nil, nil,
+		t.Context(), filewatch.WatchBatch{Paths: []string{childPath}}, nil, nil,
 	)
 	require.Error(t, firstErr)
 	_, secondErr := engine.SyncWatchBatchThenRun(
-		t.Context(), WatchBatch{Paths: []string{childPath}}, nil, nil,
+		t.Context(), filewatch.WatchBatch{Paths: []string{childPath}}, nil, nil,
 	)
 	require.NoError(t, secondErr)
 
@@ -735,13 +708,13 @@ func TestAppendWaitingCodexForkPathsHandlesRemovedParentBeforeReplacement(t *tes
 
 	_, wakeErr := engine.SyncWatchBatchThenRun(
 		t.Context(),
-		WatchBatch{Paths: []string{removedParentPath, replacementParentPath}},
+		filewatch.WatchBatch{Paths: []string{removedParentPath, replacementParentPath}},
 		nil, nil,
 	)
 	require.NoError(t, wakeErr)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), childID),
 		"nonexistent parent path earlier in the batch must not block wake-up from its replacement")
-	assert.Equal(t, []string{"child answer"}, messageContents(t, database, childID))
+	assert.Equal(t, []string{"child answer"}, syncfixture.MessageContents(t, database, childID))
 	usage, err := database.GetSessionUsage(t.Context(), childID, true)
 	require.NoError(t, err)
 	require.NotNil(t, usage)

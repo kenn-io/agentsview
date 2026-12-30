@@ -27,7 +27,7 @@ func (db *DB) GetMachineAliases(ctx context.Context) (map[string]string, error) 
 }
 
 func (db *DB) getMachineMetadata(ctx context.Context, prefix string) (map[string]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT key, value FROM pg_sync_state
 		WHERE key LIKE ? ESCAPE '\'`, strings.ReplaceAll(prefix, "_", "\\_")+"%")
 	if err != nil {
@@ -56,8 +56,31 @@ func CanonicalMachineFilter(machine string, aliases map[string]string) string {
 	return strings.Join(machines, ",")
 }
 
+// MachineStore reads the names and identities that machine filters accept.
+type MachineStore interface {
+	GetMachineLabels(ctx context.Context) (map[string]string, error)
+	GetMachineAliases(ctx context.Context) (map[string]string, error)
+	GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error)
+	GetMachines(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]string, error)
+}
+
+// localIdentityReader is a store that may record this machine's identity. Only
+// the local archive does.
+type localIdentityReader interface {
+	RecordedInstallationIdentity(ctx context.Context) (string, error)
+}
+
+// RecordedInstallationIdentity returns the machine key that owns the archive's
+// local sessions, or "" when none is recorded.
+func (db *DB) RecordedInstallationIdentity(ctx context.Context) (string, error) {
+	var identity string
+	err := db.Reader().QueryRowContext(ctx, `SELECT COALESCE(
+			(SELECT value FROM pg_sync_state WHERE key = ?), '')`, artifactLocalInstallationStateKey).Scan(&identity)
+	return identity, err
+}
+
 // ResolveMachineAliases resolves aliases without requiring sessions for a key.
-func ResolveMachineAliases(ctx context.Context, store Store, machine string) (string, error) {
+func ResolveMachineAliases(ctx context.Context, store MachineStore, machine string) (string, error) {
 	if machine == "" {
 		return "", nil
 	}
@@ -68,7 +91,7 @@ func ResolveMachineAliases(ctx context.Context, store Store, machine string) (st
 	return CanonicalMachineFilter(machine, aliases), nil
 }
 
-func machineFilterAliases(ctx context.Context, store Store) (map[string]string, error) {
+func machineFilterAliases(ctx context.Context, store MachineStore) (map[string]string, error) {
 	aliases, err := store.GetMachineAliases(ctx)
 	if err != nil {
 		return nil, err
@@ -76,11 +99,9 @@ func machineFilterAliases(ctx context.Context, store Store) (map[string]string, 
 	return localMachineAlias(ctx, store, aliases)
 }
 
-func localMachineAlias(ctx context.Context, store Store, aliases map[string]string) (map[string]string, error) {
-	if local, ok := store.(*DB); ok {
-		var identity string
-		err := local.getReader().QueryRowContext(ctx, `SELECT COALESCE(
-			(SELECT value FROM pg_sync_state WHERE key = ?), '')`, artifactLocalInstallationStateKey).Scan(&identity)
+func localMachineAlias(ctx context.Context, store MachineStore, aliases map[string]string) (map[string]string, error) {
+	if local, ok := store.(localIdentityReader); ok {
+		identity, err := local.RecordedInstallationIdentity(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("reading local installation identity: %w", err)
 		}
@@ -111,7 +132,7 @@ func (e *MachineFilterError) Error() string {
 }
 
 // ResolveMachineFilter accepts aliases, exact IDs, and unique display labels.
-func ResolveMachineFilter(ctx context.Context, store Store, machine string) (string, error) {
+func ResolveMachineFilter(ctx context.Context, store MachineStore, machine string) (string, error) {
 	machine = strings.TrimSpace(machine)
 	if machine == "" {
 		return "", nil
@@ -153,9 +174,9 @@ func keepMachineList(parts []string, known map[string]bool) bool {
 }
 
 // ResolveMachineFilterWithMetadata reuses labels and aliases already read for a catalog response.
-func ResolveMachineFilterWithMetadata(ctx context.Context, store Store, machine string, labels, aliases map[string]string) (string, error) {
+func ResolveMachineFilterWithMetadata(ctx context.Context, store MachineStore, machine string, labels, aliases map[string]string) (string, error) {
 	machine = strings.TrimSpace(machine)
-	parts := splitCSV(CanonicalMachineFilter(machine, aliases))
+	parts := SplitCSV(CanonicalMachineFilter(machine, aliases))
 	known := knownMachineIDs(labels, aliases)
 	// Confirm identities absent from metadata against retained session rows.
 	var unconfirmed []string

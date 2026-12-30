@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -58,7 +59,7 @@ func TestWatchStartupUsesConfiguredWorktreeMappings(t *testing.T) {
 					cfg.DisabledAgents = append(cfg.DisabledAgents, def.Type)
 				}
 			}
-			database, err := openDB(ctx, cfg)
+			database, err := daemonctl.OpenDB(ctx, cfg)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			owner := localArchiveWriteBackend{appCfg: cfg, database: database}

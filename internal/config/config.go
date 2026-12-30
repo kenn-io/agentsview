@@ -1250,8 +1250,6 @@ func (a ArchiveContent) UsageOnly() bool {
 // The SSH transport takes no URL or Token and uses Destination, or Host when
 // Destination is empty, as the ssh destination. A zero/empty Interval disables
 // periodic remote sync for this host.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type RemoteHost struct {
 	Host      string          `toml:"host" json:"host"`
 	Transport RemoteTransport `toml:"transport,omitempty" json:"transport,omitempty"`
@@ -1570,18 +1568,6 @@ func (c Config) ResolveDirs(agent parser.AgentType) []string {
 	return c.ConfiguredDirs(agent)
 }
 
-// LocalProviderFactories returns the provider set used for local filesystem
-// ingestion. Remote import and export deliberately use the full registry.
-func (c Config) LocalProviderFactories() []parser.ProviderFactory {
-	factories := parser.ProviderFactories()
-	for i, factory := range factories {
-		factories[i] = parser.ConfigureProviderFactory(factory, c.ProviderMetadata[factory.Definition().Type])
-	}
-	return slices.DeleteFunc(factories, func(factory parser.ProviderFactory) bool {
-		return c.AgentDisabled(factory.Definition().Type)
-	})
-}
-
 func NormalizeDisabledAgents(
 	values []string,
 ) ([]parser.AgentType, error) {
@@ -1786,6 +1772,23 @@ func (l Loader) Default() (Config, error) {
 		if def.Type == parser.AgentEvener {
 			if stateHome := l.env.Get("XDG_STATE_HOME"); filepath.IsAbs(stateHome) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
+			}
+		}
+		// Alma's folder follows XDG_CONFIG_HOME on Linux and APPDATA on
+		// Windows, as Electron's does. On macOS this is already the default.
+		if def.Type == parser.AgentAlma {
+			if configDir, err := l.env.ConfigDir(); err == nil && filepath.IsAbs(configDir) {
+				standard := ".config/alma"
+				if runtime.GOOS == "windows" {
+					standard = "AppData/Roaming/alma"
+				}
+				if i := slices.Index(def.DefaultDirs, standard); i >= 0 && runtime.GOOS != "darwin" {
+					dirs[i] = filepath.Join(configDir, "alma")
+				}
+			}
+			// The server without a desktop app keeps its data here instead.
+			if dataHome := l.env.Get("XDG_DATA_HOME"); filepath.IsAbs(dataHome) {
+				dirs[slices.Index(def.DefaultDirs, ".local/share/alma")] = filepath.Join(dataHome, "alma")
 			}
 		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
@@ -2197,6 +2200,10 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 	}
 	if envSet {
 		c.RawSync.Hosted = envHosted
+	}
+	// The variable only opts out, so it cannot undo an opt-out in the file.
+	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v == "1" || v == "true" {
+		c.DisableUpdateCheck = true
 	}
 	return nil
 }
@@ -3066,6 +3073,12 @@ func (c *Config) writeConfigValue(key string, value any) error {
 
 // editConfig runs under the caller's config lock.
 func (c *Config) editConfig(change func(map[string]any) error) error {
+	return c.editConfigFile(false, change)
+}
+
+// A new inline secret must be private from the moment the file is replaced,
+// even if the previous config was readable by other users.
+func (c *Config) editConfigFile(private bool, change func(map[string]any) error) error {
 	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("reading config file: %w", err)
@@ -3074,7 +3087,12 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := writeConfigFileAtomically(c.configPath(), edited); err != nil {
+	if private {
+		err = atomicfile.WriteFile(c.configPath(), edited, atomicfile.WithFollowLink(), atomicfile.WithPrivate())
+	} else if !bytes.Equal(data, edited) {
+		err = writeConfigFileAtomically(c.configPath(), edited)
+	}
+	if err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
@@ -3204,9 +3222,6 @@ func (c *Config) loadEnv() {
 		"CURSOR_ADMIN_USER_ID",
 	); v != "" {
 		c.CursorAdminUserID = v
-	}
-	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v != "" {
-		c.DisableUpdateCheck = v == "1" || v == "true"
 	}
 	if v := c.env.Get("AGENTSVIEW_ARCHIVE_CONTENT"); v != "" {
 		if policy, err := ParseArchiveContent(v); err == nil {
@@ -3705,9 +3720,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): %s keeps its sessions in the AgentsView data directory and takes no session_sources entry", entry, agent, agent))
 			continue
 		}
-		factory, hasFactory := parser.ProviderFactoryByType(agent)
-		if !hasFactory ||
-			factory.Capabilities().Source.DiscoverSources != parser.CapabilitySupported {
+		if parser.ProviderMigrationModes()[agent] == parser.ProviderMigrationImportOnly {
 			problems = append(problems,
 				fmt.Sprintf("entry %d (%s): session_sources requires a discoverable filesystem provider; %s is import-only", entry, agent, agent))
 			continue
@@ -5168,7 +5181,7 @@ func (c *Config) VectorExplicitlyDisabled() (bool, error) {
 
 // SharedVectorSetup returns an in-memory setup when the current settings
 // permit it: the named server when one is given, else the built-in server.
-func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, error) {
+func (c *Config) SharedVectorSetup(named *embedlocal.Server, turnOn bool) (Config, bool, error) {
 	var candidate Config
 	eligible := false
 	err := c.withConfigLock(func() error {
@@ -5176,11 +5189,11 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if err != nil {
 			return err
 		}
-		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel) {
+		if !turnOn && (c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel)) {
 			return nil
 		}
 		section, _ := existing["vector"].(map[string]any)
-		if enabled, ok := section["enabled"].(bool); ok && !enabled {
+		if enabled, ok := section["enabled"].(bool); !turnOn && ok && !enabled {
 			return nil
 		}
 		embeddings, _ := section["embeddings"].(map[string]any)
@@ -5222,6 +5235,30 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		return nil
 	})
 	return candidate, eligible, err
+}
+
+// SetVectorDisabled saves an explicit opt-out or removes it to follow the shared choice.
+func (c *Config) SetVectorDisabled(disabled bool) error {
+	return c.withConfigLock(func() error {
+		if !disabled {
+			// Don't overwrite a saved on choice made during setup.
+			off, err := c.VectorExplicitlyDisabled()
+			if err != nil || !off {
+				return err
+			}
+		}
+		existing, _, err := c.vectorSetupCandidate(func(section map[string]any) {
+			if disabled {
+				section["enabled"] = false
+			} else {
+				delete(section, "enabled")
+			}
+		})
+		if err != nil {
+			return err
+		}
+		return c.writeConfigValue("vector", existing["vector"])
+	})
 }
 
 // SaveVectorSetup records the selected action while keeping omitted defaults omitted.

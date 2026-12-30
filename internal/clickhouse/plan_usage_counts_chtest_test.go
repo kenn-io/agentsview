@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -45,7 +46,7 @@ func TestPlanUsageCountsReadOnlyPlanSessions(t *testing.T) {
 	ctx := chdriver.Context(t.Context(), chdriver.WithProgress(func(p *chdriver.Progress) {
 		read.Add(p.Rows)
 	}))
-	counts, err := store.GetPlanUsageSessionCounts(ctx, db.UsageFilter{Timezone: "UTC"})
+	counts, err := store.GetPlanUsageSessionCounts(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 1, counts.PlanOnly, "beta has plan usage and no usage events")
 	require.Positive(t, read.Load(), "the server must report progress, or the bound below proves nothing")

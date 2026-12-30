@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/poller"
@@ -47,7 +48,7 @@ func newCodexCloudSyncer(
 		),
 		NoSync:    cfg.NoSync,
 		ReadLogin: codexcloud.ReadLogin,
-		Version:   version,
+		Version:   buildinfo.Version,
 		Log:       log.Default(),
 	}
 }

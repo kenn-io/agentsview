@@ -72,7 +72,9 @@
       aria-label={m.call_row_toggle_subagent_calls()}
       aria-expanded={isSubagentExpanded}
       onclick={handleChevronClick}
-    >▸</button>
+    >
+      ▸
+    </button>
   {:else}
     <span class="chev spacer">▸</span>
   {/if}
@@ -94,15 +96,12 @@
     <span class="cbar-wrap">
       <span
         class="cbar"
-        style="width: {call.duration_ms == null || call.duration_ms <= 0 ? 0 : barWidthPct}%; background: {categoryToken(call.category)}"
+        style="width: {call.duration_ms == null || call.duration_ms <= 0
+          ? 0
+          : barWidthPct}%; background: {categoryToken(call.category)}"
       ></span>
     </span>
-    <span
-      class="cd"
-      class:slow={isSlow}
-      class:live={isLiveRow}
-      class:muted={!isSlow && !isLiveRow}
-    >
+    <span class="cd" class:slow={isSlow} class:live={isLiveRow} class:muted={!isSlow && !isLiveRow}>
       {durationLabel}
     </span>
   {/if}

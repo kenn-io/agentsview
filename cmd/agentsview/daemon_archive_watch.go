@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 )
 
 const (
@@ -103,7 +104,7 @@ func watchArchiveOwner(
 }
 
 func watchDaemonArchive(
-	ctx context.Context, tr transport, token string, notify func(),
+	ctx context.Context, tr daemonctl.Transport, token string, notify func(),
 ) error {
 	api, err := apiclient.NewHTTPClient(tr.URL, token, &http.Client{Timeout: 0})
 	if err != nil {

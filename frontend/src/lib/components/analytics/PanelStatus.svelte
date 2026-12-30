@@ -17,7 +17,12 @@
 <!-- A dashboard panel's own load state, so one failed panel never blanks
      the others. A failed retry keeps the error until a load succeeds. -->
 {#if error}
-  <LoadError class="panel-status-error" message={error} onRetry={pending ? undefined : onRetry} telemetry="analytics" />
+  <LoadError
+    class="panel-status-error"
+    message={error}
+    onRetry={pending ? undefined : onRetry}
+    telemetry="analytics"
+  />
 {:else if !hasData}
   <LoadingState align="center" label={loadingLabel} />
 {/if}

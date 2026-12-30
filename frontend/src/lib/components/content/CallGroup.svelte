@@ -45,7 +45,8 @@
   <div class="cg-members">
     <div class="cg-header">
       <span class="cg-h-label">
-        {m.call_group_parallel_label()} · {m.call_group_parallel_call_count({
+        {m.call_group_parallel_label()} ·
+        {m.call_group_parallel_call_count({
           count: calls.length,
           countLabel: formatCount(calls.length),
         })}
@@ -61,8 +62,9 @@
         isSlow={isSlow ? isSlow(call) : false}
         {expandable}
         {showTiming}
-        isSubagentExpanded={call.subagent_session_id != null &&
-          expandedSubagentIds.has(call.subagent_session_id)}
+        isSubagentExpanded={
+          call.subagent_session_id != null && expandedSubagentIds.has(call.subagent_session_id)
+        }
         onClick={() => onCallClick(call)}
         onChevronClick={() => onSubagentExpand(call)}
       />

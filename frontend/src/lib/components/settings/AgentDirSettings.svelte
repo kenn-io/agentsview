@@ -50,9 +50,7 @@
     if (providerSaving || settings.saving || settings.readOnly) return;
 
     const confirmed = [...settings.disabledAgents];
-    const next = enabled
-      ? confirmed.filter((agent) => agent !== id)
-      : [...confirmed, id];
+    const next = enabled ? confirmed.filter((agent) => agent !== id) : [...confirmed, id];
     pendingDisabledAgents = next;
     providerSaving = true;
     saveError = null;
@@ -116,11 +114,7 @@
   /** Saves one agent's whole scan-folder list, or with `null` returns it
    *  to the built-in folders. A refusal shows the server's reason beside
    *  `field` when given, else below the list. */
-  async function saveScanDirs(
-    id: string,
-    next: string[] | null,
-    field?: string,
-  ): Promise<boolean> {
+  async function saveScanDirs(id: string, next: string[] | null, field?: string): Promise<boolean> {
     if (busy()) return false;
     scanSaving = id;
     saveError = null;
@@ -237,8 +231,11 @@
           {/if}
           {#if provider.scan_dirs_state === "env"}
             {#each provider.scan_dirs as dir (dir)}
-              <code class="provider-path">{#each pathSegments(dir) as seg, i (i)}<span
-                    class="provider-path-seg">{seg}</span><wbr />{/each}</code>
+              <code class="provider-path">
+                {#each pathSegments(dir) as seg, i (i)}
+                  <span class="provider-path-seg">{seg}</span><wbr />
+                {/each}
+              </code>
             {/each}
             <p class="provider-scan-hint">{m.settings_scan_dirs_env_hint()}</p>
           {:else}
@@ -246,22 +243,23 @@
               {@const key = scanKey(provider.id, dir)}
               <div class="provider-home provider-scan-row">
                 {#key fieldRevision[key]}
-                <TextInput
-                  size="md"
-                  block
-                  disabled={busy()}
-                  invalid={fieldError?.key === key}
-                  ariaLabel={m.settings_scan_dirs_input_aria({
-                    provider: provider.display_name,
-                    dir,
-                  })}
-                  value={scanDrafts[key] ?? dir}
-                  oninput={(value) => setScanDraft(key, value)}
-                  onblur={() => void commitScanEdit(provider, dir)}
-                  onkeydown={(e) => {
-                    if (e.key === "Enter" && !isComposingKey(e)) void commitScanEdit(provider, dir);
-                  }}
-                />
+                  <TextInput
+                    size="md"
+                    block
+                    disabled={busy()}
+                    invalid={fieldError?.key === key}
+                    ariaLabel={m.settings_scan_dirs_input_aria({
+                      provider: provider.display_name,
+                      dir,
+                    })}
+                    value={scanDrafts[key] ?? dir}
+                    oninput={(value) => setScanDraft(key, value)}
+                    onblur={() => void commitScanEdit(provider, dir)}
+                    onkeydown={(e) => {
+                      if (e.key === "Enter" && !isComposingKey(e))
+                        void commitScanEdit(provider, dir);
+                    }}
+                  />
                 {/key}
                 <IconButton
                   {@attach keepScanFocus}
@@ -320,8 +318,11 @@
             <span class="provider-homes-title"><code>session_sources</code></span>
             {#each provider.session_sources as source}
               <div class="provider-home">
-                <code class="provider-path">{#each pathSegments(source.dir) as seg, i (i)}<span
-                      class="provider-path-seg">{seg}</span><wbr />{/each}</code>
+                <code class="provider-path">
+                  {#each pathSegments(source.dir) as seg, i (i)}
+                    <span class="provider-path-seg">{seg}</span><wbr />
+                  {/each}
+                </code>
                 {#if source.machine}<span class="provider-homes-hint">{source.machine}</span>{/if}
               </div>
             {/each}
@@ -334,8 +335,11 @@
             </span>
             {#each provider.homes as home (home)}
               <div class="provider-home">
-                <code class="provider-path">{#each pathSegments(home) as seg, i (i)}<span
-                      class="provider-path-seg">{seg}</span><wbr />{/each}</code>
+                <code class="provider-path">
+                  {#each pathSegments(home) as seg, i (i)}
+                    <span class="provider-path-seg">{seg}</span><wbr />
+                  {/each}
+                </code>
                 <IconButton
                   size="sm"
                   disabled={busy()}
@@ -365,7 +369,8 @@
                   homeDrafts[provider.id] = value;
                 }}
                 onkeydown={(e) => {
-                  if (e.key === "Enter" && !isComposingKey(e)) void addHome(provider.id, provider.homes);
+                  if (e.key === "Enter" && !isComposingKey(e))
+                    void addHome(provider.id, provider.homes);
                 }}
               />
               <Button

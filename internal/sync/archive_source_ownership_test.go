@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -28,7 +29,7 @@ func TestClaudeExcludedBranchConflictPreservesExistingSessions(t *testing.T) {
 					ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
 				}}
 				require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-				require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{{Provenance: owner, Target: "target"}}))
+				require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: owner, Target: "target"}}))
 				for _, native := range []string{"forked", "forked-i", "forked-probe"} {
 					var provenance *db.ArchiveSessionProvenance
 					if native == "forked-probe" && conflict == "ownership" {
@@ -117,7 +118,7 @@ func TestAttachedClaudeDAGCollisionPreservesExistingSessions(t *testing.T) {
 				other := incoming
 				other.Source.SourceKey, other.ManifestID = "other", "other-manifest"
 				require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-				require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{
+				require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{
 					{Provenance: incoming, Target: "target"}, {Provenance: other, Target: "target"},
 				}))
 				for _, native := range []string{"forked", "forked-i"} {
@@ -202,7 +203,7 @@ func TestOrdinarySourceCannotReplaceAttachedHistory(t *testing.T) {
 				NativeSessionID: "owned",
 			}
 			require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-			require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{{Provenance: provenance.ArchiveSourceProvenance, Target: "target"}}))
+			require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: provenance.ArchiveSourceProvenance, Target: "target"}}))
 			_, err := database.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
 				Session:         db.Session{ID: id, Project: "archived", Machine: device, Agent: "claude", FilePath: new("archive://source/owned.jsonl")},
 				Messages:        []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "retained attached history"}},

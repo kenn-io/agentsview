@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/pricing/catalog"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // OpenRouterModelsMetaKey names the pricing_meta entry that holds the JSON
@@ -21,12 +23,6 @@ func FetchOpenRouterPricingContext(
 	ctx context.Context,
 ) ([]ModelPricing, error) {
 	return catalog.FetchOpenRouterPricingContext(ctx)
-}
-
-// ParseOpenRouterPricing parses the OpenRouter /models JSON into
-// ModelPricing entries. See catalog.ParseOpenRouterPricing.
-func ParseOpenRouterPricing(data []byte) ([]ModelPricing, error) {
-	return catalog.ParseOpenRouterPricing(data)
 }
 
 // Catalog is one refresh result from the GenAI Prices, LiteLLM, and OpenRouter
@@ -190,11 +186,11 @@ func ShadowedPatterns(catalog, candidates []string) []string {
 
 // EncodeOpenRouterModels renders an ownership list as the stored value.
 func EncodeOpenRouterModels(patterns []string) string {
-	if patterns == nil {
-		patterns = []string{}
+	quoted := make([]string, len(patterns))
+	for i, pattern := range patterns {
+		quoted[i] = stringutil.QuoteJSON(pattern)
 	}
-	encoded, _ := json.Marshal(patterns) // a []string always encodes
-	return string(encoded)
+	return "[" + strings.Join(quoted, ",") + "]"
 }
 
 // DecodeOpenRouterModels parses a value written by

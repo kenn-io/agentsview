@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -73,7 +73,7 @@ func scanMarkers(t *testing.T, store *Store, ids []string) []int {
 	ctx := t.Context()
 	versionColumn, err := sessionVersionColumnPG(ctx, store.pg)
 	require.NoError(t, err)
-	rows := make([]db.SignalRow, len(ids))
+	rows := make([]analyticsdb.SignalRow, len(ids))
 	for i, id := range ids {
 		rows[i].ID = id
 	}

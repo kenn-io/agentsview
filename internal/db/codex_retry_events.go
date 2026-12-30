@@ -13,7 +13,7 @@ import (
 
 func (d *DB) CodexRetryCursor(ctx context.Context, sourceKey string) (parser.CodexRetryLogCursor, error) {
 	var cursor parser.CodexRetryLogCursor
-	err := d.getReader().QueryRowContext(ctx, `SELECT row_id, ts, ts_nanos FROM codex_retry_cursors WHERE source_key = ?`, sourceKey).
+	err := d.Reader().QueryRowContext(ctx, `SELECT row_id, ts, ts_nanos FROM codex_retry_cursors WHERE source_key = ?`, sourceKey).
 		Scan(&cursor.ID, &cursor.Seconds, &cursor.Nanos)
 	if errors.Is(err, sql.ErrNoRows) {
 		return cursor, nil
@@ -30,12 +30,12 @@ func (d *DB) SaveCodexRetryPage(
 	ctx context.Context, sourceKey, sessionPrefix string, events []parser.CodexRetryLogEvent,
 	cursor *parser.CodexRetryLogCursor, allowsCwd func(string) bool,
 ) (awaitsRollout bool, err error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 	if d.ArchiveContent().OmitsToolContent() {
 		return false, nil
 	}
-	tx, err := d.getWriter().Begin(ctx)
+	tx, err := d.Writer().Begin(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -148,7 +148,7 @@ func (d *DB) hasCodexRetryEvents(ctx context.Context) (bool, error) {
 	}
 	// Direct reads also work on archives created before diagnostics existed.
 	var exists bool
-	err := d.getReader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'codex_retry_events')`).Scan(&exists)
+	err := d.Reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'codex_retry_events')`).Scan(&exists)
 	return exists, err
 }
 
@@ -159,14 +159,14 @@ func (d *DB) ListCodexRetryEvents(ctx context.Context, filter CodexRetryFilter) 
 		return out, err
 	}
 	if filter.SessionID == "" {
-		release, err := d.acquireBulkRead(ctx)
+		release, err := d.AcquireBulkRead(ctx)
 		if err != nil {
 			return nil, err
 		}
 		defer release()
 	}
 	where, args := filter.queryArgs()
-	rows, err := d.getReader().QueryContext(ctx, `
+	rows, err := d.Reader().QueryContext(ctx, `
 		SELECT e.session_id, e.turn_id, e.event_at_ns, e.retries, e.max_retries, e.wait_ns, e.reason
 		FROM codex_retry_events e WHERE `+where+`
 		ORDER BY e.event_at_ns DESC, e.session_id, e.event_key LIMIT ?`, args...)
@@ -192,13 +192,13 @@ func (d *DB) SummarizeCodexRetryEvents(ctx context.Context, filter CodexRetryFil
 	if err != nil || !ok {
 		return out, err
 	}
-	release, err := d.acquireBulkRead(ctx)
+	release, err := d.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	where, args := filter.queryArgs()
-	rows, err := d.getReader().QueryContext(ctx, `
+	rows, err := d.Reader().QueryContext(ctx, `
 		SELECT e.reason, COUNT(*) AS count, SUM(e.wait_ns) FROM codex_retry_events e WHERE `+where+`
 		GROUP BY e.reason ORDER BY count DESC, e.reason LIMIT ?`, args...)
 	if err != nil {
@@ -215,8 +215,8 @@ func (d *DB) SummarizeCodexRetryEvents(ctx context.Context, filter CodexRetryFil
 	return out, rows.Err()
 }
 
-func copyCodexRetryStateTx(ctx context.Context, tx *sql.Tx) error {
-	if !oldDBHasTable(ctx, tx, "codex_retry_events") {
+func CopyCodexRetryStateTx(ctx context.Context, tx *sql.Tx) error {
+	if !OldDBHasTable(ctx, tx, "codex_retry_events") {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `

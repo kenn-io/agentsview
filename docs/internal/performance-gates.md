@@ -82,11 +82,11 @@ runner noise and fail loudly:
   `TestWatcherSustainedWritesProgress`,
   `TestWatcherContinuesIntakeDuringCallback`, and
   `TestWatcherOverflowRunsFullSyncThenRetainsLaterBatch`
-  (`internal/sync/watcher_test.go`) — watcher callbacks remain throttled and
+  (`internal/filewatch/watcher_test.go`) — watcher callbacks remain throttled and
   serialized, sustained writes make progress, event intake continues during a
   sync, and an event storm becomes a bounded full rescan.
 - `TestDarwinWatcherNativeDropReconcilesOnlyThatRoot`
-  (`internal/sync/watcher_darwin_test.go`, macOS only) — a dropped FSEvents
+  (`internal/filewatch/watcher_darwin_test.go`, macOS only) — a dropped FSEvents
   batch, or a storm of them, on one root reconciles only that root. It
   registers no polling obligation, closes or recreates no stream, and every
   root keeps delivering native events. Event-dependent trust is revoked before
@@ -109,23 +109,24 @@ runner noise and fail loudly:
   warm/cold parsing remains equivalent at safe offsets.
 - `TestCodexForkInventoryFindsNewAndMovedPages` and
   `TestCodexForkInventoryChangedDayTracksAddedAndRemovedPage`
-  (`internal/parser`) — page creation and archival moves refresh the inventory
-  through directory identity and modification time.
-  `BenchmarkCodexForkParentInventory` and `BenchmarkCodexForkInventoryChangedDay`
-  measure unchanged-file allocations (measured manually, outside
-  `BENCH_GATE_PACKAGES`).
+  (`internal/parser/codex`) — page creation and archival moves refresh the
+  inventory through directory identity and modification time.
+  `BenchmarkCodexForkParentInventory` and
+  `BenchmarkCodexForkInventoryChangedDay` measure unchanged-file allocations
+  (measured manually, outside `BENCH_GATE_PACKAGES`).
 - `TestCodexForkInventoryParsesAndValidatesBatch` and
-  `TestCodexForkInventoryCompletionChecksOnlyUsedParents` (`internal/parser`) —
-  each new sync batch reuses the thread index, including its completion check.
-  `BenchmarkCodexForkInventoryFreshBatch` measures fresh-batch allocations as
-  unrelated filenames grow (measured manually).
-- `TestCodexForkParentTurnsCombinesPages` (`internal/parser`) — parsing another
-  fork combines turn IDs from unchanged parent rollouts, including a parent with
-  more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures that parse and
-  combined-set reuse allocations.
-- `TestCodexForkInventoryBatchRechecksParentFiles` (`internal/parser`) — parent
-  file changes invalidate cached turns and batch completion detects new pages.
-  `BenchmarkCodexForkInventoryBatchDatedDirectories` and
+  `TestCodexForkInventoryCompletionChecksOnlyUsedParents`
+  (`internal/parser/codex`) — each new sync batch reuses the thread index,
+  including its completion check. `BenchmarkCodexForkInventoryFreshBatch`
+  measures fresh-batch allocations as unrelated filenames grow (measured
+  manually).
+- `TestCodexForkParentTurnsCombinesPages` (`internal/parser/codex`) — parsing
+  another fork combines turn IDs from unchanged parent rollouts, including a
+  parent with more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures
+  that parse and combined-set reuse allocations.
+- `TestCodexForkInventoryBatchRechecksParentFiles` (`internal/parser/codex`) —
+  parent file changes invalidate cached turns and batch completion detects new
+  pages. `BenchmarkCodexForkInventoryBatchDatedDirectories` and
   `BenchmarkCodexForkParentDatedDirectories` measure dated-directory scaling
   between 10 and 1,000 directories.
 - `TestCodexParentInventoryBatchRetriesUnchangedForks` (`internal/sync`) — a
@@ -296,7 +297,7 @@ fixture seeding on a busy runner, for example) splits the result across two
 lines. benchfmt cannot parse either half, the sample disappears, and the gate
 fails on the corruption or on having too few samples. Benchmarks therefore send
 the package logger through their own `b.Output()`, which the testing package
-prints after the result line: `testDB` does it for every `internal/db`
+prints after the result line: `coretest.Open` does it for every `internal/db`
 benchmark, and the sync benchmarks call `routeBenchLogs`.
 
 The gate always runs with a fixed `-benchtime=Nx` iteration count (not a
@@ -356,8 +357,8 @@ benefit.
 The detailed architecture and oracle requirements are in
 [Usage Aggregate Cache](usage-aggregate-cache.md).
 
-`BenchmarkCodexIncrementalCursor` lives in `internal/parser` and compares cold
-prefix reconstruction with an exact warm cursor. It is outside the local
+`BenchmarkCodexIncrementalCursor` lives in `internal/parser/codex` and compares
+cold prefix reconstruction with an exact warm cursor. It is outside the local
 comparison target; the [Makefile](../../Makefile) owns `BENCH_GATE_PACKAGES`.
 
 ### 3. Macro ratio gate (run manually, build tag `macrobench`)
@@ -396,10 +397,10 @@ threshold check.
 1. Write the benchmark next to the code it guards (`*_bench_test.go`,
    `b.ReportAllocs()`, self-assert the invariant it protects where possible).
    Anything the code under test logs must go through the benchmark's own
-   output (`testDB` does this for `internal/db`; see `routeBenchLogs` in
-   `internal/sync/engine_bench_test.go` for the pattern). A log line written
-   straight to stderr mid-result corrupts the capture and benchgate fails on
-   it.
+   output (`coretest.Open` does this for `internal/db`; see `routeBenchLogs`
+   in `internal/sync/engine_bench_test.go` for the pattern). A log line
+   written straight to stderr mid-result corrupts the capture and benchgate
+   fails on it.
 1. If its package is not already gated, add it to `BENCH_GATE_PACKAGES` in the
    Makefile — a benchmark outside the gated packages silently never runs, so
    it looks included while measuring nothing. Each side of a local comparison
@@ -427,7 +428,7 @@ checks the correctness fixture and bounds JSONL append-time growth between 1,000
 and 10,000 sessions. The growth check skips under `-short`. Full simulator runs
 are opt-in; their process-wide allocation samples include background work.
 
-`BenchmarkCodexStreamingDiscovery` in `internal/parser` is a diagnostic
+`BenchmarkCodexStreamingDiscovery` in `internal/parser/codex` is a diagnostic
 benchmark, like `BenchmarkCodexIncrementalCursor`, outside the default gate
 package list. The sync candidate-lookup and unchanged-cache work regressions
 also run as deterministic tests in the regular suite.

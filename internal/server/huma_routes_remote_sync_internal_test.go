@@ -20,10 +20,12 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -106,7 +108,7 @@ func TestIssue1492AuthenticatedHTTPMirrorImportUsesCuratedTargets(t *testing.T) 
 	}
 
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(t.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	stats, err := (remotesync.RemoteSync{
@@ -228,7 +230,7 @@ func TestIssue1492AuthenticatedVSCodeWorkspacePresentChatMissingEvictsMirror(t *
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(get.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(get.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	sync := func() {
@@ -331,7 +333,7 @@ func TestIssue1492AuthenticatedEmptyCuratedCredentialDecoys(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(get.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(get.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	stats, err := (remotesync.RemoteSync{
@@ -636,7 +638,7 @@ func TestRemoteSyncHermesSidecarRemovalRaces(t *testing.T) {
 				removeWAL()
 				archivePayload, err := json.Marshal(remotesync.ArchiveRequest{
 					TargetSet:  targets,
-					DeltaFiles: []string{wal},
+					DeltaFiles: []string{strings.TrimSuffix(wal, "-wal")},
 				})
 				require.NoError(t, err)
 				archiveReq := httptest.NewRequestWithContext(t.Context(),
@@ -660,7 +662,8 @@ func TestRemoteSyncHermesSidecarRemovalRaces(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			handler, targets, wal, removeWAL := newHermesRemoteSyncServer(t)
-			assert.Contains(t, targets.AllExtraFiles(), wal)
+			assert.NotContains(t, targets.AllExtraFiles(), wal)
+			assert.Contains(t, targets.AllExtraFiles(), strings.TrimSuffix(wal, "-wal"))
 			tt.run(t, handler, targets, wal, removeWAL)
 		})
 	}
@@ -743,7 +746,7 @@ func newWindsurfRemoteSyncServer(t *testing.T) (http.Handler, remotesync.TargetS
 	database := dbtest.OpenTestDBAt(t, dbPath)
 	windsurfRoot := filepath.Join(dir, "Windsurf", "User")
 	workspaceDir := filepath.Join(windsurfRoot, "workspaceStorage", "workspace-a")
-	stateDB := filepath.Join(workspaceDir, parser.WindsurfStateDBName)
+	stateDB := filepath.Join(workspaceDir, windsurf.WindsurfStateDBName)
 	workspaceJSON := filepath.Join(workspaceDir, "workspace.json")
 	secretPath := filepath.Join(workspaceDir, "extension-secret.json")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
@@ -880,12 +883,12 @@ func TestRemoteSyncArchiveWindsurfStreamsSanitizedStateDB(t *testing.T) {
 	assert.NotContains(t, string(archiveBytes), "extension secret value")
 	entries := tarEntries(t, archiveBytes)
 	names := tarEntryNames(entries)
-	stateEntry, ok := tarEntryWithSuffix(entries, "workspace-a/"+parser.WindsurfStateDBName)
+	stateEntry, ok := tarEntryWithSuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName)
 	require.True(t, ok, "entries: %v", names)
 	assert.True(t, hasTarEntrySuffix(entries, "workspace-a/workspace.json"), "entries: %v", entries)
 	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/extension-secret.json"), "entries: %v", entries)
-	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+parser.WindsurfStateDBName+"-wal"), "entries: %v", entries)
-	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+parser.WindsurfStateDBName+"-shm"), "entries: %v", entries)
+	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName+"-wal"), "entries: %v", entries)
+	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName+"-shm"), "entries: %v", entries)
 	assertSanitizedWindsurfArchiveDB(t, stateEntry.Body)
 }
 

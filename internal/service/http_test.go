@@ -17,8 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -32,12 +34,12 @@ import (
 // server's Host allowlist so HTTP backends can round-trip against it.
 type httpBackendEnv struct {
 	BaseURL string
-	DB      *db.DB
+	DB      *archivedb.DB
 }
 
 type httpBackendOptions struct {
 	cfg   config.Config
-	store func(*db.DB) db.Store
+	store func(*archivedb.DB) archivedb.Store
 }
 
 type httpBackendEnvOpt func(*httpBackendOptions)
@@ -48,14 +50,14 @@ func withHTTPConfig(cfg config.Config) httpBackendEnvOpt {
 	return func(o *httpBackendOptions) { o.cfg = cfg }
 }
 
-// withHTTPStore wraps the underlying *db.DB in a custom db.Store, for
+// withHTTPStore wraps the underlying *archivedb.DB in a custom archivedb.Store, for
 // example to present a read-only remote store to the server.
-func withHTTPStore(fn func(*db.DB) db.Store) httpBackendEnvOpt {
+func withHTTPStore(fn func(*archivedb.DB) archivedb.Store) httpBackendEnvOpt {
 	return func(o *httpBackendOptions) { o.store = fn }
 }
 
 // newHTTPBackendEnv builds an in-memory test server and returns its
-// base URL and underlying *db.DB so callers can seed fixtures directly.
+// base URL and underlying *archivedb.DB so callers can seed fixtures directly.
 func newHTTPBackendEnv(
 	t *testing.T, opts ...httpBackendEnvOpt,
 ) *httpBackendEnv {
@@ -80,7 +82,7 @@ func newHTTPBackendEnv(
 		AuthToken:    o.cfg.AuthToken,
 	}
 
-	var store db.Store = d
+	var store archivedb.Store = d
 	if o.store != nil {
 		store = o.store(d)
 	}
@@ -109,7 +111,7 @@ func (e *httpBackendEnv) SeedSession(
 }
 
 type readOnlyHTTPStore struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (readOnlyHTTPStore) ReadOnly() bool { return true }
@@ -119,33 +121,33 @@ type recallUnavailableHTTPStore struct {
 }
 
 func (recallUnavailableHTTPStore) ListRecallEntries(
-	context.Context, db.RecallQuery,
-) ([]db.RecallEntry, error) {
+	context.Context, recalldb.RecallQuery,
+) ([]recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 type recallTransientHTTPStore struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (recallTransientHTTPStore) QueryRecallEntries(
-	context.Context, db.RecallQuery,
-) (db.RecallPage, error) {
-	return db.RecallPage{}, fmt.Errorf(
+	context.Context, recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
+	return recalldb.RecallPage{}, fmt.Errorf(
 		"%w: embedding endpoint unavailable", db.ErrSemanticTransient,
 	)
 }
 
 func (recallUnavailableHTTPStore) GetRecallEntry(
 	context.Context, string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 func (recallUnavailableHTTPStore) QueryRecallEntries(
-	context.Context, db.RecallQuery,
-) (db.RecallPage, error) {
-	return db.RecallPage{}, db.ErrReadOnly
+	context.Context, recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
+	return recalldb.RecallPage{}, db.ErrReadOnly
 }
 
 // requireWatchEvent reads from ch until an event with the given name
@@ -436,7 +438,7 @@ func TestHTTPBackend_QueryRecallEntriesTransportsSkipRecording(t *testing.T) {
 		assert.True(t, got.SkipRecording)
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			Mode: db.RecallQueryModeLexical, RecallEntries: []db.RecallResult{},
+			Mode: recalldb.RecallQueryModeLexical, RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
@@ -480,7 +482,7 @@ func TestHTTPBackend_QueryRecallEntriesBuildsMissingSummaries(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{{
+			RecallEntries: []recalldb.RecallResult{{
 				ID:              "m-http-summary",
 				Type:            "procedure",
 				Scope:           "project",
@@ -531,7 +533,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsInconsistentContextEntries(t *test
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{
+			RecallEntries: []recalldb.RecallResult{
 				{ID: "m-packed"},
 				{ID: "m-other"},
 			},
@@ -540,7 +542,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsInconsistentContextEntries(t *test
 				EntryCount:  1,
 				IncludedIDs: []string{"m-packed"},
 			},
-			ContextEntries: []db.RecallResult{
+			ContextEntries: []recalldb.RecallResult{
 				{ID: "m-other"},
 			},
 		}))
@@ -566,7 +568,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsMissingContextRecallEntryRows(t *t
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{},
+			RecallEntries: []recalldb.RecallResult{},
 			Context:       "Relevant prior agentsview entries",
 			ContextMeta: &service.RecallContextMeta{
 				EntryCount:  1,
@@ -600,7 +602,7 @@ func TestHTTPBackend_QueryRecallEntriesReportsTrustedOnlyFallback(t *testing.T) 
 		assert.True(t, req.TrustedOnly)
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{},
+			RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
@@ -762,45 +764,24 @@ func TestHTTPBackend_ToolCalls_Empty(t *testing.T) {
 	assert.Empty(t, list.ToolCalls)
 }
 
-func TestDirectBackend_ToolCalls_DeduplicatesMultiFileToolUseID(t *testing.T) {
+func TestProviderToolCalls(t *testing.T) {
 	t.Parallel()
-	env := newHTTPBackendEnv(t)
-	const sid = "tc-multifile"
-	patchInput := `{"patch":"*** Begin Patch\n*** Update File: a.go\n*** Update File: b.go\n*** End Patch"}`
-	msg := db.Message{
-		SessionID:  sid,
-		Ordinal:    1,
-		Role:       "assistant",
-		Timestamp:  "2026-12-24T10:00:00Z",
-		HasToolUse: true,
-		ToolCalls: []db.ToolCall{
-			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "a.go", InputJSON: patchInput, ResultContentLength: 12},
-			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "b.go", InputJSON: patchInput, ResultContentLength: 12},
-			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "c.go", InputJSON: patchInput, ResultContentLength: 12},
-			{ToolName: "Bash", Category: "Bash", ToolUseID: "call_bash_1", InputJSON: `{"command":"go test ./..."}`, ResultContentLength: 40},
-			{ToolName: "Read", Category: "Read", ToolUseID: "call_bash_1", FilePath: "w.go", ResultContentLength: 80},
-			{ToolName: "Read", Category: "Read", ToolUseID: "", FilePath: "x.go"},
-			{ToolName: "Read", Category: "Read", ToolUseID: "", FilePath: "y.go"},
-		},
+	patch := db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files", FilePath: "a.go"}
+	patchResult := patch
+	patchResult.FilePath, patchResult.ResultContentLength = "b.go", 12
+	rest := []db.ToolCall{
+		// Each numbered row names its own file.
+		{ToolName: "apply_patch", ToolUseID: "event#1", InputJSON: "a.go"},
+		{ToolName: "apply_patch", ToolUseID: "event#2", InputJSON: "b.go"},
+		// Other tools can repeat an ID for separate calls.
+		{ToolName: "exec_command", ToolUseID: "exec", InputJSON: "ls", ResultContentLength: 1},
+		{ToolName: "exec_command", ToolUseID: "exec", InputJSON: "ls", ResultContentLength: 2},
+		{ToolName: "Read"},
+		{ToolName: "Read"},
 	}
-	dbtest.SeedSessionWithMessages(t, env.DB, sid, "p1",
-		[]db.Message{dbtest.UserMsg(sid, 0, "patch files"), msg},
-		dbtest.WithMessageCount(2))
-
-	direct := service.NewDirectBackend(env.DB, nil)
-	list, err := direct.ToolCalls(t.Context(), sid)
-	require.NoError(t, err)
-	require.NotNil(t, list)
-	assert.Equal(t, 5, list.Count)
-	require.Len(t, list.ToolCalls, 5)
-	assert.Equal(t, "call_patch_1", list.ToolCalls[0].ToolUseID)
-	assert.Equal(t, "apply_patch", list.ToolCalls[0].ToolName)
-	assert.Equal(t, "call_bash_1", list.ToolCalls[1].ToolUseID)
-	assert.Equal(t, "Bash", list.ToolCalls[1].ToolName)
-	assert.Equal(t, 40, list.ToolCalls[1].ResultLength)
-	assert.Equal(t, "Read", list.ToolCalls[2].ToolName)
-	assert.Empty(t, list.ToolCalls[3].ToolUseID)
-	assert.Empty(t, list.ToolCalls[4].ToolUseID)
+	want := append([]db.ToolCall{patchResult}, rest...)
+	assert.Equal(t, want, service.ProviderToolCalls(append([]db.ToolCall{patch, patchResult}, rest...)))
+	assert.Equal(t, want, service.ProviderToolCalls(append([]db.ToolCall{patchResult, patch}, rest...)))
 }
 
 func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
@@ -819,11 +800,11 @@ func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
 
 func TestHTTPBackend_Sync_RemoteReadOnly(t *testing.T) {
 	t.Parallel()
-	// The test server uses a Store that is not a local *db.DB, so
+	// The test server uses a Store that is not a local *archivedb.DB, so
 	// the remote's Sync returns a 501. The httpBackend is not marked
 	// read-only locally, so the round-trip surfaces the remote's
 	// read-only state as db.ErrReadOnly.
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return readOnlyHTTPStore{DB: d}
 	}))
 
@@ -842,7 +823,7 @@ func TestHTTPBackend_ImportRecallEntries_ReadOnly(t *testing.T) {
 	_, err := svc.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{DryRun: true},
+		recalldb.RecallImportOptions{DryRun: true},
 	)
 	require.Error(t, err)
 	// Mirrors Sync/ScanSecrets: a read-only backend short-circuits to the
@@ -867,7 +848,7 @@ func TestHTTPBackend_ImportRecallEntries_RemoteReadOnly(t *testing.T) {
 	_, err := be.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{},
+		recalldb.RecallImportOptions{},
 	)
 	require.Error(t, err)
 	require.ErrorIs(t, err, db.ErrReadOnly,
@@ -877,7 +858,7 @@ func TestHTTPBackend_ImportRecallEntries_RemoteReadOnly(t *testing.T) {
 
 func TestHTTPBackend_RecallReads_RemoteReadOnly(t *testing.T) {
 	t.Parallel()
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return recallUnavailableHTTPStore{
 			DB: d,
 		}
@@ -945,13 +926,13 @@ func TestHTTPBackend_QueryRecallVector501PreservesSemanticCause(t *testing.T) {
 }
 
 func TestHTTPBackend_QueryRecallVector503PreservesTransientCause(t *testing.T) {
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return recallTransientHTTPStore{DB: d}
 	}))
 
 	_, err := env.Backend("", false).QueryRecallEntries(
 		t.Context(),
-		service.RecallQuery{Query: "retry policy", Mode: db.RecallQueryModeVector},
+		service.RecallQuery{Query: "retry policy", Mode: recalldb.RecallQueryModeVector},
 	)
 
 	require.Error(t, err)
@@ -964,15 +945,15 @@ func TestHTTPBackend_QueryRecallRejectsResponseModeMismatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			Mode:          db.RecallQueryModeLexical,
-			RecallEntries: []db.RecallResult{},
+			Mode:          recalldb.RecallQueryModeLexical,
+			RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
 
 	be := servicehttp.NewHTTPBackend(srv.URL, "", false, "")
 	_, err := be.QueryRecallEntries(t.Context(), service.RecallQuery{
-		Query: "retry policy", Mode: db.RecallQueryModeHybrid,
+		Query: "retry policy", Mode: recalldb.RecallQueryModeHybrid,
 	})
 
 	require.Error(t, err)
@@ -1094,7 +1075,7 @@ func TestHTTPImportRecallEntriesPassesAllowProductionImport(t *testing.T) {
 	_, err := be.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{AllowProductionImport: true},
+		recalldb.RecallImportOptions{AllowProductionImport: true},
 	)
 
 	require.NoError(t, err)

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -51,7 +52,7 @@ func TestSyncModelPricingComparesGenAIByDigest(t *testing.T) {
 	// The archive has no document, so the push installs the embedded one.
 	require.NoError(t, syncer.syncModelPricing(ctx))
 	data, _ := mirrored()
-	embedded := db.EmbeddedGenAIPricingDocument().Data
+	embedded := usagedb.EmbeddedGenAIPricingDocument().Data
 	require.Equal(t, embedded, data, "a missing mirror document is inserted")
 	_, err = syncer.pg.ExecContext(ctx,
 		`UPDATE genai_pricing SET updated_at = '2026-07-01T00:00:00Z' WHERE singleton = 1`)
@@ -81,7 +82,7 @@ func TestSyncModelPricingComparesGenAIByDigest(t *testing.T) {
 
 	require.NoError(t, local.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
 		Version: "genai-prices-test", SourceRef: "upstream-ref",
-		Source: db.GenAIPricingSourceFetched, Data: []byte(`{"test":"changed"}`),
+		Source: usagedb.GenAIPricingSourceFetched, Data: []byte(`{"test":"changed"}`),
 	}))
 	require.NoError(t, syncer.syncModelPricing(ctx))
 	data, _ = mirrored()

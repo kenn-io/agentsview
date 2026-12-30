@@ -12,11 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/search/textmatch/textmatchtest"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-func seedTextMatch(t *testing.T, d *db.DB, id, name, content string) {
+func seedTextMatch(t *testing.T, d *archivedb.DB, id, name, content string) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, id, func(s *db.Session) {
 		s.SessionName = &name
@@ -27,7 +28,7 @@ func seedTextMatch(t *testing.T, d *db.DB, id, name, content string) {
 	}}))
 }
 
-func searchSnippets(t *testing.T, d *db.DB, project, query string) []string {
+func searchSnippets(t *testing.T, d *archivedb.DB, project, query string) []string {
 	t.Helper()
 	page, err := d.Search(t.Context(), db.SearchFilter{Query: query, Project: project, Limit: 5})
 	require.NoError(t, err)
@@ -84,7 +85,7 @@ func TestSearchReindexesOlderArchive(t *testing.T) {
 	}
 	require.NoError(t, raw.Close())
 
-	upgraded, err := db.Open(t.Context(), path)
+	upgraded, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	// Search reads every session when the title index is missing, so check the
@@ -164,7 +165,7 @@ func TestSearchMatchesProjectNames(t *testing.T) {
 	}
 }
 
-func requireWordIndex(t *testing.T, d *db.DB) {
+func requireWordIndex(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	if !d.HasFTS(t.Context()) {
 		t.Skip("no FTS support")
@@ -407,7 +408,7 @@ func TestSearchReadOnlyUnfoldedArchiveHighlightsWithoutSubstringFallback(t *test
 	}
 	require.NoError(t, raw.Close())
 
-	ro, err := db.OpenReadOnly(t.Context(), path)
+	ro, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ro.Close() })
 
@@ -432,7 +433,7 @@ func TestSearchSnippetOmitsEmptyTrailingMark(t *testing.T) {
 	assert.NotContains(t, page.Results[0].Snippet, "<mark></mark>")
 }
 
-func seedPhraseWordSearch(t *testing.T, d *db.DB, project string, entries ...[2]string) {
+func seedPhraseWordSearch(t *testing.T, d *archivedb.DB, project string, entries ...[2]string) {
 	t.Helper()
 	for i, e := range entries {
 		id, content := e[0], e[1]

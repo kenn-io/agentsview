@@ -16,10 +16,8 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
-func TestSignedReaderDiscoversNonRecordingRecall(t *testing.T) {
-	var handler http.Handler
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
-	defer ts.Close()
+func signedReaderServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
 	secret := make([]byte, 64)
 	_, err := rand.Read(secret)
 	require.NoError(t, err)
@@ -30,12 +28,23 @@ func TestSignedReaderDiscoversNonRecordingRecall(t *testing.T) {
 	require.NoError(t, requestsign.InitReplay(t.Context(), state))
 	replay, err := requestsign.OpenReplay(t.Context(), state)
 	require.NoError(t, err)
-	defer replay.Close()
-	verifier, err := requestsign.NewVerifier(requestsign.VerifyConfig{ExternalURL: ts.URL, Replay: replay, Keys: func() (map[string]requestsign.Key, error) {
+	t.Cleanup(func() { require.NoError(t, replay.Close()) })
+	ts := httptest.NewUnstartedServer(nil)
+	t.Cleanup(ts.Close)
+	verifier, err := requestsign.NewVerifier(requestsign.VerifyConfig{ExternalURL: "https://" + ts.Listener.Addr().String(), Replay: replay, Keys: func() (map[string]requestsign.Key, error) {
 		return map[string]requestsign.Key{"reader": {ID: "reader", Secret: secret}}, nil
 	}})
 	require.NoError(t, err)
-	handler = verifier.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts.Config.Handler = verifier.Wrap(handler, nil, nil)
+	ts.StartTLS()
+	t.Setenv("AGENTSVIEW_SIGNING_URL", ts.URL)
+	t.Setenv("AGENTSVIEW_SIGNING_KEY_ID", "reader")
+	t.Setenv("AGENTSVIEW_SIGNING_KEY_FILE", keyFile)
+	return ts
+}
+
+func TestSignedReaderDiscoversNonRecordingRecall(t *testing.T) {
+	ts := signedReaderServer(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer test", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -48,10 +57,7 @@ func TestSignedReaderDiscoversNonRecordingRecall(t *testing.T) {
 			assert.Failf(t, "unexpected request", "path: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}), nil, nil)
-	t.Setenv("AGENTSVIEW_SIGNING_URL", ts.URL)
-	t.Setenv("AGENTSVIEW_SIGNING_KEY_ID", "reader")
-	t.Setenv("AGENTSVIEW_SIGNING_KEY_FILE", keyFile)
+	})
 	api, err := apiclient.NewHTTPClient(ts.URL, "test", ts.Client())
 	require.NoError(t, err)
 	caps, err := probeHTTPServerCapabilities(t.Context(), api)

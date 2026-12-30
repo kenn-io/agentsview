@@ -6,7 +6,12 @@
 
 <h2>{m.app_auth_title()}</h2>
 <p>{m.app_auth_description()}</p>
-<form onsubmit={(event) => { event.preventDefault(); void remoteChange.authenticate(); }}>
+<form
+  onsubmit={(event) => {
+    event.preventDefault();
+    void remoteChange.authenticate();
+  }}
+>
   <TextInput
     type="password"
     block

@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, unmount, tick } from "svelte";
 import { ApiError } from "../../api/runtime.js";
+import { escapeLayer } from "@kenn-io/kit-ui";
 import { registerShortcuts } from "../../utils/keyboard.js";
 
 const {
@@ -200,6 +201,21 @@ async function enterSearchQuery(value = "match") {
 
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
+/** A mouse press on one element released on another, as a browser sends it:
+ * the page updates between press and release, and the click goes to the
+ * closest element that holds both. */
+async function drag(from: HTMLElement, to: HTMLElement) {
+  const init = { bubbles: true, cancelable: true, pointerId: 1, detail: 1 };
+  from.dispatchEvent(new PointerEvent("pointerdown", init));
+  from.dispatchEvent(new MouseEvent("mousedown", init));
+  await tick();
+  to.dispatchEvent(new PointerEvent("pointerup", init));
+  to.dispatchEvent(new MouseEvent("mouseup", init));
+  let target: HTMLElement = to;
+  while (!target.contains(from)) target = target.parentElement!;
+  target.dispatchEvent(new MouseEvent("click", init));
+}
+
 describe("CommandPalette", () => {
   afterEach(() => {
     if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
@@ -346,8 +362,7 @@ describe("CommandPalette", () => {
     await tick();
 
     const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
-    overlay.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    overlay.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await drag(overlay, overlay);
 
     expect(mockUi.activeModal).toBeNull();
 
@@ -360,8 +375,7 @@ describe("CommandPalette", () => {
 
     const input = document.querySelector<HTMLInputElement>(".palette-input")!;
     const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
-    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    overlay.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await drag(input, overlay);
 
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -374,8 +388,7 @@ describe("CommandPalette", () => {
 
     const input = document.querySelector<HTMLInputElement>(".palette-input")!;
     const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
-    overlay.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await drag(overlay, input);
 
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -424,12 +437,102 @@ describe("CommandPalette", () => {
     expect(mockSearchStore.resetRange).not.toHaveBeenCalled();
   });
 
+  it("clears a typed query on Escape and closes on the next press", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await enterSearchQuery("configuration");
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      document.querySelector<HTMLElement>(".palette-sort button")!.focus();
+
+      expect(pressOnInput("Escape").defaultPrevented).toBe(true);
+      await tick();
+      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(input.value).toBe("");
+      expect(document.activeElement).toBe(input);
+      expect(mockSearchStore.clear).toHaveBeenCalledOnce();
+
+      // A held key repeats. Its repeats belong to the press that cleared.
+      expect(pressOnInput("Escape", { repeat: true }).defaultPrevented).toBe(true);
+      expect(mockUi.activeModal).toBe("commandPalette");
+
+      pressOnInput("Escape");
+      expect(mockUi.activeModal).toBeNull();
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it("takes Escape before a layer that was open when the palette opened", async () => {
+    const closeBeneath = vi.fn();
+    const removeBeneath = escapeLayer(closeBeneath);
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    try {
+      pressOnInput("Escape");
+      expect(mockUi.activeModal).toBeNull();
+      expect(closeBeneath).not.toHaveBeenCalled();
+    } finally {
+      await unmount(component);
+      removeBeneath();
+    }
+  });
+
+  it("closes only the date list on a press outside it on the overlay", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await enterSearchQuery("configuration");
+      document
+        .querySelector<HTMLButtonElement>(".palette-controls button[aria-haspopup='dialog']")!
+        .click();
+      await tick();
+      const list = () => document.querySelector(".palette [role='dialog']");
+      expect(list()).not.toBeNull();
+
+      const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
+      await drag(overlay, overlay);
+      await tick();
+      expect(list()).toBeNull();
+      expect(mockUi.activeModal).toBe("commandPalette");
+
+      await drag(overlay, overlay);
+      expect(mockUi.activeModal).toBeNull();
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it("closes the project list on Escape before clearing the query", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await enterSearchQuery("configuration");
+      const trigger = document.querySelector<HTMLElement>(
+        ".palette-controls .kit-typeahead__trigger",
+      )!;
+      trigger.click();
+      await tick();
+      const filter = document.querySelector<HTMLInputElement>(".palette-controls input")!;
+      expect(filter).not.toBeNull();
+      filter.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      await tick();
+      expect(document.querySelector(".palette-controls input")).toBeNull();
+      expect(document.querySelector<HTMLInputElement>(".palette-input")!.value).toBe(
+        "configuration",
+      );
+      expect(mockUi.activeModal).toBe("commandPalette");
+    } finally {
+      await unmount(component);
+    }
+  });
+
   it("discards the search when the palette closes without a pick", async () => {
     const component = mount(CommandPalette, { target: document.body });
     await tick();
     await enterSearchQuery("configuration");
 
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
+    await drag(overlay, overlay);
     await tick();
     unmount(component);
 
@@ -675,12 +778,17 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  it("leaves a composing Escape on window to the input method", async () => {
+  it("leaves a composing Escape outside the input to the input method", async () => {
     const component = mount(CommandPalette, { target: document.body });
     await tick();
     const escape = (init: KeyboardEventInit) => {
-      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, ...init });
-      window.dispatchEvent(event);
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      document.dispatchEvent(event);
       return event;
     };
 
@@ -1138,9 +1246,11 @@ describe("CommandPalette", () => {
     expect(mockSearchStore.retry).not.toHaveBeenCalled();
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
 
-    radios[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await tick();
-    expect(mockUi.activeModal).toBeNull();
+    for (const modal of ["commandPalette", null]) {
+      radios[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await tick();
+      expect(mockUi.activeModal).toBe(modal);
+    }
 
     unmount(component);
   });
@@ -1357,16 +1467,20 @@ describe("CommandPalette", () => {
       );
       await tick();
       expect(document.querySelector(".palette [role='dialog']")).toBeNull();
-      expect(mockUi.activeModal).toBe("commandPalette");
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      expect(input.value).toBe("match");
+      expect(mockSearchStore.resetRange).not.toHaveBeenCalled();
       trigger.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
-      expect(mockUi.activeModal).toBeNull();
+      await tick();
+      expect(input.value).toBe("");
+      expect(mockSearchStore.resetRange).toHaveBeenCalledOnce();
+      expect(mockUi.activeModal).toBe("commandPalette");
     } finally {
       cleanupShortcuts();
       await unmount(component);
     }
-    expect(mockSearchStore.resetRange).toHaveBeenCalledOnce();
   });
 
   it("explains a semantic timeout", async () => {
@@ -1551,7 +1665,9 @@ describe("CommandPalette", () => {
           cancelable: true,
         }),
       );
-      expect(mockUi.activeModal).toBeNull();
+      await tick();
+      expect(document.querySelector<HTMLInputElement>(".palette-input")!.value).toBe("");
+      expect(mockUi.activeModal).toBe("commandPalette");
 
       unmount(component);
     },
@@ -1586,7 +1702,7 @@ describe("CommandPalette", () => {
         }),
       );
 
-      expect(mockUi.activeModal).toBeNull();
+      expect(mockUi.activeModal).toBe("commandPalette");
       expect(mockSessions.activeSessionId).toBe("session-1");
       expect(mockSessions.deselectSession).not.toHaveBeenCalled();
     } finally {

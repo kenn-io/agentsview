@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups is the
@@ -59,7 +60,7 @@ func TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups(t *testin
 			{Agent: parser.AgentClaude, Roots: []string{rootB}},
 		})
 	}()
-	require.Equal(t, 0, requireReceiveWithin(t, groupStarted, 10*time.Second))
+	require.Equal(t, 0, testutil.RequireReceiveWithin(t, groupStarted, 10*time.Second))
 
 	writeGroupedClaudeFixture(t, rootLive, "live-session")
 	live := make(chan error, 1)
@@ -72,11 +73,11 @@ func TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups(t *testin
 		10*time.Second, time.Millisecond, "the live sync must be waiting on syncMu")
 	release()
 
-	require.Equal(t, 1, requireReceiveWithin(t, groupStarted, 10*time.Second))
-	assert.True(t, requireReceiveWithin(t, liveSyncedBeforeSecond, 10*time.Second),
+	require.Equal(t, 1, testutil.RequireReceiveWithin(t, groupStarted, 10*time.Second))
+	assert.True(t, testutil.RequireReceiveWithin(t, liveSyncedBeforeSecond, 10*time.Second),
 		"a sync waiting during one group must run before the next group starts")
-	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
-	if err := requireReceiveWithin(t, grouped, 10*time.Second); err != nil {
+	require.NoError(t, testutil.RequireReceiveWithin(t, live, 10*time.Second))
+	if err := testutil.RequireReceiveWithin(t, grouped, 10*time.Second); err != nil {
 		var groupedErrors interface{ Unwrap() []error }
 		require.ErrorAs(t, err, &groupedErrors)
 		require.Len(t, groupedErrors.Unwrap(), 1)

@@ -136,7 +136,7 @@ func (db *DB) UpdateSessionLabels(
 func (db *DB) writeSessionLabels(
 	ctx context.Context, sessionID string, next func([]string) []string,
 ) (SessionLabels, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return SessionLabels{}, err
 	}
 	sessionID, err := normalizeLabelSessionID(sessionID)
@@ -144,15 +144,15 @@ func (db *DB) writeSessionLabels(
 		return SessionLabels{}, err
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionLabels{}, fmt.Errorf("beginning session label write: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	current, err := querySessionLabels(ctx, tx, sessionID)
+	current, err := QuerySessionLabels(ctx, tx, sessionID)
 	if err != nil {
 		return SessionLabels{}, err
 	}
@@ -202,8 +202,8 @@ func (db *DB) writeSessionLabels(
 	return result, nil
 }
 
-func querySessionLabels(
-	ctx context.Context, q messageRowsQuerier, sessionID string,
+func QuerySessionLabels(
+	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) ([]string, error) {
 	rows, err := q.QueryContext(ctx,
 		"SELECT label FROM session_labels WHERE session_id = ? ORDER BY label",

@@ -22,6 +22,7 @@ const (
 )
 
 func TestReplayT3Delegations(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -52,6 +53,19 @@ func TestReplayT3Delegations(t *testing.T) {
 	_, err = database.GetSessionExternalParent(ctx, t3PreCleared)
 	require.ErrorIs(t, err, sql.ErrNoRows, "a run cleared before the first replay stays unlinked")
 
+	dbtest.SeedSession(t, database, "chosen", "project")
+	_, err = database.SetSessionExternalParent(ctx, t3Agy, "chosen")
+	require.NoError(t, err)
+	// BEFORE INSERT also catches writes ignored by ON CONFLICT DO NOTHING.
+	_, err = database.Writer().Exec(ctx, `CREATE TRIGGER reject_replayed_link
+		BEFORE INSERT ON session_external_parents
+		WHEN EXISTS (SELECT 1 FROM session_external_parents WHERE session_id = NEW.session_id)
+		BEGIN SELECT RAISE(ABORT, 'replayed a stored link'); END`)
+	require.NoError(t, err)
+	moved, err = service.ReplayT3Delegations(ctx, statePath, dir, database)
+	require.NoError(t, err)
+	assert.False(t, moved)
+
 	// A run archived after the replay first saw it links when it arrives.
 	addDelegate(t, statePath, "late", "claudeAgent", t3Late)
 	moved, err = service.ReplayT3Delegations(ctx, statePath, dir, database)
@@ -62,6 +76,16 @@ func TestReplayT3Delegations(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, late.ParentSessionID)
 	assert.Equal(t, t3Orchestrator, *late.ParentSessionID, "a stored link applies when the run arrives")
+	link, err := database.GetSessionExternalParent(ctx, t3Agy)
+	require.NoError(t, err)
+	assert.Equal(t, "chosen", link.ParentSessionID)
+
+	require.NoError(t, database.DeleteSession(ctx, t3Orchestrator))
+	child, err := database.GetSession(ctx, t3Codex)
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	assert.Nil(t, child.ParentSessionID)
+	assert.Empty(t, child.RelationshipType)
 }
 
 // addDelegate adds one more delegated thread to a state database written by

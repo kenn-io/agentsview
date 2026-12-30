@@ -15,7 +15,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func cursorIDEFreshnessComposer(i int) cursorIDESyncComposer {
@@ -115,8 +117,8 @@ type cursorIDECounters struct{ parses, digests int64 }
 
 func readCursorIDECounters() cursorIDECounters {
 	return cursorIDECounters{
-		parses:  parser.CursorIDEComposerParses(),
-		digests: parser.CursorIDEComposerDigests(),
+		parses:  cursor.CursorIDEComposerParses(),
+		digests: cursor.CursorIDEComposerDigests(),
 	}
 }
 
@@ -352,7 +354,7 @@ func TestCursorIDEWatcherEventTombstonesAndParsesInOneBatch(t *testing.T) {
 
 			archived, err := database.GetSessionFull(t.Context(), cursorIDESessionID(deleted))
 			require.NoError(t, err)
-			assertSourceMissingState(t, archived)
+			syncfixture.AssertSourceMissingState(t, archived)
 			assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
 				"source loss must retain the archived transcript")
 			sess, err := database.GetSession(t.Context(), cursorIDESessionID(edited))

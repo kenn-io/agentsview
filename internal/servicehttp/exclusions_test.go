@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -40,7 +40,7 @@ func TestListExclusionCounts(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, calls)
 			if tc.scope != nil {
-				assert.Equal(t, &db.SessionExclusionCounts{OneShot: 2, Automated: 3, Children: 4, ChildrenLowerBound: true}, page.ExclusionCounts)
+				assert.Equal(t, &listingdb.SessionExclusionCounts{OneShot: 2, Automated: 3, Children: 4, ChildrenLowerBound: true}, page.ExclusionCounts)
 			}
 		})
 	}

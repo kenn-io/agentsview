@@ -29,7 +29,6 @@ type columnMigration struct {
 	table  string
 	column string
 	def    string
-	desc   string
 }
 
 // sessionPlanUsageDDL mirrors SQLite's session_plan_usage. Times stay

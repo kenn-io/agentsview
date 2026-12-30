@@ -379,6 +379,7 @@ export QWEN_PROJECTS_DIR=~/custom/qwen/projects
 export QWENPAW_DIR=~/custom/qwenpaw
 export REASONIX_DIR=~/custom/reasonix
 export ROOCODE_DIR=~/custom/roocode
+export ROVO_SESSIONS_DIR=~/custom/rovo/sessions
 export SHELLEY_DIR=~/custom/shelley
 export TRAE_DIR=~/custom/trae/User
 export VISUALSTUDIO_COPILOT_DIR=~/custom/visualstudio-copilot/traces

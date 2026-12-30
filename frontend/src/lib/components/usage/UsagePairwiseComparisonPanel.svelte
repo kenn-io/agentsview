@@ -48,20 +48,14 @@
   }
 
   function optionsFor(dimension: UsagePairwiseDimension): string[] {
-    return dimension === "project"
-      ? usage.pairwiseProjectOptions
-      : usage.pairwiseModelOptions;
+    return dimension === "project" ? usage.pairwiseProjectOptions : usage.pairwiseModelOptions;
   }
 
   function valueLabel(dimension: UsagePairwiseDimension, value: string): string {
-    return dimension === "project"
-      ? usage.pairwiseProjectLabel(value)
-      : value;
+    return dimension === "project" ? usage.pairwiseProjectLabel(value) : value;
   }
 
-  function typeaheadOptionsFor(
-    dimension: UsagePairwiseDimension,
-  ): TypeaheadOption[] {
+  function typeaheadOptionsFor(dimension: UsagePairwiseDimension): TypeaheadOption[] {
     return optionsFor(dimension).map((option) => ({
       name: option,
       label: valueLabel(dimension, option),
@@ -69,9 +63,7 @@
   }
 
   function dimensionLabel(dimension: UsagePairwiseDimension): string {
-    return dimension === "project"
-      ? m.usage_project()
-      : m.usage_model();
+    return dimension === "project" ? m.usage_project() : m.usage_model();
   }
 
   const dimensionOptions: TypeaheadOption[] = $derived([
@@ -96,8 +88,7 @@
   };
 
   const hasSelection = $derived(
-    !!usage.pairwiseSelection.left.value &&
-      !!usage.pairwiseSelection.right.value,
+    !!usage.pairwiseSelection.left.value && !!usage.pairwiseSelection.right.value,
   );
 
   // Zero cost with a missing price is unknown, not free.
@@ -111,31 +102,20 @@
     if (!comparison) return [];
 
     if (isTokenMode) {
-      const leftTokens = sumSelectedTokens(
-        comparison.left,
-        usage.selectedTokenTypes,
-      );
-      const rightTokens = sumSelectedTokens(
-        comparison.right,
-        usage.selectedTokenTypes,
-      );
+      const leftTokens = sumSelectedTokens(comparison.left, usage.selectedTokenTypes);
+      const rightTokens = sumSelectedTokens(comparison.right, usage.selectedTokenTypes);
       const tokenDelta = rightTokens - leftTokens;
-      const tokenRatio = leftTokens === 0
-        ? null
-        : tokenDelta / leftTokens;
-      const leftPerSession = comparison.left.sessionCount > 0
-        ? leftTokens / comparison.left.sessionCount
-        : null;
-      const rightPerSession = comparison.right.sessionCount > 0
-        ? rightTokens / comparison.right.sessionCount
-        : null;
+      const tokenRatio = leftTokens === 0 ? null : tokenDelta / leftTokens;
+      const leftPerSession =
+        comparison.left.sessionCount > 0 ? leftTokens / comparison.left.sessionCount : null;
+      const rightPerSession =
+        comparison.right.sessionCount > 0 ? rightTokens / comparison.right.sessionCount : null;
       const perSessionDelta =
         leftPerSession === null || rightPerSession === null
           ? null
           : rightPerSession - leftPerSession;
       const perSessionRatio =
-        leftPerSession === null || leftPerSession === 0 ||
-          perSessionDelta === null
+        leftPerSession === null || leftPerSession === 0 || perSessionDelta === null
           ? null
           : perSessionDelta / leftPerSession;
       return [
@@ -262,7 +242,8 @@
               onselect={(value) =>
                 usage.setPairwiseSide("left", {
                   dimension: value as UsagePairwiseDimension,
-                })}
+                })
+              }
             />
           </div>
         </label>
@@ -277,11 +258,14 @@
               placeholder={m.usage_pairwise_left_value()}
               title={m.usage_pairwise_left_value()}
               emptyLabel={m.usage_pairwise_no_matching_values()}
-              disabled={loadingPickers || optionsFor(usage.pairwiseSelection.left.dimension).length === 0}
+              disabled={
+                loadingPickers || optionsFor(usage.pairwiseSelection.left.dimension).length === 0
+              }
               onselect={(value) =>
                 usage.setPairwiseSide("left", {
                   value,
-                })}
+                })
+              }
             />
           </div>
         </label>
@@ -305,7 +289,8 @@
               onselect={(value) =>
                 usage.setPairwiseSide("right", {
                   dimension: value as UsagePairwiseDimension,
-                })}
+                })
+              }
             />
           </div>
         </label>
@@ -320,11 +305,14 @@
               placeholder={m.usage_pairwise_right_value()}
               title={m.usage_pairwise_right_value()}
               emptyLabel={m.usage_pairwise_no_matching_values()}
-              disabled={loadingPickers || optionsFor(usage.pairwiseSelection.right.dimension).length === 0}
+              disabled={
+                loadingPickers || optionsFor(usage.pairwiseSelection.right.dimension).length === 0
+              }
               onselect={(value) =>
                 usage.setPairwiseSide("right", {
                   value,
-                })}
+                })
+              }
             />
           </div>
         </label>
@@ -502,10 +490,6 @@
     color: var(--text-muted);
     font-size: 12px;
   }
-
-
-
-
 
   @media (max-width: 760px) {
     .selectors,

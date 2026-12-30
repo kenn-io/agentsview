@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
@@ -192,8 +193,8 @@ func (s *Store) BuildActivityReportArtifacts(
 	f.IncludeSubagents = true
 	f.IncludeForks = true
 	rangeStartUTC, rangeEndUTC := db.ActivityReportInstantBoundsUTC(q)
-	lowerBound := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-	upperBound := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	lowerBound := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upperBound := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 	pricing, err := s.loadPricingMap(ctx)
 	if err != nil {
 		return activity.CandidateArtifacts{}, fmt.Errorf("loading pg pricing: %w", err)
@@ -403,13 +404,13 @@ func (s *Store) GetSessionUsageRows(
 		r := o.scan
 		costRow := r
 		var sessionCost *money.Money
-		if r.costSource == db.CopilotReportedCostSource && r.cost.Valid {
+		if r.costSource == usagedb.CopilotReportedCostSource && r.cost.Valid {
 			v := money.Money{Microdollars: r.cost.Int64}
 			sessionCost = &v
 			costRow.cost = sql.NullInt64{}
 			rateResolver.RecordUnattributedReported()
 		}
-		costRow.cost = db.ReportedCostForPricing(costRow.cost, costRow.costStatus,
+		costRow.cost = usagedb.ReportedCostForPricing(costRow.cost, costRow.costStatus,
 			pgCatalogPricesAt(rateResolver, costRow.model, costRow.pricingTS))
 		cost, priced, contributes, priceErr := pgSessionRowCostWithWebSearchRequests(
 			costRow, webSearches, rateResolver)
@@ -420,7 +421,7 @@ func (s *Store) GetSessionUsageRows(
 		if costRow.cost.Valid {
 			costSource = export.CostSourceReported
 		}
-		recorded, _ := db.RecordedRowCost(r.cost, r.costStatus, costRow.cost)
+		recorded, _ := usagedb.RecordedRowCost(r.cost, r.costStatus, costRow.cost)
 		return activity.UsagePrice{
 			Cost: cost, CostSource: costSource, SessionCost: sessionCost,
 			RecordedCost: recorded, Priced: priced, Contributes: contributes,
@@ -891,7 +892,7 @@ func (s *Store) activityReportUsage(
 			pricingTS := sql.NullTime{
 				Time: time.UnixMicro(costRow.us).UTC(), Valid: !costRow.pricingTimeAbsent,
 			}
-			costRow.costValid = db.ReportedCostForPricing(
+			costRow.costValid = usagedb.ReportedCostForPricing(
 				sql.NullInt64{Int64: costRow.cost, Valid: true},
 				usagefacts.CostStatusRecorded,
 				pgCatalogPricesAt(rateResolver, costRow.model.Value(), pricingTS)).Valid
@@ -981,7 +982,7 @@ func pgActivityReportRowStatusWithWebSearchRequests(
 	if err != nil {
 		return money.Money{}, false, false, err
 	}
-	requestScoped := db.UsageRowIsRequestScoped(r.usageSource.Value(), sql.NullInt64{Int64: int64(r.ordinal), Valid: r.ordinalValid})
+	requestScoped := usagedb.UsageRowIsRequestScoped(r.usageSource.Value(), sql.NullInt64{Int64: int64(r.ordinal), Valid: r.ordinalValid})
 	cost, err = lookup.Rates.CostForTokensScoped(
 		requestScoped,
 		inTok, outTok, reasoningTok, crTok, cr1hTok, rdTok)
@@ -994,7 +995,7 @@ func pgActivityReportRowStatusWithWebSearchRequests(
 		return money.Money{}, false, false,
 			fmt.Errorf("pricing pg activity usage for model %q: %w", r.model.Value(), err)
 	}
-	db.RecordComputedUsagePricing(
+	usagedb.RecordComputedUsagePricing(
 		pricing, r.model.Value(), pricedModel, lookup,
 		requestScoped, inTok, crTok, rdTok)
 	return cost, true, true, nil

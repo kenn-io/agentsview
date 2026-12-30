@@ -2,10 +2,7 @@
   import { Button, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
-  import {
-    ConfigService,
-    type TerminalConfigBody,
-  } from "../../api/generated/index";
+  import { ConfigService, type TerminalConfigBody } from "../../api/generated/index";
 
   const MODES = $derived([
     { value: "auto", label: m.settings_terminal_mode_auto() },
@@ -42,7 +39,10 @@
 
   export function handOffDraft(): void {
     if (!draft) return;
-    history.replaceState({ terminalDraft: { mode: draft.mode, bin: draft.bin, args: draft.args } }, "");
+    history.replaceState(
+      { terminalDraft: { mode: draft.mode, bin: draft.bin, args: draft.args } },
+      "",
+    );
   }
 
   let error: string | null = $state(null);
@@ -82,7 +82,9 @@
 
   {#if shown.mode === "custom"}
     <div class="setting-row">
-      <label class="setting-label" for="terminal-bin">{m.settings_terminal_terminal_binary()}</label>
+      <label class="setting-label" for="terminal-bin">
+        {m.settings_terminal_terminal_binary()}
+      </label>
       <TextInput
         id="terminal-bin"
         class="setting-input"
@@ -96,7 +98,8 @@
 
     <div class="setting-row">
       <label class="setting-label" for="terminal-args">
-        {m.settings_terminal_arguments()} <span class="hint">{m.settings_terminal_args_hint()}</span>
+        {m.settings_terminal_arguments()}
+        <span class="hint">{m.settings_terminal_args_hint()}</span>
       </label>
       <TextInput
         id="terminal-args"
@@ -104,7 +107,7 @@
         size="md"
         block
         type="text"
-        placeholder="-- bash -c {"{cmd}"}"
+        placeholder="-- bash -c {'{cmd}'}"
         bind:value={() => shown.args, (value) => edit({ args: value })}
       />
     </div>
@@ -112,12 +115,7 @@
 
   {#if dirty}
     <div class="save-row control-offset">
-      <Button
-        tone="info"
-        surface="solid"
-        disabled={settings.saving}
-        onclick={saveTerminal}
-      >
+      <Button tone="info" surface="solid" disabled={settings.saving} onclick={saveTerminal}>
         {settings.saving ? m.settings_terminal_saving() : m.settings_terminal_save()}
       </Button>
     </div>

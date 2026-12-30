@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/warp"
 )
 
 // TestPermissionDeniedSQLiteErrorCompletesStartupOnAllPlatforms exercises the
@@ -24,7 +25,7 @@ func TestPermissionDeniedSQLiteErrorCompletesStartupOnAllPlatforms(t *testing.T)
 	database := openTestDB(t)
 	ctx := t.Context()
 	root := t.TempDir()
-	dbPath := filepath.Join(root, parser.WarpDBFilename)
+	dbPath := filepath.Join(root, warp.WarpDBFilename)
 	storedPath := parser.VirtualSourcePath(dbPath, "conv-existing")
 	require.NoError(t, database.UpsertSession(ctx, db.Session{
 		ID:               "warp:conv-existing",

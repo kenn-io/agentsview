@@ -5,14 +5,15 @@ package clickhouse
 import (
 	"strings"
 	"testing"
-	"time"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -57,7 +58,7 @@ func TestUsagePairwiseRankingReadCounts(t *testing.T) {
 
 func TestUsageReadersSkipPairwiseEvidence(t *testing.T) {
 	t.Parallel()
-	for _, reader := range []string{"summary", "friction"} {
+	for _, reader := range []string{"summary", "daily"} {
 		t.Run(reader, func(t *testing.T) {
 			t.Parallel()
 			store, syncer, _ := newUsagePriceStore(t)
@@ -67,7 +68,7 @@ func TestUsageReadersSkipPairwiseEvidence(t *testing.T) {
 			if reader == "summary" {
 				_, err = service.NewReadOnlyBackend(store).UsageSummary(ctx, service.UsageRequest{Timezone: "UTC", Breakdowns: new(true), IncludeOneShot: true})
 			} else {
-				_, err = db.FrictionArchiveSpendFrom(ctx, store, "", "", time.UTC)
+				_, err = store.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true, SkipSessionCounts: true})
 			}
 			require.NoError(t, err)
 			_, err = store.conn.ExecContext(t.Context(), "SYSTEM FLUSH LOGS query_log")
@@ -107,7 +108,7 @@ func TestUsagePairwiseSidesMatchFilteredReads(t *testing.T) {
 					filters := usagePriceFilters()
 					// Every ranking below enables breakdowns, making this identical to utc.
 					delete(filters, "breakdowns")
-					filters["local window"] = db.UsageFilter{Timezone: "America/New_York", From: "2026-01-11", To: "2026-01-11"}
+					filters["local window"] = usagedb.UsageFilter{Timezone: "America/New_York", From: "2026-01-11", To: "2026-01-11"}
 					for name, f := range filters {
 						t.Run(name, func(t *testing.T) {
 							f.Breakdowns, f.PairwiseSides = true, true
@@ -118,9 +119,12 @@ func TestUsagePairwiseSidesMatchFilteredReads(t *testing.T) {
 								dimension string
 								values    []string
 							}{
-								{"model", []string{"round-test"}}, {"model", []string{"tier-test"}},
-								{"model", []string{"claude-test"}}, {"model", []string{"round-test", "tier-test"}},
-								{"project", []string{"gamma"}}, {"project", []string{"delta"}},
+								{"model", []string{"round-test"}},
+								{"model", []string{"tier-test"}},
+								{"model", []string{"claude-test"}},
+								{"model", []string{"round-test", "tier-test"}},
+								{"project", []string{"gamma"}},
+								{"project", []string{"delta"}},
 							} {
 								got, ok := ranking.Pairwise.Side(selection.dimension, selection.values)
 								require.True(t, ok)
@@ -162,7 +166,7 @@ func TestUsagePairwiseInexactSides(t *testing.T) {
 			t.Parallel()
 			store, syncer, local := newUsagePriceStore(t)
 			selections := []struct{ dimension, value string }{{"model", "tier-test"}, {"model", "only-dropped"}, {"project", "loser,raw"}, {"project", "absent"}}
-			filter := db.UsageFilter{Timezone: "UTC", Breakdowns: true, PairwiseSides: true}
+			filter := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true, PairwiseSides: true}
 			if scenario == "duplicates" {
 				seedUsagePairwiseDuplicates(t, local)
 			} else {
@@ -172,7 +176,7 @@ func TestUsagePairwiseInexactSides(t *testing.T) {
 					session.Agent = "copilot"
 					_, err := local.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, DataVersion: 1, ReplaceMessages: true, UsageEvents: []db.UsageEvent{
 						{Source: "provider", Model: "large", Cost: &cost, CostSource: "reported", OccurredAt: "2026-01-12T06:00:00Z", DedupKey: "estimate"},
-						{Source: "shutdown", Model: "large", Cost: new(money.MustParseDollars("0.5")), CostSource: db.CopilotReportedCostSource, OccurredAt: "2026-01-12T06:01:00Z", DedupKey: "total"},
+						{Source: "shutdown", Model: "large", Cost: new(money.MustParseDollars("0.5")), CostSource: usagedb.CopilotReportedCostSource, OccurredAt: "2026-01-12T06:01:00Z", DedupKey: "total"},
 					}}})
 					require.NoError(t, err)
 				}
@@ -192,7 +196,7 @@ func TestUsagePairwiseInexactSides(t *testing.T) {
 	}
 }
 
-func seedUsagePairwiseDuplicates(t *testing.T, local *db.DB) {
+func seedUsagePairwiseDuplicates(t *testing.T, local *archivedb.DB) {
 	t.Helper()
 	for i, project := range []string{"winner", "loser,raw", "absent"} {
 		stamp := "2026-01-12T05:00:00Z"

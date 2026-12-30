@@ -11,6 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -30,11 +33,11 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		{"pending_all", true, "", 2, "sample"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 			ctx := t.Context()
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
-			database, err := db.Open(ctx, cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(ctx, cfg.DBPath))
 			require.NoError(t, err)
 			for _, project := range []string{"pr123", "pr456"} {
 				s := db.Session{ID: project, Agent: "codex", Machine: "local", Project: project, Cwd: "/workspace/" + project}
@@ -67,7 +70,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 				} else {
 					preview = report
 				}
-				database, err := db.OpenReadOnly(ctx, cfg.DBPath)
+				database, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 				require.NoError(t, err)
 				for id, repaired := range map[string]string{"pr123": "sample", "pr456": tc.wantOther} {
 					got, err := database.GetSessionFull(ctx, id)
@@ -83,7 +86,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 			}
 			if tc.pendingUpgrade {
 				// A filtered repair must leave the automatic upgrade pending.
-				database, err := db.Open(ctx, cfg.DBPath)
+				database, err := archivedb.Wrap(db.Open(ctx, cfg.DBPath))
 				require.NoError(t, err)
 				defer database.Close()
 				got, err := database.GetSessionFull(ctx, "pr456")
@@ -97,7 +100,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		ctx := t.Context()
 		cfg := loadRepositoryProjectRepairConfig(t)
 		// A normal open adopts the archive, as AgentsView's first start does.
-		database, err := openDB(ctx, cfg)
+		database, err := daemonctl.OpenDB(ctx, cfg)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = database.Close() })
 		seedLegacyRepositoryProject(t, database, db.Session{
@@ -109,7 +112,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		for _, args := range [][]string{{"--format", "json"}, {"--format", "json", "--apply"}} {
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
-			output, err := executeCommand(cmd, args...)
+			output, err := clitest.ExecuteCommand(cmd, args...)
 			require.NoError(t, err)
 			var report db.RepositoryProjectRepair
 			require.NoError(t, json.Unmarshal([]byte(output), &report))
@@ -117,7 +120,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 			assert.Empty(t, report.Changes, "%v", args)
 		}
 
-		reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+		reader, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, reader.Close()) })
 		assertRepositorySessionProject(t, reader, "configured", "app")
@@ -155,14 +158,14 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			cfg := loadRepositoryProjectRepairConfig(t)
-			var database *db.DB
+			var database *archivedb.DB
 			var err error
 			machine := "local"
 			if tc.adopted {
-				database, err = openDB(ctx, cfg)
+				database, err = daemonctl.OpenDB(ctx, cfg)
 				machine = cfg.InstallationID
 			} else {
-				database, err = db.Open(ctx, cfg.DBPath)
+				database, err = archivedb.Wrap(db.Open(ctx, cfg.DBPath))
 			}
 			require.NoError(t, err)
 			seedLegacyRepositoryProject(t, database, db.Session{
@@ -179,7 +182,7 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
-			output, err := executeCommand(cmd, append([]string{"--format", "json"}, tc.args...)...)
+			output, err := clitest.ExecuteCommand(cmd, append([]string{"--format", "json"}, tc.args...)...)
 			if tc.problem != "" {
 				require.ErrorContains(t, err, tc.problem)
 			} else {
@@ -189,7 +192,7 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 				assert.Empty(t, report.Changes)
 			}
 
-			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+			reader, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			assertRepositorySessionProject(t, reader, "configured", "app")
@@ -217,14 +220,14 @@ func TestWritableOpenWithoutIdentityKeepsConfiguredWorktreeMappings(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			cfg := loadRepositoryProjectRepairConfig(t)
-			var database *db.DB
+			var database *archivedb.DB
 			var err error
 			machine := "local"
 			if tc.adopted {
-				database, err = openDB(ctx, cfg)
+				database, err = daemonctl.OpenDB(ctx, cfg)
 				machine = cfg.InstallationID
 			} else {
-				database, err = db.Open(ctx, cfg.DBPath)
+				database, err = archivedb.Wrap(db.Open(ctx, cfg.DBPath))
 			}
 			require.NoError(t, err)
 			seedLegacyRepositoryProject(t, database, db.Session{
@@ -238,11 +241,11 @@ func TestWritableOpenWithoutIdentityKeepsConfiguredWorktreeMappings(t *testing.T
 			require.NoError(t, err)
 			require.Empty(t, readOnlyCfg.InstallationID)
 			require.Len(t, readOnlyCfg.WorktreeMappings, 1)
-			database, err = openDB(ctx, readOnlyCfg)
+			database, err = daemonctl.OpenDB(ctx, readOnlyCfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 
-			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+			reader, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			assertRepositorySessionProject(t, reader, "configured", "app")
@@ -261,7 +264,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 	}{
 		{"ordinary_open", true, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
-			database, err := openDB(t.Context(), cfg)
+			database, err := daemonctl.OpenDB(t.Context(), cfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 		}},
@@ -269,16 +272,16 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 			t.Helper()
 			database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 			require.NoError(t, err)
-			closeWriteDB(database, lock)
+			daemonctl.CloseWriteDB(database, lock)
 		}},
 		{"adopt_machine", false, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			ctx := t.Context()
 			cmd := newDBAdoptMachineCommand()
 			cmd.SetContext(ctx)
-			_, err := executeCommand(cmd, "former-machine", "unknown-machine")
+			_, err := clitest.ExecuteCommand(cmd, "former-machine", "unknown-machine")
 			require.ErrorContains(t, err, "not recorded")
-			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+			reader, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reader.Close() })
 			assert.False(t, repositoryProjectRepairCompleted(t, reader), "a failed adoption must not consume the migration")
@@ -287,21 +290,21 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 
 			cmd = newDBAdoptMachineCommand()
 			cmd.SetContext(ctx)
-			_, err = executeCommand(cmd, "former-machine")
+			_, err = clitest.ExecuteCommand(cmd, "former-machine")
 			require.NoError(t, err)
 		}},
 		{"repair_projects_apply", true, true, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(t.Context())
-			_, err := executeCommand(cmd, "--apply")
+			_, err := clitest.ExecuteCommand(cmd, "--apply")
 			require.NoError(t, err)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			cfg := loadRepositoryProjectRepairConfig(t)
-			database, err := db.Open(ctx, cfg.DBPath)
+			database, err := archivedb.Wrap(db.Open(ctx, cfg.DBPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			if tc.recordedOwner {
@@ -332,7 +335,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 
 			// Reopen read-only so a second writable open cannot run the migration
 			// on behalf of the command we are checking.
-			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+			reader, err := archivedb.Wrap(db.OpenReadOnly(ctx, cfg.DBPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			for _, s := range sessions {
@@ -354,7 +357,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 
 func loadRepositoryProjectRepairConfig(t *testing.T) config.Config {
 	t.Helper()
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(`
 [[worktree_mappings]]
 path_prefix = "/workspace"
@@ -366,7 +369,7 @@ pattern = "{repo}.*"
 	return cfg
 }
 
-func seedLegacyRepositoryProject(t *testing.T, database *db.DB, s db.Session, remote string) {
+func seedLegacyRepositoryProject(t *testing.T, database *archivedb.DB, s db.Session, remote string) {
 	t.Helper()
 	ctx := t.Context()
 	obs := export.WithRecordedGitRemote(export.ProjectIdentityObservation{
@@ -379,7 +382,7 @@ func seedLegacyRepositoryProject(t *testing.T, database *db.DB, s db.Session, re
 	require.NoError(t, database.UpsertSession(ctx, s))
 }
 
-func clearRepositoryProjectRepairMarker(t *testing.T, database *db.DB) {
+func clearRepositoryProjectRepairMarker(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 	ctx := t.Context()
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
@@ -388,7 +391,7 @@ func clearRepositoryProjectRepairMarker(t *testing.T, database *db.DB) {
 	}))
 }
 
-func repositoryProjectRepairCompleted(t *testing.T, database *db.DB) bool {
+func repositoryProjectRepairCompleted(t *testing.T, database *archivedb.DB) bool {
 	t.Helper()
 	var complete bool
 	require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT EXISTS (
@@ -397,7 +400,7 @@ func repositoryProjectRepairCompleted(t *testing.T, database *db.DB) bool {
 	return complete
 }
 
-func assertRepositorySessionProject(t *testing.T, database *db.DB, id, project string) {
+func assertRepositorySessionProject(t *testing.T, database *archivedb.DB, id, project string) {
 	t.Helper()
 	got, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)

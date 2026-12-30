@@ -25,8 +25,8 @@ func (e *Engine) beginChangedPathPass(paths []string) changedPathPassSummary {
 	return changedPathPassSummary{
 		paths:             len(paths),
 		started:           time.Now(),
-		contentChecks:     e.contentChecks.Load(),
-		contentCheckBytes: e.contentCheckBytes.Load(),
+		contentChecks:     e.files.ContentChecks.Load(),
+		contentCheckBytes: e.files.ContentCheckBytes.Load(),
 	}
 }
 
@@ -47,8 +47,8 @@ func (s changedPathPassSummary) log(ctx context.Context, e *Engine, stats *SyncS
 // per-pass deltas and renders the log line. The caller holds syncMu, so no
 // other changed-path pass moves the counters in between.
 func (s changedPathPassSummary) finish(e *Engine, stats SyncStats) string {
-	checks := e.contentChecks.Load() - s.contentChecks
-	checkBytes := e.contentCheckBytes.Load() - s.contentCheckBytes
+	checks := e.files.ContentChecks.Load() - s.contentChecks
+	checkBytes := e.files.ContentCheckBytes.Load() - s.contentCheckBytes
 	return fmt.Sprintf(
 		"sync: changed paths: %d path(s) matched %d source(s): "+
 			"%d updated, %d unchanged, %d with errors; "+

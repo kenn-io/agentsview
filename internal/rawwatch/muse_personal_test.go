@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 )
@@ -23,7 +24,7 @@ func TestMusePersonalAuditPreservesTemporarilyUnavailableTranscript(t *testing.T
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			const original = `{"type":"session_header","version":1,"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-01-01T00:00:00Z"}` + "\n"
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
-			provider, ok := parser.NewProvider(parser.AgentMusePersonal, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentMusePersonal, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			base := t.TempDir()
 			store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"), rawcheckpoint.Options{SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20})

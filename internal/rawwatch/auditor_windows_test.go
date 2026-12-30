@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 )
@@ -31,7 +32,7 @@ func TestAuditorPausedDirectoryAllowsRenameAndRemoval(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

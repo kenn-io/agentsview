@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 const standbyUsageMarker = "standby"
@@ -26,7 +26,7 @@ func (s *Store) directUsageVersion(ctx context.Context, slot string) string {
 	return fmt.Sprintf("%d|%d", revision, runtime.pricingGeneration)
 }
 
-func (s *Store) deferUsage(ctx context.Context, f db.UsageFilter) bool {
+func (s *Store) deferUsage(ctx context.Context, f usagedb.UsageFilter) bool {
 	if s.usageCache == nil || !s.usageCache.DeferRead(f) {
 		return false
 	}

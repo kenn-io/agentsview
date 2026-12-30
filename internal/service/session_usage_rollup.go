@@ -5,7 +5,10 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"golang.org/x/sync/errgroup"
@@ -21,7 +24,7 @@ type sessionUsageRowsProvider interface {
 // descendants and their forks. SubagentCount counts only explicit subagents,
 // including subagents without usage rows.
 type SessionUsageRollup struct {
-	Usage         *db.SessionUsage
+	Usage         *usagedb.SessionUsage
 	Cost          money.Money
 	HasCost       bool
 	CostSource    export.CostSource
@@ -31,7 +34,7 @@ type SessionUsageRollup struct {
 // GetSessionUsageRollup returns the root usage and the complete priced cost of
 // every reachable subagent plus forks created inside a subagent subtree.
 func GetSessionUsageRollup(
-	ctx context.Context, store db.Store, rootID string, includeBreakdown bool,
+	ctx context.Context, store archivedb.Store, rootID string, includeBreakdown bool,
 ) (*SessionUsageRollup, error) {
 	root, descendants, err := rollupRootAndDescendants(ctx, store, rootID, includeBreakdown)
 	if err != nil || root == nil {
@@ -105,8 +108,8 @@ func GetSessionUsageRollup(
 // while the root's usage loads. A missing or failed root cancels the walk
 // and wins over its result.
 func rollupRootAndDescendants(
-	ctx context.Context, store db.Store, rootID string, includeBreakdown bool,
-) (*db.SessionUsage, []db.UsageDescendant, error) {
+	ctx context.Context, store archivedb.Store, rootID string, includeBreakdown bool,
+) (*usagedb.SessionUsage, []listingdb.UsageDescendant, error) {
 	if !readsOverlap(store) {
 		root, err := store.GetSessionUsage(ctx, rootID, includeBreakdown)
 		if err != nil || root == nil {
@@ -120,7 +123,7 @@ func rollupRootAndDescendants(
 	}
 	walkCtx, cancelWalk := context.WithCancel(ctx)
 	defer cancelWalk()
-	var descendants []db.UsageDescendant
+	var descendants []listingdb.UsageDescendant
 	var walkErr error
 	walkDone := make(chan struct{})
 	go func() {
@@ -147,7 +150,7 @@ func rollupRootAndDescendants(
 // The path state distinguishes root-level forks, which are traversed but not
 // included, from forks that belong to delegated work.
 func delegatedDescendants(
-	ctx context.Context, store db.Store, rootID string,
+	ctx context.Context, store archivedb.Store, rootID string,
 ) ([]db.Session, error) {
 	return delegatedDescendantsFrom(ctx, store, rootID, false)
 }
@@ -157,8 +160,8 @@ func delegatedDescendants(
 // implement db.BatchChildUsageStore load each BFS level in a single batched
 // query instead of one query per parent session.
 func delegatedUsageDescendants(
-	ctx context.Context, store db.Store, rootID string,
-) ([]db.UsageDescendant, error) {
+	ctx context.Context, store archivedb.Store, rootID string,
+) ([]listingdb.UsageDescendant, error) {
 	return delegatedUsageDescendantsFrom(ctx, store, rootID, false)
 }
 
@@ -167,13 +170,13 @@ func delegatedUsageDescendants(
 const descendantWalkConcurrency = 8
 
 func delegatedUsageDescendantsFrom(
-	ctx context.Context, store db.Store, rootID string, rootDelegated bool,
-) ([]db.UsageDescendant, error) {
-	if batchStore, ok := store.(db.BatchChildUsageStore); ok {
+	ctx context.Context, store archivedb.Store, rootID string, rootDelegated bool,
+) ([]listingdb.UsageDescendant, error) {
+	if batchStore, ok := store.(archivedb.BatchChildUsageStore); ok {
 		return walkDelegatedDescendants(
 			ctx, rootID, rootDelegated,
 			batchStore.GetChildSessionsForUsage,
-			func(child db.UsageDescendant) (string, string) {
+			func(child listingdb.UsageDescendant) (string, string) {
 				return child.ID, child.RelationshipType
 			},
 		)
@@ -186,7 +189,7 @@ func delegatedUsageDescendantsFrom(
 }
 
 func delegatedDescendantsFrom(
-	ctx context.Context, store db.Store, rootID string, rootDelegated bool,
+	ctx context.Context, store archivedb.Store, rootID string, rootDelegated bool,
 ) ([]db.Session, error) {
 	return walkDelegatedDescendants(
 		ctx, rootID, rootDelegated,
@@ -200,7 +203,7 @@ func delegatedDescendantsFrom(
 }
 
 func fetchChildSessionsPerParent(
-	ctx context.Context, store db.Store, parentIDs []string,
+	ctx context.Context, store archivedb.Store, parentIDs []string,
 ) (map[string][]db.Session, error) {
 	// Sessions on one level do not depend on each other, so a networked
 	// store loads their children concurrently. Results are keyed by parent ID
@@ -295,17 +298,17 @@ func walkDelegatedDescendants[T any](
 	return out, nil
 }
 
-func usageDescendantsFromSessions(sessions []db.Session) []db.UsageDescendant {
+func usageDescendantsFromSessions(sessions []db.Session) []listingdb.UsageDescendant {
 	if len(sessions) == 0 {
 		return nil
 	}
-	out := make([]db.UsageDescendant, len(sessions))
+	out := make([]listingdb.UsageDescendant, len(sessions))
 	for i, s := range sessions {
 		var parentID string
 		if s.ParentSessionID != nil {
 			parentID = *s.ParentSessionID
 		}
-		out[i] = db.UsageDescendant{
+		out[i] = listingdb.UsageDescendant{
 			ID:                   s.ID,
 			ParentSessionID:      parentID,
 			RelationshipType:     s.RelationshipType,
@@ -315,6 +318,7 @@ func usageDescendantsFromSessions(sessions []db.Session) []db.UsageDescendant {
 			PeakContextTokens:    s.PeakContextTokens,
 			HasTotalOutputTokens: s.HasTotalOutputTokens,
 			HasPeakContextTokens: s.HasPeakContextTokens,
+			DataVersion:          s.DataVersion,
 		}
 	}
 	return out
@@ -323,12 +327,12 @@ func usageDescendantsFromSessions(sessions []db.Session) []db.UsageDescendant {
 // DelegatedUsageSessions returns the canonical session set included by the
 // session-usage subagent rollup. The root itself is not returned.
 func DelegatedUsageSessions(
-	ctx context.Context, store db.Store, rootID string,
+	ctx context.Context, store archivedb.Store, rootID string,
 ) ([]db.Session, error) {
 	return delegatedDescendants(ctx, store, rootID)
 }
 
-func explicitSubagentCount(descendants []db.UsageDescendant) int {
+func explicitSubagentCount(descendants []listingdb.UsageDescendant) int {
 	count := 0
 	for _, descendant := range descendants {
 		if descendant.RelationshipType == "subagent" {
@@ -341,7 +345,7 @@ func explicitSubagentCount(descendants []db.UsageDescendant) int {
 // sessionUsageIDs returns rootID followed by each descendant's id, the
 // order GetSessionUsageRows uses to break ties between rows sharing a
 // timestamp.
-func sessionUsageIDs(rootID string, descendants []db.UsageDescendant) []string {
+func sessionUsageIDs(rootID string, descendants []listingdb.UsageDescendant) []string {
 	ids := make([]string, 0, len(descendants)+1)
 	ids = append(ids, rootID)
 	for _, d := range descendants {
@@ -352,8 +356,8 @@ func sessionUsageIDs(rootID string, descendants []db.UsageDescendant) []string {
 
 func sumRollupUsageFallback(
 	ctx context.Context,
-	store db.Store,
-	root *db.SessionUsage,
+	store archivedb.Store,
+	root *usagedb.SessionUsage,
 	usageIDs []string,
 ) (subagentContributing bool, totalCost money.Money, allPriced,
 	hasComputedCost, hasReportedCost bool, err error,

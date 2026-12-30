@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
@@ -81,7 +82,7 @@ func TestHostedPricingFailedRefreshKeepsProviderFallbacks(t *testing.T) {
 	const saved = "bedrock/us-gov-east-1/anthropic.claude-opus-5-5"
 	const fallback = "bedrock_mantle/anthropic.claude-opus-5-5"
 	savedPrice := money.MustParseDollars("123")
-	require.NoError(t, store.ReconcileModelPricingContext(t.Context(), []db.ModelPricing{{ModelPattern: saved, InputPerMTok: savedPrice}}, nil, db.PricingMeta{}))
+	require.NoError(t, store.ReconcileModelPricingContext(t.Context(), []db.ModelPricing{{ModelPattern: saved, InputPerMTok: savedPrice}}, nil, usagedb.PricingMeta{}))
 
 	err = pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) {
 		return pricing.Catalog{}, errors.New("catalog unavailable")
@@ -121,7 +122,7 @@ func TestHostedPricingPreservesFetchedGenAI(t *testing.T) {
 	require.NoError(t, err)
 	document, err := pricing.NewGenAIDocument(parsed, "upstream-main")
 	require.NoError(t, err)
-	doc := db.GenAIPricingDocument{Version: document.Version, Source: db.GenAIPricingSourceFetched, SourceRef: document.SourceRef, Data: raw}
+	doc := db.GenAIPricingDocument{Version: document.Version, Source: usagedb.GenAIPricingSourceFetched, SourceRef: document.SourceRef, Data: raw}
 	require.NoError(t, store.UpsertGenAIPricing(t.Context(), doc))
 	err = pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) { return pricing.Catalog{}, errors.New("offline") })
 	require.ErrorContains(t, err, "offline")

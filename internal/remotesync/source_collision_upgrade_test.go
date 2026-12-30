@@ -15,6 +15,7 @@ func TestHTTPSyncUpgradeRestoresUnchangedSourceCollisions(t *testing.T) {
 			remote := newMirrorTestRemote(t)
 			remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{agent: {remote.dir}}}
 			ownerPath := writeRemoteCollisionSession(t, remote.dir, agent, "owner", 3)
+			remote.refreshCollisionTargets(t)
 			database, hs := newMirrorSync(t, remote, t.TempDir())
 			_, err := hs.Run(t.Context())
 			require.NoError(t, err)
@@ -27,6 +28,7 @@ func TestHTTPSyncUpgradeRestoresUnchangedSourceCollisions(t *testing.T) {
 			// only the longer owner remained archived. Seed that completed
 			// version-124 import without changing either file during the upgrade.
 			otherPath := writeRemoteCollisionSession(t, remote.dir, agent, "other", 2)
+			remote.refreshCollisionTargets(t)
 			var archive bytes.Buffer
 			require.NoError(t, WriteArchive(t.Context(), &archive, remote.targets))
 			mirrorRoot := MirrorDir(hs.DataDir, hs.Host)

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -104,7 +105,7 @@ func (e *fakeVectorExport) Close() error { e.closed = true; return nil }
 // vectorPushTestSchema is the schema newVectorPushTestSync pushes into.
 const vectorPushTestSchema = "agentsview_vector_push_test"
 
-func newVectorPushTestSync(t *testing.T) (*Sync, *db.DB, *sql.DB) {
+func newVectorPushTestSync(t *testing.T) (*Sync, *archivedb.DB, *sql.DB) {
 	t.Helper()
 	const schema = vectorPushTestSchema
 	pgURL := testPGSchemaURL(t, schema)
@@ -125,7 +126,7 @@ func newVectorPushTestSync(t *testing.T) (*Sync, *db.DB, *sql.DB) {
 		t.Skip(unavailable)
 	}
 
-	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	localDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	t.Cleanup(func() { _ = localDB.Close() })
 
@@ -141,7 +142,7 @@ func newVectorPushTestSync(t *testing.T) (*Sync, *db.DB, *sql.DB) {
 
 // seedVectorSession inserts a minimal session with one message so that a Push
 // creates a PG sessions row carrying this pusher's owner marker.
-func seedVectorSession(t *testing.T, localDB *db.DB, id string) {
+func seedVectorSession(t *testing.T, localDB *archivedb.DB, id string) {
 	t.Helper()
 	require.NoError(t, localDB.UpsertSession(t.Context(), db.Session{
 		ID:               id,
@@ -163,7 +164,7 @@ func seedVectorSession(t *testing.T, localDB *db.DB, id string) {
 
 // seedVectorSessionProject inserts a minimal session under the given project so
 // the PG sessions row carries a project the vector push filter can scope on.
-func seedVectorSessionProject(t *testing.T, localDB *db.DB, id, project string) {
+func seedVectorSessionProject(t *testing.T, localDB *archivedb.DB, id, project string) {
 	t.Helper()
 	require.NoError(t, localDB.UpsertSession(t.Context(), db.Session{
 		ID:               id,
@@ -2788,7 +2789,7 @@ func TestVectorPushSkipsOnInsufficientPrivilege(t *testing.T) {
 	require.NoError(t, err, "Open restricted")
 	t.Cleanup(func() { _ = restricted.Close() })
 
-	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	localDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	t.Cleanup(func() { _ = localDB.Close() })
 

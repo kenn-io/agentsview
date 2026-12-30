@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -22,7 +22,7 @@ const MetadataFingerprint = "friction.fingerprint"
 type issueContext struct {
 	Date      string
 	PublicURL string
-	Pattern   db.FrictionPattern
+	Pattern   frictiondb.FrictionPattern
 	// sessionURL links to the signal's session; buildIssue sets it from the
 	// unredacted subject.
 	sessionURL string

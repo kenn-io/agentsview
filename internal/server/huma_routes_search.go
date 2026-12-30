@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/service"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -102,7 +104,7 @@ func (s *Server) humaSearch(
 		Limit:      in.Limit,
 	})
 	if err != nil {
-		if errors.Is(err, db.ErrSearchRebuilding) {
+		if errors.Is(err, searchdb.ErrSearchRebuilding) {
 			return nil, apiError(http.StatusServiceUnavailable, err.Error())
 		}
 		if errors.Is(err, service.ErrSearchUnavailable) {
@@ -131,7 +133,7 @@ func (s *Server) humaSearchContent(
 	in *contentSearchInput,
 ) (_ *contentSearchOutput, err error) {
 	started := time.Now()
-	ctx = db.WithContentScanBudget(ctx)
+	ctx = searchdb.WithContentScanBudget(ctx)
 	timezone, tzErr := db.NormalizeSessionTimezone(in.Timezone)
 	logTimezone := timezone
 	if tzErr != nil {
@@ -140,8 +142,8 @@ func (s *Server) humaSearchContent(
 	logMode := string(in.Mode)
 	defer func() {
 		wait := "n/a"
-		if _, ok := s.db.(*db.DB); ok {
-			wait = db.ContentScanWait(ctx).String()
+		if _, ok := s.db.(*archivedb.DB); ok {
+			wait = searchdb.ContentScanWait(ctx).String()
 		}
 		status := "ok"
 		if err != nil {
@@ -173,7 +175,7 @@ func (s *Server) humaSearchContent(
 	}
 	if in.Scope != "" && !db.ContentSearchModeSupportsScope(string(mode)) {
 		return nil, apiError(http.StatusBadRequest,
-			db.ContentSearchScopeUnsupportedMsg)
+			searchdb.ContentSearchScopeUnsupportedMsg)
 	}
 	var sources []string
 	if in.In != "" {
@@ -226,7 +228,7 @@ func (s *Server) humaSearchContent(
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
-		if errors.Is(err, db.ErrSearchRebuilding) || errors.Is(err, db.ErrSemanticTransient) {
+		if errors.Is(err, searchdb.ErrSearchRebuilding) || errors.Is(err, db.ErrSemanticTransient) {
 			// The search index is still rebuilding, or the embeddings
 			// endpoint is unreachable at query time. Either can clear
 			// on its own, so this must read as "temporarily unavailable, retry" (503)
@@ -251,7 +253,7 @@ func (s *Server) humaSearchContent(
 		res.Matches = []db.ContentMatch{}
 	}
 	out := &contentSearchOutput{Body: res}
-	if deadline := db.ContentScanDeadline(ctx); !deadline.IsZero() {
+	if deadline := searchdb.ContentScanDeadline(ctx); !deadline.IsZero() {
 		out.Deadline = deadline.UTC().Format(time.RFC3339Nano)
 	}
 	return out, nil
