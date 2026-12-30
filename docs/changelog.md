@@ -170,7 +170,7 @@ The latest release is
   [Rovo CLI](/docs/configuration/#session-discovery).
 
 - `agentsview serve`, `agentsview daemon start`, or the web UI now mentions the
-  Kenn desktop private beta once per data directory. Set `KENN_NO_PROMO=1` or
+  Kenn app private beta once per data directory. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it.
 
 **Bug fixes**

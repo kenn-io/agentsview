@@ -1,4 +1,4 @@
-// Package promo holds the one-time notice about the Kenn desktop private beta.
+// Package promo holds the one-time notice about the Kenn app private beta.
 package promo
 
 import (
@@ -9,7 +9,7 @@ import (
 
 const (
 	// Text and URL are the whole notice, shared by the terminal and the web UI.
-	Text = "AgentsView works even better with Kenn desktop. Join the private beta:"
+	Text = "AgentsView works even better with the Kenn app. Join the private beta:"
 	URL  = "https://kenn.io/#waitlist"
 
 	seenFilename = "desktop-beta-notice-seen"
@@ -30,7 +30,7 @@ func Claim(dataDir string) bool {
 	return f.Close() == nil
 }
 
-// desktopInstalled looks for the folder that Kenn desktop creates in the user's
+// desktopInstalled looks for the folder that the Kenn app creates in the user's
 // config directory on every platform, even when its profile lives elsewhere. See
 // https://docs.kenn.io/reference/data-storage/. An unreadable location counts
 // as installed, so a failed check skips the notice.

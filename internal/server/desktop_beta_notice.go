@@ -9,12 +9,12 @@ import (
 )
 
 // registerDesktopBetaNoticeRoute lets the web UI claim the one-time Kenn
-// desktop notice. The route is hidden because only the bundled UI uses it.
+// app notice. The route is hidden because only the bundled UI uses it.
 func (s *Server) registerDesktopBetaNoticeRoute() {
 	s.handleHTTP(&huma.Operation{
 		Method:  http.MethodPost,
 		Path:    "/api/v1/desktop-beta-notice/claim",
-		Summary: "Claim the one-time Kenn desktop notice",
+		Summary: "Claim the one-time Kenn app notice",
 		Hidden:  true,
 	}, func(w http.ResponseWriter, _ *http.Request) {
 		s.mu.RLock()
