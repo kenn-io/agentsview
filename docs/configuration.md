@@ -691,14 +691,15 @@ url = "https://hub.example.com"
 token_file = "~/.agentsview/hub-token"
 ```
 
-Choose one of `token_file`, `token_env`, `token` or `credential_provider`.
-A relative token file path starts at the configuration directory.
-`AGENTSVIEW_REMOTE_URL` replaces the URL, and an empty value disables the
-saved remote. For a saved URL, `--server-token-file` takes precedence over
-`AGENTSVIEW_SERVER_TOKEN`, then `AGENTSVIEW_REMOTE_TOKEN_FILE`, then the
-configured credential. Unknown settings under `[remote]` are errors.
-See [Configure a remote client](/docs/remote-access/#configure-a-remote-client)
-for HTTPS, `certificate`, `allow_insecure` and the helper protocol.
+Choose one credential source from `token_file`, `token_env`, `token`, or
+`credential_provider`; a relative `token_file` path starts at the configuration
+directory. You can replace the URL with `AGENTSVIEW_REMOTE_URL`, or set it to
+an empty value to disable the saved remote. For a saved URL, AgentsView checks
+credentials in order: `--server-token-file`, `AGENTSVIEW_SERVER_TOKEN`,
+`AGENTSVIEW_REMOTE_TOKEN_FILE`, and then the configured credential. Unknown
+settings under `[remote]` are errors. For HTTPS, `certificate`,
+`allow_insecure`, and the helper protocol, see
+[Configure a remote client](/docs/remote-access/#configure-a-remote-client).
 
 Explicit `--server` and `--pg` selections and memory target environment values
 win over the default. For `memory session-start --mode hosted-reader`, target
@@ -995,18 +996,19 @@ SQLite layout uses one `agent/openclaw-agent.sqlite` file per agent, which
 AgentsView reads without writing to or migrating the database.
 
 **Codex.** A configured Codex sessions directory can contain Roborev logs at
-`<label>/.codex-run-v1-*/sessions/YYYY/MM/DD/rollout-*.jsonl`. Roborev can
-record the run's label in `roborev.json` inside the run home. AgentsView uses
-that label as the project on a full parse. A later incremental sync, repository
-project repair, or archive rebuild can replace it until the next full parse.
-Clearing an explicit assignment on an attached archive can let repository
-attribution replace the recorded label until another full parse.
-In rare cases, another session without checkout data can inherit the recorded
-label.
-If the file is missing or its label is invalid, AgentsView uses the project
-derived from the configured folder or the session's working directory.
-If an existing file cannot be read, parsing fails and sync retries the session.
-A worktree mapping or an assigned project takes precedence.
+`<label>/.codex-run-v1-*/sessions/YYYY/MM/DD/rollout-*.jsonl`, and Roborev can
+record the run's label in `roborev.json` inside the run home. On a full parse,
+AgentsView uses that label as the project. If `roborev.json` is missing or its
+label is invalid, AgentsView falls back to the project derived from the
+configured folder or the session's working directory; if an existing file
+cannot be read, parsing fails and sync retries the session. A worktree mapping
+or an assigned project takes precedence.
+
+A later incremental sync, repository project repair, or archive rebuild can
+replace the recorded label until the next full parse, and clearing an explicit
+assignment on an attached archive can let repository attribution replace it
+until another full parse. In rare cases, another session without checkout data
+can inherit the recorded label.
 
 **Augure Code.** Augure Code reads Codex-format JSONL from
 `~/.augure/sessions/` and appears under the separate `augure-code` agent ID. To
@@ -1514,8 +1516,8 @@ An absolute `ORCA_USER_DATA_PATH` overrides the desktop folder. An absolute
 folder is on another drive, AgentsView also checks `~/.gemini/sessions/`.
 
 Orca can copy login files into these homes. AgentsView excludes automatically
-discovered Orca folders from raw remote sync. Explicitly listing a folder
-makes its entire contents eligible for remote sync.
+discovered Orca folders from raw remote sync, while explicitly listing a folder
+makes only its recognized session files eligible for remote sync.
 
 To choose which homes to scan, set `agents.antigravity.dirs` (formerly
 `antigravity_dirs`) or `ANTIGRAVITY_DIR`. Either replaces all defaults,
@@ -1758,11 +1760,11 @@ inert text: AgentsView never opens their recorded paths. A final line still
 being written delays publication until it is complete.
 
 AgentsView does not infer titles, public model names, token usage, or costs from
-these files. The only parent links come from a subagent run's
-`- Requester agent id:` field; see [Activity](/docs/activity/).
-Context-window snapshots and opaque metadata stay in raw custody. The maintainer
-[format evidence](https://github.com/kenn-io/agentsview/blob/main/docs/internal/session-format-sources.md#muse-personal-muse-personal)
-documents the projection's limits.
+these files, and the only parent links come from a subagent run's
+`- Requester agent id:` field (see [Activity](/docs/activity/)). Context-window
+snapshots and opaque metadata stay in the captured raw files. For the
+projection's limits, see the maintainer
+[format evidence](https://github.com/kenn-io/agentsview/blob/main/docs/internal/session-format-sources.md#muse-personal-muse-personal).
 
 ### CodeBuddy
 
@@ -2486,20 +2488,25 @@ names as described above.
 
 ## Automated Session Detection
 
-Roborev-tagged runs count as automated code reviews, including runs with
-multiple user messages. Muse Personal scheduled jobs and upkeep runs also count
-as automated regardless of message count. AgentsView reads this from the
-`source` of the run's first user item: `scheduler.cron`, `runtime.action`,
-`runtime.self_improvement`, `runtime.feed` or `runtime.proactivity`. Muse
-delegated runs and subagent runs count as Subagents instead; see
-[Activity](https://agentsview.io/docs/activity/). Other sessions count as
-automated when they have one or fewer real user messages and their first user
-message matches the automation classifier. By default, automated sessions such
-as roborev reviews, title generation, warmup pings, and changelog generation
-stay hidden from session lists, counts, and analytics. Turn on **Include
-automated** in the session filter dropdown to show them. See
-[Activity](https://agentsview.io/docs/activity/) for headless worker
-classification.
+By default, AgentsView hides automated sessions, such as roborev reviews, title
+generation, warmup pings, and changelog generation, from session lists, counts,
+and analytics. To show them, turn on **Include automated sessions** in the
+session filter dropdown.
+
+Sessions count as automated in any of these cases:
+
+- Roborev-tagged runs count as automated code reviews, including runs with
+  multiple user messages.
+- Muse Personal scheduled jobs and upkeep runs count as automated regardless of
+  message count. AgentsView reads this from the `source` of the run's first user
+  item: `scheduler.cron`, `runtime.action`, `runtime.self_improvement`,
+  `runtime.feed`, or `runtime.proactivity`. Muse delegated runs and subagent
+  runs count as Subagents instead.
+- Other sessions count as automated when they have one or fewer real user
+  messages and their first user message matches the automation classifier.
+
+See [Activity](https://agentsview.io/docs/activity/) for Subagents and headless
+worker classification.
 
 Built-in patterns cover the roborev family and AgentsView's own internal
 prompts. To teach AgentsView about first-message patterns from your own

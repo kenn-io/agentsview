@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-30
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -123,9 +123,9 @@ client sees these tools:
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
 | `list_friction_error_groups`  | Rank groups of current tool failures by call count                                                        |
 
-Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
-A trashed exact ID is reported missing. Remote raw ID lookup requires server API
-version 29 or later.
+You can pass a plain UUID to any session tool. If an ID is ambiguous, the tool
+lists up to five matches; if you pass a trashed exact ID, the tool reports it as
+missing. Remote raw ID lookup requires server API version 29 or later.
 
 `get_compaction_summaries` accepts either `session_id` or an RFC3339
 `active_since` timestamp. Ambiguous older Evener labels appear separately with
@@ -261,15 +261,16 @@ then run:
 ```
 
 Restart Claude Code and open `/mcp` to confirm the server is connected. Pick one
-installation route per client. The startup diagnostic flags a standalone skill
+installation route per client: the startup diagnostic flags a standalone skill
 installed alongside the plugin, and running both the plugin's server and a
-standalone `agentsview` entry opens two separate connections. Pass `--replace`
-to replace a different `agentsview` MCP entry while preserving edited skills.
-Setup reports those skills and leaves them unchanged unless you pass `--force`.
-You can also use `--force` to replace a different MCP entry. Other MCP entries
-stay unchanged. To install or check skills without touching your MCP
-configuration, run `agent setup` with `--mcp=false`. `--print` requires MCP
-setup.
+standalone `agentsview` entry opens two separate connections.
+
+When running `agent setup`, pass `--replace` to replace a different `agentsview`
+MCP entry while preserving edited skills. Setup reports edited skills and leaves
+them unchanged unless you pass `--force`, which also replaces a different
+`agentsview` MCP entry; other MCP entries stay unchanged. To install or check
+skills without touching your MCP configuration, pass `--mcp=false`, though
+`--print` requires MCP setup.
 
 To check both this server's status and your installed client integrations, run
 `agentsview doctor memory`. Pass `--plugin-root` with the native package root to
