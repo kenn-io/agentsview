@@ -278,6 +278,11 @@ func TestGenerateExportHTML_ShowsTypedMarkers(t *testing.T) {
 		shown := strings.ReplaceAll(prompt, "`x`", "<code>x</code>")
 		assert.Contains(t, out, `<div class="message-content">`+shown+`</div>`)
 		assert.NotContains(t, out, `class="message user focused-hidden"`)
+
+		msg.Role, msg.SourceSubtype = "assistant", parser.SourceSubtypeToolResult
+		out = SessionHTML(testSession(), []db.Message{msg})
+		assert.Contains(t, out, `<div class="message-content">`+shown+`</div>`)
+		assert.NotContains(t, out, `class="message assistant thinking-only`)
 	}
 }
 

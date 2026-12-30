@@ -678,7 +678,7 @@ func SessionHTML(
 		}
 		extraClass := ""
 		label := exportHookLabel(m)
-		if label == "" && m.Role == "assistant" && len(m.ToolCalls) == 0 &&
+		if label == "" && hasParserMarkers(m) && len(m.ToolCalls) == 0 &&
 			isThinkingOnly(m.Content) {
 			extraClass = " thinking-only"
 		}
@@ -693,7 +693,7 @@ func SessionHTML(
 			contentHTML = html.EscapeString(content)
 		} else {
 			content = hideExportToolLabels(content, session.Agent, m.ToolCalls)
-			contentHTML = formatExportText(content, m.Role == "assistant") +
+			contentHTML = formatExportText(content, hasParserMarkers(m)) +
 				formatToolCallsForExport(m.ToolCalls)
 		}
 
@@ -713,6 +713,12 @@ func SessionHTML(
 		return fmt.Sprintf("template error: %s", err)
 	}
 	return b.String()
+}
+
+// hasParserMarkers reports whether msg can hold the markers that parsers write
+// into replies. Some agents store tool output as an assistant message.
+func hasParserMarkers(msg db.Message) bool {
+	return msg.Role == "assistant" && msg.SourceSubtype != parser.SourceSubtypeToolResult
 }
 
 func exportMessageContent(msg db.Message) string {
@@ -1197,7 +1203,7 @@ func focusedExportOrdinals(
 
 		if m.IsSystem || m.Role == "tool" ||
 			db.IsGoalContextPrefixed(m.Content, m.Role) ||
-			(m.Role == "assistant" && isThinkingOnly(m.Content)) {
+			(hasParserMarkers(m) && isThinkingOnly(m.Content)) {
 			continue
 		}
 
