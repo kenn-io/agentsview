@@ -4481,8 +4481,10 @@ func (db *DB) auditAutomatedBatchLocked(ctx context.Context, w *WriteHandle) (bo
 	ph, args := InPlaceholders(ids)
 	filter := " AND id IN " + ph
 	if len(ids) != 0 {
+		var set, cleared int64
 		if db.UsageOnlyStorage() {
-			if err := applyUsageOnlyMetadataAutomation(ctx, w, filter, args...); err != nil {
+			set, err = applyUsageOnlyMetadataAutomation(ctx, w, filter, args...)
+			if err != nil {
 				return false, err
 			}
 		} else {
@@ -4496,9 +4498,10 @@ func (db *DB) auditAutomatedBatchLocked(ctx context.Context, w *WriteHandle) (bo
 			if err := batchUpdateAutomated(ctx, w, clearIDs, 0); err != nil {
 				return false, err
 			}
-			if len(setIDs)+len(clearIDs) > 0 {
-				log.Printf("migration: recomputed is_automated (set %d, cleared %d)", len(setIDs), len(clearIDs))
-			}
+			set, cleared = int64(len(setIDs)), int64(len(clearIDs))
+		}
+		if set+cleared > 0 {
+			log.Printf("migration: recomputed is_automated (set %d, cleared %d)", set, cleared)
 		}
 		if err := reconcileParentlessWorkers(ctx, w, filter, args...); err != nil {
 			return false, err

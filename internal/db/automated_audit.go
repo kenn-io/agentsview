@@ -67,16 +67,17 @@ var effectiveParentlessRelationshipSQL = unlinkedRelationshipSQL("sessions.spawn
 // applyUsageOnlyMetadataAutomation applies positive metadata-based automation
 // rules in usage-only archives where prompt text has been discarded. Existing
 // prompt-derived verdicts are preserved when metadata does not match.
-func applyUsageOnlyMetadataAutomation(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
-	if _, err := w.Exec(ctx, `UPDATE sessions
+func applyUsageOnlyMetadataAutomation(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) (int64, error) {
+	result, err := w.Exec(ctx, `UPDATE sessions
 		SET is_automated = 1, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE is_automated = 0
 		  AND (session_kind IN (?, ?) OR entrypoint = ?)`+auditFilter,
 		append([]any{parser.SessionKindRoborev, parser.SessionKindMuseBackground, parser.SessionKindRoborev}, args...)...,
-	); err != nil {
-		return fmt.Errorf("applying metadata automation in usage-only archive: %w", err)
+	)
+	if err != nil {
+		return 0, fmt.Errorf("applying metadata automation in usage-only archive: %w", err)
 	}
-	return nil
+	return result.RowsAffected()
 }
 
 func promoteParentlessWorkers(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
