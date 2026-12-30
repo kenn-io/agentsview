@@ -1099,22 +1099,17 @@
     /* The details fill their own row, so the actions below do not move
        when the model name and cost load. */
     .breadcrumb-meta {
-      gap: 1px;
       flex: 1 1 100%;
-      flex-wrap: wrap;
-      min-width: min(100%, 150px);
     }
 
-    /* Keep 48 screen pixels of metadata at any interface zoom. Reserve the
-       track height below the badges so it cannot intercept their clicks.
-       The badges' 24px targets grow downward, so starting them at the top
-       keeps them up under the title they describe. */
+    /* Reserve the track height below the badges so it cannot intercept
+       their clicks. The badges' 24px targets grow downward, so starting them
+       at the top keeps them up under the title they describe. */
     .meta-groups {
       display: flex;
       align-items: flex-start;
       gap: 1px;
       padding-top: 1px;
-      min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
       min-height: calc(26px + var(--scrollbar-track-size));
       flex: 1 1 0;
       margin-right: 6px;

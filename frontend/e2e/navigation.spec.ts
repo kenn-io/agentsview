@@ -327,7 +327,7 @@ test.describe("phone top bar", () => {
 
   // The two ends of the phone layout.
   for (const width of [360, 640]) {
-    test(`a session keeps one top row and two header rows at ${width}px`, async ({ page }) => {
+    test(`a session stacks its title, details, and actions at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(SESSION);
       await takesOwnTaps([...barButtons(page), ...sessionControls(page)]);
@@ -361,7 +361,9 @@ test.describe("phone top bar", () => {
       // The second row starts under the back link.
       const details = await boxOf(header.locator(".meta-groups"));
       expect(details.x).toBeCloseTo(back.x, 0);
-      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(title.y + title.height);
+      // The strip's scroll track overlaps what follows, so measure its wrapper.
+      const meta = await boxOf(header.locator(".breadcrumb-meta"));
+      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(meta.y + meta.height);
     });
   }
 
@@ -432,21 +434,20 @@ test.describe("phone top bar", () => {
       expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
         1,
       );
-      const box = (await grade.boundingBox())!;
+      const box = await boxOf(grade);
       expect(box.x + box.width).toBeLessThanOrEqual(width - 11);
       // The details sit closer to the title above than to the actions below.
-      const title = (await page.locator(".session-breadcrumb .breadcrumb-current").boundingBox())!;
-      const name = (await model.boundingBox())!;
-      const icon = (await page.locator(".session-breadcrumb .find-btn svg").boundingBox())!;
+      const title = await boxOf(page.locator(".session-breadcrumb .breadcrumb-current"));
+      const name = await boxOf(model);
+      const icon = await boxOf(page.locator(".session-breadcrumb .find-btn svg"));
       expect(icon.y - (name.y + name.height)).toBeGreaterThan(name.y - (title.y + title.height));
     });
 
     test(`the header actions stay put while the session loads at ${width}px`, async ({ page }) => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
+      const gate = Promise.withResolvers<void>();
       for (const url of ["**/api/v1/sessions/*/messages*", "**/api/v1/sessions/*/usage**"]) {
         await page.route(url, async (route) => {
-          await gate;
+          await gate.promise;
           await route.continue();
         });
       }
@@ -457,11 +458,11 @@ test.describe("phone top bar", () => {
       await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
       const model = page.locator(".session-breadcrumb .model-badge");
       await expect(model).toBeHidden();
-      const before = (await find.boundingBox())!.y;
-      release();
+      const before = (await boxOf(find)).y;
+      gate.resolve();
       await expect(model).toBeVisible();
       await expect(page.locator(".session-breadcrumb .cost-badge")).toBeVisible();
-      expect((await find.boundingBox())!.y).toBe(before);
+      expect((await boxOf(find)).y).toBe(before);
     });
   }
 
