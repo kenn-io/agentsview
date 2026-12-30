@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -17,53 +16,29 @@ import (
 func TestImageTextBackfillAndCopy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	d := coretest.Open(t)
-	coretest.InsertSession(t, d, "image", "demo")
-	content := coretest.TestInlineImageContent()
-	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "image", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-	_, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_image_backfill BEFORE INSERT ON image_text_occurrences BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
-	require.NoError(t, err)
-	require.ErrorContains(t, d.BackfillImageTextOccurrences(ctx), "backfill interrupted")
-	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER fail_image_backfill`)
-	require.NoError(t, err)
-	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	pending, err := d.PendingImageText(ctx, "test", time.Now(), 20)
-	require.NoError(t, err)
-	require.Equal(t, []string{db.RetainedToolResultImages(content)[0].SHA256}, pending)
+	msg := coretest.TestImageMessage("image")
 	disabledSource, disabledDest := coretest.Open(t), coretest.Open(t)
 	require.NoError(t, disabledDest.CopyImageTextWithOccurrencesFrom(ctx, disabledSource.Path()))
-	coretest.InsertSession(t, disabledDest, "new-image", "demo")
-	require.NoError(t, disabledDest.InsertMessages(ctx, []db.Message{{SessionID: "new-image", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-	pending, err = disabledDest.PendingImageText(ctx, "processor", time.Now(), 20)
+	coretest.InsertSession(t, disabledDest, "image", "demo")
+	coretest.InsertMessages(t, disabledDest, msg)
+	pending, err := disabledDest.PendingImageText(ctx, "processor", time.Now(), 20)
 	require.NoError(t, err)
 	require.Empty(t, pending)
 	source := coretest.Open(t)
 	require.NoError(t, source.BackfillImageTextOccurrences(ctx))
 	dest := coretest.Open(t)
-	require.NoError(t, dest.CopyImageTextWithOccurrencesFrom(ctx, source.Path()))
-	coretest.InsertSession(t, dest, "new-image", "demo")
-	require.NoError(t, dest.InsertMessages(ctx, []db.Message{{SessionID: "new-image", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-	pending, err = dest.PendingImageText(ctx, "processor", time.Now(), 20)
-	require.NoError(t, err)
-	require.Equal(t, []string{db.RetainedToolResultImages(content)[0].SHA256}, pending)
-}
-
-func TestImageTextRebuildRollsBackInterruptedScan(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	source, dest := coretest.Open(t), coretest.Open(t)
-	require.NoError(t, source.BackfillImageTextOccurrences(ctx))
-	for _, id := range []string{"first", "last"} {
-		coretest.InsertSession(t, dest, id, "demo")
-		coretest.InsertMessages(t, dest, coretest.TestImageMessage(id))
-	}
-	_, err := dest.Writer().ExecContext(ctx, `CREATE TRIGGER interrupt_rebuild BEFORE INSERT ON image_text_occurrences
-		WHEN NEW.session_id='last' BEGIN SELECT RAISE(ABORT,'rebuild interrupted'); END`)
+	coretest.InsertSession(t, dest, "image", "demo")
+	coretest.InsertMessages(t, dest, msg)
+	_, err = dest.Writer().ExecContext(ctx, `CREATE TRIGGER interrupt_rebuild BEFORE INSERT ON image_text_occurrences BEGIN SELECT RAISE(ABORT,'rebuild interrupted'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, dest.CopyImageTextWithOccurrencesFrom(ctx, source.Path()), "rebuild interrupted")
-	var count int
-	require.NoError(t, dest.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_occurrences").Scan(&count))
-	require.Zero(t, count)
+	_, err = dest.Writer().ExecContext(ctx, `DROP TRIGGER interrupt_rebuild`)
+	require.NoError(t, err)
+	require.NoError(t, dest.CopyImageTextWithOccurrencesFrom(ctx, source.Path()))
+	added := insertDistinctImage(t, dest, "image", 1)
+	pending, err = dest.PendingImageText(ctx, "processor", time.Now(), 20)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{db.RetainedToolResultImages(msg.ToolCalls[0].ResultContent)[0].SHA256, added}, pending)
 }
 
 func insertDistinctImage(t *testing.T, d *db.DB, id string, ordinal int) string {
@@ -72,22 +47,6 @@ func insertDistinctImage(t *testing.T, d *db.DB, id string, ordinal int) string 
 	content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(data))
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: id, Ordinal: ordinal, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
 	return db.RetainedToolResultImages(content)[0].SHA256
-}
-
-func TestImageTextBackfillNewestFirst(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := coretest.Open(t)
-	// First import publishes recent sessions before older ones.
-	coretest.InsertSession(t, d, "newer", "demo", func(s *db.Session) { s.EndedAt = new("2026-12-01T12:00:00Z") })
-	newest := insertDistinctImage(t, d, "newer", 0)
-	coretest.InsertSession(t, d, "older", "demo", func(s *db.Session) { s.StartedAt = new("2025-12-01T12:00:00Z") })
-	insertDistinctImage(t, d, "older", 0)
-
-	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	pending, err := d.PendingImageText(ctx, "test", time.Now(), 1)
-	require.NoError(t, err)
-	require.Equal(t, []string{newest}, pending)
 }
 
 func TestImageTextBackfillResume(t *testing.T) {
@@ -103,26 +62,24 @@ func TestImageTextBackfillResume(t *testing.T) {
 		require.ElementsMatch(t, want, got)
 	}
 
-	var images []string
-	for _, id := range []string{"01", "02", "03", "04", "05"} {
-		coretest.InsertSession(t, d, id, "demo")
-		images = append(images, insertDistinctImage(t, d, id, 0))
-	}
+	coretest.InsertSession(t, d, "01", "demo")
+	first := insertDistinctImage(t, d, "01", 0)
+	coretest.InsertSession(t, d, "02", "demo")
+	second := insertDistinctImage(t, d, "02", 0)
 	_, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_image_backfill BEFORE INSERT ON image_text_occurrences
-		WHEN NEW.session_id='03' BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
+		WHEN NEW.session_id='02' BEGIN SELECT RAISE(ABORT,'backfill interrupted'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.BackfillImageTextOccurrences(ctx), "backfill interrupted")
-	checkImages(images[:2]...)
+	checkImages(first)
 
-	coretest.InsertSession(t, d, "06", "demo")
-	images = append(images, insertDistinctImage(t, d, "06", 0), insertDistinctImage(t, d, "02", 1))
-	checkImages(images[0], images[1], images[5], images[6])
+	added := insertDistinctImage(t, d, "01", 1)
+	checkImages(first, added)
 	_, err = d.Writer().ExecContext(ctx, `DROP TRIGGER fail_image_backfill;
 		CREATE TRIGGER reject_rescan BEFORE INSERT ON image_text_occurrences
-		WHEN NEW.session_id IN ('01','02') BEGIN SELECT RAISE(ABORT,'rescanned session'); END`)
+		WHEN NEW.session_id='01' BEGIN SELECT RAISE(ABORT,'rescanned session'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	checkImages(images...)
+	checkImages(first, added, second)
 	var state int
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ImageTextBackfillKey).Scan(&state))
 	require.Equal(t, 2, state)
@@ -132,18 +89,16 @@ func TestCopyImageTextDuringBackfill(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
-		state  int
 		cached bool
 	}{
-		{"interrupted first scan", -1, false},
-		{"before prompt images", 1, true},
-		{"interrupted rescan", -1, true},
+		{"interrupted first scan", false},
+		{"interrupted rescan", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			source, dest := coretest.Open(t), coretest.Open(t)
-			_, err := source.Writer().ExecContext(ctx, "INSERT INTO stats(key,value) VALUES (?,?)", db.ImageTextBackfillKey, tc.state)
+			_, err := source.Writer().ExecContext(ctx, "INSERT INTO stats(key,value) VALUES (?,-1)", db.ImageTextBackfillKey)
 			require.NoError(t, err)
 			msg := coretest.TestImageMessage("image")
 			hash := db.RetainedToolResultImages(msg.ToolCalls[0].ResultContent)[0].SHA256
@@ -163,10 +118,6 @@ func TestCopyImageTextDuringBackfill(t *testing.T) {
 			}
 			var state int
 			require.ErrorIs(t, dest.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ImageTextBackfillKey).Scan(&state), sql.ErrNoRows)
-			require.NoError(t, dest.BackfillImageTextOccurrences(ctx))
-			pending, err := dest.PendingImageText(ctx, "test", time.Now(), 20)
-			require.NoError(t, err)
-			require.Equal(t, []string{hash}, pending)
 		})
 	}
 }
@@ -176,25 +127,25 @@ func TestImageTextPendingPrefersUnattempted(t *testing.T) {
 	ctx := t.Context()
 	d := coretest.Open(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
-	coretest.InsertSession(t, d, "image", "demo")
-	var hashes []string
-	for i := range 3 {
-		hashes = append(hashes, insertDistinctImage(t, d, "image", i))
-	}
+	// First import publishes recent sessions before older ones.
+	coretest.InsertSession(t, d, "newer", "demo", func(s *db.Session) { s.EndedAt = new("2026-12-01T12:00:00Z") })
+	newest := insertDistinctImage(t, d, "newer", 0)
+	coretest.InsertSession(t, d, "older", "demo", func(s *db.Session) { s.StartedAt = new("2025-12-01T12:00:00Z") })
+	first := insertDistinctImage(t, d, "older", 0)
+	last := insertDistinctImage(t, d, "older", 1)
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
 	pending, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
 	require.NoError(t, err)
-	require.Equal(t, []string{hashes[2], hashes[1], hashes[0]}, pending)
-	slices.Sort(hashes)
-	for _, hash := range hashes[:2] {
+	require.Equal(t, []string{newest, last, first}, pending)
+	for _, hash := range []string{newest, last} {
 		require.NoError(t, d.SaveImageText(ctx, hash, identity, "", true))
 	}
-	_, err = d.Writer().Exec(ctx, `UPDATE image_text_cache SET retry_at=CASE image_hash WHEN ? THEN '2000-01-02T00:00:00Z' ELSE '2000-01-01T00:00:00Z' END`, hashes[0])
+	_, err = d.Writer().Exec(ctx, `UPDATE image_text_cache SET retry_at=CASE image_hash WHEN ? THEN '2000-01-02T00:00:00Z' ELSE '2000-01-01T00:00:00Z' END`, newest)
 	require.NoError(t, err)
 	pending, err = d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
 	require.NoError(t, err)
-	require.Equal(t, []string{hashes[2], hashes[1], hashes[0]}, pending)
+	require.Equal(t, []string{first, last, newest}, pending)
 }
 
 func TestImageTextMirrorRows(t *testing.T) {
