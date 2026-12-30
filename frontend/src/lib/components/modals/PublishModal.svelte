@@ -5,14 +5,8 @@
   import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
-  import {
-    ConfigService,
-    InsightsService,
-    SessionsService,
-  } from "../../api/generated/index";
-  import {
-    isAbortError,
-  } from "../../api/runtime.js";
+  import { ConfigService, InsightsService, SessionsService } from "../../api/generated/index";
+  import { isAbortError } from "../../api/runtime.js";
   import type { PublishResponse } from "../../api/generated/index.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
@@ -23,14 +17,17 @@
   let tokenInput: string = $state("");
   let errorMessage: string = $state("");
   let result: PublishResponse | null = $state(null);
+  // The server answers within its 30s write timeout. A request still open
+  // after this long is stuck, so the dialog can be closed again; a late answer
+  // still shows if it is left open.
+  const STUCK_AFTER_MS = 35_000;
   let closed = false;
   let confirmed = false;
   const configRead = new LatestRead();
 
-  const target = ui.publishTarget ??
-    (sessions.activeSessionId
-      ? { kind: "session" as const, id: sessions.activeSessionId }
-      : null);
+  const target =
+    ui.publishTarget ??
+    (sessions.activeSessionId ? { kind: "session" as const, id: sessions.activeSessionId } : null);
   const publishSecret = ui.publishSecret;
 
   function isClosed() {
@@ -40,6 +37,25 @@
   function closeModal() {
     closed = true;
     ui.activeModal = null;
+  }
+
+  function handleClose() {
+    if (!ui.publishPending) closeModal();
+  }
+
+  async function lockWhile<T>(request: Promise<T>): Promise<T> {
+    // An answer for a closed dialog must not unlock the one open now.
+    const unlock = () => {
+      if (!closed) ui.publishPending = false;
+    };
+    ui.publishPending = true;
+    const stuck = setTimeout(unlock, STUCK_AFTER_MS);
+    try {
+      return await request;
+    } finally {
+      clearTimeout(stuck);
+      unlock();
+    }
   }
 
   async function init() {
@@ -66,13 +82,12 @@
 
     view = "progress";
     try {
-      await ConfigService.postApiV1ConfigGithub({ token });
+      await lockWhile(ConfigService.postApiV1ConfigGithub({ token }));
       if (isClosed()) return;
       await startPublish();
     } catch (err) {
       if (isClosed()) return;
-      errorMessage =
-        err instanceof Error ? err.message : m.publish_save_token_failed();
+      errorMessage = err instanceof Error ? err.message : m.publish_save_token_failed();
       view = "error";
     }
   }
@@ -103,16 +118,17 @@
     if (target.kind === "insight") {
       view = "progress";
       try {
-        result = await InsightsService.postApiV1InsightsByIdPublish(
-          { id: target.id },
-          { secret: publishSecret },
+        result = await lockWhile(
+          InsightsService.postApiV1InsightsByIdPublish(
+            { id: target.id },
+            { secret: publishSecret },
+          ),
         );
         if (isClosed()) return;
         view = "success";
       } catch (err) {
         if (isClosed()) return;
-        errorMessage =
-          err instanceof Error ? err.message : m.publish_failed();
+        errorMessage = err instanceof Error ? err.message : m.publish_failed();
         view = "error";
       }
       return;
@@ -120,22 +136,21 @@
 
     view = "progress";
     try {
-      result = await SessionsService.postApiV1SessionsByIdPublish(
-        { id: target.id },
-        { secret: publishSecret },
+      result = await lockWhile(
+        SessionsService.postApiV1SessionsByIdPublish({ id: target.id }, { secret: publishSecret }),
       );
       if (isClosed()) return;
       view = "success";
     } catch (err) {
       if (isClosed()) return;
-      errorMessage =
-        err instanceof Error ? err.message : m.publish_failed();
+      errorMessage = err instanceof Error ? err.message : m.publish_failed();
       view = "error";
     }
   }
 
   onDestroy(() => {
     closed = true;
+    ui.publishPending = false;
     configRead.cancel();
   });
 
@@ -160,18 +175,8 @@
       onclick={handleSaveToken}
     />
   {:else if view === "confirm"}
-    <Button
-      label={m.publish_cancel_btn()}
-      tone="neutral"
-      surface="outline"
-      onclick={closeModal}
-    />
-    <Button
-      label={m.publish_confirm_btn()}
-      tone="info"
-      surface="solid"
-      onclick={confirmPublish}
-    />
+    <Button label={m.publish_cancel_btn()} tone="neutral" surface="outline" onclick={closeModal} />
+    <Button label={m.publish_confirm_btn()} tone="info" surface="solid" onclick={confirmPublish} />
   {:else if view === "success"}
     <Button
       label={m.publish_open_in_browser()}
@@ -179,25 +184,10 @@
       surface="solid"
       onclick={() => window.open(result!.view_url, "_blank")}
     />
-    <Button
-      label={m.publish_close_btn()}
-      tone="neutral"
-      surface="outline"
-      onclick={closeModal}
-    />
+    <Button label={m.publish_close_btn()} tone="neutral" surface="outline" onclick={closeModal} />
   {:else if view === "error"}
-    <Button
-      label={m.publish_retry()}
-      tone="info"
-      surface="solid"
-      onclick={startPublish}
-    />
-    <Button
-      label={m.publish_close_btn()}
-      tone="neutral"
-      surface="outline"
-      onclick={closeModal}
-    />
+    <Button label={m.publish_retry()} tone="info" surface="solid" onclick={startPublish} />
+    <Button label={m.publish_close_btn()} tone="neutral" surface="outline" onclick={closeModal} />
   {/if}
 {/snippet}
 
@@ -205,7 +195,9 @@
   title={publishSecret ? m.publish_title_secret() : m.publish_title_public()}
   closeLabel={m.publish_close()}
   width="440px"
-  onclose={closeModal}
+  closable={ui.publishPending ? false : undefined}
+  closeOnOverlayClick={!ui.publishPending}
+  onclose={handleClose}
   footer={view === "progress" ? undefined : actions}
 >
   {#if view === "setup"}
@@ -221,10 +213,8 @@
         if (e.key === "Enter" && !isComposingKey(e)) handleSaveToken();
       }}
     />
-
   {:else if view === "confirm"}
     <p class="setup-text">{m.publish_confirm_content()}</p>
-
   {:else if view === "progress"}
     <div class="progress-view">
       <Spinner />
@@ -232,10 +222,14 @@
         {publishSecret ? m.publish_creating_secret() : m.publish_creating_public()}
       </p>
     </div>
-
   {:else if view === "success" && result}
     <div class="success-view">
-      {#each [{ label: m.publish_view_url(), url: result.view_url }, { label: m.publish_gist_url(), url: result.gist_url }] as field (field.label)}
+      {#each
+        [
+          { label: m.publish_view_url(), url: result.view_url },
+          { label: m.publish_gist_url(), url: result.gist_url },
+        ] as field (field.label)
+      }
         <div class="url-field">
           <span class="url-label">{field.label}</span>
           <CopyValue
@@ -249,7 +243,6 @@
         </div>
       {/each}
     </div>
-
   {:else if view === "error"}
     <p class="modal-error-text" {@attach errorTelemetry("export")}>{errorMessage}</p>
   {/if}

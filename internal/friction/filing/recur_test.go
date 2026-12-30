@@ -10,7 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -19,18 +20,18 @@ import (
 	"go.kenn.io/agentsview/internal/kata/katatest"
 )
 
-func seedRecurrence(t *testing.T, d *db.DB, date, id string, at *time.Time) {
+func seedRecurrence(t *testing.T, d *archivedb.DB, date, id string, at *time.Time) {
 	t.Helper()
 	seedRecurrenceSignal(t, d, date, id, at, correction)
 }
 
-func seedRecurrenceSignal(t *testing.T, d *db.DB, date, id string, at *time.Time, signal friction.Signal) {
+func seedRecurrenceSignal(t *testing.T, d *archivedb.DB, date, id string, at *time.Time, signal friction.Signal) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, "proj")
 	digest, err := d.GetFrictionDigest(t.Context(), date)
 	require.NoError(t, err)
 	if digest == nil {
-		digest = &db.FrictionDigest{Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC), SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("digest"), MarkdownSHA256: "sha", RunID: "run"}
+		digest = &frictiondb.FrictionDigest{Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion, BuiltAt: time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC), SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("digest"), MarkdownSHA256: "sha", RunID: "run"}
 	}
 	sig := signal
 	sig.SubjectID = id
@@ -41,7 +42,7 @@ func seedRecurrenceSignal(t *testing.T, d *db.DB, date, id string, at *time.Time
 	require.NoError(t, err)
 	digest.SnapshotJSON = snap
 	digest.Revision++
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), *digest, []db.FrictionDigestSubject{{SubjectID: id, Date: date, SubjectKind: "session"}}, []db.FrictionPatternUpdate{{Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(), Date: date, SubjectID: id, Occurrences: 1}}))
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), *digest, []frictiondb.FrictionDigestSubject{{SubjectID: id, Date: date, SubjectKind: "session"}}, []frictiondb.FrictionPatternUpdate{{Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(), Date: date, SubjectID: id, Occurrences: 1}}))
 }
 
 func TestReopenRecurringPattern(t *testing.T) {
@@ -121,11 +122,11 @@ func TestReopenRecurringPattern(t *testing.T) {
 }
 
 type unlinkOnPatternListStore struct {
-	*db.DB
+	*archivedb.DB
 	fingerprint string
 }
 
-func (s unlinkOnPatternListStore) ListFrictionPatterns(ctx context.Context, filter db.FrictionPatternFilter) ([]db.FrictionPattern, string, error) {
+func (s unlinkOnPatternListStore) ListFrictionPatterns(ctx context.Context, filter frictiondb.FrictionPatternFilter) ([]frictiondb.FrictionPattern, string, error) {
 	rows, next, err := s.DB.ListFrictionPatterns(ctx, filter)
 	if err != nil {
 		return nil, "", err
@@ -252,7 +253,7 @@ func TestReopenWhenKataNotReady(t *testing.T) {
 			var issues []string
 			for _, sig := range []friction.Signal{correction, other} {
 				is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
-				require.NoError(t, d.SaveFrictionIssueLink(t.Context(), db.FrictionIssueLink{Fingerprint: sig.Fingerprint(), KataInstanceUID: "instance", KataProjectUID: "project", IssueUID: is.UID, QualifiedID: "agentsview#" + is.ShortID, Source: db.FrictionIssueSourceManual, LinkedAt: closed}))
+				require.NoError(t, d.SaveFrictionIssueLink(t.Context(), frictiondb.FrictionIssueLink{Fingerprint: sig.Fingerprint(), KataInstanceUID: "instance", KataProjectUID: "project", IssueUID: is.UID, QualifiedID: "agentsview#" + is.ShortID, Source: frictiondb.FrictionIssueSourceManual, LinkedAt: closed}))
 				issues = append(issues, is.UID)
 			}
 			f.EvaluatedOccurrences = make(map[string]time.Time)

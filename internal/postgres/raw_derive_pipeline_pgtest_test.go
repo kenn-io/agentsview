@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawderive"
@@ -48,7 +49,7 @@ func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
 			oracle, engine := rawtest.Oracle(t, agent, root, "", "")
 			require.Equal(t, len(ids), rawtest.SyncOracle(t, engine))
 
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 			require.NoError(t, err)
@@ -71,7 +72,7 @@ func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
 			service, err := rawsync.NewService(objects, metadata, limits, "parser-data-17")
 			require.NoError(t, err)
 
-			dispatch, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+			dispatch, err := rawderive.NewProviderParser(providers.Factories(), "hosted-worker")
 			require.NoError(t, err)
 			materializationDir := t.TempDir()
 			sink, err := NewRawProjectionStore(t.Context(), pg, RawProjectionOptions{Tenant: f.tenant})
@@ -182,7 +183,7 @@ func TestRawProjectionCrushRetainsSessionsDeletedFromSource(t *testing.T) {
             ('message-2','session-2','user','[{"type":"text","data":{"text":"second"}}]',1789093626,1789093626);
     `)
 	require.NoError(t, err)
-	provider, ok := parser.NewProvider(parser.AgentCrush, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
+	provider, ok := providers.New(parser.AgentCrush, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
 	require.True(t, ok)
 	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -195,7 +196,7 @@ func TestRawProjectionCrushRetainsSessionsDeletedFromSource(t *testing.T) {
 	require.NoError(t, checkpoint.SetDevice(t.Context(), identity.DeviceID))
 	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO raw_devices(device_id,display_name,credential_sha256,created_at) VALUES($1,'synthetic device',$2,clock_timestamp())`, identity.DeviceID, make([]byte, 32))
 	require.NoError(t, err)
-	dispatch, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := rawderive.NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	store, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)

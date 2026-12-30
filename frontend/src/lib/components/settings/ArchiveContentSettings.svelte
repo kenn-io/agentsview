@@ -1,17 +1,13 @@
 <script lang="ts">
   import { SegmentedControl } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
-  import {
-    settings,
-    type ToolResultImagesPolicy,
-  } from "../../stores/settings.svelte.js";
+  import { settings, type ToolResultImagesPolicy } from "../../stores/settings.svelte.js";
 
-  const TOOL_RESULT_IMAGE_OPTIONS: { value: ToolResultImagesPolicy; label: string }[] =
-    $derived([
-      { value: "keep", label: m.settings_tool_result_images_keep() },
-      { value: "drop", label: m.settings_tool_result_images_drop() },
-      { value: "offload", label: m.settings_tool_result_images_offload() },
-    ]);
+  const TOOL_RESULT_IMAGE_OPTIONS: { value: ToolResultImagesPolicy; label: string }[] = $derived([
+    { value: "keep", label: m.settings_tool_result_images_keep() },
+    { value: "drop", label: m.settings_tool_result_images_drop() },
+    { value: "offload", label: m.settings_tool_result_images_offload() },
+  ]);
 </script>
 
 <div class="archive-content-settings">

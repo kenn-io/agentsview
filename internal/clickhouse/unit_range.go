@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 var _ db.UnitBoundsQuerier = (*Store)(nil)
@@ -19,7 +20,7 @@ const (
 
 func clickhouseEmbeddableUserSQL(alias string) string {
 	return db.DialoguePredicate(alias) + " AND " + fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = false AND %[2]s",
-		alias, db.ClickHouseSystemPrefixSQL(alias+".content", alias+".role"))
+		alias, searchdb.ClickHouseSystemPrefixSQL(alias+".content", alias+".role"))
 }
 
 func (s *Store) NearestUserBoundaries(
@@ -294,7 +295,7 @@ func (s *Store) lookupAnchorMetaChunk(
 			s.relationship_type, COALESCE(s.parent_session_id, ''), s.machine, COALESCE(s.display_name, s.session_name),
 			m.role, m.is_sidechain, m.is_system,
 			if(m.is_system = false AND ` + db.DialoguePredicate("m") + " AND " +
-		db.ClickHouseSystemPrefixSQL("m.content", "m.role") +
+		searchdb.ClickHouseSystemPrefixSQL("m.content", "m.role") +
 		`, true, false)
 		FROM refs r
 		JOIN sessions s ON s.id = r.session_id

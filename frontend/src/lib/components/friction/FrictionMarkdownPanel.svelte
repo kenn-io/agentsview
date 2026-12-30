@@ -73,7 +73,9 @@
     <p class="error" role="alert">{friction.errors.markdown}</p>
   {:else if friction.markdown !== null}
     <Card level="inset" padding="none" class="markdown-card">
-      <pre class="markdown-source" {@attach overlayScrollbars({ axis: "both" })}>{friction.markdown}</pre>
+      <pre class="markdown-source" {@attach overlayScrollbars({ axis: "both" })}>{
+        friction.markdown
+      }</pre>
     </Card>
   {/if}
   {#if downloadError}

@@ -4,21 +4,22 @@ import (
 	"context"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
-func (s *Store) SessionCommitLinks(ctx context.Context, id string) (*db.SessionCommitList, error) {
+func (s *Store) SessionCommitLinks(ctx context.Context, id string) (*annotationdb.SessionCommitList, error) {
 	out, err := readbase.SessionCommitLinks(ctx, sessionsSQL{Store: s}, db.ClickHouseQueryDialect(), true, id)
 	if isMissingTableOrColumnError(err) {
-		return nil, db.ErrCommitLinksUnavailable
+		return nil, annotationdb.ErrCommitLinksUnavailable
 	}
 	return out, err
 }
 
-func (s *Store) CommitSessionLinks(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+func (s *Store) CommitSessionLinks(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error) {
 	out, err := readbase.CommitSessionLinks(ctx, sessionsSQL{Store: s}, db.ClickHouseQueryDialect(), true, shas, origin)
 	if isMissingTableOrColumnError(err) {
-		return nil, db.ErrCommitLinksUnavailable
+		return nil, annotationdb.ErrCommitLinksUnavailable
 	}
 	return out, err
 }

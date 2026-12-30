@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -26,7 +27,7 @@ const usageJournalTestSchema = "usage_journal_test"
 // schema EnsureSchema created, change journal included. The first fixture in
 // a test's database uses the copy of the schema's template; later ones, such
 // as one per subtest, get a new schema.
-func newUsageJournalFixture(t *testing.T) (*db.DB, *Sync, *Store) {
+func newUsageJournalFixture(t *testing.T) (*archivedb.DB, *Sync, *Store) {
 	t.Helper()
 	schema := usageJournalTestSchema
 	pgURL := testPGSchemaURL(t, schema)

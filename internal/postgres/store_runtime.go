@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/kept"
 )
 
@@ -35,7 +36,7 @@ func (s *Store) runtimeState() *storeRuntime {
 					},
 				},
 			}
-			s.runtime.topUsage.Size = db.TopSessionsBytes
+			s.runtime.topUsage.Size = usagedb.TopSessionsBytes
 			s.runtime.analytics.Size = func(b []byte) int64 { return int64(len(b)) }
 		}
 	})

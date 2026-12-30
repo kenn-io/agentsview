@@ -9,12 +9,15 @@ import (
 	"time"
 	"unicode"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // importGeminiApps reads Google Takeout timestamps in zone.
-func importGeminiApps(ctx context.Context, store db.Store, root string, zone *time.Location, cb *ImportCallbacks, machine ...string) (stats ImportStats, retErr error) {
+func importGeminiApps(ctx context.Context, store archivedb.Store, root string, zone *time.Location, cb *ImportCallbacks, machine ...string) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
 		if err := fts.restore(ctx); err != nil {
@@ -22,13 +25,13 @@ func importGeminiApps(ctx context.Context, store db.Store, root string, zone *ti
 		}
 	}()
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentGeminiApps, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("gemini apps provider unavailable")
 	}
-	exporter, ok := provider.(parser.GeminiAppsExportParser)
+	exporter, ok := provider.(webchat.GeminiAppsExportParser)
 	if !ok {
 		return stats, errors.New("gemini apps provider does not support exports")
 	}
@@ -61,7 +64,7 @@ func importGeminiApps(ctx context.Context, store db.Store, root string, zone *ti
 }
 
 // Deleting a same-second activity can shift another activity into its ID.
-func checkGeminiActivity(ctx context.Context, store db.Store, result parser.ParseResult) error {
+func checkGeminiActivity(ctx context.Context, store archivedb.Store, result parser.ParseResult) error {
 	id := result.Session.ID
 	archived, err := store.GetAllMessages(ctx, id)
 	if err != nil {
@@ -94,14 +97,14 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 // ambiguousGeminiActivity reports whether another activity from the same
 // second has this prompt, or was permanently deleted so it cannot be ruled out.
 func ambiguousGeminiActivity(
-	ctx context.Context, store db.Store, id string, at time.Time, prompt string,
+	ctx context.Context, store archivedb.Store, id string, at time.Time, prompt string,
 ) (bool, error) {
 	excluded, ok := store.(interface {
 		IsSessionExcluded(context.Context, string) bool
 	})
 	// Takeout numbers activities consecutively within each second.
 	for occurrence := 0; ; occurrence++ {
-		otherID := parser.GeminiAppsTakeoutID(at, occurrence)
+		otherID := webchat.GeminiAppsTakeoutID(at, occurrence)
 		if otherID == id {
 			continue
 		}

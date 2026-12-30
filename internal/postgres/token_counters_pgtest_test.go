@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -65,7 +66,7 @@ func TestPushWidensSessionTokenCounters(t *testing.T) {
 	remote, err := NewStore(t.Context(), pgURL, schema, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, remote.Close()) })
-	filter := db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC", Breakdowns: true}
+	filter := usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC", Breakdowns: true}
 	localDay, err := local.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	remoteDay, err := remote.GetDailyUsage(t.Context(), filter)

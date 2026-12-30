@@ -13,6 +13,7 @@ import (
 	"github.com/ccoveille/go-safecast/v2"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -41,7 +42,7 @@ func (s *Sync) syncModelPricing(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	plan, err := db.PlanModelPricingSync(existing, existingOpenRouter, prices, localOpenRouter)
+	plan, err := usagedb.PlanModelPricingSync(existing, existingOpenRouter, prices, localOpenRouter)
 	if err != nil {
 		return fmt.Errorf("planning clickhouse pricing sync: %w", err)
 	}
@@ -244,7 +245,7 @@ func scanGenAIPricing(row genAIPricingRow) (*db.GenAIPricingDocument, error) {
 func loadGenAIPricingRow(
 	ctx context.Context, q genAIPricingQuerier,
 ) (export.EffectivePricingRow, error) {
-	var digest db.GenAIPricingDigest
+	var digest usagedb.GenAIPricingDigest
 	var sum string
 	var updatedAt sql.NullTime
 	err := q.QueryRowContext(ctx, `
@@ -260,10 +261,10 @@ func loadGenAIPricingRow(
 			"reading clickhouse GenAI pricing digest: %w", err)
 	}
 	digest.UpdatedAt = db.FormatMirrorPricingTime(updatedAt)
-	if digest.Sum, err = db.ParseGenAIPricingSum([]byte(sum)); err != nil {
+	if digest.Sum, err = usagedb.ParseGenAIPricingSum([]byte(sum)); err != nil {
 		return export.EffectivePricingRow{}, err
 	}
-	if row, ok := db.CachedGenAIEffectivePricingRow(digest); ok {
+	if row, ok := usagedb.CachedGenAIEffectivePricingRow(digest); ok {
 		return row, nil
 	}
 	document, err := loadGenAIPricing(ctx, q)
@@ -292,8 +293,8 @@ func genAIUpdatedAt(updatedAt string) *time.Time {
 // its data, which a push compares by digest instead of transferring.
 func loadGenAIPricingState(
 	ctx context.Context, q genAIPricingQuerier,
-) (*db.GenAIPricingState, error) {
-	var state db.GenAIPricingState
+) (*usagedb.GenAIPricingState, error) {
+	var state usagedb.GenAIPricingState
 	// SHA256 returns the raw 32-byte digest; encoding it here sends half the
 	// bytes a hex string would.
 	var digest string
@@ -340,7 +341,7 @@ func (s *Sync) syncGenAIPricing(ctx context.Context) error {
 		return fmt.Errorf("reading local GenAI pricing document: %w", err)
 	}
 	if document == nil {
-		embedded := db.EmbeddedGenAIPricingDocument()
+		embedded := usagedb.EmbeddedGenAIPricingDocument()
 		document = &embedded
 	}
 	existing, err := loadGenAIPricingState(ctx, s.conn)
@@ -411,7 +412,7 @@ func (s *Sync) writeGenAIPricing(
 func (s *Sync) cacheGenAIPricing(document *db.GenAIPricingDocument) error {
 	key := genAIPricingKey{
 		version: document.Version, sourceRef: document.SourceRef,
-		source: document.Source, dataSHA256: db.GenAIPricingDataSHA256(document.Data),
+		source: document.Source, dataSHA256: usagedb.GenAIPricingDataSHA256(document.Data),
 	}
 	if s.genAI != nil && s.genAI.key == key {
 		s.genAI.row.GenAIUpdatedAt = genAIUpdatedAt(document.UpdatedAt)
@@ -563,7 +564,7 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, databaseID string, conv
 	maxID := sinceID
 	for _, ev := range events {
 		maxID = max(maxID, ev.ID)
-		ev, ok := db.CursorUsageMirrorRow(ev, conversations)
+		ev, ok := usagedb.CursorUsageMirrorRow(ev, conversations)
 		if !ok {
 			continue
 		}
@@ -594,7 +595,7 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, databaseID string, conv
 			db.SanitizeUTF8(ev.DedupKey),
 		}
 		if conversations {
-			row = append(row, db.SanitizeUTF8(db.CursorUsageFingerprint(ev.DedupKey)))
+			row = append(row, db.SanitizeUTF8(usagedb.CursorUsageFingerprint(ev.DedupKey)))
 		}
 		row = append(row, version)
 		rows = append(rows, row)

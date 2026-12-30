@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/storage"
@@ -97,7 +98,7 @@ func TestSyncModelPricingRetryKeepsOpenRouterOwnership(t *testing.T) {
 			}},
 		}
 	}
-	owned := db.PricingMeta{
+	owned := usagedb.PricingMeta{
 		Key:   pricing.OpenRouterModelsMetaKey,
 		Value: `["or/new-model"]`,
 	}

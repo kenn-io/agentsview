@@ -1,7 +1,6 @@
 package agentsview_test
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,9 +193,10 @@ if [ "${1:-}" = "build" ]; then
   done
   if [ -n "$out" ]; then
     mkdir -p "$(dirname "$out")"
+    ln -s "$CALL_LOG" "$out.log"
     cat > "$out" <<'EOS'
 #!/bin/sh
-printf 'built-binary %s\n' "$*" >> "$CALL_LOG"
+printf 'built-binary %s\n' "$*" >> "$0.log"
 exit 0
 EOS
     chmod +x "$out"
@@ -389,20 +389,7 @@ func writeE2EWorkspace(t *testing.T, root string) {
 	t.Helper()
 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "frontend"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "internal", "parser"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "internal", "web"), 0o755))
-
-	var registry strings.Builder
-	registry.WriteString("package parser\n\nvar agentDirs = []struct{ EnvVar string }{\n")
-	for i := range 12 {
-		fmt.Fprintf(&registry, "\t{EnvVar: \"AGENT_%02d_DIR\"},\n", i)
-	}
-	registry.WriteString("}\n")
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "internal", "parser", "types.go"),
-		[]byte(registry.String()),
-		0o644,
-	))
 }
 
 func writeDesktopDevWorkspace(t *testing.T, root string) {
@@ -448,7 +435,7 @@ func writeServerBinary(t *testing.T, root string) string {
 	server := filepath.Join(root, "server")
 	writeExecutable(t, server, `#!/bin/sh
 set -eu
-printf 'server %s\n' "$*" >> "$CALL_LOG"
+printf 'server %s\n' "$*" >> "$(dirname "$0")/calls.log"
 exit 0
 `)
 	return server

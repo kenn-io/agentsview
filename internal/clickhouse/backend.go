@@ -7,6 +7,7 @@ import (
 	"log"
 	"strconv"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -103,7 +104,7 @@ func (Backend) ValidateTarget(t storage.ReplicaTarget) error {
 // it, then connects to the mirror database (or verifies server reachability
 // when the mirror database does not exist yet).
 func (Backend) NewPusher(
-	ctx context.Context, t storage.ReplicaTarget, local *db.DB,
+	ctx context.Context, t storage.ReplicaTarget, local *archivedb.DB,
 	opts storage.PusherOptions,
 ) (storage.Pusher, error) {
 	if err := CheckTransportSecurity(t.URL, t.AllowInsecure); err != nil {
@@ -171,7 +172,7 @@ func (Backend) OpenServeStore(
 // only its id, which scopes the per-archive cursor keys; a missing archive
 // reads the unscoped keys and logs why.
 func (Backend) Status(
-	ctx context.Context, local *db.DB, t storage.ConfiguredReplica,
+	ctx context.Context, local *archivedb.DB, t storage.ConfiguredReplica,
 	projects, excludeProjects []string,
 ) (storage.ReplicaStatus, error) {
 	if err := CheckTransportSecurity(t.Target.URL, t.Target.AllowInsecure); err != nil {
@@ -213,7 +214,7 @@ func (Backend) Status(
 
 // LastPushAt reads this archive's cursor from the mirror metadata.
 func (Backend) LastPushAt(
-	ctx context.Context, local *db.DB, t storage.ConfiguredReplica,
+	ctx context.Context, local *archivedb.DB, t storage.ConfiguredReplica,
 	_, _ []string,
 ) (string, error) {
 	if err := CheckTransportSecurity(t.Target.URL, t.Target.AllowInsecure); err != nil {

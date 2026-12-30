@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -19,8 +20,8 @@ const chPlanUsageSessions = `(SELECT session_id FROM session_plan_usage)`
 // plan usage: both tables are sorted by session_id, so the IN filter lets
 // ClickHouse skip the rest of the mirror on each usage summary.
 func (s *Store) GetPlanUsageSessionCounts(
-	ctx context.Context, f db.UsageFilter,
-) (db.PlanUsageSessionCounts, error) {
+	ctx context.Context, f usagedb.UsageFilter,
+) (usagedb.PlanUsageSessionCounts, error) {
 	b := chUsageBoundsForFilter(f)
 	var args []any
 
@@ -33,7 +34,7 @@ func (s *Store) GetPlanUsageSessionCounts(
 	messageWhere, args = appendChUsageColumnBounds(
 		messageWhere, "COALESCE(m.timestamp, s.started_at)", b, args)
 	query := `
-		SELECT '` + db.PlanUsageCountKindPlanOnly + `' AS kind, s.id AS session_id,
+		SELECT '` + usagedb.PlanUsageCountKindPlanOnly + `' AS kind, s.id AS session_id,
 			m.model AS model, COALESCE(m.timestamp, s.started_at) AS ts
 		FROM messages m
 		JOIN sessions s ON s.id = m.session_id
@@ -51,7 +52,7 @@ func (s *Store) GetPlanUsageSessionCounts(
 		sessionWhere, args = appendChUsageColumnBounds(sessionWhere, "s.started_at", b, args)
 		query += `
 		UNION ALL
-		SELECT '` + db.PlanUsageCountKindPlanOnly + `', s.id, '', s.started_at
+		SELECT '` + usagedb.PlanUsageCountKindPlanOnly + `', s.id, '', s.started_at
 		FROM session_plan_usage p
 		JOIN sessions s ON s.id = p.session_id
 		WHERE ` + sessionWhere
@@ -66,7 +67,7 @@ func (s *Store) GetPlanUsageSessionCounts(
 		eventWhere, "COALESCE(ue.occurred_at, s.started_at)", b, args)
 	query += `
 		UNION ALL
-		SELECT '` + db.PlanUsageCountKindPartlyCaptured + `', s.id, ue.model,
+		SELECT '` + usagedb.PlanUsageCountKindPartlyCaptured + `', s.id, ue.model,
 			COALESCE(ue.occurred_at, s.started_at)
 		FROM usage_events ue
 		JOIN session_plan_usage p ON p.session_id = ue.session_id
@@ -75,27 +76,27 @@ func (s *Store) GetPlanUsageSessionCounts(
 
 	rows, err := s.queryContext(ctx, query, args...)
 	if err != nil {
-		return db.PlanUsageSessionCounts{}, fmt.Errorf("querying clickhouse plan usage session counts: %w", err)
+		return usagedb.PlanUsageSessionCounts{}, fmt.Errorf("querying clickhouse plan usage session counts: %w", err)
 	}
 	defer rows.Close()
-	tally := db.NewPlanUsageCountTally(f)
+	tally := usagedb.NewPlanUsageCountTally(f)
 	loc := f.Location()
 	for rows.Next() {
 		var kind, sessionID, model string
 		var ts any
 		if err := rows.Scan(&kind, &sessionID, &model, &ts); err != nil {
-			return db.PlanUsageSessionCounts{}, fmt.Errorf("scanning clickhouse plan usage session count: %w", err)
+			return usagedb.PlanUsageSessionCounts{}, fmt.Errorf("scanning clickhouse plan usage session count: %w", err)
 		}
 		date := ""
 		if t, ok := readbase.ParseAnalyticsTime(formatDBTime(ts)); ok {
 			date = t.In(loc).Format("2006-01-02")
 		}
 		if err := tally.Add(kind, sessionID, model, date); err != nil {
-			return db.PlanUsageSessionCounts{}, err
+			return usagedb.PlanUsageSessionCounts{}, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return db.PlanUsageSessionCounts{}, fmt.Errorf("iterating clickhouse plan usage session counts: %w", err)
+		return usagedb.PlanUsageSessionCounts{}, fmt.Errorf("iterating clickhouse plan usage session counts: %w", err)
 	}
 	return tally.Counts(), nil
 }

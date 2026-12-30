@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 )
@@ -432,7 +432,7 @@ func TestHandleImportRejectsWriterClosedBeforeStream(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
-			local, ok := srv.db.(*db.DB)
+			local, ok := srv.db.(*archivedb.DB)
 			require.True(t, ok)
 			require.NoError(t, local.CloseWriter())
 			t.Cleanup(func() { require.NoError(t, local.ReopenWriter()) })
@@ -786,7 +786,7 @@ func TestHandleImportReplaceQuery(t *testing.T) {
 			stats := postImport(t, srv, tt.route.path+query, tt.route.file, tt.refused, tt.stream)
 			assert.Equal(t, 1, stats.Updated)
 			assert.Zero(t, stats.Errors)
-			trashed, err := srv.db.(*db.DB).ListTrashedSessions(t.Context())
+			trashed, err := srv.db.(*archivedb.DB).ListTrashedSessions(t.Context())
 			require.NoError(t, err)
 			require.Len(t, trashed, 1)
 			assert.True(t, strings.HasPrefix(trashed[0].ID, tt.route.id+":replaced:"), trashed[0].ID)

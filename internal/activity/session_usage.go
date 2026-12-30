@@ -5,6 +5,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // UsagePrice holds the backend pricing result for a surviving usage row.
@@ -35,16 +36,20 @@ func SelectSessionUsageRows(
 	result := &SessionUsageRows{
 		Rows:                            make([]UsageRow, 0, len(rows)),
 		RawOutputTokensBySession:        make(map[string]int),
+		CountedOutputTokensBySession:    make(map[string]int),
 		DeduplicatedOutputTokens:        make(map[string]int),
 		DiscardedContributingSessions:   make(map[string]struct{}),
 		CanonicalTokenCoverageBySession: coverage,
 	}
+	snapshots := make(usagefacts.ClaudeOutput)
 	seen := make(map[UsageDedupToken]struct{})
 	for i, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		result.RawOutputTokensBySession[row.SessionID] += row.OutputTokens
+		result.CountedOutputTokensBySession[row.SessionID] += snapshots.Add(
+			row.SessionID, row.ClaudeMessageID, row.ClaudeRequestID, row.OutputTokens)
 		discard := func() {
 			result.DeduplicatedOutputTokens[row.SessionID] += row.OutputTokens
 			if row.Contributes {

@@ -1,0 +1,725 @@
+package vectors
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/recall/extract"
+	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/server"
+	agentsync "go.kenn.io/agentsview/internal/sync"
+)
+
+// fakePassManager records every TryPass call and returns scripted
+// (started, err) results in order, repeating the last scripted result once
+// the script is exhausted (default: started=true, err=nil).
+type fakePassManager struct {
+	mu      sync.Mutex
+	calls   []extract.PassOptions
+	results []fakeTryPassResult
+}
+
+type fakeTryPassResult struct {
+	started bool
+	result  extract.PassResult
+	err     error
+}
+
+func (f *fakePassManager) TryPass(
+	_ context.Context, opts extract.PassOptions,
+) (bool, extract.PassResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, opts)
+	idx := len(f.calls) - 1
+	if idx < len(f.results) {
+		r := f.results[idx]
+		return r.started, r.result, r.err
+	}
+	if len(f.results) > 0 {
+		r := f.results[len(f.results)-1]
+		return r.started, r.result, r.err
+	}
+	return true, extract.PassResult{}, nil
+}
+
+func (f *fakePassManager) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func (f *fakePassManager) callsSnapshot() []extract.PassOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]extract.PassOptions(nil), f.calls...)
+}
+
+func TestExtractSchedulerBurstOfNotifyProducesExactlyOnePass(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &fakePassManager{}
+		s := NewExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
+		go s.Run(t.Context())
+		defer s.Stop()
+
+		for range 5 {
+			s.Notify()
+		}
+		synctest.Sleep(50 * time.Millisecond)
+		require.Equal(t, 1, mgr.callCount(), "debounced pass never ran")
+		calls := mgr.callsSnapshot()
+		assert.True(t, calls[0].Full,
+			"the lifetime's first pass carries the startup full top-up")
+
+		s.Notify()
+		synctest.Sleep(50 * time.Millisecond)
+		calls = mgr.callsSnapshot()
+		require.Equal(t, 2, mgr.callCount(), "second debounced pass never ran")
+		assert.False(t, calls[1].Full,
+			"event-driven passes after the startup pass are incremental")
+	})
+}
+
+func TestExtractSchedulerNotifiesDownstreamAfterEveryStartedPass(t *testing.T) {
+	t.Parallel()
+	mgr := &fakePassManager{results: []fakeTryPassResult{
+		{started: false},
+		{
+			started: true,
+			result:  extract.PassResult{Sessions: 1, Entries: 2},
+			err:     errors.New("later extraction failed"),
+		},
+		{started: true},
+	}}
+	s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	var notified int
+	s.OnPassFinished = func() { notified++ }
+
+	started, ok, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+	assert.False(t, started)
+	assert.True(t, ok)
+	require.NoError(t, err)
+	assert.Zero(t, notified)
+
+	started, ok, err = s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+	assert.True(t, started)
+	assert.True(t, ok)
+	require.EqualError(t, err, "later extraction failed")
+	assert.Equal(t, 1, notified,
+		"partial commits must refresh downstream indexes despite a later error")
+
+	started, ok, err = s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+	assert.True(t, started)
+	assert.True(t, ok)
+	require.NoError(t, err)
+	assert.Equal(t, 2, notified)
+}
+
+func TestExtractSchedulerBackstopTickRunsFullPass(t *testing.T) {
+	t.Parallel()
+	mgr := &fakePassManager{}
+	s := NewExtractScheduler(mgr, time.Hour, 20*time.Millisecond, 0, nil)
+	ctx := t.Context()
+	go s.Run(ctx)
+	defer s.Stop()
+
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
+		"backstop pass never ran")
+	calls := mgr.callsSnapshot()
+	assert.True(t, calls[0].Full,
+		"backstop passes revisit done sessions for digest top-up")
+}
+
+func TestExtractSchedulerDroppedBackstopRetriesOnDebouncedPass(t *testing.T) {
+	t.Parallel()
+	mgr := &fakePassManager{results: []fakeTryPassResult{
+		{started: true},  // startup pass clears the initial full carry
+		{started: false}, // backstop tick collides with a running pass
+		{started: true},
+	}}
+	s := NewExtractScheduler(mgr, 20*time.Millisecond, 30*time.Millisecond, 0, nil)
+	ctx := t.Context()
+	go s.Run(ctx)
+	defer s.Stop()
+
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
+		"backstop tick never fired")
+	s.Notify()
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 3 },
+		"debounced pass never ran")
+	calls := mgr.callsSnapshot()
+	require.GreaterOrEqual(t, len(calls), 3)
+	assert.True(t, calls[2].Full,
+		"a dropped backstop must carry into the next debounced pass")
+}
+
+func TestExtractSchedulerStopTerminatesRun(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &fakePassManager{}
+		s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
+		go s.Run(t.Context())
+		done := make(chan struct{})
+		go func() {
+			s.Stop()
+			close(done)
+		}()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			require.FailNow(t, "Stop did not terminate Run")
+		}
+	})
+}
+
+func TestExtractSchedulerNotifyNeverBlocksWithoutAReader(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := NewExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
+		done := make(chan struct{})
+		go func() {
+			for range 100 {
+				s.Notify()
+			}
+			close(done)
+		}()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			require.FailNow(t, "Notify blocked without a running scheduler")
+		}
+	})
+}
+
+func TestExtractTeeEmitterNotifiesScheduler(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &fakePassManager{}
+		s := NewExtractScheduler(mgr, 10*time.Millisecond, 0, 0, nil)
+		primary := &recordingEmitter{}
+		tee := ExtractTeeEmitter{Primary: primary, Scheduler: s}
+
+		go s.Run(t.Context())
+		defer s.Stop()
+
+		// Every scheduler starts with a pass of its own. Let it finish, so that
+		// only the event can cause the next one.
+		synctest.Sleep(10 * time.Millisecond)
+		require.Equal(t, 1, mgr.callCount(), "startup pass")
+
+		tee.Emit("sessions")
+		assert.Equal(t, 1, primary.count(),
+			"primary emitter must still receive the event")
+		synctest.Sleep(10 * time.Millisecond)
+		calls := mgr.callsSnapshot()
+		require.Len(t, calls, 2, "emit must schedule a pass")
+		assert.False(t, calls[1].Full, "the pass after an event is incremental")
+	})
+}
+
+func TestExtractSchedulerCatchupTicksWhenBackstopDisabled(t *testing.T) {
+	t.Parallel()
+	// With the backstop disabled, sync-driven passes alone would strand a
+	// session that ends and then sees no further sync activity: it only
+	// becomes eligible after the quiet period, long after the last debounce
+	// fired. The catchup ticker keeps scanning incrementally.
+	mgr := &fakePassManager{}
+	s := NewExtractScheduler(mgr, time.Hour, 0, 20*time.Millisecond, nil)
+	ctx := t.Context()
+	go s.Run(ctx)
+	defer s.Stop()
+
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
+		"catchup passes never ran")
+	calls := mgr.callsSnapshot()
+	assert.True(t, calls[0].Full,
+		"the first catchup tick consumes the startup full carry")
+	for _, call := range calls[1:] {
+		assert.False(t, call.Full,
+			"catchup passes after the startup carry are incremental")
+	}
+}
+
+func TestExtractSchedulerBackstopSupersedesCatchup(t *testing.T) {
+	t.Parallel()
+	mgr := &fakePassManager{}
+	s := NewExtractScheduler(mgr, time.Hour, 20*time.Millisecond, time.Millisecond, nil)
+	ctx := t.Context()
+	go s.Run(ctx)
+	defer s.Stop()
+
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 2 },
+		"backstop passes never ran")
+	for _, call := range mgr.callsSnapshot() {
+		assert.True(t, call.Full,
+			"an enabled backstop replaces catchup ticks with full passes")
+	}
+}
+
+// blockingPassManager completes the startup pass, then signals and blocks
+// later passes until releaseOnce is called.
+type blockingPassManager struct {
+	passes      int
+	startedOnce sync.Once
+	releasedFn  sync.Once
+	started     chan struct{}
+	release     chan struct{}
+}
+
+func (b *blockingPassManager) TryPass(
+	_ context.Context, _ extract.PassOptions,
+) (bool, extract.PassResult, error) {
+	b.passes++
+	if b.passes == 1 {
+		return true, extract.PassResult{}, nil
+	}
+	b.startedOnce.Do(func() { close(b.started) })
+	<-b.release
+	return true, extract.PassResult{}, nil
+}
+
+func (b *blockingPassManager) releaseOnce() {
+	b.releasedFn.Do(func() { close(b.release) })
+}
+
+// TestExtractSchedulerPassHoldsIdleWorkLease pins that a scheduled pass
+// counts as daemon work: a detached daemon's idle reaper firing mid-pass
+// cancels the shared context under a long model-backed extraction, so large
+// backlogs could never complete.
+func TestExtractSchedulerPassHoldsIdleWorkLease(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &blockingPassManager{
+			started: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		idled := make(chan struct{})
+		tracker := server.NewIdleTracker(50*time.Millisecond, func() { close(idled) })
+		s := NewExtractScheduler(mgr, 5*time.Millisecond, 0, 0, tracker)
+		finished := make(chan struct{}, 2)
+		s.OnPassFinished = func() { finished <- struct{}{} }
+		ctx := t.Context()
+		go tracker.Run(ctx)
+		go s.Run(ctx)
+		defer s.Stop()
+		// Registered after s.Stop so it runs first: Stop waits for Run, and Run
+		// waits inside the blocked TryPass, so a failure exiting before the
+		// explicit release would deadlock the test.
+		defer mgr.releaseOnce()
+
+		<-finished
+		synctest.Wait() // Let Run release its startup lease before the next notification.
+		s.Notify()
+		<-mgr.started
+		select {
+		case <-idled:
+			require.FailNow(t, "daemon idled out while an extraction pass was in flight")
+		case <-time.After(200 * time.Millisecond):
+		}
+		mgr.releaseOnce()
+		select {
+		case <-idled:
+		case <-time.After(2 * time.Second):
+			require.FailNow(t, "daemon never idled once the pass completed")
+		}
+	})
+}
+
+// TestExtractSchedulerStartsNoPassAfterDraining pins the other half of the
+// lease contract: once the idle reaper has begun draining, a queued Notify
+// must not start a fresh pass under a daemon that is shutting down.
+func TestExtractSchedulerStartsNoPassAfterDraining(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &fakePassManager{}
+		idled := make(chan struct{})
+		tracker := server.NewIdleTracker(time.Millisecond, func() { close(idled) })
+		s := NewExtractScheduler(mgr, 10*time.Millisecond, 0, 0, tracker)
+		go tracker.Run(t.Context())
+		synctest.Sleep(time.Millisecond)
+		select {
+		case <-idled:
+		default:
+			require.FailNow(t, "tracker never went idle")
+		}
+		go s.Run(t.Context())
+		defer s.Stop()
+
+		s.Notify()
+		synctest.Sleep(100 * time.Millisecond)
+		assert.Equal(t, 0, mgr.callCount(),
+			"a draining daemon must not start new extraction passes")
+	})
+}
+
+// TestExtractSchedulerStartupPassSurvivesShortIdleTimeout pins that the
+// startup debounce holds a work lease: a daemon whose idle timeout is
+// shorter than the debounce would otherwise reap itself before the
+// lifetime's first pass, every lifetime, and extraction would never run.
+func TestExtractSchedulerStartupPassSurvivesShortIdleTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mgr := &fakePassManager{}
+		idled := make(chan struct{})
+		tracker := server.NewIdleTracker(20*time.Millisecond, func() { close(idled) })
+		s := NewExtractScheduler(mgr, 100*time.Millisecond, 0, 0, tracker)
+		ctx := t.Context()
+		go tracker.Run(ctx)
+		go s.Run(ctx)
+		defer s.Stop()
+
+		clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
+			"startup pass never ran: the daemon idled out before the "+
+				"startup debounce elapsed")
+		select {
+		case <-idled:
+		case <-time.After(2 * time.Second):
+			require.FailNow(t, "daemon never idled once the startup pass completed")
+		}
+	})
+}
+
+// TestExtractSchedulerCatchupCarriesFailedStartupFullPass pins that a failed
+// startup full pass stays carried when the backstop is disabled: catchup
+// ticks otherwise run incremental passes forever, and without another sync
+// notification the debounce never re-fires, so completed sessions whose
+// transcripts changed between daemon lifetimes would never be revisited.
+func TestExtractSchedulerCatchupCarriesFailedStartupFullPass(t *testing.T) {
+	t.Parallel()
+	mgr := &fakePassManager{results: []fakeTryPassResult{
+		{started: true, err: errors.New("model endpoint down")},
+		{started: true},
+	}}
+	s := NewExtractScheduler(mgr, 5*time.Millisecond, 0, 40*time.Millisecond, nil)
+	go s.Run(t.Context())
+	defer s.Stop()
+
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 3 },
+		"catchup ticks never ran")
+	calls := mgr.callsSnapshot()
+	require.True(t, calls[0].Full, "the startup pass carries the full top-up")
+	assert.True(t, calls[1].Full,
+		"a failed startup full pass must carry into the next catchup tick")
+	assert.False(t, calls[2].Full,
+		"the carry clears once a full pass starts and succeeds")
+}
+
+// TestExtractSchedulerRunsStartupPass pins that every daemon lifetime
+// begins with one pass, Notify or not: deferred work — a session whose
+// quiet period elapsed after the previous daemon exited, retraction for a
+// session trashed while no daemon ran — is otherwise only picked up if
+// sync activity or a backstop tick happens to arrive before the idle
+// timeout ends this lifetime too.
+func TestExtractSchedulerRunsStartupPass(t *testing.T) {
+	t.Parallel()
+	mgr := &fakePassManager{}
+	s := NewExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
+	go s.Run(t.Context())
+	defer s.Stop()
+
+	clitest.WaitForSchedulerCondition(t, func() bool { return mgr.callCount() >= 1 },
+		"startup pass never ran without a Notify")
+	calls := mgr.callsSnapshot()
+	assert.True(t, calls[0].Full,
+		"the startup pass must be full: a detached daemon idles out "+
+			"before the backstop interval, so a completed session whose "+
+			"transcript grew between daemon lifetimes is only revisited "+
+			"here")
+}
+
+func TestExtractSchedulerReconcilesOnBatteryAndCarriesFullPass(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		battery, resume, notify    bool
+		backstop, catchup, after   time.Duration
+		wantPasses, wantReconciles []extract.PassOptions
+		wantNotifications          int32
+	}{
+		{name: "resume without sync", battery: true, resume: true, backstop: time.Hour, after: 81 * time.Second, wantPasses: []extract.PassOptions{{Full: true}}, wantReconciles: []extract.PassOptions{{Full: true}}, wantNotifications: 2},
+		{name: "periodic pass consumes recheck", battery: true, resume: true, backstop: 2 * time.Minute, after: 81 * time.Second, wantPasses: []extract.PassOptions{{Full: true}}, wantReconciles: []extract.PassOptions{{Full: true}}, wantNotifications: 2},
+		{name: "notify and tick on battery", battery: true, notify: true, catchup: 5 * time.Minute, after: 201 * time.Second, wantReconciles: []extract.PassOptions{{Full: true}, {Full: true}, {Full: true}}, wantNotifications: 3},
+		{name: "periodic pass preserves sync debounce", notify: true, backstop: 2 * time.Minute, after: 31 * time.Second, wantPasses: []extract.PassOptions{{Full: true}, {Full: true}, {}}, wantNotifications: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mgr, reconciler := &fakePassManager{}, &fakePassManager{}
+				var battery atomic.Bool
+				battery.Store(tc.battery)
+				s := NewExtractScheduler(mgr, 30*time.Second, tc.backstop, tc.catchup, nil)
+				s.OnBattery, s.OnBatteryMgr = battery.Load, reconciler
+				var notified atomic.Int32
+				s.OnPassFinished = func() { notified.Add(1) }
+				go s.Run(t.Context())
+				defer s.Stop()
+				synctest.Sleep(100 * time.Second)
+				synctest.Wait()
+				if tc.battery {
+					require.Zero(t, mgr.callCount())
+					require.Equal(t, []extract.PassOptions{{Full: true}}, reconciler.callsSnapshot())
+				} else {
+					require.Equal(t, []extract.PassOptions{{Full: true}}, mgr.callsSnapshot())
+					require.Zero(t, reconciler.callCount())
+				}
+				require.EqualValues(t, 1, notified.Load())
+				if tc.resume {
+					battery.Store(false)
+				}
+				if tc.notify {
+					for range 5 {
+						s.Notify()
+					}
+					synctest.Wait()
+				}
+				synctest.Sleep(tc.after)
+				synctest.Wait()
+				assert.Equal(t, tc.wantPasses, mgr.callsSnapshot())
+				assert.Equal(t, tc.wantReconciles, reconciler.callsSnapshot())
+				assert.Equal(t, tc.wantNotifications, notified.Load())
+			})
+		})
+	}
+}
+
+func TestExtractSchedulerBatteryShortBackstopReleasesStartupLease(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		idled := make(chan struct{})
+		tracker := server.NewIdleTracker(time.Minute, func() { close(idled) })
+		go tracker.Run(ctx)
+		mgr, reconciler := &fakePassManager{}, &fakePassManager{}
+		s := NewExtractScheduler(mgr, 30*time.Second, 10*time.Second, 0, tracker)
+		s.OnBattery, s.OnBatteryMgr = func() bool { return true }, reconciler
+		go s.Run(ctx)
+		defer s.Stop()
+		synctest.Sleep(2 * time.Minute)
+		synctest.Wait()
+		require.Positive(t, reconciler.callCount())
+		select {
+		case <-idled:
+		default:
+			assert.Fail(t, "battery reconciliation kept the startup lease")
+		}
+	})
+}
+
+func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
+	mgr, reconciler := &fakePassManager{}, &fakePassManager{}
+	s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	var callsAtPrepare []int
+	s.beforePass = func(context.Context) (bool, error) {
+		callsAtPrepare = append(callsAtPrepare, mgr.callCount())
+		return false, errors.New("scan failed")
+	}
+
+	_, _, err := s.tryPassWithLease(t.Context(), reconciler, extract.PassOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, callsAtPrepare, "battery passes must not scan")
+
+	started, _, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+	require.NoError(t, err)
+	assert.True(t, started, "a failed scan must not block the pass")
+	assert.Equal(t, []int{0}, callsAtPrepare, "scan runs before the pass")
+
+	t.Run("rearm", func(t *testing.T) {
+		for _, more := range []bool{true, false} {
+			mgr := &fakePassManager{}
+			s := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
+			s.beforePass = func(context.Context) (bool, error) { return more, nil }
+			_, _, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, more, len(s.dirty) == 1, "more=%v", more)
+		}
+	})
+}
+
+func scanEligibleIDs(t *testing.T, database *archivedb.DB) []string {
+	t.Helper()
+	ids, err := database.ExtractCandidates(t.Context(), recalldb.ExtractCandidateQuery{
+		Fingerprint:  "test",
+		QuietCutoff:  time.Now().Add(-time.Hour),
+		ScanVersions: []string{secrets.RulesVersion()},
+	})
+	require.NoError(t, err)
+	return ids
+}
+
+// Each call scans one page, so extraction can start after the first, and the
+// next call scans the sessions behind it.
+func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
+	t.Parallel()
+	const page = 2
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+	for i := range page + 1 {
+		seedScanVersionSession(t, database, fmt.Sprintf("s%03d", i), "", false, time.Now().Add(-time.Duration(4-i)*time.Hour))
+	}
+	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
+
+	more, err := scan(ctx)
+	require.NoError(t, err)
+	require.True(t, more)
+	assert.ElementsMatch(t, []string{"s001", "s002"}, scanEligibleIDs(t, database), "the first page scans the newest sessions")
+
+	more, err = scan(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
+	assert.Len(t, scanEligibleIDs(t, database), page+1, "the next page scans the rest")
+}
+
+// seedScanVersionSession adds a settled session and stamps it with a scan
+// version, with one finding when withFinding is set.
+func seedScanVersionSession(
+	t *testing.T, database *archivedb.DB, id, version string, withFinding bool, endedAt time.Time,
+) {
+	t.Helper()
+	ctx := t.Context()
+	ended := endedAt.UTC().Format(time.RFC3339)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID: id, Project: "proj", Machine: "m", Agent: "claude",
+		EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+	}))
+	require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
+		{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
+	}))
+	if version == "" {
+		return
+	}
+	var findings []db.SecretFinding
+	if withFinding {
+		findings = []db.SecretFinding{{
+			SessionID: id, RuleName: "old-rule", Confidence: "definite",
+			LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
+			RulesVersion: version,
+		}}
+	}
+	require.NoError(t, database.ReplaceSessionSecretFindings(
+		ctx, id, findings, len(findings), version))
+}
+
+func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+
+	old := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	recent := time.Now().UTC().Format(time.RFC3339)
+	for _, tc := range []struct {
+		id, project, endedAt, content string
+	}{
+		{"clean", "proj", old, "refactor the parser"},
+		{"recent", "proj", recent, "still working"},
+		{"elsewhere", "other", old, "refactor the parser"},
+		{"excluded", "excluded", old, "refactor the parser"},
+		{"robot", "proj", old, "You are a code reviewer. Review this diff."},
+	} {
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: tc.id, Project: tc.project, Machine: "m", Agent: "claude",
+			EndedAt: &tc.endedAt, MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, tc.id, []db.Message{
+			{SessionID: tc.id, Ordinal: 0, Role: "user", Content: tc.content},
+		}))
+	}
+
+	const v6Full = "5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2"
+	seedScanVersionSession(t, database, "old-full", v6Full, true, time.Now().Add(-2*time.Hour))
+	more, err := fullSecretScan(
+		engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour, extractScanPage,
+	)(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
+
+	for _, id := range []string{"clean", "old-full"} {
+		got, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion, id)
+	}
+	for _, id := range []string{"recent", "robot", "elsewhere", "excluded"} {
+		got, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Empty(t, got.SecretsRulesVersion, id)
+	}
+
+	_, err = fullSecretScan(engine, config.RecallExtractConfig{ExcludeProjects: []string{"excluded"}}, time.Hour, extractScanPage)(ctx)
+	require.NoError(t, err)
+	got, err := database.GetSession(ctx, "excluded")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Empty(t, got.SecretsRulesVersion)
+	got, err = database.GetSession(ctx, "elsewhere")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion)
+}
+
+func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	mgr := &fakePassManager{}
+
+	off := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	cfg := config.Config{}
+	cfg.Recall.Extract.QuietPeriod = "30m"
+	assert.Nil(t, EnableExtractScan(ctx, off, cfg, database, nil))
+	assert.Nil(t, off.beforePass, "Recall off scans nothing")
+
+	on := NewExtractScheduler(mgr, time.Hour, 0, 0, nil)
+	cfg.Recall.Extract.Enabled = true
+	closeScan := EnableExtractScan(ctx, on, cfg, database, nil)
+	require.NotNil(t, closeScan, "no sync engine means an ephemeral one")
+	t.Cleanup(closeScan)
+	assert.NotNil(t, on.beforePass)
+
+	for _, tc := range []struct {
+		name                       string
+		configUsage, databaseUsage bool
+	}{
+		{"configured usage only", true, false},
+		{"database usage only", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			cfg := config.Config{}
+			cfg.Recall.Extract.Enabled = true
+			cfg.Recall.Extract.QuietPeriod = "30m"
+			if tc.configUsage {
+				cfg.ArchiveContent = config.ArchiveContentUsage
+			}
+			if tc.databaseUsage {
+				database.SetArchiveContent(config.ArchiveContentUsage)
+			}
+			sched := NewExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
+			closeScan := EnableExtractScan(t.Context(), sched, cfg, database, nil)
+			if closeScan != nil {
+				t.Cleanup(closeScan)
+			}
+			assert.Nil(t, closeScan)
+			assert.Nil(t, sched.beforePass, "usage-only archives must not start a secret scan")
+		})
+	}
+}

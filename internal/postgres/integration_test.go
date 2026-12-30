@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -94,7 +95,7 @@ func TestPGPushSecrets(t *testing.T) {
 
 	// ListSecretFindings must return the pushed finding with
 	// Project and Agent populated.
-	fpage, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{
+	fpage, err := store.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 		Limit: 10,
 	})
 	require.NoError(t, err, "ListSecretFindings")
@@ -110,7 +111,7 @@ func TestPGPushSecrets(t *testing.T) {
 	r2, err := ps.Push(ctx, false, nil)
 	require.NoError(t, err, "second push")
 	assert.Equal(t, 0, r2.SessionsPushed, "second push should be no-op")
-	fpage2, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{
+	fpage2, err := store.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 		Limit: 10,
 	})
 	require.NoError(t, err, "ListSecretFindings after re-push")

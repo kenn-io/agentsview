@@ -35,11 +35,13 @@ func TestHTTPCursorFormatMovePreservesOwnership(t *testing.T) {
 				remote.manifestStatus = http.StatusNotImplemented
 			}
 			oldPath := writeRemoteCollisionSession(t, remote.dir, parser.AgentCursor, "owner", 2)
+			remote.refreshCollisionTargets(t)
 			database, hs := newMirrorSync(t, remote, t.TempDir())
 			_, err := hs.Run(t.Context())
 			require.NoError(t, err)
 			if tc.derived {
 				oldPath = writeRemoteCollisionSession(t, remote.dir, parser.AgentCursor, "copy", 2)
+				remote.refreshCollisionTargets(t)
 				_, err = hs.Run(t.Context())
 				require.NoError(t, err)
 			}
@@ -63,6 +65,7 @@ func TestHTTPCursorFormatMovePreservesOwnership(t *testing.T) {
 			newPath := filepath.Join(filepath.Dir(oldPath), "shared.jsonl")
 			require.NoError(t, os.WriteFile(newPath, []byte("{\"role\":\"user\",\"message\":{\"content\":\"corrected question\"}}\n"), 0o600))
 			require.NoError(t, os.Remove(oldPath))
+			remote.refreshCollisionTargets(t)
 			if tc.forbidden {
 				remote.targets.ForbiddenRoots = []string{oldPath}
 			}
@@ -138,10 +141,12 @@ func TestHTTPSourceCollisionRebuildWithoutLocalRoots(t *testing.T) {
 			remote := newMirrorTestRemote(t)
 			remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{agent: {remote.dir}}}
 			writeRemoteCollisionSession(t, remote.dir, agent, "z-owner", 2)
+			remote.refreshCollisionTargets(t)
 			database, hs := newMirrorSync(t, remote, t.TempDir())
 			_, err := hs.Run(t.Context())
 			require.NoError(t, err)
 			writeRemoteCollisionSession(t, remote.dir, agent, "a-copy", 2)
+			remote.refreshCollisionTargets(t)
 			_, err = hs.Run(t.Context())
 			require.NoError(t, err)
 			baseID := "devbox~" + string(agent) + ":shared"

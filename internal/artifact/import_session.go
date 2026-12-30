@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -26,7 +27,7 @@ const (
 
 func loadImportedSession(
 	ctx context.Context,
-	_ *db.DB,
+	_ *archivedb.DB,
 	store ArtifactStore,
 	origin string,
 	gid string,

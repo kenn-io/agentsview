@@ -28,7 +28,6 @@ export class LiveHub {
   private ready = new Map<string, LiveFrame>();
   private timing = new Map<string, LiveFrame>();
   private credentials: { base: string; token: string } | null = null;
-  private connected = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private batching = false;
   private dirty = false;
@@ -110,7 +109,6 @@ export class LiveHub {
     this.previous?.close();
     this.source = null;
     this.previous = null;
-    this.connected = false;
   }
 
   private schedule() {
@@ -147,7 +145,6 @@ export class LiveHub {
       sessions.size !== this.sessions.size || [...sessions].some((id) => !this.sessions.has(id));
     if (this.source && request && !changed && this.sameCredentials(request)) return;
     const old = this.previous ?? this.source;
-    this.connected = this.sameCredentials(request) && (this.connected || old?.readyState === 1);
     if (!request || !this.sameCredentials(request) || old?.readyState !== 1) {
       this.source?.close();
       this.previous?.close();
@@ -186,19 +183,10 @@ export class LiveHub {
       },
     });
     this.source = source;
-    let errors = 0;
-    let opened = this.connected;
     let suppressReady = false;
 
-    source.addEventListener("open", () => {
-      if (this.source !== source && this.previous !== source) return;
-      errors = 0;
-      opened = true;
-      this.connected = true;
-    });
     source.addEventListener("error", () => {
       if (this.source !== source && this.previous !== source) return;
-      errors++;
       if (this.previous === source || !this.previous) {
         this.continuous = false;
         this.synced.clear();
@@ -217,13 +205,11 @@ export class LiveHub {
         this.previous = null;
         return;
       }
-      if (errors >= 5) {
-        source.close();
+      if (source.readyState === 2) {
         this.previous?.close();
         this.previous = null;
         this.source = null;
-        this.connected = false;
-        this.broadcast({ type: opened ? "closed" : "permanent_failure" });
+        this.broadcast({ type: "closed" });
       }
     });
     for (const type of [
@@ -244,7 +230,6 @@ export class LiveHub {
           this.ready.clear();
           this.timing.clear();
         }
-        errors = 0;
         const data = (event as MessageEvent).data as string;
         let session: string | undefined;
         if (type.startsWith("session_")) session = data;

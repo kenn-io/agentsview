@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	syncer "go.kenn.io/agentsview/internal/sync"
@@ -37,7 +39,7 @@ func TestMultipleMachinesKeepDistinctSessionIdentities(t *testing.T) {
 			before, err := database.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			require.Len(t, before, 1)
-			beforeExport, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			beforeExport, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, beforeExport.Changes, 1)
 			require.NoError(t, database.EnableArchiveOnly(ctx))
@@ -77,7 +79,7 @@ func TestMultipleMachinesKeepDistinctSessionIdentities(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, after, 1)
 			assert.Equal(t, before[0].Content, after[0].Content)
-			afterExport, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			afterExport, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			var seedMessageIDs []string
 			for _, c := range afterExport.Changes {
@@ -120,7 +122,7 @@ func TestForeignCaptureHonorsSourceDeletions(t *testing.T) {
 	const deleted = "019eb791-cf7d-75c1-8439-9ed74c122e03"
 	opts := captureFixture(t)
 	dbtest.WriteTestFile(t, filepath.Join(opts.DataDir, "telemetry-install-id"), []byte(foreign))
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: trashed, Agent: "claude", Project: "project-a", Machine: foreign, FilePath: new(filepath.Join(opts.Roots[0].Path, "project-a", trashed+".jsonl"))}))
 	require.NoError(t, source.SoftDeleteSession(ctx, trashed))
@@ -166,7 +168,7 @@ func TestForeignCaptureHonorsSourceDeletions(t *testing.T) {
 	seedPath := filepath.Join(t.TempDir(), "seed")
 	_, err = Seed(ctx, filepath.Join(opts.Destination, "capture.json"), seedPath, nil)
 	require.NoError(t, err)
-	seeded, err := db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db"))
+	seeded, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db")))
 	require.NoError(t, err)
 	defer seeded.Close()
 	seedArchive, err := Open(ctx, seeded, seedPath, nil)
@@ -248,7 +250,7 @@ func TestForeignClaudeForkSuppressionKeepsOtherBranch(t *testing.T) {
 		AddClaudeUserWithUUID("2026-01-01T00:00:08Z", "q4", "i", "h").AddClaudeAssistantWithUUID("2026-01-01T00:00:09Z", "a4", "j", "i").
 		AddClaudeUserWithUUID("2026-01-01T00:01:00Z", "branch", "fork-u1", "b").AddClaudeAssistantWithUUID("2026-01-01T00:01:01Z", "branch answer", "fork-a1", "fork-u1")
 	dbtest.WriteTestFile(t, path, []byte(b.String()))
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	engine := syncer.NewEngine(ctx, source, syncer.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {opts.Roots[0].Path}}, Machine: foreign, Ephemeral: true, DisableFilesystemProjectDiscovery: true})
 	require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))

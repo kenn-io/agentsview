@@ -7,11 +7,11 @@ import (
 	"fmt"
 )
 
-// migrateMoneyColumnsLocked performs the one-way, transactional conversion
+// MigrateMoneyColumnsLocked performs the one-way, transactional conversion
 // from floating-point dollars/cents to signed 64-bit microdollars. SQLite
 // cannot change column types in place, so each affected table is rebuilt while
 // preserving row IDs, constraints, and indexes.
-func migrateMoneyColumnsLocked(ctx context.Context, w *writerHandle) error {
+func MigrateMoneyColumnsLocked(ctx context.Context, w *WriteHandle) error {
 	tableStates := map[string]bool{}
 	for _, table := range []struct {
 		name   string
@@ -248,7 +248,7 @@ func rekeyMigratedCursorUsageEvents(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func sqliteColumnExists(ctx context.Context, w *writerHandle, table, column string) (bool, error) {
+func sqliteColumnExists(ctx context.Context, w *WriteHandle, table, column string) (bool, error) {
 	var count int
 	query := fmt.Sprintf(
 		"SELECT count(*) FROM pragma_table_info('%s') WHERE name = ?",

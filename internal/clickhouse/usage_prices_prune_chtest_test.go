@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -72,7 +73,7 @@ func TestPushPricesNewModelBeforeRegisteringIt(t *testing.T) {
 	t.Parallel()
 	store, syncer, local := newUsagePriceStore(t)
 	ctx := t.Context()
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	baseline := dailyUsageGroupRowStats(t, store, filter)
 	before := pricedDigest(t, store.conn)
 
@@ -121,7 +122,7 @@ func TestPushAdoptsModelsAnEarlierPushLeftPending(t *testing.T) {
 	// Prepared deltas price new models on read, hiding missing stored prices.
 	// Keep this test on the raw path while it simulates a stopped push.
 	execPreparedUsage(t, store, "SYSTEM STOP VIEW prepare_usage", "TRUNCATE TABLE prepared_usage")
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	baseline := dailyUsageGroupRowStats(t, store, filter)
 	before := pricedDigest(t, store.conn)
 
@@ -278,7 +279,7 @@ func TestEnsureSchemaPartitionsPriceTables(t *testing.T) {
 	assertDailyUsageParity(t, local, store)
 }
 
-func dayModelCost(t *testing.T, result db.DailyUsageResult, date, model string) money.Money {
+func dayModelCost(t *testing.T, result usagedb.DailyUsageResult, date, model string) money.Money {
 	t.Helper()
 	for _, day := range result.Daily {
 		if day.Date != date {
@@ -319,12 +320,12 @@ func TestPushRepricesPastDaysWhenPastRateChanges(t *testing.T) {
 	}
 	_, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
-	filter := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	got, err := store.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("1"), dayModelCost(t, got, "2026-01-12", model))
 	assert.Equal(t, money.MustParseDollars("3"), dayModelCost(t, got, "2026-01-14", model))
-	priced := dailyUsageGroupRowStats(t, store, db.UsageFilter{Timezone: "UTC"})
+	priced := dailyUsageGroupRowStats(t, store, usagedb.UsageFilter{Timezone: "UTC"})
 	digest := pricedDigest(t, store.conn)
 
 	require.NoError(t, local.UpsertGenAIPricing(ctx, genAIHistoryDocument(t, "2", "1")))
@@ -336,7 +337,7 @@ func TestPushRepricesPastDaysWhenPastRateChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("2"), dayModelCost(t, got, "2026-01-12", model))
 	assert.Equal(t, money.MustParseDollars("3"), dayModelCost(t, got, "2026-01-14", model))
-	assert.Equal(t, priced.explicit, dailyUsageGroupRowStats(t, store, db.UsageFilter{Timezone: "UTC"}).explicit,
+	assert.Equal(t, priced.explicit, dailyUsageGroupRowStats(t, store, usagedb.UsageFilter{Timezone: "UTC"}).explicit,
 		"the past day is priced from the new digest's records")
 	assertDailyUsageParity(t, local, store)
 }

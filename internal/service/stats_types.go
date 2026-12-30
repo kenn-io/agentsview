@@ -1,7 +1,9 @@
 // internal/service/stats_types.go
 package service
 
-import "go.kenn.io/agentsview/internal/db"
+import (
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+)
 
 // StatsFilter mirrors the session-stats CLI flag set.
 type StatsFilter struct {
@@ -23,4 +25,4 @@ type StatsFilter struct {
 // SessionStats is the transport-neutral response type; currently just
 // an alias for db.SessionStats (the database package already carries
 // the full schema with json tags).
-type SessionStats = db.SessionStats
+type SessionStats = analyticsdb.SessionStats

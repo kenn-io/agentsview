@@ -25,6 +25,7 @@ import (
 	goldtext "github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
@@ -755,7 +756,7 @@ func filterExportHTMLMessages(msgs []db.Message) []db.Message {
 	return filtered
 }
 
-func InsightHTML(insight *db.Insight) string {
+func InsightHTML(insight *annotationdb.Insight) string {
 	data := insightExportData{
 		Title:       insightExportTitle(insight),
 		Type:        insightTypeLabel(insight.Type),
@@ -1266,7 +1267,7 @@ func FormatDateShort(ts *string) string {
 	return t.Format("20060102")
 }
 
-func insightExportStem(insight *db.Insight) string {
+func insightExportStem(insight *annotationdb.Insight) string {
 	dateRange := strings.ReplaceAll(insight.DateFrom, "-", "")
 	if insight.DateTo != "" && insight.DateTo != insight.DateFrom {
 		dateRange += "-" + strings.ReplaceAll(insight.DateTo, "-", "")
@@ -1279,19 +1280,19 @@ func insightExportStem(insight *db.Insight) string {
 	))
 }
 
-func InsightHTMLFilename(insight *db.Insight) string {
+func InsightHTMLFilename(insight *annotationdb.Insight) string {
 	return insightExportStem(insight) + ".html"
 }
 
-func InsightMarkdownFilename(insight *db.Insight) string {
+func InsightMarkdownFilename(insight *annotationdb.Insight) string {
 	return insightExportStem(insight) + ".md"
 }
 
-func insightExportTitle(insight *db.Insight) string {
+func insightExportTitle(insight *annotationdb.Insight) string {
 	return insightTypeLabel(insight.Type) + " Insight"
 }
 
-func InsightDescription(insight *db.Insight) string {
+func InsightDescription(insight *annotationdb.Insight) string {
 	return fmt.Sprintf(
 		"Insight: %s - %s - %s",
 		insightTypeLabel(insight.Type),

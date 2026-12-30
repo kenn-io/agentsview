@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // deadlineAfterChecksContext reports DeadlineExceeded from its Nth Err call,
@@ -219,7 +221,7 @@ func TestCompletedRetryKeepsPriorFailureWhenSealingExpires(t *testing.T) {
 }
 
 func TestFinishIngestedResultClassifiesArchiveCloseFailure(t *testing.T) {
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db")))
 	require.NoError(t, err)
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
 	require.NoError(t, err)
@@ -244,7 +246,7 @@ func TestFinishIngestedResultClassifiesArchiveCloseFailure(t *testing.T) {
 			Root: &db.Session{
 				ID: "11111111-1111-4111-8111-111111111111",
 			},
-			Usage: &db.SessionUsage{},
+			Usage: &usagedb.SessionUsage{},
 		},
 		"test",
 	)
@@ -288,7 +290,7 @@ func TestOpenCaptureEngineRebuildsInterruptedScratchArchive(t *testing.T) {
 func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 	t *testing.T,
 ) {
-	database, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db"))
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db")))
 	require.NoError(t, err)
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
 	require.NoError(t, err)
@@ -321,7 +323,7 @@ func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 				Root: &db.Session{
 					ID: "11111111-1111-4111-8111-111111111111",
 				},
-				Usage: &db.SessionUsage{},
+				Usage: &usagedb.SessionUsage{},
 			},
 			"test",
 		)

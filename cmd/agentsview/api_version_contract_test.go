@@ -1,4 +1,4 @@
-package main
+package main_test
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	cli "go.kenn.io/agentsview/cmd/agentsview"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -131,7 +132,7 @@ func checkAPIVersionContract(apiVersion int, digest string, records []apiVersion
 }
 
 func TestAPIVersionContract(t *testing.T) {
-	data, err := server.OpenAPIJSON(server.VersionInfo{}, pushBackendOptions()...)
+	data, err := server.OpenAPIJSON(server.VersionInfo{}, cli.PushBackendOptionsForTest()...)
 	require.NoError(t, err)
 	document, err := stripOpenAPIProse(jsontext.Value(data), false)
 	require.NoError(t, err)

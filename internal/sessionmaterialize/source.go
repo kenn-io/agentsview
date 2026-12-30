@@ -15,12 +15,14 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/capture"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/remotesync"
 )
@@ -59,7 +61,7 @@ type Result struct {
 // archive when called with (database, session, cwd). The four-argument form
 // (session, cwd) remains supported for callers without the local archive DB.
 func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, error) {
-	var database *db.DB
+	var database *archivedb.DB
 	var session *db.Session
 	var cwd string
 	switch len(args) {
@@ -67,7 +69,7 @@ func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, e
 		session, _ = args[0].(*db.Session)
 		cwd, _ = args[1].(string)
 	case 3:
-		database, _ = args[0].(*db.DB)
+		database, _ = args[0].(*archivedb.DB)
 		session, _ = args[1].(*db.Session)
 		cwd, _ = args[2].(string)
 	default:
@@ -81,7 +83,7 @@ func Materialize(ctx context.Context, cfg config.Config, args ...any) (Result, e
 
 // MaterializeWithDB also recognizes sessions imported from an attached raw
 // archive and reconstructs their selected transcript snapshot before install.
-func MaterializeWithDB(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
+func MaterializeWithDB(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, cwd string) (Result, error) {
 	if session == nil || (session.Agent != "claude" && session.Agent != "pi" && session.Agent != "codex") {
 		return Result{}, errors.New("only Claude, Pi and Codex sessions can currently be installed")
 	}
@@ -318,7 +320,7 @@ func ownsLocalFile(cfg config.Config, session *db.Session, agent parser.AgentTyp
 // directory reads must stay within.
 func findLocalSource(ctx context.Context, cfg config.Config, session *db.Session, agent parser.AgentType, stored string, match func(string) (bool, error)) (name, boundary string, err error) {
 	roots := ownedLocalRoots(cfg, session, agent)
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: roots, Machine: cfg.LocalSessionMachine(), SourceMachines: cfg.SourceMachines[agent]})
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: roots, Machine: cfg.LocalSessionMachine(), SourceMachines: cfg.SourceMachines[agent]})
 	if !ok {
 		return "", "", errors.New("native source provider unavailable")
 	}
@@ -532,7 +534,7 @@ func s3SourceMachine(cfg config.Config, agent parser.AgentType, root string) str
 }
 
 func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id string, limit int64) ([]sourceFile, error) {
-	p, ok := parser.S3ProviderFor(parser.AgentClaude)
+	p, ok := providers.S3ProviderFor(parser.AgentClaude)
 	if !ok || p.S3SessionID(uri) != id {
 		return nil, errors.New("S3 source identity mismatch")
 	}
@@ -616,7 +618,7 @@ func hasDirectoryOwner(owners []db.ArchiveSessionProvenance) bool {
 	})
 }
 
-func readRetainedSource(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, owners []db.ArchiveSessionProvenance, native string) (_ []sourceFile, source string, retErr error) {
+func readRetainedSource(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, owners []db.ArchiveSessionProvenance, native string) (_ []sourceFile, source string, retErr error) {
 	stored, _ := storedSource(session, "")
 	tree, primary, source, err := archivesource.Retained(ctx, cfg, database, session.ID, session.Machine, native, "claude", stored, owners, maxSourceBytes, nil)
 	if err != nil {

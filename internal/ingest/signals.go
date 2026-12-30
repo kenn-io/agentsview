@@ -223,14 +223,13 @@ func computeToolObservations(session db.Session, rows, allRows []signals.ToolCal
 		ending := string(sequence.Ending)
 		observations[sequence.Start].SequenceEnding = &ending
 	}
-	if len(allRows) != len(rows) {
-		for _, row := range allRows {
-			if row.SourceSubtype == parser.SourceSubtypeWithdrawn {
-				observations = append(observations, db.ToolObservation{
-					MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
-					Outcome: string(signals.ClassifyToolOutcome(row)), Repeat: string(signals.ToolRepeatNone),
-				})
-			}
+	// Preserve individual outcomes for calls outside the model's tool sequence.
+	for _, row := range allRows {
+		if row.SourceSubtype == parser.SourceSubtypeWithdrawn || row.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+			observations = append(observations, db.ToolObservation{
+				MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
+				Outcome: string(signals.ClassifyToolOutcome(row)), Repeat: string(signals.ToolRepeatNone),
+			})
 		}
 	}
 	return observations

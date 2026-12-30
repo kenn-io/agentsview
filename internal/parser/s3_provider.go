@@ -5,7 +5,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 // S3Provider is the opt-in surface that lets a single-file provider ingest
@@ -28,49 +27,6 @@ type DefaultS3Provider struct {
 	Agent      AgentType
 	IDPrefix   string
 	Extensions []string
-}
-
-var s3ProviderCache sync.Map // AgentType -> S3Provider (nil sentinel = not supported)
-
-type s3ProviderNone struct{}
-
-// S3ProviderFor returns the S3Provider implementation for a registered agent,
-// if that agent advertises S3 discovery and its provider implements the
-// interface. Results are cached.
-func S3ProviderFor(agent AgentType) (S3Provider, bool) {
-	if v, ok := s3ProviderCache.Load(agent); ok {
-		if _, none := v.(s3ProviderNone); none {
-			return nil, false
-		}
-		return v.(S3Provider), true
-	}
-	factory, ok := ProviderFactoryByType(agent)
-	if !ok || factory.Capabilities().Source.S3Discovery != CapabilitySupported {
-		s3ProviderCache.LoadOrStore(agent, s3ProviderNone{})
-		return nil, false
-	}
-	p := factory.NewProvider(ProviderConfig{})
-	sp, ok := p.(S3Provider)
-	if !ok {
-		s3ProviderCache.LoadOrStore(agent, s3ProviderNone{})
-		return nil, false
-	}
-	actual, loaded := s3ProviderCache.LoadOrStore(agent, sp)
-	if !loaded {
-		return sp, true
-	}
-	if _, none := actual.(s3ProviderNone); none {
-		return nil, false
-	}
-	return actual.(S3Provider), true
-}
-
-// AgentSupportsS3Discovery reports whether the agent declares S3 discovery and
-// implements S3Provider. Scheduling and S3 root-segment detection should use
-// this lookup rather than a hardcoded agent whitelist.
-func AgentSupportsS3Discovery(agent AgentType) bool {
-	_, ok := S3ProviderFor(agent)
-	return ok
 }
 
 func (p DefaultS3Provider) S3Scanner() S3SessionScanner {
@@ -109,11 +65,11 @@ func (p DefaultS3Provider) S3SessionID(uri string) string {
 }
 
 func (p DefaultS3Provider) S3TempRelPath(objectPath string) (string, error) {
-	return s3TempRelPathAfterRawAgent(objectPath, string(p.Agent), nil)
+	return S3TempRelPathAfterRawAgent(objectPath, string(p.Agent), nil)
 }
 
 func (p DefaultS3Provider) S3StatSession(uri string) (S3Object, error) {
-	return statS3Object(uri)
+	return StatS3ObjectFunc(uri)
 }
 
 func (p DefaultS3Provider) S3PostFetchHydrate(
@@ -122,7 +78,7 @@ func (p DefaultS3Provider) S3PostFetchHydrate(
 	return nil
 }
 
-func s3TempRelPathAfterRawAgent(
+func S3TempRelPathAfterRawAgent(
 	objectPath, agentSeg string, rewrite func([]string) []string,
 ) (string, error) {
 	trimmed := strings.TrimPrefix(objectPath, "s3://")
@@ -158,6 +114,6 @@ func sanitizeS3TempRelParts(objectPath string, relParts []string) (string, error
 	return filepath.Join(relParts...), nil
 }
 
-func isS3URI(root string) bool {
+func IsS3URI(root string) bool {
 	return strings.HasPrefix(root, "s3://")
 }

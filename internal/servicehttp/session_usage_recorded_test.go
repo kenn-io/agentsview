@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -46,7 +47,7 @@ func TestSessionUsageKeepsAgentFiguresOverHTTP(t *testing.T) {
 	got, err := backend.SessionUsage(t.Context(), service.SessionUsageRequest{ID: "claude:s1", OwnOnly: true})
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, &db.SessionRecordedCost{
+	assert.Equal(t, &usagedb.SessionRecordedCost{
 		Recorded: money.Money{Microdollars: 9000}, Computed: money.Money{Microdollars: 2000},
 		Difference: money.Money{Microdollars: -7000}, Rows: 1,
 	}, got.RecordedCost)

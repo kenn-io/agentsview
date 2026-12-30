@@ -20,11 +20,11 @@ var harnessOpening = regexp.MustCompile(`^(?:` +
 	`|T3 Code stopped watching pull request #[0-9]+ \(https?://[^ )]+\) because ` +
 	`)`)
 
-// isHarnessMessage reports whether the first line of content opens one of the
+// IsHarnessMessage reports whether the first line of content opens one of the
 // harness deliveries: a Codex stop-hook reply, a T3 Code sender note, a T3
 // delegated-task report, or a T3 pull-request watch notice. A marker quoted
 // past the first line does not match.
-func isHarnessMessage(content string) bool {
+func IsHarnessMessage(content string) bool {
 	line, _, _ := strings.Cut(content, "\n")
 	return harnessOpening.MatchString(line)
 }

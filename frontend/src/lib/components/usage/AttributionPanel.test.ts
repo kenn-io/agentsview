@@ -794,6 +794,17 @@ describe("AttributionPanel job groups", () => {
       await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
       await tick();
       expect(usage.zoomedProject?.key).toBe("pl1:sha256:second");
+      if (action !== "button") {
+        // A key that a control in the panel already used does not leave the project.
+        const focused = document.activeElement!;
+        focused.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+        focused.dispatchEvent(
+          new KeyboardEvent("keydown", { key: action, bubbles: true, cancelable: true }),
+        );
+        await tick();
+        expect(usage.zoomedProject?.key).toBe("pl1:sha256:second");
+        expect(document.activeElement).toBe(focused);
+      }
       if (action === "button") {
         const back = [
           ...document.querySelectorAll<HTMLButtonElement>(".attribution-panel button"),

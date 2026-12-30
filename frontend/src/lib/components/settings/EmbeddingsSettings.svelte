@@ -5,10 +5,7 @@
   import { getLocale, m } from "../../i18n/index.js";
   import { EmbeddingsService } from "../../api/generated/index";
   import type { VectorBuildStatus, VectorGenerationInfo } from "../../api/generated/index";
-  import {
-    ApiError,
-    isAbortError,
-  } from "../../api/runtime.js";
+  import { ApiError, isAbortError } from "../../api/runtime.js";
   import { failureMessage } from "../../utils/failure.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { InfoIcon } from "../../icons.js";
@@ -41,6 +38,9 @@
   const numberFormat = $derived(new Intl.NumberFormat(getLocale()));
   const running = $derived(status?.running ?? false);
   const settingUp = $derived(status?.setup?.busy || status?.setup?.installing);
+  const showDetails = $derived(
+    status?.setup?.enabled !== false && status?.setup?.action !== "turn-on" && !status?.setup?.busy,
+  );
   const phase = $derived(status?.phase ?? "");
   const estimateReady = $derived(status?.estimate_ready ?? false);
   const ratePerSecond = $derived(status?.rate_per_second ?? null);
@@ -62,8 +62,7 @@
     let withGenerations = true;
     if (running) {
       activePollsSinceGenerations += 1;
-      withGenerations =
-        activePollsSinceGenerations >= GENERATIONS_EVERY_ACTIVE_POLLS;
+      withGenerations = activePollsSinceGenerations >= GENERATIONS_EVERY_ACTIVE_POLLS;
     }
     await refresh(withGenerations);
     schedule();
@@ -79,16 +78,17 @@
       unavailableReason = null;
       loadError = null;
       updateElapsed(next);
-      if (next.setup?.enabled !== false && !next.setup?.busy && next.setup?.action !== "turn-on" && (withGenerations || (wasRunning && !next.running))) {
+      if (
+        next.setup?.enabled !== false &&
+        !next.setup?.busy &&
+        next.setup?.action !== "turn-on" &&
+        (withGenerations || (wasRunning && !next.running))
+      ) {
         activePollsSinceGenerations = 0;
         await refreshGenerations();
       }
     } catch (e) {
-      if (
-        disposed ||
-        isAbortError(e) ||
-        !statusRead.isCurrent(signal)
-      ) return;
+      if (disposed || isAbortError(e) || !statusRead.isCurrent(signal)) return;
       elapsedMs = null;
       if (e instanceof ApiError && e.status === 501) {
         unavailableReason = e.message;
@@ -97,9 +97,7 @@
         loadError = null;
       } else {
         loadError =
-          e instanceof Error && e.message
-            ? e.message
-            : m.settings_embeddings_load_failed();
+          e instanceof Error && e.message ? e.message : m.settings_embeddings_load_failed();
       }
     } finally {
       if (statusRead.finish(signal)) loaded = true;
@@ -123,7 +121,10 @@
   async function refreshGenerations(): Promise<void> {
     const signal = generationsRead.begin();
     try {
-      const res = await EmbeddingsService.getApiV1EmbeddingsGenerations({ omit_search_endpoint: true }, { signal });
+      const res = await EmbeddingsService.getApiV1EmbeddingsGenerations(
+        { omit_search_endpoint: true },
+        { signal },
+      );
       if (disposed || !generationsRead.isCurrent(signal)) return;
       generations = res.generations ?? [];
     } finally {
@@ -136,9 +137,7 @@
       elapsedMs = null;
       return;
     }
-    elapsedMs = s.started_at
-      ? Math.max(0, Date.now() - Date.parse(s.started_at))
-      : null;
+    elapsedMs = s.started_at ? Math.max(0, Date.now() - Date.parse(s.started_at)) : null;
   }
 
   function onVisibilityChange(): void {
@@ -197,7 +196,37 @@
 </script>
 
 <div class="embeddings-settings">
-  <SearchByMeaningControl {status} onchange={() => void refresh(true).then(schedule)} />
+  <SearchByMeaningControl {status} offerTurnOff onchange={() => void refresh(true).then(schedule)}>
+    {#snippet extra()}
+      {#if status && showDetails && running && loadError === null}
+        {#if phase === "scanning" || status.total <= 0}
+          <p class="muted" aria-live="polite">
+            {m.settings_embeddings_scanning_hint()}
+          </p>
+        {:else if (estimateReady && ratePerSecond !== null) || elapsedMs !== null}
+          <div class="progress-block" aria-live="polite">
+            <div class="progress-stats">
+              {#if estimateReady && ratePerSecond !== null}
+                <span>
+                  {m.settings_embeddings_rate({
+                    count: Math.max(1, Math.round(ratePerSecond)),
+                    rateLabel: numberFormat.format(Math.round(ratePerSecond)),
+                  })}
+                </span>
+              {/if}
+              {#if elapsedMs !== null}
+                <span>
+                  {m.settings_embeddings_elapsed({
+                    duration: formatDurationLocalized(elapsedMs),
+                  })}
+                </span>
+              {/if}
+            </div>
+          </div>
+        {/if}
+      {/if}
+    {/snippet}
+  </SearchByMeaningControl>
   {#if !loaded}
     <p class="muted">{m.settings_embeddings_loading()}</p>
   {:else if unavailableReason !== null}
@@ -208,35 +237,7 @@
     <p class="muted detail">{unavailableReason}</p>
   {:else if loadError !== null}
     <LoadError message={loadError} onRetry={() => void refresh(true).then(schedule)} />
-  {:else if status && status.setup?.enabled !== false && status.setup?.action !== "turn-on" && !status.setup?.busy}
-    {#if running}
-      {#if phase === "scanning" || status.total <= 0}
-        <p class="muted scanning-hint" aria-live="polite">
-          {m.settings_embeddings_scanning_hint()}
-        </p>
-      {:else if (estimateReady && ratePerSecond !== null) || elapsedMs !== null}
-        <div class="progress-block" aria-live="polite">
-          <div class="progress-stats">
-            {#if estimateReady && ratePerSecond !== null}
-              <span>
-                {m.settings_embeddings_rate({
-                  count: Math.max(1, Math.round(ratePerSecond)),
-                  rateLabel: numberFormat.format(Math.round(ratePerSecond)),
-                })}
-              </span>
-            {/if}
-            {#if elapsedMs !== null}
-              <span>
-                {m.settings_embeddings_elapsed({
-                  duration: formatDurationLocalized(elapsedMs),
-                })}
-              </span>
-            {/if}
-          </div>
-        </div>
-      {/if}
-    {/if}
-
+  {:else if status && showDetails}
     {#if status.model || status.dimension}
       <div class="status-grid">
         {#if status.model}
@@ -263,25 +264,17 @@
       </div>
     {:else if !running && status.last_result}
       <div class="status-grid">
-        <span class="row-label">{m.settings_embeddings_last_build_label()}</span
-        >
+        <span class="row-label">{m.settings_embeddings_last_build_label()}</span>
         <span class="row-value">
           {m.settings_embeddings_last_build_completed()}
           {#if status.last_result.Activated}
             · {m.settings_embeddings_last_build_activated()}
           {/if}
         </span>
-        <span class="row-label"
-          >{m.settings_embeddings_last_build_documents()}</span
-        >
-        <span class="row-value"
-          >{formatCount(status.last_result.Fill.Documents)}</span
-        >
-        <span class="row-label">{m.settings_embeddings_last_build_chunks()}</span
-        >
-        <span class="row-value"
-          >{formatCount(status.last_result.Fill.Chunks)}</span
-        >
+        <span class="row-label">{m.settings_embeddings_last_build_documents()}</span>
+        <span class="row-value">{formatCount(status.last_result.Fill.Documents)}</span>
+        <span class="row-label">{m.settings_embeddings_last_build_chunks()}</span>
+        <span class="row-value">{formatCount(status.last_result.Fill.Chunks)}</span>
       </div>
     {/if}
 
@@ -298,7 +291,9 @@
               <Chip size="xs" tone={stateTone(gen.state)}>
                 {stateLabel(gen.state)}
               </Chip>
-              <span class="gen-model mono">{gen.model} · {numberFormat.format(gen.dimension)}d</span>
+              <span class="gen-model mono">
+                {gen.model} · {numberFormat.format(gen.dimension)}d
+              </span>
               <span class="gen-coverage">
                 {m.settings_embeddings_coverage({
                   embeddedLabel: formatCount(gen.embedded),
@@ -407,11 +402,6 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-  }
-
-  .progress-block:not(:first-child),
-  .scanning-hint:not(:first-child) {
-    margin-top: calc(var(--space-3) - var(--space-5));
   }
 
   .progress-stats {

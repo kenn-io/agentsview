@@ -8,9 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // Claude Code records the running cost of a session many times. Each record
@@ -28,7 +30,7 @@ func TestClaudeAppendedCostStateUpdatesTotalWithoutFullParse(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(
 		[]string{claudeHookResumeUser, claudeHookResumeAnswer, costState("0.25")}, "\n",
 	)+"\n"), 0o600))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	counter.full.Store(0)
 
 	for _, step := range []struct {
@@ -44,13 +46,13 @@ func TestClaudeAppendedCostStateUpdatesTotalWithoutFullParse(t *testing.T) {
 		}, 750_000, 4},
 	} {
 		appendClaudeSplitLines(t, path, step.lines...)
-		env.engine.SyncPaths([]string{path})
-		total, err := env.db.GetSessionUsageTotal(t.Context(), "cost")
+		env.Engine.SyncPaths([]string{path})
+		total, err := env.DB.GetSessionUsageTotal(t.Context(), "cost")
 		require.NoError(t, err)
 		require.NotNil(t, total, step.name)
-		assert.Equal(t, parser.ClaudeCostStateSource, total.Source, step.name)
+		assert.Equal(t, claude.ClaudeCostStateSource, total.Source, step.name)
 		assert.Equal(t, &money.Money{Microdollars: step.want}, total.Cost, step.name)
-		assert.Len(t, fetchMessages(t, env.db, "cost"), step.messages, step.name)
+		assert.Len(t, syncenv.FetchMessages(t, env.DB, "cost"), step.messages, step.name)
 	}
 	assert.Zero(t, counter.full.Load(), "appended cost records must not cause whole-source reads")
 }

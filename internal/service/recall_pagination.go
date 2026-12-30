@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 const (
@@ -38,11 +38,11 @@ var ErrStaleRecallPagination = errors.New(
 
 // ValidateRecallListQuery rejects a text search combined with a time bound.
 // Ranked search pages cannot provide the chronological walk a checkpoint needs.
-func ValidateRecallListQuery(query db.RecallQuery) error {
+func ValidateRecallListQuery(query recalldb.RecallQuery) error {
 	if strings.TrimSpace(query.Text) != "" && query.TimeBounded() {
 		return fmt.Errorf(
 			"%w: cannot combine search text with time bounds; omit the search query",
-			db.ErrInvalidRecallQuery,
+			recalldb.ErrInvalidRecallQuery,
 		)
 	}
 	return nil
@@ -60,12 +60,12 @@ type RecallQueryRevisionProvider interface {
 func ListRecentRecallEntriesPage(
 	ctx context.Context,
 	store interface {
-		ListRecallEntries(context.Context, db.RecallQuery) ([]db.RecallEntry, error)
+		ListRecallEntries(context.Context, recalldb.RecallQuery) ([]recalldb.RecallEntry, error)
 	},
-	query db.RecallQuery,
+	query recalldb.RecallQuery,
 	cursor *RecallListCursor,
-) ([]db.RecallResult, string, error) {
-	pageLimit := db.RecallLimit(query.Limit)
+) ([]recalldb.RecallResult, string, error) {
+	pageLimit := recalldb.RecallLimit(query.Limit)
 	bounded := query.TimeBounded()
 	revisions, tracked := store.(RecallQueryRevisionProvider)
 	tracked = tracked && bounded
@@ -79,7 +79,7 @@ func ListRecentRecallEntriesPage(
 	}
 	if cursor != nil {
 		if cursor.Kind != RecallListCursorRecency {
-			return nil, "", db.ErrInvalidRecallQuery
+			return nil, "", recalldb.ErrInvalidRecallQuery
 		}
 		if bounded && (revision == "" || cursor.Revision != revision) {
 			return nil, "", ErrStaleRecallPagination
@@ -102,15 +102,15 @@ func ListRecentRecallEntriesPage(
 		}
 	}
 	if entries == nil {
-		entries = []db.RecallEntry{}
+		entries = []recalldb.RecallEntry{}
 	}
 	hasMore := len(entries) > pageLimit
 	if hasMore {
 		entries = entries[:pageLimit]
 	}
-	results := make([]db.RecallResult, 0, len(entries))
+	results := make([]recalldb.RecallResult, 0, len(entries))
 	for _, entry := range entries {
-		results = append(results, db.RecallResult{RecallEntry: entry})
+		results = append(results, recalldb.RecallResult{RecallEntry: entry})
 	}
 	if !hasMore {
 		return results, "", nil
@@ -119,32 +119,45 @@ func ListRecentRecallEntriesPage(
 		return nil, "", fmt.Errorf(
 			"%w: this store cannot page a time-bounded list safely; "+
 				"narrow the bounds or filters to fit one page",
-			db.ErrInvalidRecallQuery,
+			recalldb.ErrInvalidRecallQuery,
 		)
 	}
 	last := entries[len(entries)-1]
-	nextCursor := EncodeRecallListCursor(RecallListCursor{
+	filterHash, err := RecallListFilterHash(query)
+	if err != nil {
+		return nil, "", err
+	}
+	nextCursor, err := EncodeRecallListCursor(RecallListCursor{
 		Kind:       RecallListCursorRecency,
 		UpdatedAt:  last.UpdatedAt,
 		ID:         last.ID,
 		Revision:   revision,
-		FilterHash: RecallListFilterHash(query),
+		FilterHash: filterHash,
 	})
+	if err != nil {
+		return nil, "", err
+	}
 	return results, nextCursor, nil
 }
 
-func RecallListFilterHash(query db.RecallQuery) string {
+func RecallListFilterHash(query recalldb.RecallQuery) (string, error) {
 	query.CursorUpdatedAt = ""
 	query.CursorID = ""
 	query.ProbeNext = false
-	data, _ := json.Marshal(query)
+	data, err := json.Marshal(query)
+	if err != nil {
+		return "", fmt.Errorf("%w: encode recall filters: %w", recalldb.ErrInvalidRecallQuery, err)
+	}
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }
 
-func EncodeRecallListCursor(cursor RecallListCursor) string {
-	data, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(data)
+func EncodeRecallListCursor(cursor RecallListCursor) (string, error) {
+	data, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("encode recall cursor: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(data), nil
 }
 
 func DecodeRecallListCursor(raw string) (RecallListCursor, error) {
@@ -159,22 +172,22 @@ func DecodeRecallListCursor(raw string) (RecallListCursor, error) {
 		return cursor, err
 	}
 	if cursor.FilterHash == "" {
-		return RecallListCursor{}, db.ErrInvalidRecallQuery
+		return RecallListCursor{}, recalldb.ErrInvalidRecallQuery
 	}
 	switch cursor.Kind {
 	case RecallListCursorRecency:
 		if cursor.UpdatedAt == "" || cursor.ID == "" || cursor.Offset != 0 {
-			return RecallListCursor{}, db.ErrInvalidRecallQuery
+			return RecallListCursor{}, recalldb.ErrInvalidRecallQuery
 		}
 	case RecallListCursorRanked:
 		if cursor.UpdatedAt != "" || cursor.ID != "" ||
 			cursor.Offset <= 0 ||
-			cursor.Offset >= db.MaxRecallEntryLimit ||
+			cursor.Offset >= recalldb.MaxRecallEntryLimit ||
 			cursor.Revision == "" {
-			return RecallListCursor{}, db.ErrInvalidRecallQuery
+			return RecallListCursor{}, recalldb.ErrInvalidRecallQuery
 		}
 	default:
-		return RecallListCursor{}, db.ErrInvalidRecallQuery
+		return RecallListCursor{}, recalldb.ErrInvalidRecallQuery
 	}
 	return cursor, nil
 }

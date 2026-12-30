@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/tui/termtext"
 
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/storage"
@@ -67,7 +69,7 @@ func newPGVectorsDropCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseGenerationID(args[0])
+			id, err := vectors.ParseGenerationID(args[0])
 			if err != nil {
 				return err
 			}
@@ -110,7 +112,7 @@ func openPGVectorTarget(ctx context.Context, targetName string) (*sql.DB, func()
 	if target.Target.URL == "" {
 		return nil, nil, errors.New("url not configured")
 	}
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 	pg, err := postgres.Open(
 		ctx, target.Target.URL, target.Target.Schema, target.Target.AllowInsecure,
 	)
@@ -166,7 +168,7 @@ func runPGVectorsDrop(
 	if !yes {
 		msg := fmt.Sprintf(
 			"Drop vector generation %d and all of its embeddings?", id)
-		if !confirm(in, out, msg) {
+		if !cli.Confirm(in, out, msg) {
 			fmt.Fprintln(out, "Aborted.")
 			return nil
 		}

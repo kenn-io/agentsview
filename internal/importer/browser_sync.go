@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -41,7 +42,7 @@ type BrowserFetch func(ctx context.Context, path string) (BrowserResponse, error
 
 // BrowserSyncStore keeps browser freshness alongside the local archive.
 type BrowserSyncStore interface {
-	db.Store
+	archivedb.Store
 	IsSessionTrashed(context.Context, string) bool
 	IsSessionExcluded(context.Context, string) bool
 	GetProviderStatHash(context.Context, parser.AgentType, string) (uint64, bool, error)
@@ -277,7 +278,7 @@ type browserConversation struct {
 	freshness func(*db.Session) uint64
 	fetch     func(context.Context) ([]byte, error)
 	parse     func([]byte) (parser.ParseResult, error) // an empty session ID means nothing to import
-	write     func(context.Context, db.Store, parser.ParseResult) (importStatus, error)
+	write     func(context.Context, archivedb.Store, parser.ParseResult) (importStatus, error)
 	// matches, when set, reports whether the detail still describes the
 	// listed version; freshness is recorded only when it does.
 	matches func([]byte, parser.ParseResult) bool

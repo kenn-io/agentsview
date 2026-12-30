@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -22,10 +23,10 @@ func TestSessionPushSharedSourceImportsUnreservedMember(t *testing.T) {
 	require.NoError(t, err)
 	engine := NewEngine(t.Context(), d, EngineConfig{Machine: "receiver"})
 	t.Cleanup(engine.Close)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{agent: parser.AgentVibe, path: "fixture-source", excludedSessionIDs: []string{"reserved"}, results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "canonical", Agent: parser.AgentVibe, Machine: "receiver"}, Messages: []parser.ParsedMessage{{Role: parser.RoleUser, Content: "canonical content"}}}}}
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{agent: parser.AgentVibe, Path: "fixture-source", ExcludedSessionIDs: []string{"reserved"}, Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "canonical", Agent: parser.AgentVibe, Machine: "receiver"}, Messages: []parser.ParsedMessage{{Role: parser.RoleUser, Content: "canonical content"}}}}}
 	close(jobs)
-	stats := engine.collectAndBatch(t.Context(), jobs, 1, 1, nil, syncWriteDefault)
+	stats := engine.collectAndBatch(t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault)
 	assert.Zero(t, stats.Failed)
 	reserved, err := d.GetAllMessages(t.Context(), "reserved")
 	require.NoError(t, err)
