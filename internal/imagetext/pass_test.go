@@ -109,7 +109,7 @@ func TestImageTextPassDeadline(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
 		require.Equal(t, 140*time.Second, time.Since(start))
-		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 30)
+		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), time.Now(), 30)
 		require.NoError(t, err)
 		require.Len(t, pending, 20)
 		var failures int
@@ -185,7 +185,7 @@ func TestImageTextPassKeepsRetryCutoff(t *testing.T) {
 		}))
 		require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
 		require.Equal(t, 1, requests)
-		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 20)
+		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), time.Now(), 20)
 		require.NoError(t, err)
 		require.Equal(t, []string{hashes[0]}, pending)
 	})
@@ -524,4 +524,29 @@ func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
 	require.NoError(t, manager.Run(ctx))
 	require.Len(t, requests, 4)
 	require.Contains(t, requests[3], last)
+}
+
+func TestImageTextAgesOutOnBattery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		d := imageTextTestDB(t)
+		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
+		for i, age := range []time.Duration{24*time.Hour - time.Second, time.Hour} {
+			data := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\nimage%d", i))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{
+				SessionID: "one", Ordinal: i, Role: "user", Timestamp: time.Now().Add(-age).Format(time.RFC3339),
+				Content: "![image](data:image/png;base64," + data + ")",
+			}}))
+		}
+		requests := 0
+		client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			time.Sleep(2 * time.Second)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
+		})
+		manager := Manager{DB: d, Client: client, OnBattery: func() bool { return true }}
+		require.NoError(t, manager.Run(ctx))
+		require.Equal(t, 1, requests)
+	})
 }

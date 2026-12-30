@@ -38,7 +38,7 @@ func TestImageTextDisableClearsSearchAndCache(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT sync_marker FROM sessions WHERE id='image'`).Scan(&marker))
 	require.Greater(t, marker, "2000-01-01T00:00:00.000Z")
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	pending, _, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
+	pending, _, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), time.Now(), 20)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 }
@@ -198,7 +198,7 @@ func TestImageTextMembershipAndPruning(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
 		require.Equal(t, "success", page.Results[0].SessionID)
-		pending, _, err := dst.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
+		pending, _, err := dst.PendingImageText(ctx, identity.Fingerprint, time.Now(), time.Now(), 20)
 		require.NoError(t, err)
 		require.Empty(t, pending)
 		var count int
@@ -245,7 +245,7 @@ func imageTextSharedAcrossSessionWrites(t *testing.T) {
 				got = append(got, result.SessionID)
 			}
 			require.ElementsMatch(t, want, got)
-			pending, _, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
+			pending, _, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), time.Now(), 20)
 			require.NoError(t, err)
 			require.Empty(t, pending)
 		})
@@ -512,13 +512,13 @@ func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {
 				second := `[{"type":"input_image","image_url":"data:image/png;base64,AQID"}]`
 				_, err = d.WriteSessionIncremental(ctx, "image", []db.Message{{SessionID: "image", Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ToolUseID: "new", ResultContent: second}}}}, db.IncrementalSessionUpdate{})
 				require.NoError(t, err)
-				pending, _, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+				pending, _, err := d.PendingImageText(ctx, "processor", time.Now(), time.Now(), 10)
 				require.NoError(t, err)
 				require.ElementsMatch(t, []string{hash, db.RetainedToolResultImages(second)[0].SHA256}, pending)
 				updated := `[{"type":"input_image","image_url":"data:image/png;base64,BAUG"}]`
 				_, err = d.WriteSessionIncremental(ctx, "image", nil, db.IncrementalSessionUpdate{ToolCallResultUpdates: []db.ToolCallResultUpdate{{ToolUseID: "new", Position: db.ToolCallPosition{MessageOrdinal: 2}, Events: []db.ToolResultEvent{{Source: "tool", Content: updated}}}}})
 				require.NoError(t, err)
-				pending, _, err = d.PendingImageText(ctx, "processor", time.Now(), 10)
+				pending, _, err = d.PendingImageText(ctx, "processor", time.Now(), time.Now(), 10)
 				require.NoError(t, err)
 				require.ElementsMatch(t, []string{hash, db.RetainedToolResultImages(updated)[0].SHA256}, pending)
 			}
