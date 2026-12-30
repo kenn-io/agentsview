@@ -229,9 +229,7 @@ var DataVersionSessionScopes = map[int]string{
 	275: TranscriptContains("bashExecution"),
 	281: TranscriptContains("history_base"),
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
-	291: `EXISTS (SELECT 1 FROM messages
-		WHERE session_id = sessions.id AND claude_message_id != '' AND has_output_tokens != 0
-		GROUP BY claude_message_id, claude_request_id HAVING COUNT(*) > 1)`,
+	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
 }
 
@@ -719,15 +717,72 @@ func (db *DB) stampUnaffectedSessions(ctx context.Context, ids []string, from in
 	var changed bool
 	err := db.Update(ctx, func(tx *sql.Tx) error {
 		return QueryChunkedSize(ids, MaxSQLVars-3, func(chunk []string) error {
-			ph, args := InPlaceholders(chunk)
-			result, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version = ? WHERE "+uncheckedVersionBounds+" AND id IN "+ph, append([]any{DataVersion, from, DataVersion - 1}, args...)...)
-			if err != nil {
-				return err
-			}
-			n, err := result.RowsAffected()
-			changed = changed || n > 0
+			stamped, err := stampSessionsTx(ctx, tx, chunk, from, DataVersion-1, DataVersion)
+			changed = changed || stamped
 			return err
 		})
 	})
 	return changed, err
+}
+
+func stampSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, from, below, to int) (bool, error) {
+	ph, args := InPlaceholders(ids)
+	if from < ClaudeSplitResponseDataVersion {
+		// Count only the largest snapshot per response. Updating local_modified_at
+		// on unchanged rows would reset the mirror cursor for pending label edits.
+		_, err := tx.ExecContext(ctx, `
+			UPDATE sessions SET total_output_tokens = MAX(0, total_output_tokens - r.repeated),
+				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			FROM (
+				SELECT session_id, SUM(extra) AS repeated FROM (
+					SELECT session_id, SUM(output_tokens) - MAX(output_tokens) AS extra
+					FROM messages WHERE session_id IN `+ph+` AND claude_message_id != '' AND has_output_tokens != 0
+					GROUP BY session_id, claude_message_id, claude_request_id
+				) GROUP BY session_id
+			) r WHERE sessions.id = r.session_id AND r.repeated > 0 AND `+uncheckedVersionBounds,
+			append(args, from, min(below, ClaudeSplitResponseDataVersion))...)
+		if err != nil {
+			return false, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version = ? WHERE "+uncheckedVersionBounds+" AND id IN "+ph, append([]any{to, from, below}, args...)...)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// CorrectUnreachedClaudeOutput fixes totals even when the transcript is gone.
+// Keep older parser work on the retry marker so a returning file gets reparsed
+// without subtracting the same snapshots again.
+func (db *DB) CorrectUnreachedClaudeOutput(ctx context.Context) error {
+	from := db.scopedUpgradeFrom.Load()
+	for _, provider := range DataVersionScopes[291] {
+		for _, agent := range parser.ProviderStoredAgents(provider) {
+			rows, err := db.Reader().Query(ctx, "SELECT id FROM sessions WHERE agent = ? AND data_version < ?", string(agent), ClaudeSplitResponseDataVersion)
+			if err != nil {
+				return err
+			}
+			ids, err := ScanStrings(rows)
+			if err != nil {
+				return err
+			}
+			onlyTotals := from > 0 && from <= 289 && AgentDataVersion(agent) == 291
+			for batch := range slices.Chunk(ids, 100) {
+				if err := db.Update(ctx, func(tx *sql.Tx) error {
+					if onlyTotals {
+						if _, err := stampSessionsTx(ctx, tx, batch, 289, ClaudeSplitResponseDataVersion, DataVersion); err != nil {
+							return err
+						}
+					}
+					_, err := stampSessionsTx(ctx, tx, batch, 0, ClaudeSplitResponseDataVersion, DataVersion-1)
+					return err
+				}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

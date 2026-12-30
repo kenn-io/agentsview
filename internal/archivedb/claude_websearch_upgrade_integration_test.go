@@ -3,7 +3,9 @@ package archivedb_test
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,12 +27,7 @@ func TestClaudeSplitResponseWebSearchUpgradeRestoresTotal(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "c0000000-0000-4000-8000-000000000169.jsonl")
-	dbtest.WriteTestFile(t, path, []byte(`{"type":"user","uuid":"u1","sessionId":"c0000000-0000-4000-8000-000000000169","timestamp":"2026-07-30T10:00:00Z","message":{"role":"user","content":"find something"}}
-{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{"query":"a"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}
-{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:04Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s1","content":"hits"}]},"toolUseResult":{"query":"a","searchCount":2}}
-{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:05Z","message":{"id":"msg_1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s2","name":"WebSearch","input":{"query":"b"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}
-{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-07-30T10:00:08Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s2","content":"hits"}]},"toolUseResult":{"query":"b","searchCount":3}}
-`))
+	dbtest.WriteTestFile(t, path, []byte(splitResponseTranscript))
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
 	engine := sync.NewEngine(ctx, database, cfg)
 	first := engine.SyncAll(ctx, nil)
@@ -99,4 +96,64 @@ func TestClaudeSplitResponseWebSearchUpgradeRestoresTotal(t *testing.T) {
 	var sessionID string
 	require.NoError(t, reopened.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path = ?", path).Scan(&sessionID))
 	assert.Equal(t, id, sessionID, "the reparse keeps the session identity")
+}
+
+const splitResponseTranscript = `{"type":"user","uuid":"u1","sessionId":"c0000000-0000-4000-8000-000000000169","timestamp":"2026-07-30T10:00:00Z","message":{"role":"user","content":"find something"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{"query":"a"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}
+{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:04Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s1","content":"hits"}]},"toolUseResult":{"query":"a","searchCount":2}}
+{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:05Z","message":{"id":"msg_1","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s2","name":"WebSearch","input":{"query":"b"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}
+{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-07-30T10:00:08Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s2","content":"hits"}]},"toolUseResult":{"query":"b","searchCount":3}}
+`
+
+func TestClaudeSplitResponseUpgradeKeepsSavedMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "project", "c0000000-0000-4000-8000-000000000169.jsonl")
+	dbtest.WriteTestFile(t, path, []byte(splitResponseTranscript))
+	gonePath := strings.Replace(path, "000000000169.jsonl", "000000000170.jsonl", 1)
+	dbtest.WriteTestFile(t, gonePath, []byte(strings.ReplaceAll(splitResponseTranscript, "000000000169", "000000000170")))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	first := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Zero(t, first.Failed)
+	var id, goneID string
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path = ?", gonePath).Scan(&goneID))
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path = ?", path).Scan(&id))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		// Mark the stored prompt instead of changing the transcript: even a
+		// same-size rewrite with its mtime restored can invalidate freshness.
+		if _, err := tx.ExecContext(ctx, "UPDATE messages SET content = 'saved prompt' WHERE session_id = ? AND ordinal = 0", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version = 289, total_output_tokens = 10 WHERE id IN (?, ?)", id, goneID); err != nil {
+			return err
+		}
+		return db.WriteUserVersion(ctx, tx, 289)
+	}))
+	archivePath := database.Path()
+	require.NoError(t, database.Close())
+	require.NoError(t, os.Remove(gonePath))
+
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	upgraded := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(upgraded.Close)
+	stats := upgraded.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+	for _, sessionID := range []string{id, goneID} {
+		session, err := reopened.GetSession(ctx, sessionID)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, 5, session.TotalOutputTokens, sessionID)
+		assert.Equal(t, db.DataVersion, reopened.GetSessionDataVersion(ctx, sessionID), sessionID)
+	}
+	messages, err := reopened.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "saved prompt", messages[0].Content)
 }

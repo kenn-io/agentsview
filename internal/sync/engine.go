@@ -6825,6 +6825,11 @@ func (e *Engine) syncAllLocked(
 		(stats.Failed == 0 || stats.OnlyFileFailures()) && stats.AuthoritativeDiscoveryComplete() {
 		e.QueueWorkerRetries(&stats, stats.OnlyFileFailures())
 	}
+	if recordSyncState && since.IsZero() && !e.files.Ephemeral {
+		if err := e.writer.DB.CorrectUnreachedClaudeOutput(ctx); err != nil {
+			log.Printf("correcting Claude output totals: %v", err)
+		}
+	}
 	// Only a full, authoritative pass has visited every affected source.
 	if recordSyncState && since.IsZero() && !e.files.Ephemeral && (!e.workerRetryHandoff || stats.Failed == 0) &&
 		(e.onRebuildDeferred == nil || !stats.OnlyFileFailures() || stats.fileRetryScheduled) &&
