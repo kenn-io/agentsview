@@ -6260,7 +6260,8 @@ schemas keep their existing ordering behavior.
     [the one for `false`](https://github.com/ingo-eichhorst/Irrlicht/tree/12375a273a289c131a45b4fd3eb1ad6483b4e9d4/replaydata/agents/kiro-cli/scenarios/2-4_self-correction-iteration/recordings)
     had `exit status: 1`. The recordings hold no `error` status; that value
     follows Amazon Q Developer CLI's `Success` and `Error`. Successful results
-    keep no status. Data version 294 reparses Kiro sources in place.
+    keep no status. Text and shell output are decoded like the SQLite blocks.
+    Data version 294 reparses Kiro sources in place.
 
     Each sub-executions file is its own source; only regular `<id>.jsonl` files
     directly inside `sub-executions` count. A `subSessionId` shaped like a

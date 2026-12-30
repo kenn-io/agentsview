@@ -1,7 +1,7 @@
 {
   "version": 294,
   "bump": true,
-  "digest": "6b5cd4196e99ab069e7235b6616720ea04be11d6f97b509cd817c97cd41cd9a5",
+  "digest": "6297603165cd64af9cdc8267152499509697ea338735be9e76e43e438aa2dd04",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -228,7 +228,7 @@
     },
     "kiro": {
       "data.sqlite3": "9065f5fff8fe3b7338ae50414274f8ed934748c7b6396114b401d599a47b8f42",
-      "failed.jsonl": "696fffff1aefbb8bacc03d4b933d49a3c4a3d351e845f8e58ea42fb1089c2f8a",
+      "failed.jsonl": "c98d3744b7d1faec0b2be72a97a1876339c26744514ec1cf05ad65de841cab7d",
       "session.jsonl": "d0f68983ebcc3a4c3c597170c74466375023cdf37c70ad23782c182fdf8bbc19",
       "workspace/sess_0123456789abcdef/messages.jsonl": "35ba37a5479f726e6e24ace3abbe2cda9b5c8e3e71cf9971222ebd674c4d0140"
     },

@@ -622,7 +622,7 @@ func TestKiroProviderMarksFailedToolResults(t *testing.T) {
 		}},
 		"legacy": {"legacy.jsonl", `{"kind":"Prompt","data":{"content":[{"kind":"text","data":"Read it"}]}}`, []string{
 			`{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"failed","content":[{"kind":"text","data":"No such file"}],"status":"error"}}]}}`,
-			`{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"failed_command","content":[{"kind":"json","data":{"exit_status":"exit status: 1","stdout":"","stderr":""}}],"status":"success"}}]}}`,
+			`{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"failed_command","content":[{"kind":"json","data":{"exit_status":"exit status: 1","stdout":"checked","stderr":"No such file"}}],"status":"success"}}]}}`,
 			`{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"ran","content":[{"kind":"json","data":{"exit_status":"exit status: 0","stdout":"ok","stderr":""}}],"status":"success"}}]}}`,
 		}},
 	} {
@@ -642,10 +642,11 @@ func TestKiroProviderMarksFailedToolResults(t *testing.T) {
 			for _, message := range outcome.Results[0].Result.Messages {
 				for _, result := range message.ToolResults {
 					results++
-					source, status := "", ""
+					source, status, text := "", "", "ok"
 					if strings.HasPrefix(result.ToolUseID, "failed") {
-						source, status = "tool_result", "errored"
+						source, status, text = "tool_result", "errored", "No such file"
 					}
+					assert.Contains(t, result.DecodedContent(), text, result.ToolUseID)
 					assert.Equal(t, source, result.Source, result.ToolUseID)
 					assert.Equal(t, status, result.Status, result.ToolUseID)
 				}

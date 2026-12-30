@@ -3575,13 +3575,13 @@ func TestKiroPiebaldToolErrorUpgradeReparsesInPlace(t *testing.T) {
 	version := db.CurrentDataVersion()
 	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
 	for _, tt := range []struct {
-		agent parser.AgentType
-		file  string
-		id    string
+		agent     parser.AgentType
+		file, id  string
+		old, want string // Result text before and after the upgrade.
 	}{
-		{parser.AgentKiro, "failed.jsonl", "kiro:failed"},
-		{parser.AgentKiro, "workspace/sess_0123456789abcdef/messages.jsonl", "kiro:sess_0123456789abcdef"},
-		{parser.AgentPiebald, "app.db", "piebald:8"},
+		{parser.AgentKiro, "failed.jsonl", "kiro:failed", "", "missing notes"},
+		{parser.AgentKiro, "workspace/sess_0123456789abcdef/messages.jsonl", "kiro:sess_0123456789abcdef", "No such file", "No such file"},
+		{parser.AgentPiebald, "app.db", "piebald:8", "permission denied", "permission denied"},
 	} {
 		t.Run(tt.id, func(t *testing.T) {
 			ctx := t.Context()
@@ -3595,12 +3595,13 @@ func TestKiroPiebaldToolErrorUpgradeReparsesInPlace(t *testing.T) {
 			require.Positive(t, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 
-			// Version 293 stored no status for these results.
+			// Version 293 kept the result text on the call and stored no status.
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(ctx, fmt.Sprintf(`
 					DELETE FROM tool_result_events;
+					UPDATE tool_calls SET result_content='%s', result_content_length=%d, observed_outcome=NULL;
 					UPDATE sessions SET tool_failure_signal_count=0, data_version=%d;
-					PRAGMA user_version=%d`, version-1, version-1))
+					PRAGMA user_version=%d`, tt.old, len(tt.old), version-1, version-1))
 				return err
 			}))
 			path := database.Path()
@@ -3614,15 +3615,14 @@ func TestKiroPiebaldToolErrorUpgradeReparsesInPlace(t *testing.T) {
 
 			messages, err := database.GetAllMessages(ctx, tt.id)
 			require.NoError(t, err)
-			var statuses []string
+			var calls []db.ToolCall
 			for _, message := range messages {
-				for _, call := range message.ToolCalls {
-					for _, event := range call.ResultEvents {
-						statuses = append(statuses, event.Status)
-					}
-				}
+				calls = append(calls, message.ToolCalls...)
 			}
-			assert.Equal(t, []string{"errored"}, statuses)
+			require.Len(t, calls, 1)
+			assert.Equal(t, tt.want, calls[0].ResultContent)
+			require.Len(t, calls[0].ResultEvents, 1)
+			assert.Equal(t, "errored", calls[0].ResultEvents[0].Status)
 			session, err := database.GetSessionFull(ctx, tt.id)
 			require.NoError(t, err)
 			require.NotNil(t, session)
