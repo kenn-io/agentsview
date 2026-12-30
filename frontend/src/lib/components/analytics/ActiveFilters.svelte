@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { weekHoursLabel } from "./weekHours.js";
+  import WeekHoursChip from "./WeekHoursChip.svelte";
   import { analytics } from "../../stores/analytics.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import {
@@ -74,15 +74,14 @@
     });
   });
 
-  const timeLabel = $derived(weekHoursLabel(analytics.selectedWeekHours));
-
   const activityRangeLabel = $derived.by(() => {
     const range = analytics.selectedActivityRange;
     if (!range) return "";
     return formatDayRange(range.from, range.to, false);
   });
 
-  const hasTime = $derived(analytics.selectedWeekHours.size > 0);
+  // The dashboard shows this chip in its toolbar, where it moves nothing.
+  const hasTime = $derived(!showPageFilters && analytics.selectedWeekHours.size > 0);
 
   const filterCount = $derived(
     (analytics.selectedDate !== null ? 1 : 0) +
@@ -301,19 +300,7 @@
     {/if}
 
     {#if hasTime}
-      <button
-        class="filter-chip"
-        onclick={() => analytics.clearTimeFilter()}
-        title={m.analytics_filters_clear_time()}
-      >
-        <span class="chip-icon">
-          <ClockIcon size="10" strokeWidth="1.8" aria-hidden="true" />
-        </span>
-        {timeLabel}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+      <WeekHoursChip />
     {/if}
 
     {#if filterCount > 1}

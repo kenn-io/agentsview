@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1103,4 +1105,23 @@ func TestAnalyticsModelGroups(t *testing.T) {
 			assert.NotContains(t, body, "model_aliases")
 		}
 	}
+}
+
+func TestAnalyticsSummary_WeekHours(t *testing.T) {
+	te := setup(t)
+	seedAnalyticsEnv(t, te)
+	all := make([]string, 0, 7*24)
+	for hour := range 7 * 24 {
+		all = append(all, strconv.Itoa(hour))
+	}
+	total := func(hours string) int {
+		w := te.get(t, buildURL("summary", map[string]string{
+			"from": "2024-06-01", "to": "2024-06-03", "timezone": "UTC", "week_hours": hours,
+		}))
+		assertStatus(t, w, http.StatusOK)
+		return decode[analyticsdb.AnalyticsSummary](t, w).TotalSessions
+	}
+	require.Positive(t, total(""))
+	assert.Equal(t, total(""), total(strings.Join(all, ",")), "whole week")
+	assert.Zero(t, total("73"), "Thursday 01:00, outside the range")
 }

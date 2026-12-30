@@ -23,6 +23,7 @@
   import SessionHealthSection from "./SessionHealthSection.svelte";
   import TopSessions from "./TopSessions.svelte";
   import ActiveFilters from "./ActiveFilters.svelte";
+  import WeekHoursChip from "./WeekHoursChip.svelte";
   import SessionFilterControl from "../filters/SessionFilterControl.svelte";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
   import FilterDropdown from "../usage/FilterDropdown.svelte";
@@ -393,22 +394,6 @@
     analytics.selectedWeekHours.size > 0,
   ));
 
-  // The filter bar appears above the scrolling content. When a heatmap
-  // selection changes the bar's height, scroll by the same amount so the grid
-  // stays under the pointer.
-  let contentEl = $state<HTMLDivElement>();
-  let filterBarHeight = $state(0);
-  let settledBarHeight = 0;
-  let settledWeekHours = analytics.selectedWeekHours;
-  $effect(() => {
-    const delta = filterBarHeight - settledBarHeight;
-    if (delta === 0) return;
-    settledBarHeight = filterBarHeight;
-    const weekHours = untrack(() => analytics.selectedWeekHours);
-    if (weekHours !== settledWeekHours) contentEl?.scrollBy({ top: delta, behavior: "instant" });
-    settledWeekHours = weekHours;
-  });
-
   const outcomeWindow = $derived.by(() => {
     if (sync.serverVersion?.session_stats_available !== true) return null;
     const from = analytics.selectedDate ?? analytics.selectedActivityRange?.from ?? analytics.from;
@@ -746,18 +731,18 @@
       onToggle={(name) => analytics.toggleModel(name)}
       onSelectAll={() => analytics.clearModel()}
     />
+    {#if analytics.selectedWeekHours.size > 0}
+      <WeekHoursChip />
+    {/if}
     <button class="export-btn" onclick={handleExportCSV} disabled={analytics.isQuerying || exporting}>
       {m.analytics_export_csv()}
     </button>
   </div>
 
-  <div class="active-filters-slot" bind:offsetHeight={filterBarHeight}>
-    <ActiveFilters />
-  </div>
+  <ActiveFilters />
 
   <div
     class="analytics-content"
-    bind:this={contentEl}
     aria-busy={analytics.isQuerying}
     {@attach overlayScrollbars({ axis: "y", host: analyticsPageEl })}
   >
@@ -874,10 +859,6 @@
 </div>
 
 <style>
-  .active-filters-slot {
-    flex-shrink: 0;
-  }
-
   .analytics-page {
     flex: 1;
     display: flex;

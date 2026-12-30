@@ -54,6 +54,8 @@
     pending={analytics.querying.velocity}
     error={analytics.errors.velocity}
     onRetry={() => analytics.fetchVelocity()}
+    skeleton={{ kind: activeTab === "overall" ? "tiles" : "rows" }}
+    height={198}
   />
   {#if velocity}
     {#if activeTab === "overall"}

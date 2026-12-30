@@ -249,6 +249,7 @@
     error={analytics.errors.tools}
     onRetry={() => analytics.fetchTools()}
     loadingLabel={m.analytics_tool_usage_loading()}
+    height={500}
   />
   {#if categories.length > 0}
     <div class="sections">

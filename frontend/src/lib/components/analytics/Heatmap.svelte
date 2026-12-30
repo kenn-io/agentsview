@@ -116,29 +116,39 @@
 
   const activeDays = $derived(grid.cols.flat().filter((cell) => cell.value > 0));
 
+  // The weeks the chart will have once loaded. The server sends at most a year.
+  const expectedColumns = $derived.by(() => {
+    const from = new Date(analytics.from + "T00:00:00Z");
+    const to = new Date(analytics.to + "T00:00:00Z");
+    const days = Math.min(366, (to.getTime() - from.getTime()) / 86_400_000 + 1);
+    const firstDay = (((to.getUTCDay() - days + 1) % 7) + 7) % 7;
+    return Math.ceil((firstDay + days) / 7);
+  });
+  const columns = $derived(grid.cols.length || expectedColumns);
+
   const cellStep = $derived.by(() => {
-    if (grid.cols.length === 0 || chartAreaWidth === 0) {
+    if (chartAreaWidth === 0) {
       return MAX_CELL_STEP;
     }
     return Math.min(
       MAX_CELL_STEP,
       Math.max(
         1,
-        (chartAreaWidth - LABEL_WIDTH - 4) / grid.cols.length,
+        (chartAreaWidth - LABEL_WIDTH - 4) / columns,
       ),
     );
   });
   const cellGap = $derived(Math.min(MAX_CELL_GAP, cellStep * 0.2));
   const cellSize = $derived(Math.max(1, cellStep - cellGap));
   const svgWidth = $derived(
-    grid.cols.length * cellStep + LABEL_WIDTH + 4,
+    columns * cellStep + LABEL_WIDTH + 4,
   );
   const svgHeight = $derived(
     7 * cellStep + HEADER_HEIGHT + 4,
   );
 </script>
 
-<div class="heatmap-container">
+<div class="heatmap-container" bind:clientWidth={chartAreaWidth}>
   <div class="heatmap-header">
     <h3 class="chart-title">{m.analytics_activity_title()}</h3>
     <div class="metric-toggle">
@@ -171,6 +181,8 @@
     pending={analytics.querying.heatmap}
     error={analytics.errors.heatmap}
     onRetry={() => analytics.fetchHeatmap()}
+    skeleton={{ kind: "cells", columns, left: LABEL_WIDTH, top: HEADER_HEIGHT, width: svgWidth }}
+    height={svgHeight + 4}
   />
   {#if grid.cols.length > 0}
     {#if analytics.heatmap?.entries_from && analytics.heatmap.entries_from > analytics.from}
@@ -180,7 +192,7 @@
          filter to the same day from the keyboard. Screen readers read the
          active days from the table below instead of a year of unlabelled
          squares. -->
-    <div class="heatmap-scroll" bind:clientWidth={chartAreaWidth} aria-hidden="true">
+    <div class="heatmap-scroll" aria-hidden="true">
       <Chart
         width={svgWidth}
         height={svgHeight}

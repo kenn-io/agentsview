@@ -190,6 +190,7 @@
   });
   // The left padding holds the y-axis value labels; the selection
   // overlay's inset in the styles below matches it.
+  const CHART_HEIGHT = 164;
   const PLOT_PADDING = { top: 20, right: 24, bottom: 20, left: 40 };
   const Y_TICKS = 4;
   const percentTickFormat = $derived(
@@ -545,6 +546,8 @@
     pending={analytics.querying.activity}
     error={analytics.errors.activity}
     onRetry={() => analytics.fetchActivity()}
+    skeleton={{ kind: "bars" }}
+    height={CHART_HEIGHT + 4}
   />
   {#if chart.bars.length > 0}
     <div class="chart-area" bind:clientWidth={chartAreaWidth}>
@@ -558,7 +561,7 @@
         yDomain={[0, null]}
         yNice
         padding={PLOT_PADDING}
-        height={164}
+        height={CHART_HEIGHT}
         class="timeline-chart"
         axis={true}
         grid={{ class: "grid-line", yTicks: Y_TICKS }}
@@ -667,7 +670,7 @@
       </div>
     {/if}
   {:else if analytics.activity}
-    <div class="empty">{m.analytics_activity_empty()}</div>
+    <div class="empty" style:height="{CHART_HEIGHT + 4}px">{m.analytics_activity_empty()}</div>
   {/if}
 </div>
 
@@ -886,10 +889,12 @@
     z-index: var(--z-tooltip);
   }
 
+  /* As tall as the chart, so a range with no activity moves nothing. */
   .empty {
+    display: grid;
+    place-items: center;
     color: var(--text-muted);
     font-size: 12px;
-    padding: 24px;
     text-align: center;
   }
 </style>

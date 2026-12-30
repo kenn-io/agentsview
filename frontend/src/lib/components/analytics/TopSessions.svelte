@@ -131,6 +131,7 @@
     pending={analytics.querying.topSessions}
     error={analytics.errors.topSessions}
     onRetry={() => analytics.fetchTopSessions()}
+    height={404}
   />
   {#if analytics.topSessions && analytics.topSessions.sessions.length > 0}
     <div class="session-list" {@attach overlayScrollbars({ axis: "y" })}>
@@ -184,7 +185,17 @@
     flex-direction: column;
   }
 
+  /* Room for ten sessions, so a selection with fewer does not shrink the row
+     this panel shares with the activity charts. */
+  @media (min-width: 761px) {
+    .top-sessions-container {
+      min-height: 440px;
+    }
+  }
+
   .top-header {
+    /* Room for the status badge, which only some selections show. */
+    min-height: 27px;
     display: flex;
     align-items: center;
     justify-content: space-between;

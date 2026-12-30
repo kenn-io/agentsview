@@ -286,6 +286,8 @@
     pending={analytics.querying.hourOfWeek}
     error={analytics.errors.hourOfWeek}
     onRetry={() => analytics.fetchHourOfWeek()}
+    skeleton={{ kind: "cells", columns: 24, left: ROW_LABEL_WIDTH, top: COL_LABEL_HEIGHT }}
+    height={svgHeight}
   />
   {#if grid}
     <div

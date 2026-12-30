@@ -4349,6 +4349,24 @@ func TestTimeFilter(t *testing.T) {
 		ff.WeekHours, err = db.ParseWeekHours("130")
 		require.NoError(t, err)
 		assert.Equal(t, 1, mustSummary(t, d, ctx, ff).TotalSessions, "Saturday 10:00 New York")
+
+		// Top sessions apply the filter in SQL rather than in Go.
+		top := func(tz, hours string) []string {
+			ff := f
+			ff.Timezone = tz
+			ff.WeekHours, err = db.ParseWeekHours(hours)
+			require.NoError(t, err)
+			resp, err := d.GetAnalyticsTopSessions(ctx, ff, "messages")
+			require.NoError(t, err)
+			ids := []string{}
+			for _, session := range resp.Sessions {
+				ids = append(ids, session.ID)
+			}
+			return ids
+		}
+		assert.ElementsMatch(t, []string{"tf2", "tf3"}, top("UTC", "134,9"))
+		assert.Empty(t, top("America/New_York", "134,9"))
+		assert.Equal(t, []string{"tf2"}, top("America/New_York", "130"))
 	})
 
 	t.Run("NoTimeFilter", func(t *testing.T) {
