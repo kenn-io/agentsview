@@ -626,36 +626,43 @@ func TestSignalsAcrossToolExpiry(t *testing.T) {
 	const id = "codex:expiry"
 	const rendering = "[Bash]\n$ make check"
 	const secret = "AKIA7QHWN2DKR4FYPLJM"
+	const resultSecret = "AKIA7QHWN2DKR4FYPLJN"
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: id, Agent: "codex", Project: "example", Machine: "local", MessageCount: 1}))
 	require.NoError(t, d.InsertMessages(ctx, []db.Message{{
 		SessionID: id, Role: "assistant", Timestamp: "2024-01-01T10:00:00Z", Content: rendering + "\n" + secret, HasToolUse: true,
-		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Bash", Category: "Bash", Rendering: rendering, InputJSON: `{"command":"make check"}`}},
+		ToolCalls: []db.ToolCall{{
+			ToolUseID: "call", ToolName: "Bash", Category: "Bash", Rendering: rendering,
+			InputJSON: `{"command":"make check"}`, ResultContent: "output: " + resultSecret,
+		}},
 	}}))
 	engine := NewEngine(ctx, d, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	d.ToolPayloadRetentionDays = 30
-	checkOffsets := func() {
+	checkOffsets := func(want map[string]string) {
 		t.Helper()
-		msgs, err := d.GetAllMessages(ctx, id)
-		require.NoError(t, err)
-		require.Len(t, msgs, 1)
 		findings, err := d.SessionSecretFindings(ctx, id)
 		require.NoError(t, err)
-		require.Len(t, findings, 1)
-		f := findings[0]
-		require.LessOrEqual(t, f.MatchEnd, len(msgs[0].Content))
-		assert.Equal(t, secret, msgs[0].Content[f.MatchStart:f.MatchEnd])
+		require.Len(t, findings, len(want))
+		got := make(map[string]string)
+		for _, f := range findings {
+			source, ok, err := d.SecretFindingSource(ctx, f)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.LessOrEqual(t, f.MatchEnd, len(source))
+			got[f.LocationKind] = source[f.MatchStart:f.MatchEnd]
+		}
+		assert.Equal(t, want, got)
 	}
-	check := func() {
+	check := func(want map[string]string) {
 		t.Helper()
 		require.NoError(t, engine.RecomputeSignals(ctx, id))
-		checkOffsets()
+		checkOffsets(want)
 		summary, err := engine.ScanSecrets(ctx, SecretScanInput{}, nil)
 		require.NoError(t, err)
 		require.Equal(t, 1, summary.Scanned)
-		checkOffsets()
+		checkOffsets(want)
 	}
-	check()
+	check(map[string]string{"message": secret, "tool_result": resultSecret})
 	_, ok, err := d.GetSessionSignalState(ctx, id)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -668,5 +675,7 @@ func TestSignalsAcrossToolExpiry(t *testing.T) {
 	pending, err := d.PendingSignalSessions(ctx, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	require.NoError(t, err)
 	assert.Contains(t, pending, id)
-	check()
+	remaining := map[string]string{"message": secret}
+	checkOffsets(remaining)
+	check(remaining)
 }
