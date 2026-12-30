@@ -2,8 +2,6 @@ package searchdb
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"testing"
 	"testing/synctest"
 
@@ -16,38 +14,18 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, sessionID string
 		sessionSearch         bool
-		vectorScope           bool
 		wantError             error
 	}{
 		{name: "archive fts", mode: "fts", wantError: context.Canceled},
 		{name: "archive hybrid", mode: "hybrid", wantError: context.Canceled},
 		{name: "scoped fts", mode: "fts", sessionID: "s1"},
 		{name: "scoped hybrid", mode: "hybrid", sessionID: "s1"},
-		{name: "archive hybrid vector scope", mode: "hybrid", vectorScope: true, wantError: context.Canceled},
 		{name: "session search", sessionSearch: true, wantError: context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			coretest.RequireFTS(t, d.DB)
 			coretest.SeedSearchSession(t, d.DB, "s1", "project", [][2]string{{"user", "needle"}})
-			var searcher *fakeVectorSearcher
-			var recorder *coretest.ReadinessConnector
-			if tc.vectorScope {
-				searcher = &fakeVectorSearcher{hits: []db.VectorHit{{SessionID: "s1"}}}
-				d.SetVectorSearcher(searcher)
-				recorder = &coretest.ReadinessConnector{
-					Dsn: db.MakeDSN(d.Path(), true),
-					Match: func(string, []driver.NamedValue) bool {
-						return searcher.calls > 0
-					},
-				}
-				reader := sql.OpenDB(recorder)
-				original := d.SwapReaderForTest(reader)
-				t.Cleanup(func() {
-					d.SwapReaderForTest(original)
-					require.NoError(t, reader.Close())
-				})
-			}
 			synctest.Test(t, func(t *testing.T) {
 				for range db.FTSSearchSlots {
 					release, err := d.AcquireFTSLane(t.Context())
@@ -69,7 +47,7 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 					}
 					page, err := d.SearchContent(ctx, db.ContentSearchFilter{
 						Mode: tc.mode, Pattern: "needle", SessionID: tc.sessionID,
-						KeywordOnly: tc.mode == "hybrid" && !tc.vectorScope,
+						KeywordOnly: tc.mode == "hybrid",
 					})
 					done <- result{page: page, err: err}
 				}()
@@ -79,10 +57,6 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 					case got := <-done:
 						require.FailNow(t, "search returned before admission", "%v", got.err)
 					default:
-					}
-					if tc.vectorScope {
-						require.Positive(t, searcher.calls, "vector search should run before the scope read waits")
-						require.Zero(t, recorder.Reads.Load(), "the vector scope read must wait for a search slot")
 					}
 					cancel()
 					got := <-done

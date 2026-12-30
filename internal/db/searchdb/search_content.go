@@ -1,6 +1,7 @@
 package searchdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -148,7 +149,16 @@ func (store *Searcher) SearchContent(
 	case "semantic":
 		return store.searchContentSemantic(ctx, f)
 	case "hybrid":
-		return store.searchContentHybrid(ctx, f)
+		page, err := store.searchContentHybrid(ctx, f)
+		if ctx.Err() != nil {
+			return db.ContentSearchPage{}, ctx.Err()
+		}
+		if err == nil {
+			// Start the follow-up budget when the page is ready.
+			_, cancel := WithContentScanDeadline(ctx)
+			cancel()
+		}
+		return page, err
 	case "terms":
 		return store.searchContentTerms(ctx, f)
 	}
@@ -1990,6 +2000,30 @@ type hybridLeg struct {
 	display map[string]hybridDisplay
 }
 
+// Check explicit syntax before a queued word lookup can lose to a meaning
+// match. Constrain MATCH to one row so SQLite parses it without a full search.
+func (store *Searcher) validateHybridExpression(ctx context.Context, pattern string) error {
+	if !explicitFTSExpression(pattern) || !store.HasFTS(ctx) {
+		return nil
+	}
+	q, err := store.prepareMessageFTSQuery(ctx, pattern)
+	if err != nil {
+		return err
+	}
+	var count int
+	err = store.Reader().QueryRowContext(ctx, "SELECT count(*) FROM "+q.table+" WHERE rowid = 0 AND content MATCH ?", q.match).Scan(&count)
+	return classifyFTSError(err)
+}
+
+type hybridFallbackKey struct{}
+
+// HybridKeywordFallback closes when a hybrid search stops waiting for meaning
+// because it has usable word matches. Other searches return a nil channel.
+func HybridKeywordFallback(ctx context.Context) <-chan struct{} {
+	fallback, _ := ctx.Value(hybridFallbackKey{}).(chan struct{})
+	return fallback
+}
+
 // searchContentHybrid runs mode "hybrid": lexical (FTS) and semantic (vector)
 // rankings are each over-fetched to k, the vector leg is filtered down to
 // sessions passing the filter's metadata scope (the FTS leg filters in SQL),
@@ -2004,46 +2038,118 @@ func (store *Searcher) searchContentHybrid(
 	if err := ValidateSemanticFilter(f); err != nil {
 		return db.ContentSearchPage{}, err
 	}
-	var searcher db.VectorSearcher
-	if !f.KeywordOnly {
-		if searcher = store.GetVectorSearcher(); searcher == nil {
-			if err := store.VectorUnavailableError(); err != nil {
-				return db.ContentSearchPage{}, err
-			}
-			return db.ContentSearchPage{}, db.ErrSemanticUnavailable
-		}
-	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
-	var vecLeg hybridLeg
-	var err error
-	if searcher != nil {
-		vecLeg, err = store.hybridVectorLeg(ctx, f, searcher, k)
+	if f.KeywordOnly {
+		words, err := store.hybridKeywords(ctx, f, nil, k)
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
+		return store.mergeHybrid(ctx, f, hybridLeg{}, words)
 	}
-	if searcher != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = WithContentScanDeadline(ctx)
-		defer cancel()
+
+	searcher := store.GetVectorSearcher()
+	if searcher == nil {
+		return db.ContentSearchPage{}, cmp.Or(store.VectorUnavailableError(), db.ErrSemanticUnavailable)
 	}
-	if !store.HasFTS(ctx) {
-		if err := ctx.Err(); err != nil {
+	var timeout <-chan time.Time
+	if f.AllowPartial {
+		if err := store.validateHybridExpression(ctx, f.Pattern); err != nil {
 			return db.ContentSearchPage{}, err
 		}
-		return db.ContentSearchPage{}, store.FTSUnavailableError(errFTSUnavailable)
+		timeout = time.After(10 * time.Second)
+	}
+
+	type result struct {
+		hybridLeg
+		err error
+	}
+	lookups, cancel := context.WithCancel(ctx)
+	var fallback chan struct{}
+	if f.AllowPartial {
+		fallback = make(chan struct{})
+		lookups = context.WithValue(lookups, hybridFallbackKey{}, fallback)
+	}
+	semantic, keyword := make(chan result, 1), make(chan result, 1)
+	go func(out chan<- result) {
+		leg, err := store.hybridVectorLeg(lookups, f, searcher, k)
+		out <- result{leg, err}
+	}(semantic)
+	go func(out chan<- result) {
+		leg, err := store.hybridKeywords(lookups, f, searcher, k)
+		out <- result{leg, err}
+	}(keyword)
+	defer func() {
+		cancel()
+		if semantic != nil {
+			<-semantic
+		}
+		if keyword != nil {
+			<-keyword
+		}
+	}()
+
+	var vectors, words result
+	late := false
+	for {
+		select {
+		case <-timeout:
+			late = true
+		case vectors = <-semantic:
+			semantic = nil
+			if err := vectors.err; err != nil && (!f.AllowPartial || !errors.Is(err, db.ErrSemanticUnavailable) && !errors.Is(err, db.ErrSemanticTransient)) {
+				return db.ContentSearchPage{}, err
+			}
+		case words = <-keyword:
+			keyword = nil
+			if err := words.err; err != nil && (!f.AllowPartial || !errors.Is(err, context.DeadlineExceeded)) {
+				return db.ContentSearchPage{}, err
+			}
+		}
+		complete := semantic == nil && keyword == nil
+		if !complete && !late {
+			continue
+		}
+		page, err := store.mergeHybrid(ctx, f, vectors.hybridLeg, words.hybridLeg)
+		if err != nil {
+			return db.ContentSearchPage{}, err
+		}
+		if !complete && len(page.Matches) == 0 {
+			// The archive may have lost every hit since ranking.
+			continue
+		}
+		if words.err != nil && len(page.Matches) == 0 {
+			return db.ContentSearchPage{}, words.err
+		}
+		page.KeywordLate = keyword != nil || words.err != nil
+		page.SemanticErr = vectors.err
+		if semantic != nil && ctx.Err() == nil {
+			close(fallback)
+			page.SemanticErr = db.NewSemanticUnavailableError("it took longer than 10 seconds")
+		}
+		return page, nil
+	}
+}
+
+func (store *Searcher) hybridKeywords(ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int) (hybridLeg, error) {
+	ctx, cancel := context.WithTimeout(ctx, contentScanTimeout)
+	defer cancel()
+	if !store.HasFTS(ctx) {
+		if err := ctx.Err(); err != nil {
+			return hybridLeg{}, err
+		}
+		return hybridLeg{}, store.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := store.AcquireFTSLane(ctx)
 		if err != nil {
-			return db.ContentSearchPage{}, err
+			return hybridLeg{}, err
 		}
 		defer release()
 	}
-	ftsLeg, err := store.hybridFTSLeg(ctx, f, searcher, k)
-	if err != nil {
-		return db.ContentSearchPage{}, err
-	}
+	return store.hybridFTSLeg(ctx, f, searcher, k)
+}
+
+func (store *Searcher) mergeHybrid(ctx context.Context, f db.ContentSearchFilter, vecLeg, ftsLeg hybridLeg) (db.ContentSearchPage, error) {
 	if len(vecLeg.ranked) == 0 && len(ftsLeg.ranked) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
@@ -2069,7 +2175,7 @@ func (store *Searcher) hybridVectorLeg(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay)}
-	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, store.hybridAllowedSessionIDs)
+	hits, err := SelectSurvivingVectorHits(ctx, f, searcher, k, store.semanticAllowedSessionIDs)
 	if err != nil {
 		return hybridLeg{}, err
 	}
@@ -2086,17 +2192,6 @@ func (store *Searcher) hybridVectorLeg(
 		}
 	}
 	return leg, nil
-}
-
-func (store *Searcher) hybridAllowedSessionIDs(ctx context.Context, f db.ContentSearchFilter, ids []string) (map[string]bool, error) {
-	if f.SessionID == "" && len(ids) > 0 {
-		release, err := store.AcquireFTSLane(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer release()
-	}
-	return store.semanticAllowedSessionIDs(ctx, f, ids)
 }
 
 // maxHybridFTSBatches caps how many k-row FTS batches hybridFTSLeg fetches.
@@ -2127,8 +2222,8 @@ const maxHybridFTSBatches = 4
 // fetching until it holds k entries, the stream is exhausted, or
 // maxHybridFTSBatches is hit. The display seen-check dedups across batches;
 // earlier batches rank better, so the best-ranked hit per unit always wins.
-// Word searches try one batch first and, when it under-fills, restart from
-// one snapshot of all batches.
+// Rank all batches once when grouping can collapse many messages into one
+// unit. Without an index, try one batch first to avoid ranking partial hits.
 func (store *Searcher) hybridFTSLeg(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) (hybridLeg, error) {
@@ -2136,7 +2231,7 @@ func (store *Searcher) hybridFTSLeg(
 	q, words := contentWordsQuery(f.Pattern, messageFTSFold(ctx, store.Reader().QueryRowContext))
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay
-	if words {
+	if words && searcher == nil {
 		hits, err := store.hybridWordHits(ctx, f, q, k)
 		if err != nil {
 			return hybridLeg{}, err
@@ -2148,6 +2243,9 @@ func (store *Searcher) hybridFTSLeg(
 			return leg, nil
 		}
 		leg = hybridLeg{display: make(map[string]hybridDisplay, k)}
+	}
+	if words {
+		var err error
 		if ranked, err = store.hybridWordHits(ctx, f, q, k*maxHybridFTSBatches); err != nil {
 			return hybridLeg{}, err
 		}
@@ -2246,13 +2344,16 @@ func (store *Searcher) fetchHybridFTSBatch(
 	return hits, nil
 }
 
-// ResolveHybridMessageUnits returns empty unit refs without a searcher so
-// keyword-only callers derive ranges from the archive.
+// ResolveHybridMessageUnits returns empty unit refs without a usable index so
+// keyword matches derive ranges from the archive.
 func ResolveHybridMessageUnits(ctx context.Context, searcher db.VectorSearcher, refs []db.MessageRef) ([]db.UnitRef, error) {
-	if searcher == nil {
-		return make([]db.UnitRef, len(refs)), nil
+	if searcher != nil {
+		units, err := searcher.ResolveMessageUnits(ctx, refs)
+		if !errors.Is(err, db.ErrSemanticUnavailable) {
+			return units, err
+		}
 	}
-	return searcher.ResolveMessageUnits(ctx, refs)
+	return make([]db.UnitRef, len(refs)), nil
 }
 
 // appendHybridFTSHits resolves one batch of FTS message hits to their
