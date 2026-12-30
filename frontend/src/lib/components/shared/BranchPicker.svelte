@@ -2,6 +2,7 @@
   import { onDestroy, tick, untrack } from "svelte";
   import {
     autoReposition,
+    dismissable,
     floatingPopoverStyle,
     SearchInput,
     isComposingKey,
@@ -222,12 +223,6 @@
 
   function onPanelKeydown(event: KeyboardEvent) {
     if (isComposingKey(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close();
-      trigger?.focus();
-      return;
-    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const options = Array.from(
       panel?.querySelectorAll<HTMLButtonElement>("[role=option]") ?? [],
@@ -264,13 +259,19 @@
 
   $effect(() => {
     if (!open) return;
-    function closeOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      if (trigger?.contains(target) || panel?.contains(target)) return;
+    const owners = () => [panel, trigger];
+    // dismissable() closes on a mouse press outside. Focus that moves outside,
+    // by keyboard or into a dialog that opens over the picker, closes it too.
+    function closeOnFocusOutside(event: FocusEvent) {
+      if (owners().some((owner) => owner?.contains(event.target as Node))) return;
       close();
     }
-    document.addEventListener("click", closeOutside, true);
-    return () => document.removeEventListener("click", closeOutside, true);
+    document.addEventListener("focusin", closeOnFocusOutside);
+    const stopDismiss = dismissable({ owners, dismiss: close, escapeFocus: () => trigger });
+    return () => {
+      document.removeEventListener("focusin", closeOnFocusOutside);
+      stopDismiss();
+    };
   });
 
   onDestroy(() => {
