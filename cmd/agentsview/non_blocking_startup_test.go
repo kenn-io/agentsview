@@ -331,6 +331,31 @@ func TestStartupSessionRefreshSkipsLockForCurrentTranscript(t *testing.T) {
 	}))
 }
 
+func TestStartupSessionRefreshDuringScopedUpgrade(t *testing.T) {
+	t.Parallel()
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	const id = "upgrade-session"
+	path := writeRestartSession(t, cfg, id)
+	var seed bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
+	clitest.PromoteScopedUpgrade(t, cfg.DBPath)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:03Z", "while closed").String())
+	require.NoError(t, errors.Join(err, f.Close()))
+
+	database, _ := openTestWriteDB(t, cfg)
+	engine := agentsync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	ingestion.RefreshSessionDuringStartupCatchup(t.Context(), id)
+	session, err := database.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 4, session.MessageCount)
+}
+
 func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
