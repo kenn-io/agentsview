@@ -164,12 +164,13 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 
 func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"shortened", "usage only", "disabled", "lost usage after recovery"} {
+	for _, scenario := range []string{"shortened", "usage only", "disabled", "lost usage after recovery", "usage only after recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			e, d, child, parent, meta := syncenv.NewCodexFork(t, 1<<30, parser.AgentCodex)
-			if scenario == "usage only" {
+			usageOnly := scenario == "usage only" || scenario == "usage only after recovery"
+			if usageOnly {
 				d.SetArchiveContent(config.ArchiveContentUsage)
 			}
 			const id = "codex:" + syncenv.CodexForkChild
@@ -189,7 +190,7 @@ func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 			require.Len(t, state.Messages, 2)
 			require.NotNil(t, state.Messages[1].PendingUsage)
 			require.Equal(t, 7, state.Messages[1].PendingUsage.OutputTokens)
-			if scenario == "usage only" {
+			if usageOnly {
 				// Usage archives keep anonymous repository access rows.
 				_, err = d.Writer().Exec(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, call_index)
 					SELECT id, session_id, '', '', 0 FROM messages WHERE session_id=? AND ordinal=1`, id)
@@ -198,7 +199,7 @@ func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 			d.ToolPayloadRetentionDays = 30
 			n, err := d.ExpireToolPayloads(ctx, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
 			require.NoError(t, err)
-			if scenario == "usage only" {
+			if usageOnly {
 				assert.Zero(t, n)
 			} else {
 				require.Equal(t, 1, n)
@@ -212,7 +213,7 @@ func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(parent, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", ts))+replay), 0o600))
 			require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
-			if scenario == "lost usage after recovery" {
+			if scenario == "lost usage after recovery" || scenario == "usage only after recovery" {
 				require.NoError(t, os.WriteFile(child, []byte(meta+replay+own), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
 			}
@@ -223,7 +224,7 @@ func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 			msgs, err := d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			require.Len(t, msgs, 1)
-			if scenario == "usage only" {
+			if usageOnly {
 				return
 			}
 			require.Len(t, msgs[0].ToolCalls, 1)

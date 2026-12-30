@@ -361,7 +361,10 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 					state.PreserveHistory = true
 				}
 			}
-			if retainMessages || m.ToolPayloadStripped() {
+			// Usage-only archives discard the call row and its stripping
+			// marker. Require a matched source origin before restoring usage.
+			usageOnlyCall := policy.UsageOnly() && m.HasToolUse && old.Origin.Line != 0
+			if retainMessages || m.ToolPayloadStripped() || usageOnlyCall {
 				previousUsage := m
 				if old.PendingUsage != nil {
 					usage := old.PendingUsage

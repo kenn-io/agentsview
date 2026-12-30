@@ -1052,9 +1052,10 @@ func redactStoredToolUseRenderingsTx(
 	ctx context.Context, tx *sql.Tx, where string, args ...any,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
+		SELECT m.id, s.agent, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
 		       COALESCE(tc.input_json, ''), COALESCE(tc.file_path, ''), tc.rendering_start, tc.rendering_end
 		  FROM messages m
+		  JOIN sessions s ON s.id = m.session_id
 		  JOIN tool_calls tc ON tc.message_id = m.id
 		 WHERE `+where+`
 		 ORDER BY m.id, tc.call_index`, args...)
@@ -1064,6 +1065,7 @@ func redactStoredToolUseRenderingsTx(
 	defer rows.Close()
 	type pending struct {
 		id       int64
+		agent    parser.AgentType
 		content  string
 		thinking string
 		dialogue sql.NullString
@@ -1074,17 +1076,18 @@ func redactStoredToolUseRenderingsTx(
 	var entries []pending
 	for rows.Next() {
 		var id int64
+		var agent parser.AgentType
 		var content, thinking string
 		var dialogue sql.NullString
 		var call ToolCall
 		if err := rows.Scan(
-			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.FilePath, &call.span.start, &call.span.end,
+			&id, &agent, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.FilePath, &call.span.start, &call.span.end,
 		); err != nil {
 			rows.Close()
 			return fmt.Errorf("scanning copied tool rendering: %w", err)
 		}
 		if len(entries) == 0 || entries[len(entries)-1].id != id {
-			entries = append(entries, pending{id: id, content: content, thinking: thinking, dialogue: dialogue})
+			entries = append(entries, pending{id: id, agent: agent, content: content, thinking: thinking, dialogue: dialogue})
 		}
 		last := &entries[len(entries)-1]
 		call.Rendering = call.span.text(last.content)
@@ -1096,11 +1099,11 @@ func redactStoredToolUseRenderingsTx(
 	}
 	rows.Close()
 	for _, entry := range entries {
-		content := redactCopiedUnrecoverableToolRenderings(entry.content, entry.calls)
+		content := redactCopiedUnrecoverableToolRenderings(entry.content, entry.calls, entry.agent)
 		redacted, _ := RedactToolUseRenderings(content, entry.calls)
 		dialogue := entry.dialogue
 		if dialogue.Valid {
-			dialogue.String = redactCopiedUnrecoverableToolRenderings(dialogue.String, entry.calls)
+			dialogue.String = redactCopiedUnrecoverableToolRenderings(dialogue.String, entry.calls, entry.agent)
 			dialogue.String, _ = RedactToolUseRenderings(dialogue.String, entry.calls)
 		}
 		if redacted == entry.content && dialogue == entry.dialogue {
@@ -1128,10 +1131,11 @@ func redactStoredToolUseRenderingsTx(
 // Keep exact renderings on the normal replacement path; for an unrecognized
 // rendering, retain preceding prose and the tool label, discarding the tail
 // because arguments and subsequent prose cannot be separated reliably.
-func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) string {
+func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType) string {
 	type knownRendering struct {
 		full     string
 		complete bool
+		question bool
 	}
 	if !slices.ContainsFunc(calls, func(c ToolCall) bool { return c.Rendering == "" }) {
 		return content
@@ -1159,7 +1163,11 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 				for _, name := range []string{call.ToolName, call.Category} {
 					header := parser.RedactedToolUseRendering(name, string(input))
 					if strings.Contains(header, ": ") {
-						known = append(known, knownRendering{full: header, complete: true})
+						// Codex can append a summary even with no arguments.
+						known = append(known, knownRendering{
+							full: header, complete: !parser.IsCodexFormatAgent(agent),
+							question: name == "AskUserQuestion",
+						})
 					}
 				}
 			}
@@ -1195,10 +1203,13 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 		for _, rendering := range known {
 			// A bare header can be a prefix of an unknown rendering.
 			// A command prefix is not a complete rendering either.
-			end := len(rendering.full)
-			if strings.HasPrefix(tail, rendering.full) &&
-				(len(tail) == end || rendering.complete && tail[end] == '\n') {
-				offset, matched = index+end, true
+			rest, ok := strings.CutPrefix(tail, rendering.full)
+			// AskUserQuestion indents its questions and options under the header.
+			if !ok || rendering.question && strings.HasPrefix(rest, "\n  ") {
+				continue
+			}
+			if rest == "" || rendering.complete && rest[0] == '\n' {
+				offset, matched = index+len(rendering.full), true
 				break
 			}
 		}

@@ -332,6 +332,12 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.InsertSession(t, d.DB, "old", "project")
+	coretest.InsertSession(t, d.DB, "codex", "project", func(s *db.Session) { s.Agent = "codex" })
+	coretest.InsertMessages(t, d.DB, db.Message{
+		SessionID: "codex", Role: "assistant", Timestamp: coretest.TsZero, HasToolUse: true,
+		Content: "[Tool: inspect]\nprivate summary", DialogueText: new(""),
+		ToolCalls: []db.ToolCall{{ToolName: "inspect", Category: "Other"}},
+	})
 	const prose = "\nKeep this."
 	cases := []struct{ name, category, path, text, want string }{
 		{"Bash", "Bash", "", "Before\n[Bash: private summary]", "Before\n[Bash]"},
@@ -341,6 +347,8 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 		{"undo_edit", "Edit", "/example", "[Undo: /example]", "[Undo: /example]" + prose},
 		{"move_file", "Edit", "/example", "[Move: /example]", "[Move: /example]" + prose},
 		{"web_search", "Search", "", "[Tool: web_search]", "[Tool: web_search]" + prose},
+		{"AskUserQuestion", "Tool", "", "[Question: AskUserQuestion]\n  private question\n    - option: private detail", "[Question]"},
+		{"AskUserQuestion", "Tool", "", "[Question: AskUserQuestion]", "[Question: AskUserQuestion]" + prose},
 	}
 	for i, tc := range cases {
 		coretest.InsertMessages(t, d.DB, db.Message{
@@ -356,6 +364,10 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 		for i, tc := range cases {
 			assert.Equal(t, tc.want, got[i].Content, tc.name)
 		}
+		got, err = store.GetAllMessages(t.Context(), "codex")
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "[Tool]", got[0].Content)
 	}
 	dest := testDB(t)
 	dest.SetArchiveContent(config.ArchiveContentTranscripts)
@@ -365,6 +377,6 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 	d.ToolPayloadRetentionDays = 30
 	n, err := d.ExpireToolPayloads(t.Context(), time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Equal(t, 2, n)
 	check(d)
 }
