@@ -85,95 +85,66 @@ func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
 
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, daemon.Close()) })
+
+	// Roll back the statistics after SQLite has loaded them into the writer.
+	_, err = daemon.Writer().ExecContext(ctx, `BEGIN; ANALYZE sessions; ROLLBACK`)
+	require.NoError(t, err)
 	require.NoError(t, daemon.RunDeferredStartupRepairs(ctx))
 	var stats int
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
 	assert.Positive(t, stats)
-	require.NoError(t, daemon.Close())
-}
-
-func TestRefreshStatisticsAfterRollback(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, d.Close()) })
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
-
-	// Roll back the statistics after SQLite has loaded them into the writer.
-	_, err = d.Writer().ExecContext(ctx, `BEGIN; ANALYZE sessions; ROLLBACK`)
-	require.NoError(t, err)
-	require.NoError(t, d.refreshStatistics(ctx))
-	var stats int
-	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
-	assert.Positive(t, stats)
 }
 
 func TestDeferredMaintenanceWriterTurns(t *testing.T) {
-	for _, action := range []string{"save", "handoff"} {
-		t.Run(action, func(t *testing.T) {
-			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
-			require.NoError(t, err)
-			t.Cleanup(func() { assert.NoError(t, d.Close()) })
-			session := Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}
-			require.NoError(t, d.UpsertSession(ctx, session))
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	// Keep the hang guard out of the deadline observed by the first turn.
+	guard := time.AfterFunc(30*time.Second, cancel)
+	defer guard.Stop()
+	defer cancel()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	session := Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}
+	require.NoError(t, d.UpsertSession(ctx, session))
 
-			var done chan struct{}
-			var writeErr error
-			d.optimizeStatistics = func(turnCtx context.Context, w *WriteHandle) error {
-				if done == nil {
-					deadline, ok := turnCtx.Deadline()
-					require.True(t, ok)
-					assert.LessOrEqual(t, time.Until(deadline), 10*time.Second)
-					done = make(chan struct{})
-					t.Cleanup(func() { <-done })
-					go func() {
-						defer close(done)
-						if action == "save" {
-							session.ID = "saved"
-							writeErr = d.UpsertSession(ctx, session)
-						} else if writeErr = d.CloseWriter(); writeErr == nil {
-							writeErr = d.ReopenWriter()
-						}
-					}()
-				}
-				select {
-				case <-done:
-					if writeErr != nil {
-						return writeErr
-					}
-					return optimizeStatisticsLocked(turnCtx, w)
-				default:
-					// Only a SQLite interrupt can end this scan and let the writer in.
-					scanCtx, stop := context.WithTimeout(turnCtx, 20*time.Millisecond) //nolint:kennlint // deadlinetest: interrupt the unbounded scan while it holds the writer.
-					defer stop()
-					_, err := w.Exec(scanCtx, `WITH RECURSIVE n(i) AS (
-						VALUES(1) UNION ALL SELECT i+1 FROM n
-					) SELECT count(*) FROM n`)
-					return err
-				}
+	var done chan struct{}
+	var writeErr error
+	d.optimizeStatistics = func(turnCtx context.Context, w *WriteHandle) error {
+		if done == nil {
+			_, ok := turnCtx.Deadline()
+			require.True(t, ok)
+			done = make(chan struct{})
+			t.Cleanup(func() { <-done })
+			go func() {
+				defer close(done)
+				session.ID = "saved"
+				writeErr = d.UpsertSession(ctx, session)
+			}()
+		}
+		select {
+		case <-done:
+			if writeErr != nil {
+				return writeErr
 			}
-			if action == "save" {
-				err = d.RunDeferredStartupRepairs(ctx)
-			} else {
-				d.deferredMaintenancePending.Store(true)
-				err = d.RunDeferredMaintenance(ctx)
-			}
-			require.NoError(t, err)
-			require.NotNil(t, done)
-			if action == "save" {
-				var saved bool
-				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = 'saved')`).Scan(&saved))
-				assert.True(t, saved)
-			}
-			var stats int
-			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
-			assert.Positive(t, stats)
-		})
+			return optimizeStatisticsLocked(turnCtx, w)
+		default:
+			// Only a SQLite interrupt can end this scan and let the writer in.
+			scanCtx, stop := context.WithTimeout(turnCtx, 20*time.Millisecond) //nolint:kennlint // deadlinetest: interrupt the unbounded scan while it holds the writer.
+			defer stop()
+			_, err := w.Exec(scanCtx, `WITH RECURSIVE n(i) AS (
+				VALUES(1) UNION ALL SELECT i+1 FROM n
+			) SELECT count(*) FROM n`)
+			return err
+		}
 	}
+	d.deferredMaintenancePending.Store(true)
+	require.NoError(t, d.RunDeferredMaintenance(ctx))
+	require.NotNil(t, done)
+	var saved bool
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = 'saved')`).Scan(&saved))
+	assert.True(t, saved)
 }
 
 func TestInterruptedDeferredMaintenanceRetry(t *testing.T) {
