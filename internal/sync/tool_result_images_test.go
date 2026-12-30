@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -394,4 +395,32 @@ func TestClaudeToolResultImagesRetainedOffloadedAndIndexed(t *testing.T) {
 			assert.Equal(t, rawPNG, gotPNG)
 		})
 	}
+}
+
+func TestToolPayloadCleanupWarningForDBProvider(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	writeProcessProviderZCodeDB(t, root)
+	d := openTestDB(t)
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	engine := NewEngine(ctx, d, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	const id = "zcode:session-001"
+	coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.Agent = "zcode" })
+	image := coretest.TestImageMessage(id)
+	image.Timestamp = coretest.TsZero
+	coretest.InsertMessages(t, d.DB, image)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	// Opening the file as an asset directory must fail, even as root.
+	d.SetAssetsDir(filepath.Join(d.AssetsDir(), files[0].Name()))
+	d.ToolPayloadRetentionDays = 30
+	stats := engine.SyncAllForceParse(ctx, nil)
+	require.Equal(t, 1, stats.Synced)
+	require.Contains(t, stats.Warnings, "could not remove expired tool images")
 }

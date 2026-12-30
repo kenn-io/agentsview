@@ -7941,6 +7941,9 @@ func (e *Engine) syncProviderDBBackedAgent(
 					}
 				}
 			}
+			if outcome.ImageCleanupFailed {
+				stats.addUniqueWarning("could not remove expired tool images")
+			}
 			written += outcome.WrittenSessions
 			for range outcome.FailedSessions {
 				stats.RecordFailed()
