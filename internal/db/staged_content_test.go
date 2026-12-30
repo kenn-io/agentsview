@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestStagedToolCallKeyIsSQLiteTextSafeAndUnambiguous(t *testing.T) {
@@ -172,15 +174,15 @@ func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) 
 		ID: sessionID, Agent: "codex", Project: "project", Machine: "local",
 		MessageCount: 1,
 	}))
-	publish := func(withTouch bool) {
+	publish := func(withTouch bool, output string) error {
 		t.Helper()
 		staged := coretest.NewScratchStagedResults(t)
-		staged.AddEvent(t, "call_1", "same output")
+		staged.AddEvent(t, "call_1", output)
 		call := db.ToolCall{SessionID: sessionID, ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0}
 		if withTouch {
 			call.RepositoryTouches = coretest.TestTouch("app")
 		}
-		require.NoError(t, database.ReplaceSessionContentStaged(
+		return database.ReplaceSessionContentStaged(
 			t.Context(), sessionID, []db.Message{{
 				SessionID: sessionID, Ordinal: 0, Role: "assistant",
 				Content: "running", HasToolUse: true,
@@ -189,17 +191,19 @@ func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) 
 			func(map[string]db.StagedToolVerdict) (db.SessionSignalUpdate, []db.SecretFinding, error) {
 				return db.SessionSignalUpdate{}, nil, nil
 			},
-		))
+		)
 	}
 
-	publish(false)
+	require.NoError(t, publish(false, "same output"))
 	first, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, first)
 	require.NotNil(t, first.TranscriptRevision)
 	firstRevision := *first.TranscriptRevision
 
-	publish(true)
+	rejectMessageDeletes(t, database)
+	require.NoError(t, publish(true, "same output"))
+	require.ErrorContains(t, publish(true, "same outpuT"), "unexpected delete")
 	second, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, second)
@@ -207,6 +211,71 @@ func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) 
 	require.Equal(t, firstRevision, *second.TranscriptRevision,
 		"an identical staged verification must not bump transcript revision")
 	require.Equal(t, map[int]string{0: "app"}, coretest.SavedTouchLabels(t, database, sessionID))
+}
+
+func rejectMessageDeletes(t *testing.T, database *db.DB) {
+	t.Helper()
+	_, err := database.Writer().Exec(t.Context(), `CREATE TRIGGER reject_message_delete BEFORE DELETE ON messages
+		BEGIN SELECT RAISE(ABORT, 'unexpected delete'); END`)
+	require.NoError(t, err)
+}
+
+func TestStagedForkComparison(t *testing.T) {
+	t.Parallel()
+	database := coretest.Open(t)
+	ctx := t.Context()
+	const prefix = "remote:"
+	const sessionID = prefix + "codex:child"
+	blocked := map[string]bool{"Bash": true}
+	key := func(id string) string { return db.StagedToolCallKey(id, 0) }
+	write := db.SessionBatchWrite{
+		Session:        db.Session{ID: sessionID, Agent: "codex", Project: "project", Machine: "remote", MessageCount: 1},
+		CodexForkState: &db.CodexForkState{ParentID: prefix + "codex:parent", ParentKnown: true},
+		StagedToolKeys: map[string]string{key("read"): key("read"), key("exec"): key("exec")},
+		Messages: []db.Message{{SessionID: sessionID, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{
+			{ToolUseID: "inherited", ToolName: "Read", Category: "Read", ResultEvents: []db.ToolResultEvent{{Content: "parent output", Source: "function_call_output"}}},
+			{ToolUseID: "read", ToolName: "Read", Category: "Read"},
+			{ToolUseID: "exec", ToolName: "exec_command", Category: "Bash"},
+		}}},
+	}
+	publish := func(output string) {
+		t.Helper()
+		sink, err := sessionwrite.NewCodexStagingSink(ctx, t.TempDir(), blocked)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, sink.Close()) })
+		sink.IDPrefix = prefix
+		sink.AppendMessage(parser.ParsedMessage{Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{
+			{ToolUseID: "read", ToolName: "Read", Category: "Read"},
+			{ToolUseID: "exec", ToolName: "exec_command", Category: "Bash"},
+		}})
+		// Only the assembled multi-agent summary needs sanitizing.
+		sink.AppendToolResultEvent(ctx, "read", nil, parser.ParsedToolResultEvent{AgentID: "a\x01b", Content: output})
+		sink.AppendToolResultEvent(ctx, "read", nil, parser.ParsedToolResultEvent{AgentID: "other", Content: "second"})
+		sink.AppendToolResultEvent(ctx, "exec", nil, parser.ParsedToolResultEvent{Content: "blocked"})
+		require.NoError(t, sink.Err())
+		require.NoError(t, database.WriteSessionBatchStaged(ctx, write, sink, blocked, nil))
+		require.Equal(t, 1, sink.ValidationStats().ControlCharsStripped)
+		var leftovers int
+		require.NoError(t, database.Writer().QueryRow(ctx, `SELECT count(*) FROM sqlite_temp_master
+			WHERE name IN ('messages', 'tool_calls', 'tool_result_events')`).Scan(&leftovers))
+		require.Zero(t, leftovers)
+	}
+	publish("first")
+	rejectMessageDeletes(t, database)
+	publish("first")
+	_, err := database.Writer().Exec(ctx, "DROP TRIGGER reject_message_delete")
+	require.NoError(t, err)
+	publish("firsT")
+
+	var inherited, changed, blanked int
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT
+		sum(tool_use_id='inherited' AND content='parent output'),
+		sum(tool_use_id='read' AND content='firsT' AND subagent_session_id LIKE 'remote:%'),
+		sum(tool_use_id='exec' AND content='' AND content_length=7)
+		FROM tool_result_events WHERE session_id=?`, sessionID).Scan(&inherited, &changed, &blanked))
+	require.Equal(t, 1, inherited)
+	require.Equal(t, 1, changed)
+	require.Equal(t, 1, blanked)
 }
 
 func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(

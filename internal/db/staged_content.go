@@ -239,7 +239,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		       COALESCE(tc.subagent_session_id, ''), COALESCE(tc.file_path, '')
 		FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
 		WHERE tc.session_id = ?
-		ORDER BY m.ordinal, COALESCE(tc.call_index, 0), tc.id`, sessionID)
+		ORDER BY m.ordinal, COALESCE(tc.call_index, 0), tc.rowid`, sessionID)
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
@@ -283,7 +283,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		       COALESCE(raw_content_digest, X''),
 		       COALESCE(summary_participates, -1)
 		FROM tool_result_events WHERE session_id = ?
-		ORDER BY tool_call_message_ordinal, call_index, event_index, id`, sessionID)
+		ORDER BY tool_call_message_ordinal, call_index, event_index, rowid`, sessionID)
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
@@ -474,26 +474,47 @@ func (db *DB) replaceSessionContentStaged(
 	if err != nil {
 		return err
 	}
-	// A cold import has no stored rows for stagedSessionContentDigestTx to
-	// find, so contentBefore can only ever prove "changed" against
-	// contentAfter -- skip both full-table scans and go straight to the
-	// changed-content path below instead of paying to read back every byte
-	// this same transaction is about to write.
 	hadStoredContent, err := stagedSessionHasStoredMessagesTx(ctx, tx, sessionID)
 	if err != nil {
 		return err
 	}
-	var contentBefore [sha256.Size]byte
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+		return err
+	}
+	// Cold imports have nothing to compare. For a retry, use the same
+	// inserts without firing archive triggers or rebuilding indexes.
+	contentUnchanged := false
 	if hadStoredContent {
-		contentBefore, err = stagedSessionContentDigestTx(ctx, tx, sessionID)
+		before, err := stagedSessionContentDigestTx(ctx, tx, sessionID)
 		if err != nil {
 			return fmt.Errorf("fingerprinting stored staged content: %w", err)
 		}
+		proposed, err := proposedStagedContentDigestTx(ctx, tx, sessionID, msgs, staged, blocked, write)
+		if err != nil {
+			return fmt.Errorf("fingerprinting proposed staged content: %w", err)
+		}
+		contentUnchanged = before == proposed
 	}
-	var pendingRecallRevocations RecallEvidenceRevocationEvents
-
-	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
-		return err
+	if contentUnchanged {
+		// Keep the existing row identities, transcript revision, and recall
+		// evidence. The session row may have received metadata-only updates
+		// before this publish, and detector rules may have advanced, so derived
+		// state still has to be refreshed from the verified staged snapshot.
+		var signals *SessionSignalUpdate
+		var findings []SecretFinding
+		if signalsFn != nil {
+			update, computedFindings, err := signalsFn(contentFailureVerdicts(staged))
+			if err != nil {
+				return fmt.Errorf("computing unchanged staged signals for %s: %w", sessionID, err)
+			}
+			signals, findings = &update, computedFindings
+		}
+		if err := tx.Rollback(); err != nil {
+			return err
+		}
+		return db.commitStagedDerivedStateAndCheckpoint(
+			ctx, conn, sessionID, signals, findings, cp, blobs, msgs, write,
+		)
 	}
 	// The floor compares message rows only; loading tool content would undo
 	// the bounded memory staging exists for.
@@ -522,35 +543,6 @@ func (db *DB) replaceSessionContentStaged(
 			return err
 		}
 	}
-	contentUnchanged := false
-	if hadStoredContent {
-		contentAfter, err := stagedSessionContentDigestTx(ctx, tx, sessionID)
-		if err != nil {
-			return fmt.Errorf("fingerprinting proposed staged content: %w", err)
-		}
-		contentUnchanged = contentBefore == contentAfter
-	}
-	if contentUnchanged {
-		// Keep the existing row identities, transcript revision, and recall
-		// evidence. The session row may have received metadata-only updates
-		// before this publish, and detector rules may have advanced, so derived
-		// state still has to be refreshed from the verified staged snapshot.
-		var signals *SessionSignalUpdate
-		var findings []SecretFinding
-		if signalsFn != nil {
-			update, computedFindings, err := signalsFn(contentFailureVerdicts(staged))
-			if err != nil {
-				return fmt.Errorf("computing unchanged staged signals for %s: %w", sessionID, err)
-			}
-			signals, findings = &update, computedFindings
-		}
-		if err := tx.Rollback(); err != nil {
-			return err
-		}
-		return db.commitStagedDerivedStateAndCheckpoint(
-			ctx, conn, sessionID, signals, findings, cp, blobs, msgs, write,
-		)
-	}
 	// Summary resolution above recorded per-call content-failure
 	// verdicts; fold them into the final signal update and findings now,
 	// inside the same transaction as the rows they describe.
@@ -573,6 +565,7 @@ func (db *DB) replaceSessionContentStaged(
 	if err := RefreshImageTextOccurrencesTx(tx, sessionID); err != nil {
 		return err
 	}
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	if err := ReconcileRecallEvidenceForSessionTx(
 		ctx, tx, sessionID, &pendingRecallRevocations,
 	); err != nil {
@@ -659,6 +652,36 @@ func detachStagedConn(ctx context.Context, conn *sql.Conn) {
 	}
 }
 
+// Shadow the archive tables on the pinned writer. A failed comparison
+// rolls back the temp schema with the rest of the transaction. CREATE AS
+// drops primary keys, so the digest breaks ties by rowid in both schemas.
+func proposedStagedContentDigestTx(
+	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
+	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
+) ([sha256.Size]byte, error) {
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE messages AS SELECT * FROM main.messages LIMIT 0;
+		CREATE TEMP TABLE tool_calls AS SELECT * FROM main.tool_calls LIMIT 0;
+		CREATE TEMP TABLE tool_result_events AS SELECT * FROM main.tool_result_events LIMIT 0;
+		CREATE INDEX temp.staged_event_order ON tool_result_events(tool_call_message_ordinal, call_index, event_index);
+	`); err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	if err := insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	digest, err := stagedSessionContentDigestTx(ctx, tx, sessionID)
+	if err != nil {
+		return digest, err
+	}
+	_, err = tx.ExecContext(ctx, `
+		DROP TABLE temp.tool_result_events;
+		DROP TABLE temp.tool_calls;
+		DROP TABLE temp.messages;
+	`)
+	return digest, err
+}
+
 // replaceSessionMessagesTxStaged mirrors replaceSessionMessagesTx with the
 // tool-result event insert and summary pairing replaced by staged sources:
 // tool_calls insert in bounded chunks with per-call summaries resolved on
@@ -674,8 +697,18 @@ func replaceSessionMessagesTxStaged(
 	if err := deleteSessionMessagesTx(tx, sessionID); err != nil {
 		return err
 	}
+	if err := insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
+		return err
+	}
+	return RestorePinsTx(tx, sessionID, pins)
+}
+
+func insertStagedSessionRowsTx(
+	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
+	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
+) error {
 	if len(msgs) == 0 {
-		return RestorePinsTx(tx, sessionID, pins)
+		return nil
 	}
 
 	ids, err := insertMessagesTx(tx, msgs)
@@ -789,10 +822,7 @@ func replaceSessionMessagesTxStaged(
 	}
 	// Retained archive rows carry their complete result events in memory.
 	// Parsed rows carry placeholders and get their events from scratch above.
-	if err := insertToolResultEventsTx(tx, resolveToolResultEvents(retainedMessages)); err != nil {
-		return err
-	}
-	return RestorePinsTx(tx, sessionID, pins)
+	return insertToolResultEventsTx(tx, resolveToolResultEvents(retainedMessages))
 }
 
 // toolCallStagedChunkBytes bounds resolved summary content in addition to

@@ -86,9 +86,10 @@ type CodexStagingSink struct {
 	// unrecoverable for this parse: events are no longer accepted and the
 	// publish must fail, so a disk-full or I/O error can never commit a
 	// "successful" archive missing tool outputs.
-	stageErr        error
-	validationStats db.ValidationStats
-	forkSummaries   map[string]bool
+	stageErr         error
+	validationStats  db.ValidationStats
+	countedSummaries map[string]bool
+	forkSummaries    map[string]bool
 	// AfterStageEvent is a test seam called after each result event row is
 	// stored; nil in production.
 	AfterStageEvent func()
@@ -1140,7 +1141,15 @@ func (s *CodexStagingSink) ResolveSummary(
 		ResultContent:       summary,
 		ResultContentLength: contentLength,
 	}
-	s.addValidationStats(db.SanitizeToolCall(&toolCall))
+	// A changed transcript resolves summaries for both comparison and publication.
+	stats := db.SanitizeToolCall(&toolCall)
+	if stats != (db.ValidationStats{}) && !s.countedSummaries[stageKey] {
+		if s.countedSummaries == nil {
+			s.countedSummaries = make(map[string]bool)
+		}
+		s.countedSummaries[stageKey] = true
+		s.addValidationStats(stats)
+	}
 	summary = toolCall.ResultContent
 	contentLength = toolCall.ResultContentLength
 	if !s.DisableSignals {
