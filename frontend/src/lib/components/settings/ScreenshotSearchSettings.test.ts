@@ -189,6 +189,12 @@ describe("ScreenshotSearchSettings", () => {
     expect(document.querySelector("fieldset")?.disabled).toBe(false);
     expect(screen.getByRole("alert").textContent).toBe("saving screenshot search settings");
     expect(chip()).toBe("On");
+
+    const at = new Date().toISOString();
+    get.mockResolvedValue(status({ ...on, last_failure: { at, message: "Download failed" } }));
+    await settle(5000);
+    expect(screen.getByText("saving screenshot search settings")).toBeTruthy();
+    expect(screen.getByText(/Last try failed at .*: Download failed/)).toBeTruthy();
   });
 
   it.each([

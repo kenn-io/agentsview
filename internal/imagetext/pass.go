@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -165,9 +164,7 @@ func (m *Manager) resetProgress(clearFailure bool) {
 
 func (m *Manager) recordFailure(ctx context.Context, err error) {
 	message := err.Error()
-	_, configured := m.Client.(*glmocr.Client)
-	_, requestFailed := errors.AsType[*url.Error](err)
-	if errors.Is(err, errReaderLost) || (configured && requestFailed) {
+	if errors.Is(err, errReaderLost) {
 		message = "Couldn't reach the model server."
 	}
 	m.mu.Lock()

@@ -588,11 +588,12 @@ func TestImageTextServerUnreachable(t *testing.T) {
 		client, err := glmocr.NewClient(policy, glmocr.ClientConfig{HTTPClient: &http.Client{Transport: transport}})
 		require.NoError(t, err)
 		m := Manager{DB: localArchive(t, pngHeader+"one"), Client: client}
-		require.ErrorIs(t, m.Run(ctx), syscall.ECONNREFUSED)
+		readErr := m.Run(ctx)
+		require.ErrorIs(t, readErr, syscall.ECONNREFUSED)
 		status, err := m.Status(ctx)
 		require.NoError(t, err)
 		require.NotNil(t, status.LastFailure)
-		require.Equal(t, "Couldn't reach the model server.", status.LastFailure.Message)
+		require.Equal(t, readErr.Error(), status.LastFailure.Message)
 		require.Equal(t, time.Now(), status.LastFailure.At)
 		failure := status.LastFailure
 		time.Sleep(time.Second)

@@ -198,8 +198,11 @@
         onusebuiltin={() => void setPaused(true)}
       />
     </fieldset>
-    {#if saveError || loadError || readError}
-      <p class="error" role="alert">{saveError || loadError || readError}</p>
+    {#if saveError || loadError}
+      <p class="error" role="alert">{saveError || loadError}</p>
+    {/if}
+    {#if readError}
+      <p class="error" role="alert">{readError}</p>
     {/if}
   {:else if loadError !== null}
     <LoadError message={loadError} onRetry={() => void refresh()} />
