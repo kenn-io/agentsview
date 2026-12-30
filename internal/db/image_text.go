@@ -68,12 +68,12 @@ func (db *DB) PendingImageText(ctx context.Context, processor string, now, retry
 	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash,
  COALESCE(MAX(julianday(COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at))>=julianday(?,'-1 day')),0) AS recent
  FROM image_text_occurrences o
+ LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
  JOIN sessions s ON s.id=o.session_id
  LEFT JOIN tool_result_events e ON e.id=o.event_id
  LEFT JOIN tool_calls tc ON tc.id=o.call_id
  LEFT JOIN messages src ON src.id=COALESCE(o.message_id,tc.message_id)
  LEFT JOIN messages m INDEXED BY idx_messages_velocity ON m.session_id=o.session_id AND m.ordinal=COALESCE(e.tool_call_message_ordinal,src.ordinal)
- LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
  WHERE c.image_hash IS NULL OR (c.succeeded=0 AND c.retry_at<=?)
  GROUP BY o.image_hash ORDER BY recent DESC, MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, now.UTC().Format(time.RFC3339Nano), processor, retryCutoff.UTC().Format(time.RFC3339), limit)
 	if err != nil {
