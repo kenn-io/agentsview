@@ -138,7 +138,7 @@ func TestMarkdownExportToolResultSummaries(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 				out := w.Body.String()
 				assert.Equal(t, tc.count, strings.Count(out, "mapleproof 37"))
-				assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" source="tool_result" status="errored" timestamp="2025-01-15T10:00:05Z">`+"\n\n<![CDATA[\nmapleproof 37\n]]></tool_result>")
+				assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" source="tool_result" status="errored" timestamp="2025-01-15T10:00:05Z">`+"<![CDATA[\nmapleproof 37\n]]></tool_result>")
 				if tc.name == "timing" {
 					assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" timestamp="2025-01-15T10:00:00Z">`)
 				}
@@ -146,7 +146,7 @@ func TestMarkdownExportToolResultSummaries(t *testing.T) {
 					assert.Contains(t, out, "audit failed")
 				}
 				if tc.name == "multiple" {
-					assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" status="running">`+"\n\n<![CDATA[\nchecking\n]]></tool_result>")
+					assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" status="running">`+"<![CDATA[\nchecking\n]]></tool_result>")
 				}
 			}
 		})

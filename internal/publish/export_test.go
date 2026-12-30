@@ -1139,11 +1139,11 @@ func TestGenerateExportMarkdown_Structure(t *testing.T) {
 		`<session id="test-id" project="my-project" agent="Claude"`,
 		`<message role="user" ordinal="0"`,
 		"Hello &lt;agent>",
-		`<thinking>` + "\n\n<![CDATA[\nNeed inspect.\n" + `]]></thinking>`,
+		`<thinking>` + "<![CDATA[\nNeed inspect.\n" + `]]></thinking>`,
 		`<tool_call id="toolu_1" name="Task" category="Task">`,
-		`<arguments>` + "\n\n<![CDATA[\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
-		`<tool_body>` + "\n\n<![CDATA[\ninspect repo\n" + `]]></tool_body>`,
-		`<tool_result>` + "\n\n<![CDATA[\ndone\n" + `]]></tool_result>`,
+		`<arguments>` + "<![CDATA[\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
+		`<tool_body>` + "<![CDATA[\ninspect repo\n" + `]]></tool_body>`,
+		`<tool_result>` + "<![CDATA[\ndone\n" + `]]></tool_result>`,
 	})
 }
 
@@ -1174,9 +1174,22 @@ func TestMarkdownMessageText(t *testing.T) {
 	}
 }
 
+func TestGenerateExportMarkdown_RendersCodeInToolResult(t *testing.T) {
+	t.Parallel()
+	out := generateExportMarkdown(testSession(), []db.Message{
+		{Role: "assistant", Content: "Reading.\n\n[Read]\nfile", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: "Example:\n\n~~~\necho hello\n~~~\n"}}},
+	}, MarkdownOptions{})
+	for node := range goldparser.New().ParseStringSource(out).Children() {
+		if node.Kind() == ast.KindCodeBlock {
+			return
+		}
+	}
+	t.Fatalf("Markdown hid the tool result's code block: %s", out)
+}
+
 func TestGenerateExportMarkdown_FenceInToolResult(t *testing.T) {
 	t.Parallel()
-	for _, result := range []string{"output\n\n~~~", "output ]]>\n~~~\nmore", "output ]]>\n```\nmore"} {
+	for _, result := range []string{"output ]]>\n~~~\nmore", "output ]]>\n```\nmore"} {
 		out := generateExportMarkdown(testSession(), []db.Message{
 			{Role: "assistant", Content: "Reading.\n\n[Read]\nfile", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: result}}},
 		}, MarkdownOptions{})
@@ -1222,7 +1235,7 @@ func TestGenerateExportMarkdown_SerializesCodeSkillAndCDATAFallback(t *testing.T
 
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<code_block language="go">` + "\n\n<![CDATA[\nfmt.Println(\"hi\")\n" + `]]></code_block>`,
+		`<code_block language="go">` + "<![CDATA[\nfmt.Println(\"hi\")\n" + `]]></code_block>`,
 		`<skill name="planner">use ]]&gt; carefully</skill>`,
 	})
 }
@@ -1247,7 +1260,7 @@ func TestGenerateExportMarkdown_RendersCursorApplyPatch(t *testing.T) {
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call id="toolu_patch" name="ApplyPatch" category="Edit">`,
-		`<tool_body>` + "\n\n<![CDATA[\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
+		`<tool_body>` + "<![CDATA[\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
 	})
 	assertContainsNone(t, out, []string{
 		`[Patch: src/app.ts]`,
@@ -1275,7 +1288,7 @@ func TestGenerateExportMarkdown_RendersCursorApplyPatchFromInputJSON(t *testing.
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call id="toolu_patch" name="ApplyPatch" category="Edit">`,
-		`<tool_body>` + "\n\n<![CDATA[\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
+		`<tool_body>` + "<![CDATA[\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
 	})
 	assertContainsNone(t, out, []string{
 		`[Patch: src/app.ts]`,
@@ -1335,7 +1348,7 @@ func TestExportToolHeadersWithoutSavedInput(t *testing.T) {
 	listing, shell, found := strings.Cut(out, `name="run_shell_command"`)
 	require.True(t, found)
 	assert.Contains(t, listing, `name="list_directory"`)
-	assert.Contains(t, listing, "<tool_body>\n\n<![CDATA[\n src \n]]></tool_body>")
+	assert.Contains(t, listing, "<tool_body><![CDATA[\n src \n]]></tool_body>")
 	assert.NotContains(t, listing, "$ npm test")
 	assert.Contains(t, shell, "$ npm test")
 }
@@ -1397,7 +1410,7 @@ func TestGenerateExportMarkdown_PreservesMultiWordToolNamesAndResultEvents(t *te
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Todo List" category="Todo List">`,
-		`<tool_body>` + "\n\n<![CDATA[\nplan work\n" + `]]></tool_body>`,
+		`<tool_body>` + "<![CDATA[\nplan work\n" + `]]></tool_body>`,
 	})
 
 	msgs[0].Content = "[Bash]\n$ echo hi"
@@ -1414,7 +1427,7 @@ func TestGenerateExportMarkdown_PreservesMultiWordToolNamesAndResultEvents(t *te
 	}}
 	out = generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<tool_result tool_call_id="toolu_bash" source="subagent_notification" status="running">` + "\n\n<![CDATA[\nstill working\n" + `]]></tool_result>`,
+		`<tool_result tool_call_id="toolu_bash" source="subagent_notification" status="running">` + "<![CDATA[\nstill working\n" + `]]></tool_result>`,
 	})
 }
 
@@ -1487,7 +1500,7 @@ func TestGenerateExportMarkdown_DoesNotParseToolMarkersInsideCodeBlocks(t *testi
 	}}
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<code_block language="txt">` + "\n\n<![CDATA[\n[Task]\nnot tool\n" + `]]></code_block>`,
+		`<code_block language="txt">` + "<![CDATA[\n[Task]\nnot tool\n" + `]]></code_block>`,
 	})
 	assertContainsNone(t, out, []string{`<tool_call`, "\x00", "# Session: proj\\[link]"})
 }
@@ -1524,10 +1537,10 @@ func TestGenerateExportMarkdown_SeparatesAdjacentLegacyBlocks(t *testing.T) {
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Read" category="Read">`,
-		`<tool_body>` + "\n\n<![CDATA[\nbody one\n" + `]]></tool_body>`,
+		`<tool_body>` + "<![CDATA[\nbody one\n" + `]]></tool_body>`,
 		`<tool_call name="Grep" category="Grep">`,
-		`<tool_body>` + "\n\n<![CDATA[\nbody two\n" + `]]></tool_body>`,
-		`<code_block language="txt">` + "\n\n<![CDATA[\n[Task]\ncode only\n" + `]]></code_block>`,
+		`<tool_body>` + "<![CDATA[\nbody two\n" + `]]></tool_body>`,
+		`<code_block language="txt">` + "<![CDATA[\n[Task]\ncode only\n" + `]]></code_block>`,
 	})
 }
 
@@ -1545,9 +1558,9 @@ func TestGenerateExportMarkdown_SeparatesEmptyLegacyBlocks(t *testing.T) {
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Task" category="Task">`,
 		`<tool_call name="Grep" category="Grep">`,
-		`<tool_body>` + "\n\n<![CDATA[\nbody two\n" + `]]></tool_body>`,
-		`<thinking>` + "\n\n<![CDATA[\n\n" + `]]></thinking>`,
-		`<code_block language="txt">` + "\n\n<![CDATA[\ncode only\n" + `]]></code_block>`,
+		`<tool_body>` + "<![CDATA[\nbody two\n" + `]]></tool_body>`,
+		`<thinking>` + "<![CDATA[\n\n" + `]]></thinking>`,
+		`<code_block language="txt">` + "<![CDATA[\ncode only\n" + `]]></code_block>`,
 	})
 }
 
@@ -1564,7 +1577,7 @@ func TestGenerateExportMarkdown_PreservesInlineBracketsInLegacyBodies(t *testing
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Bash" category="Bash">`,
-		`<tool_body>` + "\n\n<![CDATA[\n$ test [ -f foo ] && echo ```not fence```\n" + `]]></tool_body>`,
+		`<tool_body>` + "<![CDATA[\n$ test [ -f foo ] && echo ```not fence```\n" + `]]></tool_body>`,
 	})
 }
 
@@ -2127,7 +2140,7 @@ func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 				ToolName: call.ToolName, Category: call.Category, InputJSON: strings.Replace(call.InputJSON, "command", key, 1),
 			}}}}
 			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
-			assert.Contains(t, out, "<tool_body>\n\n<![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
+			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
 			assert.Contains(t, out, "\n"+tc.text+"\n\n</message>")
 			if tc.text != "done" {
 				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
@@ -2145,18 +2158,14 @@ func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 		{Role: "user", IsSystem: true, Ordinal: 1, Content: "[Skill: review]\nReview changes.\n[/Skill]\nRemember the deadline.\n[Skill: check]\nCheck results.\n[/Skill]"},
 	}
 	out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
-	assert.Contains(t, out, `<skill name="example">`+"\n\n<![CDATA[\n"+body+"\n]]></skill>")
-	assert.Contains(t, out, `<skill name="review">
-
-<![CDATA[
+	assert.Contains(t, out, `<skill name="example">`+"<![CDATA[\n"+body+"\n]]></skill>")
+	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
 ]]></skill>
 
 Remember the deadline.
 
-<skill name="check">
-
-<![CDATA[
+<skill name="check"><![CDATA[
 Check results.
 ]]></skill>`)
 }
@@ -2170,7 +2179,7 @@ func TestMarkdownExportCodexLocalShell(t *testing.T) {
 		ToolCalls: []db.ToolCall{{ToolName: "local_shell", Category: "Bash", InputJSON: `{"command":"echo first\necho second"}`}},
 	}}
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
-	assert.Contains(t, out, "<tool_body>\n\n<![CDATA[\n$ echo first\necho second\n]]></tool_body>")
+	assert.Contains(t, out, "<tool_body><![CDATA[\n$ echo first\necho second\n]]></tool_body>")
 }
 
 // assertContainsAll checks that got contains every string

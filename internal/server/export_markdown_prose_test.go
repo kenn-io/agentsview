@@ -45,10 +45,10 @@ func TestMarkdownExportAdjacentToolCalls(t *testing.T) {
 			before, after, found := strings.Cut(full.Body.String(), `id="second"`)
 			require.True(t, found)
 			assert.Contains(t, before, `id="first"`)
-			assert.Contains(t, before, "<tool_body>\n\n<![CDATA[\n"+tt.body+"\n]]></tool_body>")
+			assert.Contains(t, before, "<tool_body><![CDATA[\n"+tt.body+"\n]]></tool_body>")
 			assert.Contains(t, before, "first result")
 			assert.NotContains(t, before, tt.nextBody+"\n]]></tool_body>")
-			assert.Contains(t, after, "<tool_body>\n\n<![CDATA[\n"+tt.nextBody+"\n]]></tool_body>")
+			assert.Contains(t, after, "<tool_body><![CDATA[\n"+tt.nextBody+"\n]]></tool_body>")
 			assert.Contains(t, after, "second result")
 
 			hidden := te.get(t, url+"?hide=tool")
@@ -270,7 +270,7 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			assert.Contains(t, body, tt.prose)
 			assert.Equal(t, len(tt.calls), strings.Count(body, "<tool_call "))
 			if tt.body != "" {
-				assert.Contains(t, body, "<tool_body>\n\n<![CDATA[\n"+tt.body+"\n]]></tool_body>")
+				assert.Contains(t, body, "<tool_body><![CDATA[\n"+tt.body+"\n]]></tool_body>")
 			}
 			if len(tt.calls) > 1 {
 				assert.NotContains(t, body, "[Patch]")
