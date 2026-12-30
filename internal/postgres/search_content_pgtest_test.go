@@ -1599,16 +1599,29 @@ func TestPGKeywordIndexes(t *testing.T) {
 		FROM generate_series(1,40000) i`)
 	require.NoError(t, err)
 	check("tailkeyword", 5)
-	_, err = pg.ExecContext(ctx, "DROP INDEX idx_messages_keyword_fts")
+	insertCSMessage(t, store, "keywords", 6, "user", "captiondata:image/png;base64,"+strings.Repeat("A", 200), "2026-05-01T10:00:00Z", false)
+	check("caption", 6)
+	_, err = pg.ExecContext(ctx, "DROP INDEX "+wordIndex)
 	require.NoError(t, err)
 	check("tailkeyword", 5)
+	check("caption", 6)
+	_, err = pg.ExecContext(ctx, `CREATE INDEX idx_messages_keyword_fts ON messages USING gin (
+		to_tsvector('simple', CASE WHEN octet_length(COALESCE(dialogue_text, content)) > 262144
+		THEN 'oversizekeyworddocument' ELSE regexp_replace(COALESCE(dialogue_text, content)
+		COLLATE "C", '[^a-zA-Z0-9]+', ' ', 'g') END))`)
+	require.NoError(t, err)
+	check("caption", 6)
 	syncer := newCacheTestSync(t, testPGURL(t), contentSearchSchema, openResumeArchive(t))
 	require.NoError(t, syncer.EnsureSchema(ctx))
+	var retired bool
+	require.NoError(t, pg.QueryRowContext(ctx, "SELECT to_regclass('idx_messages_keyword_fts') IS NULL").Scan(&retired))
+	assert.True(t, retired)
 	_, words, _ := searchdb.RouteContentWords(db.ContentSearchFilter{Mode: "fts", Pattern: "color correction"})
 	ready, err := store.wordIndexReady(ctx, words)
 	require.NoError(t, err)
 	require.True(t, ready)
 	check("tailkeyword", 5)
+	check("caption", 6)
 	t.Run("PGroonga", func(t *testing.T) {
 		var available bool
 		require.NoError(t, pg.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_available_extensions WHERE name='pgroonga')").Scan(&available))

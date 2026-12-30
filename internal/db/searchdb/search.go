@@ -402,7 +402,7 @@ func (store *Searcher) searchAttempt(
 	ftsArgs := []any{f.Query}
 	wordRows := "SELECT rowid FROM messages_fts WHERE " + matchSQL
 	if literal {
-		matchSQL, ftsArgs = ftsQuery.where("agentsview_search_text(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END)", "m2.id", wordRows)
+		matchSQL, ftsArgs = ftsQuery.where("CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END", "m2.id", wordRows)
 	}
 	innerWhere := []string{
 		matchSQL,

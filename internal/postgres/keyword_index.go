@@ -14,11 +14,12 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/searchtext"
 	"go.kenn.io/kit/search/lexical"
 )
 
 const (
-	wordIndex      = "idx_messages_keyword_fts"
+	wordIndex      = "idx_messages_keyword_fts_v2"
 	cjkIndex       = "idx_messages_dialogue_pgroonga"
 	dialogueColumn = "COALESCE(m.dialogue_text, m.content)"
 )
@@ -29,7 +30,7 @@ func wordVector(column string) string {
 	// A tsvector is limited to 1 MiB, including positions. Reserve space
 	// for positions and alignment even for short words. Larger messages
 	// always reach the existing whole-word and phrase checks.
-	return "to_tsvector('simple', CASE WHEN octet_length(" + column + ") > 262144 THEN 'oversizekeyworddocument' ELSE regexp_replace(" + column + " COLLATE \"C\", '[^a-zA-Z0-9]+', ' ', 'g') END)"
+	return "to_tsvector('simple', CASE WHEN octet_length(" + column + ") > 262144 THEN 'oversizekeyworddocument' ELSE regexp_replace(" + searchtext.PostgresText(column) + " COLLATE \"C\", '[^a-zA-Z0-9]+', ' ', 'g') END)"
 }
 
 // Keep PGroonga off the literal ILIKE expression. Its default tokenizer
@@ -71,6 +72,20 @@ func createKeywordIndexes(ctx context.Context, pg *sql.Conn, schema, quoted stri
 	const column = "COALESCE(dialogue_text, content)"
 	if err := create(wordIndex, "gin ("+wordVector(column)+") WITH (fastupdate = off)"); err != nil {
 		return err
+	}
+	// Readers scan until the filtered index is valid. Retire the original
+	// keyword index only after its replacement has been built.
+	var legacy bool
+	if err := pg.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM pg_index
+		WHERE indrelid = $1::regclass AND indexrelid = to_regclass($2)
+		AND strpos(pg_get_expr(indexprs, indrelid), 'oversizekeyworddocument') > 0)`,
+		quoted+".messages", quoted+".idx_messages_keyword_fts").Scan(&legacy); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err := pg.ExecContext(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+quoted+".idx_messages_keyword_fts"); err != nil {
+			return err
+		}
 	}
 	if os.Getenv("AGENTSVIEW_PG_CJK") != "1" {
 		return nil
