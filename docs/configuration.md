@@ -3495,6 +3495,10 @@ To search the text in screenshots, open **Settings → Screenshot search** and
 select **Turn on**. Settings shows the download size first, then how many
 screenshots are left to read. No restart is needed.
 
+A screenshot whose image file is missing or damaged, such as one deleted under
+`assets_max_mb`, stays in that count, and AgentsView keeps retrying it until the
+file is restored.
+
 **Pause** cancels the scan or current request. The interrupted screenshot can
 be read later. Reading stays paused across restarts until you select **Resume**.
 Text already read stays searchable.
