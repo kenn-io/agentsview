@@ -204,6 +204,9 @@ test("keeps keyboard focus inside the open palette and returns it on close", asy
   }
 
   await page.keyboard.press("Escape");
+  await expect(page.locator(".palette-input")).toHaveValue("");
+  await expect(page.locator(".palette-input")).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(page.locator(".palette")).toHaveCount(0);
   await expect(opener).toBeFocused();
 });
