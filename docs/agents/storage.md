@@ -164,7 +164,7 @@ are gone keep their old parser version. Session conditions apply to local
 sources; attached archive targets and remote mirror imports continue to reparse
 affected providers in full.
 
-At startup, check session files changed since the last full sync began first.
+At startup, prioritize session files changed since the last successful full sync finished.
 Refresh open views once those changes are saved, before the remaining scan ends.
 
 During a scoped upgrade, a full sync refreshes recent affected sources first and

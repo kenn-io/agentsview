@@ -27,8 +27,10 @@ import (
 	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/filewatch"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // openTestWriteDB opens a writable DB and acquires the write-owner lock for cfg,
@@ -1441,6 +1443,47 @@ func TestWorkerResyncNotifiesInstalledRepairAfterCancellation(t *testing.T) {
 	require.Equal(t, "sync", <-em.Scopes)
 }
 
+func TestWorkerSyncRelaysStartupBeforeFinalRefresh(t *testing.T) {
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	initial := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	stats := initial.SyncAll(t.Context(), nil)
+	initial.Close()
+	require.Equal(t, 3, stats.Synced)
+	path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "new.jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "new").String()))
+	recent := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(path, recent, recent))
+
+	b := server.NewBroadcaster(10 * time.Second)
+	events, unsubscribe := b.Subscribe()
+	defer unsubscribe()
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: b})
+	defer engine.Close()
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, onLine func(workerLine)) (workerResult, error) {
+		var result workerResult
+		err := runSyncWorkerStartup(ctx, cfg, request, func(line workerLine) {
+			if line.Result != nil {
+				result = *line.Result
+			}
+			onLine(line)
+		}, func(p sync.Progress) {
+			if p.Phase == sync.PhaseDone {
+				assert.Len(t, events, 1, "subscriber must hear about recent sessions before the worker finishes")
+			}
+		})
+		return result, err
+	})
+	defer restore()
+	_, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
+	require.NoError(t, err)
+	require.True(t, ran)
+	require.Len(t, events, 2)
+	assert.Equal(t, "sessions", (<-events).Scope)
+	// SyncAll sends the final sessions event before the daemon emits sync.
+	assert.Equal(t, "sessions", (<-events).Scope)
+}
+
 func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
@@ -1451,7 +1494,7 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 	defer engine.Close()
 	sessions := 0
 	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, _ syncWorkerRequest, onLine func(workerLine)) (workerResult, error) {
-		onLine(workerLine{SessionsChanged: true})
+		onLine(workerLine{SessionScope: "sessions"})
 		select {
 		case event := <-events:
 			assert.Equal(t, "sessions", event.Scope)

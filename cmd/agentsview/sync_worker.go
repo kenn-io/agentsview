@@ -39,9 +39,9 @@ type syncWorkerPrivacy struct {
 // parse stdout strictly. A run streams progress and session changes followed by
 // exactly one Result line.
 type workerLine struct {
-	Progress        *sync.Progress `json:"progress,omitempty"`
-	SessionsChanged bool           `json:"sessionsChanged,omitempty"`
-	Result          *workerResult  `json:"result,omitempty"`
+	Progress     *sync.Progress `json:"progress,omitempty"`
+	SessionScope string         `json:"sessionScope,omitempty"`
+	Result       *workerResult  `json:"result,omitempty"`
 }
 
 // workerResult is the single terminal record a sync-worker run emits. Status is
@@ -226,11 +226,11 @@ func prepareScopedConversationExport(ctx context.Context, database *archivedb.DB
 	return nil
 }
 
-type workerSessionEmitter func()
+type workerSessionEmitter func(workerLine)
 
 func (emit workerSessionEmitter) Emit(scope string) {
-	if scope == "sessions" {
-		emit()
+	if scope == "sessions" || scope == "startup" {
+		emit(workerLine{SessionScope: scope})
 	}
 }
 
@@ -266,7 +266,7 @@ func runSyncWorkerStartup(
 
 	engineConfig := workerEngineConfig(cfg)
 	engineConfig.WorkerRetryHandoff = true
-	engineConfig.Emitter = workerSessionEmitter(func() { emit(workerLine{SessionsChanged: true}) })
+	engineConfig.Emitter = workerSessionEmitter(emit)
 	engine := sync.NewEngine(ctx, database, engineConfig)
 	defer engine.Close()
 	engine.RetainSubagentLinkRetry(request.LinksPending)

@@ -504,6 +504,34 @@ func TestStartupRefreshesRecentFilesTogether(t *testing.T) {
 	assert.Equal(t, 1, refreshes)
 }
 
+func TestStartupRetriesRecentFileAfterInterruptedScan(t *testing.T) {
+	t.Parallel()
+	archive, project := importStartupSessions(t, 1)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {filepath.Dir(project)}}, Machine: "local", DeferStartupMaintenance: true}
+	finished := time.Now().Add(-time.Hour)
+	require.NoError(t, archive.SetSyncState(t.Context(), syncStateFinishedAt, finished.Format(time.RFC3339Nano)))
+	writeFirstImportClaudeSession(t, project, 999, finished.Add(time.Minute))
+	first := NewEngine(t.Context(), archive, cfg)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stats, _, _ := first.RunStartupSyncFallback(ctx, func(p Progress) {
+		if p.Phase == PhaseDiscovering {
+			cancel()
+		}
+	})
+	first.Close()
+	require.True(t, stats.Aborted)
+	emitter := &syncfixture.Emitter{}
+	cfg.Emitter = emitter
+	retry := NewEngine(t.Context(), archive, cfg)
+	t.Cleanup(retry.Close)
+	stats, ran, err := retry.RunStartupSyncFallback(t.Context(), nil)
+	require.NoError(t, err)
+	require.True(t, ran)
+	require.Equal(t, 1, stats.Synced)
+	assert.Contains(t, emitter.Scopes(), "startup")
+}
+
 func TestStartupWaitsForEveryRecentResult(t *testing.T) {
 	t.Parallel()
 	archive, project := importStartupSessions(t, 4)
@@ -547,7 +575,7 @@ func TestStartupWaitsForEveryRecentResult(t *testing.T) {
 		switch p.SessionsDone {
 		case 2:
 			assert.Empty(t, emitter.Scopes())
-		case 4:
+		case 3:
 			assert.Equal(t, []string{"startup"}, emitter.Scopes())
 			for id, count := range map[string]int{"session-999": 1, "session-003": 2} {
 				session, err := archive.GetSession(ctx, id)
