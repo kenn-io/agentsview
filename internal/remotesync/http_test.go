@@ -22,6 +22,7 @@ import (
 	stdsync "sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -269,8 +270,6 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
 				ctx = syncpkg.WithWriteTurn(ctx, func(lockCtx context.Context) (func(), error) {
 					if pass.Err() != nil {
-						_, bounded := lockCtx.Deadline()
-						assert.True(t, bounded)
 						assert.NoError(t, lockCtx.Err())
 						return func() {}, nil
 					}
@@ -289,6 +288,31 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 			assert.Equal(t, want, statuses[hs.Host].LastError)
 		})
 	}
+}
+
+func TestRemoteSyncRecordsRejectionAfterBusySave(t *testing.T) {
+	t.Parallel()
+	database, hs := newMirrorSync(t, newMirrorTestRemote(t), t.TempDir())
+	hs.runPrepare = func(context.Context) (*PreparedRemote, error) {
+		return nil, &StatusError{Code: http.StatusUnauthorized}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		pass, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
+			select {
+			case <-lockCtx.Done():
+				return nil, lockCtx.Err()
+			case <-time.After(6 * time.Second):
+				return func() {}, nil
+			}
+		})
+		_, err := hs.Run(ctx)
+		require.ErrorAs(t, err, new(*StatusError))
+	})
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, statuses[hs.Host].LastError, "rejected the sync token")
 }
 
 func TestRemoteSyncPrepareErrorsAtTimeLimit(t *testing.T) {

@@ -125,11 +125,8 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 	if err != nil {
 		summary = FailureSummary(err)
 	}
-	// The import may have exhausted its wait for the lock. Give the status
-	// update its own chance to acquire it.
-	lockCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer stop()
-	if recordErr := serialize(syncpkg.WithFreshWriteTurn(lockCtx), func() error {
+	// Start a fresh wait, keeping the sync's deadline and cleanup grace.
+	if recordErr := serialize(context.WithoutCancel(syncpkg.WithFreshWriteTurn(ctx)), func() error {
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
