@@ -136,15 +136,16 @@ func allUpper(s string) bool {
 // "deploy failed: AWS_SECRET_ACCESS_KEY=...", so each search goes on from the
 // start of the value it found, not from its end. Then the name is not
 // reported in place of the secret. A value stays when it does not read as the
-// name of a credential, when it was set with "=", or when it sits before a bare
-// ":" credential-pair separator, as in "credentials: <id>:<secret>". That keeps
-// the mask on a password made of words, such as "blue-river-stone-lamp".
+// name of a credential, or when it sits before a bare ":" credential-pair
+// separator, as in "credentials: <id>:<secret>". It also stays when its own name
+// says it is a credential or it was set with "=", because a password made of
+// words, such as "blue-river-password-lamp", can read like a name.
 //
 // Every search starts after the one before it and stops at the end of its
 // match, so a value is read at most twice more and the work stays linear.
 func findAssignments(text string) []span {
 	var out []span
-	lastSetWithEquals := false // how the last span in out got its value
+	lastWasGiven := false // whether the last span in out was given as a secret
 	for pos := 0; pos < len(text); {
 		loc := assignmentRe.FindStringSubmatchIndex(text[pos:])
 		if loc == nil {
@@ -175,12 +176,12 @@ func findAssignments(text string) []span {
 		if n := len(out); n > 0 && nameStart < out[n-1].end {
 			prev := strings.TrimRight(text[out[n-1].start:out[n-1].end], "=")
 			if out[n-1].start+len(prev) == nameEnd && text[nameEnd:start] != ":" &&
-				!lastSetWithEquals && isVariableName(prev) && namesCredential(prev) {
+				!lastWasGiven && isVariableName(prev) && namesCredential(prev) {
 				out = out[:n-1]
 			}
 		}
 		out = append(out, span{start, end})
-		lastSetWithEquals = strings.Contains(text[nameEnd:start], "=")
+		lastWasGiven = strings.Contains(text[nameEnd:start], "=") || namesCredential(text[nameStart:nameEnd])
 	}
 	return out
 }

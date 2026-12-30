@@ -24,7 +24,6 @@ func TestRedactFindsAssignmentAfterALabel(t *testing.T) {
 		{"camel-case name", "error: mySampleServiceApiToken2=", ""},
 		{"header name", "header: x-custom-service-token: ", ""},
 		{"compose file", "environment:\n  AWS_SECRET_ACCESS_KEY: ", "\n"},
-		{"two labels", "error: MY_SERVICE_API_TOKEN: BACKUP_QUEUE_PASSWORD_1=", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -84,11 +83,14 @@ func TestRedactMasksAPasswordThatReadsLikeAName(t *testing.T) {
 		{"set with an equals sign", "PASSWORD=", "harbor-orchid-velvet-otter"},
 		{"after a label", "password: ", "harbor-orchid-velvet-otter"},
 		{"with a credential word", "PASSWORD=", "harbor-orchid-password-lamp"},
+		{"with a credential word after a label", "password: ", "harbor-orchid-password-lamp"},
+		{"in a variable", "DB_PASSWORD: ", "harbor-orchid-password-lamp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := Redact(tc.before + tc.password + ": " + second)
-			assert.Equal(t, tc.before+"…"+tc.password[len(tc.password)-4:]+": …"+second[36:], got)
+			text := tc.before + tc.password + ": " + second
+			assert.Equal(t, tc.before+"…"+tc.password[len(tc.password)-4:]+": …"+second[36:], Redact(text))
+			assert.Len(t, Scan(text), 2)
 		})
 	}
 }
@@ -326,4 +328,13 @@ func TestScanFieldFindsSecretNamedInJSON(t *testing.T) {
 		// A truncated non-credential member must still stay unreported.
 		assert.Empty(t, ScanField("tool_input", `{"session_id":"`+key, Scan))
 	})
+}
+
+// The second name follows a credential's name, so it could be that credential.
+// Hiding a name is harmless; the key must be masked in any case.
+func TestRedactMasksAKeyAfterTwoNames(t *testing.T) {
+	t.Parallel()
+	key := fakeSecret(314, 40, testAlnum)
+	got := Redact("error: MY_SERVICE_API_TOKEN: BACKUP_QUEUE_PASSWORD_1=" + key)
+	assert.Equal(t, "error: MY_SERVICE_API_TOKEN: …D_1=…"+key[36:], got)
 }
