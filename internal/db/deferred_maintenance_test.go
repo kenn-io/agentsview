@@ -92,6 +92,23 @@ func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
 	require.NoError(t, daemon.Close())
 }
 
+func TestRefreshStatisticsAfterRollback(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+
+	// Roll back the statistics after SQLite has loaded them into the writer.
+	_, err = d.Writer().ExecContext(ctx, `BEGIN; ANALYZE sessions; ROLLBACK`)
+	require.NoError(t, err)
+	require.NoError(t, d.refreshStatistics(ctx))
+	var stats int
+	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
+	assert.Positive(t, stats)
+}
+
 func TestDeferredMaintenanceWriterTurns(t *testing.T) {
 	for _, action := range []string{"save", "handoff"} {
 		t.Run(action, func(t *testing.T) {

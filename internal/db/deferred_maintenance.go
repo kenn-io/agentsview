@@ -339,10 +339,10 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle)
 }
 
 // runDeferredWriterTurns releases the writer between attempts so saves can
-// proceed. Grow the deadline so rereading pages cached by earlier attempts
-// doesn't use up the entire turn.
+// proceed. Allow ten seconds before restarting a scan, then grow the
+// deadline to cover rereading pages cached by earlier attempts.
 func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Context, *WriteHandle) error) error {
-	for turn := 2 * time.Second; ; turn += turn / 40 {
+	for turn := 10 * time.Second; ; turn += turn / 40 {
 		err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
 			turnCtx, cancel := context.WithTimeout(ctx, turn)
 			defer cancel()

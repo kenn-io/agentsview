@@ -47,6 +47,11 @@ func buildAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
 }
 
 func optimizeStatisticsLocked(ctx context.Context, w *WriteHandle) error {
+	// An interrupted optimize can leave the writer using rolled-back
+	// statistics, causing SQLite to skip those tables on retry.
+	if err := reloadStatisticsLocked(ctx, w); err != nil {
+		return err
+	}
 	// Include tables not yet queried on this connection (0x10000), run
 	// ANALYZE where needed (0x02), and limit its samples (0x10). Analyzing
 	// only the new index can favor an un-analyzed, non-covering competitor.
@@ -61,6 +66,10 @@ func optimizeStatisticsLocked(ctx context.Context, w *WriteHandle) error {
 		WHERE tbl GLOB '*_fts_data' AND CAST(stat AS INTEGER) < 1000000`); err != nil {
 		return fmt.Errorf("updating search statistics: %w", err)
 	}
+	return reloadStatisticsLocked(ctx, w)
+}
+
+func reloadStatisticsLocked(ctx context.Context, w *WriteHandle) error {
 	if _, err := w.Exec(ctx, `ANALYZE sqlite_schema`); err != nil {
 		return fmt.Errorf("reloading archive query statistics: %w", err)
 	}
