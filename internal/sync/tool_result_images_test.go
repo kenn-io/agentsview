@@ -433,7 +433,7 @@ func TestClaudeToolResultImagesRetainedOffloadedAndIndexed(t *testing.T) {
 			retained := db.RetainedToolResultImages(eventContent)
 			require.Len(t, retained, 1)
 
-			pending, _, err := database.PendingImageText(t.Context(), "test-proc", time.Now().Add(time.Minute), 10)
+			pending, _, err := database.PendingImageText(t.Context(), "test-proc", time.Now().Add(time.Minute), 10, false)
 			require.NoError(t, err)
 			require.Equal(t, []string{retained[0].SHA256}, pending)
 

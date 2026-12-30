@@ -2277,10 +2277,15 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using GLM-OCR. With
-`local = true`, Kennembed runs the model on the same machine; otherwise the
-daemon calls the configured vLLM service. Data version 234 prevents older builds
-from modifying archives whose prompt-image text they cannot maintain. The daemon
+and offloaded tool-result images and prompt screenshots. With `local = true`,
+the first pass chooses GLM-OCR on Apple silicon or when `nvidia-smi` reports
+a visible NVIDIA card, and PP-OCRv6 tiny otherwise. Kennembed runs that model
+until the daemon restarts. Without `local`, the daemon calls the configured
+vLLM service. Tiny skips images with any successful cache entry, even an empty
+one. GLM-OCR rereads images tiny read.
+
+Data version 234 prevents older builds from modifying archives whose prompt-image
+text they cannot maintain. The daemon
 caches normalized text by decoded image hash and processor identity, and tracks
 current occurrences in the same transaction as messages and tool results. The
 first enabled pass scans one session per transaction so sync can write between

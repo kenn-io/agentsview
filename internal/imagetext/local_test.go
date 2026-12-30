@@ -3,6 +3,7 @@ package imagetext
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,12 +13,14 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 const pngHeader = "\x89PNG\r\n\x1a\n"
@@ -37,21 +40,22 @@ func localArchive(t *testing.T, images ...string) *db.DB {
 	return d
 }
 
-func testReader(t *testing.T, url string) *LocalReader {
+func testReader(t *testing.T, url, model string) *LocalReader {
 	t.Helper()
 	r := NewLocalReader()
+	r.recommend = func(context.Context) (string, error) { return model, nil }
 	r.install = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		dir, err := embedlocal.DefaultDir()
 		require.NoError(t, err)
 		require.Equal(t, filepath.Join(dir, "ocr"), opts.DataDir)
-		require.Equal(t, embedlocal.OCRModel, opts.Model)
+		require.Equal(t, model, opts.Model)
 		ok, err := opts.Confirm(ctx, 1_400_000_000)
 		require.NoError(t, err)
 		require.True(t, ok)
 		return embedlocal.Installation{DataDir: t.TempDir(), Executable: "reader"}, nil
 	}
 	r.endpoint = func(ctx context.Context, opts embedlocal.Options) (string, error) {
-		require.Equal(t, embedlocal.OCRModel, opts.Model)
+		require.Equal(t, model, opts.Model)
 		require.Equal(t, "reader", opts.Executable)
 		require.Equal(t, r.installed.DataDir, opts.DataDir)
 		return url + "/v1", nil
@@ -59,11 +63,17 @@ func testReader(t *testing.T, url string) *LocalReader {
 	return r
 }
 
-func readerServer(t *testing.T, status int, finish string) (*httptest.Server, *atomic.Int32) {
+func readerServer(t *testing.T, model string, status int, finish string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model string `json:"model"`
+		}
+		if assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			assert.Equal(t, model, request.Model)
+		}
 		calls.Add(1)
 		if status == 0 {
 			panic(http.ErrAbortHandler)
@@ -77,12 +87,58 @@ func readerServer(t *testing.T, status int, finish string) (*httptest.Server, *a
 	return server, &calls
 }
 
+func TestLocalImageTextReader(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := localArchive(t, pngHeader+"read", pngHeader+"blank", pngHeader+"failed", pngHeader+"new")
+	glm, glmCalls := readerServer(t, embedlocal.OCRModel, 200, "stop")
+	full := testReader(t, glm.URL, embedlocal.OCRModel)
+	require.NoError(t, full.choose(ctx))
+	for i, text := range []string{"original error", "", ""} {
+		var hash string
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT image_hash FROM image_text_occurrences WHERE session_id=?", fmt.Sprintf("session%d", i)).Scan(&hash))
+		require.NoError(t, d.SaveImageText(ctx, hash, full.Identity(), text, i == 2))
+	}
+
+	tiny, tinyCalls := readerServer(t, embedlocal.TinyOCRModel, 200, "stop")
+	reader := testReader(t, tiny.URL, embedlocal.TinyOCRModel)
+	probes := 0
+	reader.recommend = func(context.Context) (string, error) {
+		probes++
+		return embedlocal.TinyOCRModel, nil
+	}
+	m := Manager{DB: d, Client: reader}
+	require.NoError(t, m.Run(ctx))
+	require.NoError(t, m.Run(ctx))
+	require.Equal(t, 1, probes)
+	require.EqualValues(t, 2, tinyCalls.Load())
+	for _, id := range []string{"session2", "session3"} {
+		rows, err := d.SessionImageTextRows(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, embedclient.ImageReader{Model: embedassets.TinyOCRModel}.Processor(), rows[0].Processor)
+		assert.Equal(t, embedassets.TinyOCRModel, rows[0].Model)
+		assert.Equal(t, embedassets.TinyOCRRevision, rows[0].Revision)
+	}
+	for query, count := range map[string]int{"original error": 1, "connection refused": 2} {
+		page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: query})
+		require.NoError(t, err)
+		assert.Len(t, page.Results, count)
+	}
+	m.Client = testReader(t, tiny.URL, embedlocal.TinyOCRModel)
+	require.NoError(t, m.Run(ctx))
+	require.EqualValues(t, 2, tinyCalls.Load())
+	m.Client = full
+	require.NoError(t, m.Run(ctx))
+	require.EqualValues(t, 2, glmCalls.Load())
+}
+
 func TestLocalImageTextSearch(t *testing.T) {
 	logs := testutil.CaptureLog(t)
 	d := localArchive(t, pngHeader+"one", pngHeader+"two")
-	first, a := readerServer(t, 200, "stop")
-	second, b := readerServer(t, 200, "stop")
-	r := testReader(t, first.URL)
+	first, a := readerServer(t, embedlocal.OCRModel, 200, "stop")
+	second, b := readerServer(t, embedlocal.OCRModel, 200, "stop")
+	r := testReader(t, first.URL, embedlocal.OCRModel)
 	install, endpoint := r.install, r.endpoint
 	installs := 0
 	r.install = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
@@ -105,7 +161,7 @@ func TestLocalImageTextSearch(t *testing.T) {
 	page, err := searchdb.New(d).Search(t.Context(), db.SearchFilter{Query: "connection refused"})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 2)
-	m.Client = testReader(t, first.URL)
+	m.Client = testReader(t, first.URL, embedlocal.OCRModel)
 	require.NoError(t, m.Run(t.Context()))
 	require.Empty(t, logs.String())
 	require.EqualValues(t, 1, a.Load())
@@ -115,8 +171,8 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	ctx := t.Context()
 	logs := testutil.CaptureLog(t)
 	d := localArchive(t, pngHeader+"prompt")
-	server, _ := readerServer(t, 200, "stop")
-	r := testReader(t, server.URL)
+	server, _ := readerServer(t, embedlocal.OCRModel, 200, "stop")
+	r := testReader(t, server.URL, embedlocal.OCRModel)
 	install := r.install
 	attempts := 0
 	r.install = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
@@ -166,8 +222,8 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 func TestLocalImageTextDisconnect(t *testing.T) {
 	logs := testutil.CaptureLog(t)
 	d := localArchive(t, pngHeader+"one", pngHeader+"two")
-	server, _ := readerServer(t, 0, "")
-	m := Manager{DB: d, Client: testReader(t, server.URL)}
+	server, _ := readerServer(t, embedlocal.OCRModel, 0, "")
+	m := Manager{DB: d, Client: testReader(t, server.URL, embedlocal.OCRModel)}
 	for i := 1; i <= 2; i++ {
 		require.NoError(t, m.Run(t.Context()))
 		var count int
@@ -193,8 +249,8 @@ func TestLocalImageTextFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := localArchive(t, tc.image)
-			server, _ := readerServer(t, tc.status, tc.finish)
-			reader := testReader(t, server.URL)
+			server, _ := readerServer(t, embedlocal.OCRModel, tc.status, tc.finish)
+			reader := testReader(t, server.URL, embedlocal.OCRModel)
 			m := Manager{DB: d, Client: reader}
 			err := m.Run(t.Context())
 			if tc.name == "WebP" {

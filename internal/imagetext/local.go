@@ -25,6 +25,8 @@ var (
 
 // LocalReader belongs to one daemon job, which processes images serially.
 type LocalReader struct {
+	model     string
+	recommend func(context.Context) (string, error)
 	install   func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)
 	endpoint  func(context.Context, embedlocal.Options) (string, error)
 	installed *embedlocal.Installation
@@ -32,11 +34,27 @@ type LocalReader struct {
 }
 
 func NewLocalReader() *LocalReader {
-	return &LocalReader{install: embedlocal.Install, endpoint: embedlocal.Endpoint, logged: make(map[string]bool)}
+	return &LocalReader{recommend: embedlocal.RecommendedOCRModel, install: embedlocal.Install, endpoint: embedlocal.Endpoint, logged: make(map[string]bool)}
 }
 
-func (*LocalReader) Identity() ocr.Identity {
-	return ocr.Identity{Provider: "kennembed", Model: embedassets.OCRModel, Revision: embedassets.OCRRevision, Fingerprint: embedclient.OCRProcessor}
+func (r *LocalReader) choose(ctx context.Context) error {
+	if r.model != "" {
+		return nil
+	}
+	model, err := r.recommend(ctx)
+	if err != nil {
+		return err
+	}
+	r.model = model
+	return nil
+}
+
+func (r *LocalReader) Identity() ocr.Identity {
+	revision := embedassets.OCRRevision
+	if r.model == embedassets.TinyOCRModel {
+		revision = embedassets.TinyOCRRevision
+	}
+	return ocr.Identity{Provider: "kennembed", Model: r.model, Revision: revision, Fingerprint: embedclient.ImageReader{Model: r.model}.Processor()}
 }
 
 func (r *LocalReader) unavailable(ctx context.Context, kind error, cause string, err error) error {
@@ -65,7 +83,7 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 			return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "install", err)
 		}
 		installed, err := r.install(ctx, embedlocal.InstallOptions{
-			DataDir: filepath.Join(dir, "ocr"), Model: embedlocal.OCRModel,
+			DataDir: filepath.Join(dir, "ocr"), Model: r.model,
 			Confirm: func(_ context.Context, size int64) (bool, error) {
 				message := fmt.Sprintf("image text: downloading about %d MB for local OCR", size/1_000_000)
 				if !r.logged[message] {
@@ -82,7 +100,7 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 	}
 	// The port can change between images when the server restarts.
 	endpoint, err := r.endpoint(ctx, embedlocal.Options{
-		DataDir: r.installed.DataDir, Executable: r.installed.Executable, Model: embedlocal.OCRModel, EphemeralPort: true,
+		DataDir: r.installed.DataDir, Executable: r.installed.Executable, Model: r.model, EphemeralPort: true,
 	})
 	if err != nil {
 		return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "endpoint", err)
@@ -93,7 +111,7 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 	}
 	readCtx, cancel := context.WithTimeout(ctx, glmocr.DefaultTimeout)
 	defer cancel()
-	text, err := embedclient.ReadImage(readCtx, endpoint, data)
+	text, err := embedclient.ReadImageWith(readCtx, embedclient.ImageReader{BaseURL: endpoint, Model: r.model}, data)
 	if err != nil {
 		api, _ := errors.AsType[*embedclient.APIError](err)
 		transport, _ := errors.AsType[*embedclient.TransportError](err)
