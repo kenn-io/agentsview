@@ -8,51 +8,51 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/storage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 func TestDecideCompactRoute(t *testing.T) {
 	tests := []struct {
 		name       string
-		tr         transport
+		tr         daemonctl.Transport
 		stagingDir string
 		delegate   bool
 		wantErr    string
 	}{
 		{
 			name:     "writable daemon delegates",
-			tr:       transport{Mode: transportHTTP},
+			tr:       daemonctl.Transport{Mode: daemonctl.TransportHTTP},
 			delegate: true,
 		},
 		{
 			name:       "writable daemon rejects staging dir",
-			tr:         transport{Mode: transportHTTP},
+			tr:         daemonctl.Transport{Mode: daemonctl.TransportHTTP},
 			stagingDir: "/tmp/staging",
 			wantErr:    "--staging-dir requires direct archive access",
 		},
 		{
 			name: "read-only pg server compacts directly",
-			tr:   transport{Mode: transportHTTP, ReadOnly: true},
+			tr:   daemonctl.Transport{Mode: daemonctl.TransportHTTP, ReadOnly: true},
 		},
 		{
 			name: "read-only server allows staging dir",
-			tr:   transport{Mode: transportHTTP, ReadOnly: true},
+			tr:   daemonctl.Transport{Mode: daemonctl.TransportHTTP, ReadOnly: true},
 			// A read-only server does not own the SQLite archive, so the
 			// direct-only staging flag stays usable without stopping it.
 			stagingDir: "/tmp/staging",
 		},
 		{
 			name:    "unreachable writable daemon refuses direct",
-			tr:      transport{Mode: transportDirect, DirectReadOnly: true},
+			tr:      daemonctl.Transport{Mode: daemonctl.TransportDirect, DirectReadOnly: true},
 			wantErr: "cannot compact directly",
 		},
 		{
 			name: "no daemon compacts directly",
-			tr:   transport{Mode: transportDirect},
+			tr:   daemonctl.Transport{Mode: daemonctl.TransportDirect},
 		},
 	}
 	for _, tt := range tests {
@@ -84,8 +84,8 @@ func TestDBCompactJSONRequiresYes(t *testing.T) {
 func TestDBCompactResultJSONNewline(t *testing.T) {
 	t.Parallel()
 	var output bytes.Buffer
-	require.NoError(t, writeDBCompactResult(&output, db.CompactResult{}, true))
-	var result db.CompactResult
+	require.NoError(t, writeDBCompactResult(&output, rebuilddb.CompactResult{}, true))
+	var result rebuilddb.CompactResult
 	require.NoError(t, json.Unmarshal(output.Bytes(), &result))
 	require.Equal(t, byte('\n'), output.Bytes()[output.Len()-1])
 }
@@ -113,7 +113,7 @@ func TestRequestDBCompactResponse(t *testing.T) {
 			}))
 			defer endpoint.Close()
 			var phases []string
-			result, err := requestDBCompact(t.Context(), transport{URL: endpoint.URL}, "", db.CompactOptions{Progress: func(p db.CompactProgress) { phases = append(phases, p.Phase) }})
+			result, err := requestDBCompact(t.Context(), daemonctl.Transport{URL: endpoint.URL}, "", rebuilddb.CompactOptions{Progress: func(p rebuilddb.CompactProgress) { phases = append(phases, p.Phase) }})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				if !tt.sse {

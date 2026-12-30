@@ -26,12 +26,12 @@ func (err scopedDiscoveryError) incompleteScopeCause() (DiscoveryScope, error) {
 	return err.scope, err.cause
 }
 
-func incompleteDiscoveryScope(
+func IncompleteDiscoveryScope(
 	provider AgentType, scope DiscoveryScope, reason string, cause error,
 ) error {
 	return scopedDiscoveryError{
 		scope: scope,
-		cause: incompleteDiscoveryError(provider, reason, cause),
+		cause: IncompleteDiscoveryError(provider, reason, cause),
 	}
 }
 
@@ -51,17 +51,17 @@ func IncompleteDiscoveryScopes(err error) ([]DiscoveryScope, bool) {
 		if scoped, ok := next.(interface{ incompleteScope() DiscoveryScope }); ok {
 			scope := scoped.incompleteScope()
 			if scope.Root == "" || scope.Path == "" ||
-				!reconciliationScopeWithinOrSame(
-					cleanReconciliationScopeRoot(scope.Path), cleanReconciliationScopeRoot(scope.Root),
+				!ReconciliationScopeWithinOrSame(
+					CleanReconciliationScopeRoot(scope.Path), CleanReconciliationScopeRoot(scope.Root),
 				) {
 				return nil, false
 			}
 			scope.Path = filepath.Clean(scope.Path)
 			covered := false
 			for _, previous := range scopes {
-				if samePath(previous.Root, scope.Root) &&
-					(samePath(previous.Path, scope.Path) && (previous.Subtree || !scope.Subtree) ||
-						previous.Subtree && pathUnderRoot(previous.Path, scope.Path)) {
+				if SamePath(previous.Root, scope.Root) &&
+					(SamePath(previous.Path, scope.Path) && (previous.Subtree || !scope.Subtree) ||
+						previous.Subtree && PathUnderRoot(previous.Path, scope.Path)) {
 					covered = true
 					break
 				}
@@ -228,7 +228,7 @@ func appendUniqueDiscoveryScope(scopes []DiscoveryScope, scope DiscoveryScope) [
 	}
 	scope.Path = filepath.Clean(scope.Path)
 	for _, existing := range scopes {
-		if samePath(existing.Root, scope.Root) && samePath(existing.Path, scope.Path) && existing.Subtree == scope.Subtree {
+		if SamePath(existing.Root, scope.Root) && SamePath(existing.Path, scope.Path) && existing.Subtree == scope.Subtree {
 			return scopes
 		}
 	}

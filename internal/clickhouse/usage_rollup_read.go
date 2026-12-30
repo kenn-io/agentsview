@@ -11,7 +11,7 @@ import (
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/ext"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // chRollupDirtyUnit is a summed (session_id, bucket_key) unit whose identity
@@ -82,7 +82,7 @@ func (r *chUsageRollupRead) bucketBoundsSQL(prefix string, filterNull bool) (str
 // returns ctx with delta, replaced, and dirty external tables attached.
 // It returns ok=false when usage_rollup was dropped concurrently.
 func (s *Store) prepareUsageRollupRead(
-	ctx context.Context, r *chUsageRollupRead, state preparedUsageState, f db.UsageFilter, checkCursor bool,
+	ctx context.Context, r *chUsageRollupRead, state preparedUsageState, f usagedb.UsageFilter, checkCursor bool,
 ) (context.Context, bool, error) {
 	var cursorSQL string
 	var cursorArgs []any
@@ -239,7 +239,7 @@ func chRollupSessionSelect(breakdowns bool) (machine, cols string) {
 // model filters, dated in f's zone and range, except those the read ranks
 // itself. When r.deferSessions is true, the sessions join and session columns
 // are omitted so the enclosing query joins sessions once after grouping.
-func chUsageRollupSumsSQL(r *chUsageRollupRead, f db.UsageFilter, evidence bool) (string, []any) {
+func chUsageRollupSumsSQL(r *chUsageRollupRead, f usagedb.UsageFilter, evidence bool) (string, []any) {
 	localDate, localDateArg := chUsageLocalDateOf(f, "r.ts_null", "toDateTime64(r.bucket_key, 0, 'UTC')")
 	args := []any{localDateArg}
 	sessionCols, sessionJoin := "", ""
@@ -305,7 +305,7 @@ func chUsageRollupSumsSQL(r *chUsageRollupRead, f db.UsageFilter, evidence bool)
 // rollup's sums, as pieces, merged into the groups the query without the
 // rollup returns. When r.deferSessions is true, both GROUP BY stages hash 8
 // columns without session-derived columns and join sessions once at the end.
-func chUsageRollupGroupsSQL(r *chUsageRollupRead, f db.UsageFilter, top, evidence bool) (string, []any) {
+func chUsageRollupGroupsSQL(r *chUsageRollupRead, f usagedb.UsageFilter, top, evidence bool) (string, []any) {
 	sumsSQL, args := chUsageRollupSumsSQL(r, f, evidence)
 	sessionKeyCols := "project, agent, group_machine, "
 	if r.deferSessions {
@@ -404,7 +404,7 @@ type usageRollupCache struct {
 // that the read prices its groups, which the rollup did under the prepared
 // rows' digest, with no custom rates.
 func (s *Store) usageRollupRead(
-	ctx context.Context, state preparedUsageState, f db.UsageFilter,
+	ctx context.Context, state preparedUsageState, f usagedb.UsageFilter,
 	pricingDigest string, customModels [][2]string, priced bool,
 ) (*chUsageRollupRead, error) {
 	if !state.ready || len(state.raw) > 0 {
@@ -502,7 +502,7 @@ func (s *Store) usageRollupPairs(ctx context.Context, key string) (map[[2]string
 // partition key falls on one local date in f's zone: the zone's offset is a
 // multiple of 15 minutes and does not change within the bucket. A read
 // without a zone dates rows at one fixed offset.
-func (s *Store) usageRollupZoneAligned(ctx context.Context, key string, f db.UsageFilter) (bool, error) {
+func (s *Store) usageRollupZoneAligned(ctx context.Context, key string, f usagedb.UsageFilter) (bool, error) {
 	if f.Timezone == "" {
 		return chUsageFixedOffset(f)%chUsageRollupBucketSeconds == 0, nil
 	}
@@ -545,7 +545,7 @@ func (s *Store) usageRollupZoneAligned(ctx context.Context, key string, f db.Usa
 // partition while the query starts, and the read then serves the groups
 // without the rollup instead.
 func (s *Store) visitRollupDailyUsageGroups(
-	ctx context.Context, state preparedUsageState, f db.UsageFilter,
+	ctx context.Context, state preparedUsageState, f usagedb.UsageFilter,
 	pricingDigest string, customModels [][2]string, top bool,
 	visit func(chDailyUsageGroupRow) error,
 ) (bool, error) {
@@ -591,7 +591,7 @@ func (s *Store) visitRollupDailyUsageGroups(
 // rollup when the read can use it, reporting whether it did; see
 // visitRollupDailyUsageGroups.
 func (s *Store) rollupUsageSessionRows(
-	ctx context.Context, state preparedUsageState, f db.UsageFilter,
+	ctx context.Context, state preparedUsageState, f usagedb.UsageFilter,
 ) ([]chUsageSessionRow, bool, error) {
 	rollup, err := s.usageRollupRead(ctx, state, f, "", nil, false)
 	if err != nil || rollup == nil {

@@ -12,6 +12,11 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // ErrSearchUnavailable is returned by Search when the backing store has
@@ -66,7 +71,7 @@ const (
 )
 
 // SessionService is the canonical per-session operation interface.
-// Two implementations: directBackend (wraps *db.DB) and httpBackend
+// Two implementations: directBackend (wraps *archivedb.DB) and httpBackend
 // (proxies to a running daemon).
 type SessionService interface {
 	Get(ctx context.Context, id string) (*SessionDetail, error)
@@ -82,13 +87,13 @@ type SessionService interface {
 	List(ctx context.Context, f ListFilter) (*SessionList, error)
 	Messages(ctx context.Context, id string, f MessageFilter) (*MessageList, error)
 	ToolCalls(ctx context.Context, id string) (*ToolCallList, error)
-	SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error)
-	CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error)
+	SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error)
+	CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error)
 	// ChildSessions lists the sub-agent and fork sessions whose parent is id.
 	ChildSessions(ctx context.Context, id string) ([]db.Session, error)
 	// RecentFileActivity pages paths by their latest matching tool call
 	// and includes the sessions that made those calls.
-	RecentFileActivity(ctx context.Context, f RecentFileActivityFilter) (*db.RecentFileActivityResult, error)
+	RecentFileActivity(ctx context.Context, f RecentFileActivityFilter) (*analyticsdb.RecentFileActivityResult, error)
 	Sync(ctx context.Context, in SyncInput) (*SessionDetail, error)
 	Watch(ctx context.Context, id string) (<-chan Event, error)
 	Stats(ctx context.Context, f StatsFilter) (*SessionStats, error)
@@ -106,18 +111,18 @@ type SessionService interface {
 	// ActivityReport returns the Activity report for one range with every
 	// session row in BySession.
 	ActivityReport(ctx context.Context, req ActivityReportRequest) (*activity.Report, error)
-	ToolAnalytics(ctx context.Context, req AnalyticsRequest) (*db.ToolsAnalyticsResponse, error)
-	SkillAnalytics(ctx context.Context, req SkillAnalyticsRequest) (*db.SkillsAnalyticsResponse, error)
-	SignalAnalytics(ctx context.Context, req AnalyticsRequest) (*db.SignalsAnalyticsResponse, error)
-	SignalSessions(ctx context.Context, req SignalSessionsRequest) (*db.SignalSessionsResponse, error)
+	ToolAnalytics(ctx context.Context, req AnalyticsRequest) (*analyticsdb.ToolsAnalyticsResponse, error)
+	SkillAnalytics(ctx context.Context, req SkillAnalyticsRequest) (*analyticsdb.SkillsAnalyticsResponse, error)
+	SignalAnalytics(ctx context.Context, req AnalyticsRequest) (*analyticsdb.SignalsAnalyticsResponse, error)
+	SignalSessions(ctx context.Context, req SignalSessionsRequest) (*analyticsdb.SignalSessionsResponse, error)
 	// TermTrends returns legacy term-frequency counts over time.
-	TermTrends(ctx context.Context, req TermTrendsRequest) (*db.TrendsTermsResponse, error)
+	TermTrends(ctx context.Context, req TermTrendsRequest) (*analyticsdb.TrendsTermsResponse, error)
 	ListRecallEntries(ctx context.Context, f RecallFilter) (*RecallList, error)
-	GetRecallEntry(ctx context.Context, id string) (*db.RecallEntry, error)
+	GetRecallEntry(ctx context.Context, id string) (*recalldb.RecallEntry, error)
 	QueryRecallEntries(ctx context.Context, req RecallQuery) (*RecallQueryResult, error)
 	ImportRecallEntries(
-		ctx context.Context, r io.Reader, opts db.RecallImportOptions,
-	) (*db.RecallImportResult, error)
+		ctx context.Context, r io.Reader, opts recalldb.RecallImportOptions,
+	) (*recalldb.RecallImportResult, error)
 	ListSecrets(ctx context.Context, f SecretListFilter) (*SecretFindingList, error)
 	ScanSecrets(ctx context.Context, in SecretScanInput,
 		progress func(SecretScanProgress)) (*SecretScanSummary, error)
@@ -164,8 +169,8 @@ type SecretListFilter struct {
 // request set Reveal, each row's RedactedMatch holds the full value (or a
 // "source changed" marker) instead of the redacted form.
 type SecretFindingList struct {
-	Findings   []db.SecretFindingRow `json:"findings"`
-	NextCursor int                   `json:"next_cursor,omitempty"`
+	Findings   []annotationdb.SecretFindingRow `json:"findings"`
+	NextCursor int                             `json:"next_cursor,omitempty"`
 }
 
 // SearchRequest is the transport-neutral session-search (FTS) input.
@@ -184,11 +189,11 @@ type SearchRequest struct {
 	Limit      int    `json:"limit,omitempty"`
 }
 
-// SessionSearchResult mirrors db.SearchPage for transport: ranked
+// SessionSearchResult mirrors searchdb.SearchPage for transport: ranked
 // session hits plus the next pagination cursor.
 type SessionSearchResult struct {
-	Results    []db.SearchResult `json:"results"`
-	NextCursor int               `json:"next_cursor,omitempty"`
+	Results    []searchdb.SearchResult `json:"results"`
+	NextCursor int                     `json:"next_cursor,omitempty"`
 }
 
 // ContentSearchRequest is the transport-neutral content-search input.
@@ -271,9 +276,9 @@ type RecallFilter struct {
 
 // RecallList mirrors GET /api/v1/recall/entries.
 type RecallList struct {
-	NextCursor    string            `json:"next_cursor,omitempty"`
-	RecallEntries []db.RecallResult `json:"entries"`
-	TrustedOnly   bool              `json:"trusted_only"`
+	NextCursor    string                  `json:"next_cursor,omitempty"`
+	RecallEntries []recalldb.RecallResult `json:"entries"`
+	TrustedOnly   bool                    `json:"trusted_only"`
 }
 
 // RecallQuery mirrors POST /api/v1/recall/query.
@@ -308,16 +313,16 @@ type RecallQuery struct {
 
 // RecallQueryResult mirrors POST /api/v1/recall/query response.
 type RecallQueryResult struct {
-	Mode           string              `json:"mode"`
-	QueryID        string              `json:"query_id"`
-	MissReason     string              `json:"miss_reason"`
-	RecallEntries  []db.RecallResult   `json:"entries"`
-	TrustedOnly    bool                `json:"trusted_only"`
-	Summary        *RecallQuerySummary `json:"summary,omitempty"`
-	Context        string              `json:"context,omitempty"`
-	ContextMeta    *RecallContextMeta  `json:"context_meta,omitempty"`
-	ContextEntries []db.RecallResult   `json:"context_entries,omitempty"`
-	ContextSummary *RecallQuerySummary `json:"context_summary,omitempty"`
+	Mode           string                  `json:"mode"`
+	QueryID        string                  `json:"query_id"`
+	MissReason     string                  `json:"miss_reason"`
+	RecallEntries  []recalldb.RecallResult `json:"entries"`
+	TrustedOnly    bool                    `json:"trusted_only"`
+	Summary        *RecallQuerySummary     `json:"summary,omitempty"`
+	Context        string                  `json:"context,omitempty"`
+	ContextMeta    *RecallContextMeta      `json:"context_meta,omitempty"`
+	ContextEntries []recalldb.RecallResult `json:"context_entries,omitempty"`
+	ContextSummary *RecallQuerySummary     `json:"context_summary,omitempty"`
 }
 
 // RecallQuerySummary is aggregate metadata for auditing one recall query result.
@@ -442,10 +447,10 @@ func (d *SessionDetail) UnmarshalJSON(data []byte) error {
 
 // SessionList mirrors GET /api/v1/sessions.
 type SessionList struct {
-	ExclusionCounts *db.SessionExclusionCounts `json:"exclusion_counts,omitempty"`
-	Sessions        []db.Session               `json:"sessions"`
-	NextCursor      string                     `json:"next_cursor,omitempty"`
-	Total           int                        `json:"total"`
+	ExclusionCounts *listingdb.SessionExclusionCounts `json:"exclusion_counts,omitempty"`
+	Sessions        []db.Session                      `json:"sessions"`
+	NextCursor      string                            `json:"next_cursor,omitempty"`
+	Total           int                               `json:"total"`
 	// ModelsAvailable is set by servers that report session models, so an
 	// empty Models means none. Older servers omit it, and an empty Models
 	// from them means unknown.

@@ -16,7 +16,7 @@ import (
 
 // pgReplica is the PostgreSQL replica as this binary registers it: the
 // storage.Replica contract from internal/postgres plus the PostgreSQL-only
-// HTTP capabilities `pg serve` adds on top of db.Store.
+// HTTP capabilities `pg serve` adds on top of archivedb.Store.
 type pgReplica struct {
 	postgres.Backend
 }

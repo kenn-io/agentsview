@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // firstImportWaveSize is how many sources a first import scans before it
@@ -37,30 +39,29 @@ func (e *Engine) syncNewest(ctx context.Context, onProgress ProgressFunc, onWrit
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
 	ctx = context.WithValue(ctx, firstImportContextKey{}, wave)
-	return e.syncAllLocked(ctx, onProgress, time.Time{}, nil, syncWriteFirstImport, false, false)
+	return e.syncAllLocked(ctx, onProgress, time.Time{}, nil, sessionwrite.ModeFirstImport, false, false)
 }
 
 // RunFirstImport publishes recent sessions before completing startup reconciliation.
-// Tool text remains searchable by scan until the background index build finishes.
+// Text remains searchable by scan until the background index build finishes.
 func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (SyncStats, bool, error) {
-	pending, err := e.db.GetSyncState(ctx, FirstImportPendingKey)
+	pending, err := e.writer.DB.GetSyncState(ctx, FirstImportPendingKey)
 	if err != nil {
 		return SyncStats{}, false, err
 	}
 	// The marker can outlive the index build, so a built index is never dropped.
-	if pending == "" || !e.db.ToolIndexReady(ctx) {
-		if err := e.db.SetSyncState(ctx, FirstImportPendingKey, "1"); err != nil {
+	if pending == "" || !e.writer.DB.ToolIndexReady(ctx) {
+		if err := e.writer.DB.SetSyncState(ctx, FirstImportPendingKey, "1"); err != nil {
 			return SyncStats{}, false, err
 		}
-		if err := e.db.DropToolIndex(ctx); err != nil {
-			log.Printf("first import: defer tool indexing: %v", err)
-		} else {
-			defer func() {
-				if err := e.db.QueueToolIndexRepair(context.WithoutCancel(ctx)); err != nil {
-					log.Printf("first import: queue tool index repair: %v", err)
-				}
-			}()
+		if err := e.writer.DB.SuspendImportIndexes(ctx); err != nil {
+			log.Printf("first import: defer text indexing: %v", err)
 		}
+		defer func() {
+			if err := e.writer.DB.ResumeImportIndexes(context.WithoutCancel(ctx)); err != nil {
+				log.Printf("first import: queue index build: %v", err)
+			}
+		}()
 	}
 	refresh := make(chan struct{}, 1)
 	done := make(chan struct{})
@@ -158,25 +159,25 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 	for _, agent := range []parser.AgentType{
 		parser.AgentWarp, parser.AgentForge, parser.AgentPiebald,
 		parser.AgentZCode, parser.AgentGoose, parser.AgentCrush,
-		parser.AgentFreebuffDesktop,
+		parser.AgentFreebuffDesktop, parser.AgentAlma,
 	} {
 		var roots []string
-		for _, root := range e.sources().agentDirs[agent] {
+		for _, root := range e.writer.Sources().AgentDirs[agent] {
 			if root != "" && scope.includes(root) {
 				roots = append(roots, root)
 			}
 		}
-		factory := e.sources().providerFactories[agent]
+		factory := e.writer.Sources().ProviderFactories[agent]
 		if len(roots) == 0 || factory == nil {
 			continue
 		}
-		provider := factory.NewProvider(parser.ProviderConfig{Roots: roots, Machine: e.machine, SourceMachines: e.sources().sourceMachines[agent]})
+		provider := factory.NewProvider(parser.ProviderConfig{Roots: roots, Machine: e.writer.Machine, SourceMachines: e.writer.Sources().SourceMachines[agent]})
 		discoverer, ok := provider.(parser.StreamingDiscoverer)
 		if !ok || provider.Capabilities().Source.StreamingDiscovery != parser.CapabilitySupported {
 			continue
 		}
 		err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
-			visit(parser.DiscoveredFile{Agent: agent, Path: providerDiscoveredPath(source), ProviderSource: &source, ProviderProcess: true})
+			visit(parser.DiscoveredFile{Agent: agent, Path: sourcefile.ProviderDiscoveredPath(source), ProviderSource: &source, ProviderProcess: true})
 			return ctx.Err()
 		})
 		if done != nil {

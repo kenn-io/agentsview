@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
@@ -49,7 +51,7 @@ const (
 	subagentNaiveOutput = 2100
 )
 
-func seedSubagentUsageFixture(t *testing.T, d *db.DB) {
+func seedSubagentUsageFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
@@ -78,7 +80,7 @@ func seedSubagentUsageFixture(t *testing.T, d *db.DB) {
 }
 
 func seedSubagentSession(
-	t *testing.T, d *db.DB, id string, parentID *string,
+	t *testing.T, d *archivedb.DB, id string, parentID *string,
 	relationship string, outputTokens int,
 ) {
 	t.Helper()
@@ -533,6 +535,17 @@ func TestSessionUsageWithSubagentsDeductsStreamingSnapshotsOnce(t *testing.T) {
 	assert.Equal(t, 800, got.TotalOutputTokens,
 		"combined output keeps the complete snapshot, output-only tokens, "+
 			"and child output without deducting the partial snapshot twice")
+
+	// A reparse removes the partial snapshot from the parent total.
+	// The 200 tokens without a usage row must still survive the rollup.
+	_, err = d.Writer().Exec(ctx,
+		`UPDATE sessions SET total_output_tokens=700, data_version=? WHERE id=?`,
+		db.CurrentDataVersion(), parentID)
+	require.NoError(t, err)
+	got, err = service.SessionUsageWithSubagents(ctx, d, parentID, true)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, 800, got.TotalOutputTokens)
 }
 
 // TestSessionUsageWithSubagentsIsQueriedFromTheChildToo pins that a subagent
@@ -560,7 +573,7 @@ func TestSubagentRollupLeavesDayAggregatesUnchanged(t *testing.T) {
 	ctx := t.Context()
 	seedSubagentUsageFixture(t, d)
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     subagentUsageDay,
 		To:       subagentUsageDay,
 		Timezone: "UTC",
@@ -683,7 +696,7 @@ func TestSessionUsageWithSubagentsSumsCaptureCoverage(t *testing.T) {
 
 // planLookups counts plan usage reads by session.
 type planLookups struct {
-	db.Store
+	archivedb.Store
 	ids []string
 }
 

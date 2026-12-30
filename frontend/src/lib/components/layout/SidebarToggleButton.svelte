@@ -1,10 +1,7 @@
 <script lang="ts">
   import { IconButton } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
-  import {
-    PanelLeftCloseIcon,
-    PanelLeftOpenIcon,
-  } from "../../icons.js";
+  import { PanelLeftCloseIcon, PanelLeftOpenIcon } from "../../icons.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { toggleSidebarWithFocus } from "../../utils/sidebar-toggle.js";
 
@@ -14,11 +11,7 @@
 
   let { placement }: Props = $props();
 
-  const label = $derived(
-    ui.sidebarOpen
-      ? m.nav_close_sidebar()
-      : m.nav_open_sidebar(),
-  );
+  const label = $derived(ui.sidebarOpen ? m.nav_close_sidebar() : m.nav_open_sidebar());
 </script>
 
 <IconButton

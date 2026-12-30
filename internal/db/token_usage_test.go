@@ -1,6 +1,6 @@
 // ABOUTME: Tests for token usage storage in sessions and messages.
 // ABOUTME: Verifies migration, insert, and retrieval of token fields.
-package db
+package db_test
 
 import (
 	"encoding/json/jsontext"
@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestMigrationIdempotent(t *testing.T) {
@@ -16,24 +18,24 @@ func TestMigrationIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
-	d1, err := Open(t.Context(), path)
+	d1, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "first open")
 	d1.Close()
 
 	// Re-open should not fail even though columns already exist.
-	d2, err := Open(t.Context(), path)
+	d2, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "second open")
 	d2.Close()
 }
 
 func TestInsertAndGetMessagesTokenUsage(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d, "s1", "proj")
 
-	msgs := []Message{
+	msgs := []db.Message{
 		{
 			SessionID:        "s1",
 			Ordinal:          0,
@@ -61,7 +63,7 @@ func TestInsertAndGetMessagesTokenUsage(t *testing.T) {
 			HasOutputTokens:  true,
 		},
 	}
-	insertMessages(t, d, msgs...)
+	coretest.InsertMessages(t, d, msgs...)
 
 	got, err := d.GetMessages(ctx, "s1", 0, 100, true)
 	require.NoError(t, err, "GetMessages")
@@ -85,11 +87,11 @@ func TestInsertAndGetMessagesTokenUsage(t *testing.T) {
 
 func TestGetAllMessagesTokenUsage(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "assistant",
@@ -112,10 +114,10 @@ func TestGetAllMessagesTokenUsage(t *testing.T) {
 
 func TestGetMessageByOrdinalTokenUsage(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "user",
@@ -138,14 +140,14 @@ func TestGetMessageByOrdinalTokenUsage(t *testing.T) {
 
 func TestUpsertSessionTokenUsage(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	s := Session{
+	s := db.Session{
 		ID:                   "s1",
 		Project:              "proj",
-		Machine:              defaultMachine,
-		Agent:                defaultAgent,
+		Machine:              coretest.DefaultMachine,
+		Agent:                coretest.DefaultAgent,
 		MessageCount:         5,
 		TotalOutputTokens:    2000,
 		PeakContextTokens:    8000,
@@ -177,11 +179,11 @@ func TestUpsertSessionTokenUsage(t *testing.T) {
 
 func TestSessionTokenUsageDefaultsToZero(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
 	// Insert session without setting token fields.
-	insertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d, "s1", "proj")
 
 	got, err := d.GetSession(ctx, "s1")
 	require.NoError(t, err, "GetSession")
@@ -194,12 +196,12 @@ func TestSessionTokenUsageDefaultsToZero(t *testing.T) {
 
 func TestMessageTokenUsageDefaultsToZero(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "proj")
+	coretest.InsertSession(t, d, "s1", "proj")
 	// Insert message without setting token fields.
-	insertMessages(t, d, userMsg("s1", 0, "hello"))
+	coretest.InsertMessages(t, d, coretest.UserMsg("s1", 0, "hello"))
 
 	got, err := d.GetMessages(ctx, "s1", 0, 100, true)
 	require.NoError(t, err, "GetMessages")
@@ -214,14 +216,14 @@ func TestMessageTokenUsageDefaultsToZero(t *testing.T) {
 
 func TestGetSessionFullTokenUsage(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	s := Session{
+	s := db.Session{
 		ID:                "s1",
 		Project:           "proj",
-		Machine:           defaultMachine,
-		Agent:             defaultAgent,
+		Machine:           coretest.DefaultMachine,
+		Agent:             coretest.DefaultAgent,
 		MessageCount:      1,
 		TotalOutputTokens: 600,
 		PeakContextTokens: 4000,
@@ -237,11 +239,11 @@ func TestGetSessionFullTokenUsage(t *testing.T) {
 
 func TestReplaceSessionMessagesTokenUsage(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "user",
@@ -251,7 +253,7 @@ func TestReplaceSessionMessagesTokenUsage(t *testing.T) {
 	})
 
 	// Replace with new messages that have different token values.
-	newMsgs := []Message{{
+	newMsgs := []db.Message{{
 		SessionID:        "s1",
 		Ordinal:          0,
 		Role:             "user",
@@ -280,39 +282,11 @@ func TestReplaceSessionMessagesTokenUsage(t *testing.T) {
 	assert.True(t, got[0].HasOutputTokens, "HasOutputTokens")
 }
 
-func TestListSessionsTokenUsage(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-
-	s := Session{
-		ID:                   "s1",
-		Project:              "proj",
-		Machine:              defaultMachine,
-		Agent:                defaultAgent,
-		MessageCount:         2,
-		TotalOutputTokens:    222,
-		PeakContextTokens:    5000,
-		HasTotalOutputTokens: true,
-		HasPeakContextTokens: true,
-	}
-	require.NoError(t, d.UpsertSession(ctx, s), "upsert")
-
-	page, err := d.ListSessions(ctx, SessionFilter{})
-	require.NoError(t, err, "ListSessions")
-	require.Len(t, page.Sessions, 1)
-	got := page.Sessions[0]
-	assert.Equal(t, 222, got.TotalOutputTokens, "TotalOutputTokens")
-	assert.Equal(t, 5000, got.PeakContextTokens, "PeakContextTokens")
-	assert.True(t, got.HasTotalOutputTokens, "HasTotalOutputTokens")
-	assert.True(t, got.HasPeakContextTokens, "HasPeakContextTokens")
-}
-
 func TestIncrementalUpdatePreservesTokenTotals(t *testing.T) {
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	s := Session{
+	s := db.Session{
 		ID:                   "inc-tokens",
 		Project:              "proj",
 		Machine:              "test",

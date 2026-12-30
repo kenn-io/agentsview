@@ -6,17 +6,18 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
 type queuedArtifactExportStore interface {
-	PendingArtifactExports(context.Context, int) ([]db.ArtifactExportQueueItem, error)
+	PendingArtifactExports(context.Context, int) ([]artifactdb.ArtifactExportQueueItem, error)
 	GetSessionFull(context.Context, string) (*db.Session, error)
 	GetAllMessages(context.Context, string) ([]db.Message, error)
 	GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
 }
 
 type queuedArtifactExport struct {
-	Item        db.ArtifactExportQueueItem
+	Item        artifactdb.ArtifactExportQueueItem
 	Session     *db.Session
 	Messages    []db.Message
 	UsageEvents []db.UsageEvent

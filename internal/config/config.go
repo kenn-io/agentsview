@@ -39,6 +39,7 @@ import (
 	"go.kenn.io/kit/configedit"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 	"go.kenn.io/kit/fsname"
 )
 
@@ -502,7 +503,7 @@ func normalizedEmbeddingsServers(
 		}
 		s.cpuFill = !batchSet && !concurrencySet && !s.OllamaCPUFallback &&
 			meta.IsDefined("vector", "embeddings", "servers", name) &&
-			isLoopbackOllamaEndpoint(s.Endpoint)
+			IsLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
 		}
@@ -520,10 +521,10 @@ func IsOllamaDefaultPort(endpoint string) bool {
 	return err == nil && u.Port() == "11434"
 }
 
-// isLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
+// IsLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
 // Ollama's default port. Hosts match case-insensitively with one optional
 // trailing dot.
-func isLoopbackOllamaEndpoint(endpoint string) bool {
+func IsLoopbackOllamaEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil || !IsOllamaDefaultPort(endpoint) {
 		return false
@@ -1249,8 +1250,6 @@ func (a ArchiveContent) UsageOnly() bool {
 // The SSH transport takes no URL or Token and uses Destination, or Host when
 // Destination is empty, as the ssh destination. A zero/empty Interval disables
 // periodic remote sync for this host.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type RemoteHost struct {
 	Host      string          `toml:"host" json:"host"`
 	Transport RemoteTransport `toml:"transport,omitempty" json:"transport,omitempty"`
@@ -1569,18 +1568,6 @@ func (c Config) ResolveDirs(agent parser.AgentType) []string {
 	return c.ConfiguredDirs(agent)
 }
 
-// LocalProviderFactories returns the provider set used for local filesystem
-// ingestion. Remote import and export deliberately use the full registry.
-func (c Config) LocalProviderFactories() []parser.ProviderFactory {
-	factories := parser.ProviderFactories()
-	for i, factory := range factories {
-		factories[i] = parser.ConfigureProviderFactory(factory, c.ProviderMetadata[factory.Definition().Type])
-	}
-	return slices.DeleteFunc(factories, func(factory parser.ProviderFactory) bool {
-		return c.AgentDisabled(factory.Definition().Type)
-	})
-}
-
 func NormalizeDisabledAgents(
 	values []string,
 ) ([]parser.AgentType, error) {
@@ -1785,6 +1772,23 @@ func (l Loader) Default() (Config, error) {
 		if def.Type == parser.AgentEvener {
 			if stateHome := l.env.Get("XDG_STATE_HOME"); filepath.IsAbs(stateHome) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
+			}
+		}
+		// Alma's folder follows XDG_CONFIG_HOME on Linux and APPDATA on
+		// Windows, as Electron's does. On macOS this is already the default.
+		if def.Type == parser.AgentAlma {
+			if configDir, err := l.env.ConfigDir(); err == nil && filepath.IsAbs(configDir) {
+				standard := ".config/alma"
+				if runtime.GOOS == "windows" {
+					standard = "AppData/Roaming/alma"
+				}
+				if i := slices.Index(def.DefaultDirs, standard); i >= 0 && runtime.GOOS != "darwin" {
+					dirs[i] = filepath.Join(configDir, "alma")
+				}
+			}
+			// The server without a desktop app keeps its data here instead.
+			if dataHome := l.env.Get("XDG_DATA_HOME"); filepath.IsAbs(dataHome) {
+				dirs[slices.Index(def.DefaultDirs, ".local/share/alma")] = filepath.Join(dataHome, "alma")
 			}
 		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
@@ -2196,6 +2200,10 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 	}
 	if envSet {
 		c.RawSync.Hosted = envHosted
+	}
+	// The variable only opts out, so it cannot undo an opt-out in the file.
+	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v == "1" || v == "true" {
+		c.DisableUpdateCheck = true
 	}
 	return nil
 }
@@ -3065,6 +3073,12 @@ func (c *Config) writeConfigValue(key string, value any) error {
 
 // editConfig runs under the caller's config lock.
 func (c *Config) editConfig(change func(map[string]any) error) error {
+	return c.editConfigFile(false, change)
+}
+
+// A new inline secret must be private from the moment the file is replaced,
+// even if the previous config was readable by other users.
+func (c *Config) editConfigFile(private bool, change func(map[string]any) error) error {
 	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("reading config file: %w", err)
@@ -3073,7 +3087,12 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := writeConfigFileAtomically(c.configPath(), edited); err != nil {
+	if private {
+		err = atomicfile.WriteFile(c.configPath(), edited, atomicfile.WithFollowLink(), atomicfile.WithPrivate())
+	} else if !bytes.Equal(data, edited) {
+		err = writeConfigFileAtomically(c.configPath(), edited)
+	}
+	if err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
@@ -3203,9 +3222,6 @@ func (c *Config) loadEnv() {
 		"CURSOR_ADMIN_USER_ID",
 	); v != "" {
 		c.CursorAdminUserID = v
-	}
-	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v != "" {
-		c.DisableUpdateCheck = v == "1" || v == "true"
 	}
 	if v := c.env.Get("AGENTSVIEW_ARCHIVE_CONTENT"); v != "" {
 		if policy, err := ParseArchiveContent(v); err == nil {
@@ -3515,6 +3531,69 @@ func finalize(cfg *Config) error {
 	return cfg.validateSections()
 }
 
+func (c *Config) hasReplicaTarget(requireVectorPush bool) (bool, error) {
+	pg, err := c.ResolvePGTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range pg {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
+			return true, nil
+		}
+	}
+	ch, err := c.ResolveClickHouseTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range ch {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// CanMigrateStockOllama excludes explicit choices, including the "default" server
+// written by embeddings switch. A manual index can't rebuild on its own.
+func (c *Config) CanMigrateStockOllama() bool {
+	e := c.Vector.Embeddings
+	if !c.Vector.Enabled || c.DeploymentEmbeddings != nil || !isNomicModel(e.Model) || len(e.Servers) != 1 {
+		return false
+	}
+	name, server, err := e.Server("")
+	if err != nil || (name == "default" && e.DefaultServer == "") || server.API != "" || server.APIKeyFile != "" || server.APIKeyEnv != "" || server.validate(name, e.ModelContextTokens) != nil || server.OllamaCPUFallback || !IsLoopbackOllamaEndpoint(server.Endpoint) {
+		return false
+	}
+	u, err := url.Parse(server.Endpoint)
+	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" {
+		return false
+	}
+	if e.Dimension != 768 || e.RequestDimensions || e.InputSuffix != "" ||
+		(e.QueryPrefix != "" && e.QueryPrefix != nomicQueryPrefix) || (e.DocumentPrefix != "" && e.DocumentPrefix != nomicDocumentPrefix) ||
+		(e.MaxInputChars != 8192 && e.MaxInputChars != nomicMaxInputChars) ||
+		(e.ModelContextTokens != 0 && e.ModelContextTokens != nomicModelContextTokens && e.ModelContextTokens != 32000) {
+		return false
+	}
+	auto := c.Vector.Embed
+	backstop, err := ParseBackstopInterval(auto.BackstopInterval)
+	if err != nil || (!auto.RunAfterSyncEnabled() && backstop == 0) {
+		return false
+	}
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		return false
+	}
+	replica, err := c.hasReplicaTarget(false)
+	return err == nil && !replica
+}
+
+// useInstalledGranite replaces the stock Ollama recipe after installation.
+func useInstalledGranite(embeddings map[string]any) {
+	info, _ := embedlocal.TextInfoFor(defaultModel)
+	embeddings["model"], embeddings["dimension"] = defaultModel, info.Dimensions
+	embeddings["max_input_chars"], embeddings["model_context_tokens"] = graniteMaxInputChars, info.MaxTokens
+	embeddings["query_prefix"], embeddings["document_prefix"] = info.QueryPrefix, info.DocumentPrefix
+}
+
 func (c *Config) resolveSessionSources() error {
 	type rootState struct {
 		dir     string
@@ -3641,9 +3720,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): %s keeps its sessions in the AgentsView data directory and takes no session_sources entry", entry, agent, agent))
 			continue
 		}
-		factory, hasFactory := parser.ProviderFactoryByType(agent)
-		if !hasFactory ||
-			factory.Capabilities().Source.DiscoverSources != parser.CapabilitySupported {
+		if parser.ProviderMigrationModes()[agent] == parser.ProviderMigrationImportOnly {
 			problems = append(problems,
 				fmt.Sprintf("entry %d (%s): session_sources requires a discoverable filesystem provider; %s is import-only", entry, agent, agent))
 			continue
@@ -5104,7 +5181,7 @@ func (c *Config) VectorExplicitlyDisabled() (bool, error) {
 
 // SharedVectorSetup returns an in-memory setup when the current settings
 // permit it: the named server when one is given, else the built-in server.
-func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, error) {
+func (c *Config) SharedVectorSetup(named *embedlocal.Server, turnOn bool) (Config, bool, error) {
 	var candidate Config
 	eligible := false
 	err := c.withConfigLock(func() error {
@@ -5112,11 +5189,11 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if err != nil {
 			return err
 		}
-		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel) {
+		if !turnOn && (c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel)) {
 			return nil
 		}
 		section, _ := existing["vector"].(map[string]any)
-		if enabled, ok := section["enabled"].(bool); ok && !enabled {
+		if enabled, ok := section["enabled"].(bool); !turnOn && ok && !enabled {
 			return nil
 		}
 		embeddings, _ := section["embeddings"].(map[string]any)
@@ -5129,23 +5206,8 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
-		pg, err := c.ResolvePGTargets()
-		if err != nil {
+		if pushes, err := c.hasReplicaTarget(true); err != nil || pushes {
 			return err
-		}
-		for _, target := range pg {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
-		}
-		ch, err := c.ResolveClickHouseTargets()
-		if err != nil {
-			return err
-		}
-		for _, target := range ch {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
 		}
 		if named != nil {
 			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)
@@ -5175,6 +5237,30 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 	return candidate, eligible, err
 }
 
+// SetVectorDisabled saves an explicit opt-out or removes it to follow the shared choice.
+func (c *Config) SetVectorDisabled(disabled bool) error {
+	return c.withConfigLock(func() error {
+		if !disabled {
+			// Don't overwrite a saved on choice made during setup.
+			off, err := c.VectorExplicitlyDisabled()
+			if err != nil || !off {
+				return err
+			}
+		}
+		existing, _, err := c.vectorSetupCandidate(func(section map[string]any) {
+			if disabled {
+				section["enabled"] = false
+			} else {
+				delete(section, "enabled")
+			}
+		})
+		if err != nil {
+			return err
+		}
+		return c.writeConfigValue("vector", existing["vector"])
+	})
+}
+
 // SaveVectorSetup records the selected action while keeping omitted defaults omitted.
 func (c *Config) SaveVectorSetup() error {
 	return c.withConfigLock(func() error {
@@ -5183,6 +5269,45 @@ func (c *Config) SaveVectorSetup() error {
 			return err
 		}
 		return c.writeConfigValue("vector", existing["vector"])
+	})
+}
+
+// SaveInstalledGranite moves this config and the saved one from stock Ollama to
+// the installed Granite model. It refuses if the saved setup is no longer stock.
+func (c *Config) SaveInstalledGranite() error {
+	if err := c.migrateJSONToTOML(); err != nil {
+		return err
+	}
+	return c.withConfigLock(func() error {
+		disabled, err := c.VectorExplicitlyDisabled()
+		if err != nil {
+			return err
+		}
+		existing, saved, err := c.vectorSetupCandidate(nil)
+		if err != nil {
+			return err
+		}
+		if disabled || !saved.CanMigrateStockOllama() {
+			return errors.New("the saved embeddings setup is no longer stock Ollama")
+		}
+		section := existing["vector"].(map[string]any)
+		embeddings, _ := section["embeddings"].(map[string]any)
+		servers, _ := embeddings["servers"].(map[string]any)
+		server, ok := servers[saved.Vector.Embeddings.ResolvedDefaultServer()].(map[string]any)
+		if !ok {
+			return errors.New("missing saved Ollama server table")
+		}
+		delete(server, "endpoint")
+		server["local"] = true
+		useInstalledGranite(embeddings)
+		if err := c.writeConfigValue("vector", section); err != nil {
+			return err
+		}
+		_, saved, err = c.vectorSetupCandidate(nil)
+		if err == nil {
+			c.Vector.Embeddings = saved.Vector.Embeddings
+		}
+		return err
 	})
 }
 

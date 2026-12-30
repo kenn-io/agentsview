@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { paraglideVitePlugin } from "@inlang/paraglide-js";
+import { themeFirstPaint } from "@kenn-io/kit-ui/vite";
 
 function gitCommit(): string {
   try {
@@ -220,6 +221,7 @@ export default defineConfig(({ command }) => {
       exclude: ["@kenn-io/kit-ui"],
     },
     plugins: [
+      themeFirstPaint({ storageKey: "theme" }),
       {
         // Hide the page until its stylesheets and fonts load. The script must
         // run before any stylesheet, and the charset must stay first.

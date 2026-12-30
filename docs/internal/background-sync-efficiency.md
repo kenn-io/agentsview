@@ -2,18 +2,17 @@
 
 This document records the runtime and cost-model contracts that keep active
 session writers from turning into unbounded background work. The implementation
-lives primarily in `internal/sync/watcher.go`,
-`internal/parser/codex_cursor.go`, and the provider incremental path in
-`internal/sync/engine_incremental.go`.
+lives primarily in `internal/filewatch/watcher.go`,
+`internal/parser/codex_cursor_state.go`, and the provider incremental path in
+`internal/sync/sourcefile/incremental.go`.
 
 ## Startup memory
 
-Incremental startup sync runs in the daemon so active-session reads can refresh
-while it catches up. It shares the daemon's Go soft memory limit, which defaults
-to 4 GiB and can be set with `GOMEMLIMIT`; SQLite allocations through cgo sit
-outside that limit. Rebuilds and scoped upgrades retain the separate worker
-path, which returns its memory to the operating system on exit. If the scoped
-upgrade worker cannot start, the daemon falls back to an in-process sync.
+Incremental startup sync and scoped upgrades run in the daemon so new and
+changed sessions can sync while older sessions catch up. They share the
+daemon's Go soft memory limit, which defaults to 4 GiB and can be set with
+`GOMEMLIMIT`; SQLite allocations through cgo sit outside that limit. Full
+rebuilds run in a separate worker that returns its memory on exit.
 Startup signal backfill holds the sync lock for one session at a time.
 
 ## Watcher runtime contract
@@ -68,11 +67,11 @@ Startup signal backfill holds the sync lock for one session at a time.
   `finishLocalSync`, after any remote hosts, as it does after a manual full
   pass, so their retry delay does not apply. It runs the full pass instead
   before startup opens watcher delivery, without daemon ingestion
-  (`--no-sync`), when an enabled source is an `s3://` root, for an archive that
-  needs a rebuild, and after a settings reload changes the session sources until
-  a full pass that started later completes. A replacement watcher sees only
-  later changes, so only that pass reads history already under a new root.
-  `--rescan` asks for the full pass.
+  (`--no-sync`), when an enabled source is an `s3://` root, for an archive
+  that needs a rebuild, and after a settings reload changes the session
+  sources until a full pass that started later completes. A replacement watcher
+  sees only later changes, so only that pass reads history already under a new
+  root. `--rescan` asks for the full pass.
 - The live-activity poller and the unwatched-root poller follow the same pace
   through the daemon's collection gap: their own interval while a hold is
   active, the background interval otherwise, and no polling during an idle
@@ -189,8 +188,8 @@ stat-trust gate so the provider's full-source fingerprint verifies content and
 repairs same-stat in-place rewrites that append-trust would otherwise keep
 stale.
 
-- `BenchmarkCodexIncrementalCursor` in `internal/parser` compares cold prefix
-  reconstruction with the exact warm cursor. It is diagnostic because
+- `BenchmarkCodexIncrementalCursor` in `internal/parser/codex` compares cold
+  prefix reconstruction with the exact warm cursor. It is diagnostic because
   `internal/parser` is not in `BENCH_GATE_PACKAGES`.
 - `BenchmarkCodexCheckpointAppendResume` in `internal/sync` measures the
   checkpoint-resumed append's source pipeline (checkpoint gate, seeded tail
@@ -217,7 +216,7 @@ instead of discarding it. Before this, a daemon-delegated push always ran an
 unscoped sync first, rediscovering every configured session provider and walking
 the existing archive even when only a few sessions changed.
 
-- `WatchBatchAccumulator` (`internal/sync/watch_batch_accumulator.go`) coalesces
+- `WatchBatchAccumulator` (`internal/filewatch/batch_accumulator.go`) coalesces
   public watcher work — paths, renames, reconciliation roots, `LostEvents`,
   and `FullSync` — under the same entry-count and byte bounds as the watcher
   itself. Backend lifecycle tokens never enter the accumulated or transported
@@ -284,15 +283,15 @@ for the user-facing contract.
 ## Gemini zero-session fast path
 
 Both slice-based (`geminiSourceSet.discoverRoot`) and streaming Gemini discovery
-in `internal/parser/gemini_provider.go` enumerate session file paths under a
-root before resolving project metadata, and return immediately when no session
-file is found. An existing Gemini root, project metadata, or project directory
-without a matching session file therefore costs no `projects.json` hash, no
-missing-Git-root resolution, and no sibling-worktree scan. When sessions do
-exist, the project map is still built once per root (or lazy discovery map) and
-reused for every source in that pass; no persistent cross-sync cache is added,
-since correct invalidation would span project metadata, repository layout, and
-worktree changes.
+in `internal/parser/gemini/gemini_provider.go` enumerate session file paths
+under a root before resolving project metadata, and return immediately when no
+session file is found. An existing Gemini root, project metadata, or project
+directory without a matching session file therefore costs no `projects.json`
+hash, no missing-Git-root resolution, and no sibling-worktree scan. When
+sessions do exist, the project map is still built once per root (or lazy
+discovery map) and reused for every source in that pass; no persistent
+cross-sync cache is added, since correct invalidation would span project
+metadata, repository layout, and worktree changes.
 
 ## Adding a cardinality-scaling regression
 

@@ -3,38 +3,32 @@ package sync
 import (
 	"context"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type (
-	liveInboxKey struct{}
 	liveDrainKey struct{}
 	noHandoffKey struct{}
 )
 
-// signalLive wakes the pass holding the engine lock, if a callback bound one.
-func (s *watchEventSink) signalLive() {
-	if wake := s.liveWake.Load(); wake != nil {
-		(*wake)()
-	}
-}
-
 // liveDrain is one callback's view of the watcher's pending paths: errors from paths it ran on
 // behalf of the watcher belong to that callback's result.
 type liveDrain struct {
-	sink *watchEventSink
+	sink *filewatch.EventSink
 	err  error
 }
 
 // bindLiveDrain connects the callback's engine lock to the watcher's pending
 // paths. It returns nil when the callback has none.
 func (e *Engine) bindLiveDrain(ctx context.Context) (context.Context, *liveDrain) {
-	sink, _ := ctx.Value(liveInboxKey{}).(*watchEventSink)
+	sink := filewatch.LiveInboxFrom(ctx)
 	if sink == nil {
 		return ctx, nil
 	}
-	wake := e.syncMu.signalLive
-	sink.liveWake.Store(&wake)
+	sink.BindWake(e.syncMu.signalLive)
 	drain := &liveDrain{sink: sink}
 	return context.WithValue(ctx, liveDrainKey{}, drain), drain
 }
@@ -47,32 +41,32 @@ func (e *Engine) drainLivePaths(ctx context.Context, suspend func()) bool {
 	if drain == nil {
 		return false
 	}
-	work := drain.sink.takeFlushLive()
-	var batch WatchBatch
+	work := drain.sink.TakeFlush()
+	var batch filewatch.WatchBatch
 	if work != nil {
-		batch = work.batch
+		batch = work.Batch
 	} else {
 		var ok bool
-		batch, ok = drain.sink.takeReleasedPaths()
+		batch, ok = drain.sink.TakeReleasedPaths()
 		if !ok {
 			return false
 		}
 	}
 	suspend()
-	parser.ResetClaudeSubagentIndex(ctx)
+	claude.ResetClaudeSubagentIndex(ctx)
 	parser.ResetReconciliationCache(ctx)
 	ctx = context.WithValue(context.WithValue(ctx, noHandoffKey{}, true), passGateKey{}, (*passGate)(nil))
 	ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, (*reconciliationBaselineTracker)(nil))
-	ctx = context.WithValue(ctx, reconciliationMetricsContextKey{}, (*reconciliationRuntimeMetrics)(nil))
+	ctx = context.WithValue(ctx, sessionwrite.ReconciliationMetricsContextKey{}, (*sessionwrite.ReconciliationRuntimeMetrics)(nil))
 	_, changed, err := e.applyWatchBatchLocked(ctx, batch, nil, nil)
 	if err != nil {
-		if _, ok := callbackRetryBatch(err); !ok {
-			err = &watchBatchApplyError{cause: err, retry: batch}
+		if _, ok := filewatch.RetryBatch(err); !ok {
+			err = &filewatch.BatchError{Cause: err, Retry: batch}
 		}
 		drain.err = composeWatchBatchErrors(drain.err, err)
 	}
 	if work != nil {
-		work.done <- err
+		work.Done <- err
 	}
 	if changed {
 		e.emit("sessions")

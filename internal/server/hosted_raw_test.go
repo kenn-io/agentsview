@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
@@ -22,11 +23,11 @@ func TestHostedReadOnlyServerCapabilitiesAndGuards(t *testing.T) {
 	ctx := t.Context()
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "sessions.db")
-	w, err := db.Open(ctx, dbPath)
+	w, err := archivedb.Wrap(db.Open(ctx, dbPath))
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
 
-	ro, err := db.OpenReadOnly(ctx, dbPath)
+	ro, err := archivedb.Wrap(db.OpenReadOnly(ctx, dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ro.Close()) })
 

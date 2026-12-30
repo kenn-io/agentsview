@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -36,7 +37,7 @@ func TestStoreAnalyticsReads(t *testing.T) {
 	t.Run("activity_day_buckets", func(t *testing.T) {
 		activity, err := store.GetAnalyticsActivity(ctx, filter, "day")
 		require.NoError(t, err)
-		byDate := map[string]db.ActivityEntry{}
+		byDate := map[string]analyticsdb.ActivityEntry{}
 		for _, entry := range activity.Series {
 			byDate[entry.Date] = entry
 		}
@@ -102,7 +103,7 @@ func TestStoreAnalyticsReads(t *testing.T) {
 	})
 
 	t.Run("trends_term_clickhouse", func(t *testing.T) {
-		terms, err := db.ParseTrendTerms([]string{"clickhouse"})
+		terms, err := analyticsdb.ParseTrendTerms([]string{"clickhouse"})
 		require.NoError(t, err)
 		trends, err := store.GetTrendsTerms(ctx, filter, terms, "week")
 		require.NoError(t, err)
@@ -303,7 +304,7 @@ func TestTrendsTermsSessionWindowParity(t *testing.T) {
 	}
 	_, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
-	terms, err := db.ParseTrendTerms([]string{"seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err)
 	for _, tc := range cases {
 		t.Run(tc.Project, func(t *testing.T) {

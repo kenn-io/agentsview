@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
@@ -44,7 +46,7 @@ func TestFormatImportSummaryRefusalReasons(t *testing.T) {
 }
 
 func TestImportViaRunningDaemon(t *testing.T) {
-	dir := testDataDir(t)
+	dir := clitest.DataDir(t)
 	ts := httptest.NewUnstartedServer(nil)
 	defer ts.Close()
 	addr := ts.Listener.Addr().(*net.TCPAddr)
@@ -52,7 +54,7 @@ func TestImportViaRunningDaemon(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(t.Context())) })
 	ts.Config.Handler = srv.Handler()
 	ts.Start()
-	writeDaemonRuntimeForTest(t, dir, addr.IP.String(), addr.Port, "test", false)
+	runtimetest.WriteDaemonRuntime(t, dir, addr.IP.String(), addr.Port, "test", false)
 	t.Chdir(t.TempDir())
 	require.ErrorContains(t, importSessions(t.Context(), ImportConfig{Type: "bad", Path: "."}), "unknown import type: bad")
 	var err error
@@ -64,7 +66,7 @@ func TestImportViaRunningDaemon(t *testing.T) {
 		if tc.html != "" {
 			require.NoError(t, os.WriteFile(filepath.Join(tc.path, "activity.html"), []byte(tc.html), 0o644))
 		}
-		output := captureStderr(t, func() { err = importSessions(t.Context(), ImportConfig{Type: tc.kind, Path: tc.path}) })
+		output := clitest.CaptureStderr(t, func() { err = importSessions(t.Context(), ImportConfig{Type: tc.kind, Path: tc.path}) })
 		if tc.want == "1 skipped" {
 			require.ErrorContains(t, err, "no admissible Prompted records")
 		} else {
@@ -74,7 +76,7 @@ func TestImportViaRunningDaemon(t *testing.T) {
 		assert.Contains(t, output, "Done: 1 processed ("+tc.want+")")
 	}
 	short := ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 1)}
-	output := captureStderr(t, func() { err = importSessions(t.Context(), short) })
+	output := clitest.CaptureStderr(t, func() { err = importSessions(t.Context(), short) })
 	require.ErrorContains(t, err, "import completed with 1 errors")
 	assert.Contains(t, output, "import: skipping claude-ai:replace-001: export has 1 messages, archive has 2")
 }
@@ -135,7 +137,7 @@ func TestImportViaDaemonFailureListsRefusals(t *testing.T) {
 	var body map[string]any
 	url := importEventServer(t, &body, "event: progress\ndata: "+stats+"\n\nevent: error\ndata: {\"error\":\"index failed\"}\n\n")
 	var got importer.ImportStats
-	output := captureStderr(t, func() {
+	output := clitest.CaptureStderr(t, func() {
 		got, err = importViaDaemon(t.Context(), url, "", ImportConfig{Type: "claude-ai", Path: t.TempDir()}, func(importer.ImportStats) {})
 	})
 	require.ErrorContains(t, err, "index failed")

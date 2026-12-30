@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -34,7 +35,7 @@ func TestDirectBackendHybridKeywordFallback(t *testing.T) {
 		{name: "empty", mode: "hybrid", optIn: true, pattern: "absent", empty: true, reason: "not set up", wantSetup: true},
 		{name: "no opt in", mode: "hybrid", wantErr: db.ErrSemanticUnavailable},
 		{name: "semantic", mode: "semantic", optIn: true, wantErr: db.ErrSemanticUnavailable},
-		{name: "transient", mode: "hybrid", optIn: true, cause: db.ErrSemanticTransient, wantErr: db.ErrSemanticTransient},
+		{name: "transient", mode: "hybrid", optIn: true, cause: fmt.Errorf("%w: offline; log /example:\nserver output", db.ErrSemanticTransient), reason: db.SemanticTransientReason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -74,7 +75,7 @@ func TestDirectBackendHybridKeywordFallback(t *testing.T) {
 }
 
 func TestHTTPBackendHybridKeywordFallback(t *testing.T) {
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store { seedSearchSession(t, d, "found", "project", "needle"); return d }))
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store { seedSearchSession(t, d, "found", "project", "needle"); return d }))
 	result, err := env.Backend("", false).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "needle", Mode: "hybrid", KeywordFallback: true})
 	require.NoError(t, err)
 	assert.Equal(t, "hybrid_keyword", result.EffectiveMode)

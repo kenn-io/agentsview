@@ -13,7 +13,11 @@ import (
 	dbpkg "go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestSyncSingleSessionZedUsesVirtualSourcePath(t *testing.T) {
@@ -74,7 +78,7 @@ func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
 	_, err = db.ExecContext(t.Context(), string(artifact))
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
-	provider, ok := parser.NewProvider(parser.AgentZed, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentZed, parser.ProviderConfig{
 		Roots: []string{zedDir}, Machine: "local",
 	})
 	require.True(t, ok)
@@ -89,7 +93,7 @@ func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
 
 	aiderDir := filepath.Join(root, "aider", "repo")
 	require.NoError(t, os.MkdirAll(aiderDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(aiderDir, parser.AiderHistoryFileName()),
+	require.NoError(t, os.WriteFile(filepath.Join(aiderDir, aider.AiderHistoryFileName()),
 		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"), 0o644))
 
 	database := dbtest.OpenTestDB(t)
@@ -253,7 +257,7 @@ func TestReconcileWatchRootsZedDeletedMemberTombstonesSession(t *testing.T) {
 		"a missing source must leave the archived session browsable")
 	archived, err := database.GetSessionFull(t.Context(), "zed:deleted-thread")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
 		"source loss must retain the archived transcript")
 	surviving, err := database.GetSession(t.Context(), "zed:surviving-thread")
@@ -314,7 +318,7 @@ func createZedThreadsDB(
 	t.Helper()
 
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
-	copySQLiteSchemaTemplate(
+	syncenv.CopySQLiteSchemaTemplate(
 		t, dbPath, "zed threads", &zedSchemaOnce,
 		&zedSchemaBytes, &errZedSchema,
 		zedThreadsTestSchema,
@@ -409,7 +413,7 @@ func TestZedEmptyDBPreservesSessions(t *testing.T) {
 
 				want := []string{"zed:first", "zed:last"}
 				for _, id := range want {
-					assertSessionMessageCount(t, database, id, 1)
+					syncenv.AssertSessionMessageCount(t, database, id, 1)
 					messages, err := database.GetMessages(t.Context(), id, 0, 1, true)
 					require.NoError(t, err)
 					require.Len(t, messages, 1)

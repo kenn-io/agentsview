@@ -43,9 +43,7 @@
   const progressPct = $derived(
     sync.progress
       ? sync.progress.sessions_total > 0
-        ? (sync.progress.sessions_done /
-            sync.progress.sessions_total) *
-          100
+        ? (sync.progress.sessions_done / sync.progress.sessions_total) * 100
         : 0
       : 0,
   );
@@ -53,38 +51,13 @@
 
 {#snippet actions()}
   {#if view === "confirm"}
-    <Button
-      label={m.resync_cancel()}
-      tone="neutral"
-      surface="outline"
-      onclick={close}
-    />
-    <Button
-      label={m.resync_start()}
-      tone="info"
-      surface="solid"
-      onclick={startResync}
-    />
+    <Button label={m.resync_cancel()} tone="neutral" surface="outline" onclick={close} />
+    <Button label={m.resync_start()} tone="info" surface="solid" onclick={startResync} />
   {:else if view === "done"}
-    <Button
-      label={m.resync_close_btn()}
-      tone="info"
-      surface="solid"
-      onclick={close}
-    />
+    <Button label={m.resync_close_btn()} tone="info" surface="solid" onclick={close} />
   {:else if view === "error"}
-    <Button
-      label={m.resync_retry()}
-      tone="info"
-      surface="solid"
-      onclick={startResync}
-    />
-    <Button
-      label={m.resync_close_btn()}
-      tone="neutral"
-      surface="outline"
-      onclick={close}
-    />
+    <Button label={m.resync_retry()} tone="info" surface="solid" onclick={startResync} />
+    <Button label={m.resync_close_btn()} tone="neutral" surface="outline" onclick={close} />
   {/if}
 {/snippet}
 
@@ -101,13 +74,15 @@
     <p class="confirm-text">
       {m.resync_confirm_text()}
     </p>
-
   {:else if view === "progress"}
     <div class="progress-view">
       <Spinner />
       <p class="progress-label">
         {#if sync.progress?.sessions_total}
-          {m.resync_syncing_progress({ done: sync.progress.sessions_done, total: sync.progress.sessions_total })}
+          {m.resync_syncing_progress({
+            done: sync.progress.sessions_done,
+            total: sync.progress.sessions_total,
+          })}
         {:else if sync.progress?.detail}
           {sync.progress.detail}
         {:else}
@@ -116,14 +91,10 @@
       </p>
       {#if sync.progress?.sessions_total}
         <div class="progress-bar-track">
-          <div
-            class="progress-bar-fill"
-            style="width: {progressPct}%"
-          ></div>
+          <div class="progress-bar-fill" style="width: {progressPct}%"></div>
         </div>
       {/if}
     </div>
-
   {:else if view === "done"}
     <div class="done-view">
       {#if sync.lastSyncStats}
@@ -137,7 +108,6 @@
         {/if}
       {/if}
     </div>
-
   {:else if view === "error"}
     <p class="modal-error-text">{errorMessage}</p>
   {/if}

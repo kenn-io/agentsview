@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -14,17 +13,16 @@ type patternSubject struct {
 	SubjectID   string `json:"subject_id"`
 }
 
-// Snapshot freezes the renderer input and usage at build time.
+// Snapshot freezes the renderer input at build time.
 type Snapshot struct {
 	friction.DigestSnapshot
 	counted                []patternSubject
 	Timezone, RulesVersion string
-	Spend                  *SpendSummary
-	ArchiveSpend           *db.FrictionArchiveSpendSummary
 }
 
-// snapshot_json is the canonical frozen input of a digest (spec §5.4). The
-// wire form stores USD as decimal strings so scale survives the round trip.
+// snapshot_json is the canonical frozen input of a digest (spec §5.4). Digests
+// built by earlier versions also hold spend and archive_spend members, which
+// decoding ignores.
 type snapshotWire struct {
 	Counted         []patternSubject    `json:"counted,omitempty"`
 	Date            string              `json:"date"`
@@ -32,8 +30,6 @@ type snapshotWire struct {
 	RulesVersion    string              `json:"rules_version"`
 	Signals         []signalWire        `json:"signals"`
 	P0Alerts        map[string][]string `json:"p0_alerts"`
-	Spend           *spendWire          `json:"spend"`
-	ArchiveSpend    *archiveWire        `json:"archive_spend"`
 	SessionsScanned int                 `json:"sessions_scanned"`
 	SessionsSkipped []string            `json:"sessions_skipped,omitempty"`
 }
@@ -58,90 +54,6 @@ type signalWire struct {
 	Seq         int    `json:"seq"`
 }
 
-type spendWire struct {
-	Total             *string           `json:"total"`
-	SessionsWithStats int               `json:"sessions_with_stats"`
-	SessionsWithCost  int               `json:"sessions_with_cost"`
-	InputTokens       uint64            `json:"input_tokens"`
-	OutputTokens      uint64            `json:"output_tokens"`
-	RoleCosts         map[string]string `json:"role_costs"`
-	ModelCosts        map[string]string `json:"model_costs"`
-}
-
-type periodWire struct {
-	Total  string            `json:"total"`
-	Days   int               `json:"days"`
-	Agents map[string]string `json:"agents"`
-	Models map[string]string `json:"models"`
-}
-
-type archiveWire struct {
-	Yesterday *periodWire `json:"yesterday"`
-	Week      periodWire  `json:"week"`
-	WeekFrom  string      `json:"week_from"`
-	WeekTo    string      `json:"week_to"`
-	Timezone  string      `json:"timezone"`
-}
-
-func usdStrings(m map[string]friction.USD) map[string]string {
-	out := make(map[string]string, len(m))
-	for k, v := range m {
-		out[k] = v.String()
-	}
-	return out
-}
-
-func parseUSDMap(m map[string]string) (map[string]friction.USD, error) {
-	out := make(map[string]friction.USD, len(m))
-	for k, v := range m {
-		u, err := friction.ParseUSD(v)
-		if err != nil {
-			return nil, fmt.Errorf("snapshot usd %q: %w", k, err)
-		}
-		out[k] = u
-	}
-	return out, nil
-}
-
-func usdPtrString(u *friction.USD) *string {
-	if u == nil {
-		return nil
-	}
-	s := u.String()
-	return &s
-}
-
-func parseUSDPtr(s *string) (*friction.USD, error) {
-	if s == nil {
-		return nil, nil
-	}
-	u, err := friction.ParseUSD(*s)
-	if err != nil {
-		return nil, err
-	}
-	return &u, nil
-}
-
-func periodToWire(p db.FrictionPeriodSpend) periodWire {
-	return periodWire{Total: p.Total.String(), Days: p.Days, Agents: usdStrings(p.Agents), Models: usdStrings(p.Models)}
-}
-
-func periodFromWire(w periodWire) (db.FrictionPeriodSpend, error) {
-	total, err := friction.ParseUSD(w.Total)
-	if err != nil {
-		return db.FrictionPeriodSpend{}, err
-	}
-	agents, err := parseUSDMap(w.Agents)
-	if err != nil {
-		return db.FrictionPeriodSpend{}, err
-	}
-	models, err := parseUSDMap(w.Models)
-	if err != nil {
-		return db.FrictionPeriodSpend{}, err
-	}
-	return db.FrictionPeriodSpend{Total: total, Days: w.Days, Agents: agents, Models: models}, nil
-}
-
 func EncodeSnapshot(s Snapshot) ([]byte, error) {
 	w := snapshotWire{
 		Date: s.Date, Timezone: s.Timezone, RulesVersion: s.RulesVersion,
@@ -161,22 +73,6 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 			sw.OccurredAt = sig.OccurredAt.UTC().Format(time.RFC3339Nano)
 		}
 		w.Signals = append(w.Signals, sw)
-	}
-	if s.Spend != nil {
-		w.Spend = &spendWire{
-			Total: usdPtrString(s.Spend.Total), SessionsWithStats: s.Spend.SessionsWithStats,
-			SessionsWithCost: s.Spend.SessionsWithCost, InputTokens: s.Spend.InputTokens,
-			OutputTokens: s.Spend.OutputTokens, RoleCosts: usdStrings(s.Spend.RoleCosts),
-			ModelCosts: usdStrings(s.Spend.ModelCosts),
-		}
-	}
-	if a := s.ArchiveSpend; a != nil {
-		aw := &archiveWire{Week: periodToWire(a.Week), WeekFrom: a.WeekFrom, WeekTo: a.WeekTo, Timezone: a.Timezone}
-		if a.Yesterday != nil {
-			y := periodToWire(*a.Yesterday)
-			aw.Yesterday = &y
-		}
-		w.ArchiveSpend = aw
 	}
 	b, err := json.Marshal(w, json.Deterministic(true))
 	if err != nil {
@@ -208,40 +104,6 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 			sig.OccurredAt = ts.UTC()
 		}
 		s.Signals = append(s.Signals, sig)
-	}
-	if sw := w.Spend; sw != nil {
-		total, err := parseUSDPtr(sw.Total)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		roles, err := parseUSDMap(sw.RoleCosts)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		models, err := parseUSDMap(sw.ModelCosts)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		s.Spend = &SpendSummary{
-			Total: total, SessionsWithStats: sw.SessionsWithStats,
-			SessionsWithCost: sw.SessionsWithCost, InputTokens: sw.InputTokens,
-			OutputTokens: sw.OutputTokens, RoleCosts: roles, ModelCosts: models,
-		}
-	}
-	if aw := w.ArchiveSpend; aw != nil {
-		week, err := periodFromWire(aw.Week)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		a := &db.FrictionArchiveSpendSummary{Week: week, WeekFrom: aw.WeekFrom, WeekTo: aw.WeekTo, Timezone: aw.Timezone}
-		if aw.Yesterday != nil {
-			y, err := periodFromWire(*aw.Yesterday)
-			if err != nil {
-				return Snapshot{}, err
-			}
-			a.Yesterday = &y
-		}
-		s.ArchiveSpend = a
 	}
 	return s, nil
 }

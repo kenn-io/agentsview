@@ -14,10 +14,14 @@
   let { content, searchKey }: Props = $props();
   let userCollapsed = $state(true);
   let overrideSeq = $state(-1);
-  let collapsed = $derived(searchCollapsed(
-    userCollapsed, inSessionSearch.isCurrentBlock(searchKey),
-    inSessionSearch.navigationRevision, overrideSeq,
-  ));
+  let collapsed = $derived(
+    searchCollapsed(
+      userCollapsed,
+      inSessionSearch.isCurrentBlock(searchKey),
+      inSessionSearch.navigationRevision,
+      overrideSeq,
+    ),
+  );
 </script>
 
 <div class="thinking-block">
@@ -36,10 +40,7 @@
     <SearchMatchCount {searchKey} />
   </button>
   {#if !collapsed}
-    <div
-      class="thinking-content"
-      {@attach searchBlock(searchKey)}
-    >{content}</div>
+    <div class="thinking-content" {@attach searchBlock(searchKey)}>{content}</div>
   {/if}
 </div>
 
@@ -53,7 +54,8 @@
   }
 
   .thinking-block {
-    border-left: var(--role-thinking-bar-width) var(--role-thinking-bar-style) var(--role-thinking-accent);
+    border-left: var(--role-thinking-bar-width) var(--role-thinking-bar-style)
+      var(--role-thinking-accent);
     background: var(--thinking-bg);
     border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
     margin: 0;

@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 )
 
 // Every link and filing-state write runs in frictionLinkTx, which first
@@ -18,7 +18,7 @@ import (
 
 // SaveFrictionIssueLink records l, replacing any link for its pattern, and
 // clears the pattern's filing state.
-func (s *Store) SaveFrictionIssueLink(ctx context.Context, l db.FrictionIssueLink) error {
+func (s *Store) SaveFrictionIssueLink(ctx context.Context, l frictiondb.FrictionIssueLink) error {
 	return s.frictionLinkTx(ctx, l.Fingerprint, func(tx storeExecutor) error {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO friction_issue_links (fingerprint, kata_instance_uid,
@@ -47,25 +47,25 @@ func (s *Store) SaveFrictionIssueLink(ctx context.Context, l db.FrictionIssueLin
 
 // AddFrictionIssueLink records l unless its pattern is already linked,
 // clearing the filing state when it does, and returns the stored link.
-func (s *Store) AddFrictionIssueLink(ctx context.Context, l db.FrictionIssueLink) (db.FrictionIssueLink, error) {
+func (s *Store) AddFrictionIssueLink(ctx context.Context, l frictiondb.FrictionIssueLink) (frictiondb.FrictionIssueLink, error) {
 	link, _, err := s.addFrictionIssueLink(ctx, l, false)
 	return link, err
 }
 
 // AddFrictionIssueLinkUnlessPaused adds l like AddFrictionIssueLink unless
 // a person paused the pattern, and reports whether the pattern is linked.
-func (s *Store) AddFrictionIssueLinkUnlessPaused(ctx context.Context, l db.FrictionIssueLink) (db.FrictionIssueLink, bool, error) {
+func (s *Store) AddFrictionIssueLinkUnlessPaused(ctx context.Context, l frictiondb.FrictionIssueLink) (frictiondb.FrictionIssueLink, bool, error) {
 	return s.addFrictionIssueLink(ctx, l, true)
 }
 
-func (s *Store) addFrictionIssueLink(ctx context.Context, l db.FrictionIssueLink, respectPause bool) (db.FrictionIssueLink, bool, error) {
-	stored := db.FrictionIssueLink{Fingerprint: l.Fingerprint}
+func (s *Store) addFrictionIssueLink(ctx context.Context, l frictiondb.FrictionIssueLink, respectPause bool) (frictiondb.FrictionIssueLink, bool, error) {
+	stored := frictiondb.FrictionIssueLink{Fingerprint: l.Fingerprint}
 	linked := false
 	err := s.frictionLinkTx(ctx, l.Fingerprint, func(tx storeExecutor) error {
 		if respectPause {
 			var paused bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM friction_filing_state
-				WHERE fingerprint = $1 AND state = $2)`, l.Fingerprint, db.FrictionFilingPaused).Scan(&paused); err != nil {
+				WHERE fingerprint = $1 AND state = $2)`, l.Fingerprint, frictiondb.FrictionFilingPaused).Scan(&paused); err != nil {
 				return fmt.Errorf("reading friction filing state: %w", err)
 			}
 			if paused {
@@ -104,7 +104,7 @@ func (s *Store) addFrictionIssueLink(ctx context.Context, l db.FrictionIssueLink
 		return nil
 	})
 	if err != nil || !linked {
-		return db.FrictionIssueLink{}, false, err
+		return frictiondb.FrictionIssueLink{}, false, err
 	}
 	stored.LinkedAt = stored.LinkedAt.UTC()
 	return stored, true, nil
@@ -112,7 +112,7 @@ func (s *Store) addFrictionIssueLink(ctx context.Context, l db.FrictionIssueLink
 
 // SaveFrictionFilingState records st unless the pattern has a link or a
 // person paused it.
-func (s *Store) SaveFrictionFilingState(ctx context.Context, st db.FrictionFilingState) error {
+func (s *Store) SaveFrictionFilingState(ctx context.Context, st frictiondb.FrictionFilingState) error {
 	return s.frictionLinkTx(ctx, st.Fingerprint, func(tx storeExecutor) error {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO friction_filing_state (fingerprint, state, attempts,
@@ -126,7 +126,7 @@ func (s *Store) SaveFrictionFilingState(ctx context.Context, st db.FrictionFilin
 				last_error = EXCLUDED.last_error, updated_at = EXCLUDED.updated_at
 			WHERE friction_filing_state.state <> $8`,
 			st.Fingerprint, st.State, st.Attempts, utcPtr(st.FirstFailedAt),
-			utcPtr(st.NextAttemptAt), st.LastError, st.UpdatedAt.UTC(), db.FrictionFilingPaused)
+			utcPtr(st.NextAttemptAt), st.LastError, st.UpdatedAt.UTC(), frictiondb.FrictionFilingPaused)
 		if err != nil {
 			return fmt.Errorf("saving friction filing state: %w", err)
 		}
@@ -165,7 +165,7 @@ func (s *Store) DeleteFrictionIssueLink(ctx context.Context, fingerprint string)
 			ON CONFLICT (fingerprint) DO UPDATE SET
 				state = EXCLUDED.state, attempts = 0, first_failed_at = NULL,
 				next_attempt_at = NULL, last_error = '', updated_at = EXCLUDED.updated_at`,
-			fingerprint, db.FrictionFilingPaused, time.Now().UTC()); err != nil {
+			fingerprint, frictiondb.FrictionFilingPaused, time.Now().UTC()); err != nil {
 			return fmt.Errorf("pausing friction filing: %w", err)
 		}
 		removed = true
@@ -255,11 +255,11 @@ func (s *frictionIssueScan) targets() []any {
 	}
 }
 
-func (s *frictionIssueScan) filing(fingerprint string) *db.FrictionFilingState {
+func (s *frictionIssueScan) filing(fingerprint string) *frictiondb.FrictionFilingState {
 	if !s.state.Valid {
 		return nil
 	}
-	return &db.FrictionFilingState{
+	return &frictiondb.FrictionFilingState{
 		Fingerprint: fingerprint, State: s.state.String,
 		Attempts: int(s.attempts.Int64), LastError: s.lastError.String,
 		FirstFailedAt: nullTimePtr(s.firstFailed), NextAttemptAt: nullTimePtr(s.nextAttempt),
@@ -274,11 +274,11 @@ func nullTimePtr(t sql.NullTime) *time.Time {
 	return new(t.Time.UTC())
 }
 
-func (s *frictionIssueScan) link(fingerprint string) *db.FrictionIssueLink {
+func (s *frictionIssueScan) link(fingerprint string) *frictiondb.FrictionIssueLink {
 	if !s.issue.Valid {
 		return nil
 	}
-	return &db.FrictionIssueLink{
+	return &frictiondb.FrictionIssueLink{
 		Fingerprint: fingerprint, KataInstanceUID: s.instance.String,
 		KataProjectUID: s.project.String, IssueUID: s.issue.String,
 		QualifiedID: s.qualified.String, WebURL: s.url.String,
@@ -307,8 +307,8 @@ func (s *Store) probeFrictionIssueLinkWrite(ctx context.Context) bool {
 	}
 	defer func() { _ = tx.Rollback() }()
 	probe := s.readView(tx)
-	link := db.FrictionIssueLink{
-		Fingerprint: "friction-capability-probe", Source: db.FrictionIssueSourceManual, LinkedAt: time.Now(),
+	link := frictiondb.FrictionIssueLink{
+		Fingerprint: "friction-capability-probe", Source: frictiondb.FrictionIssueSourceManual, LinkedAt: time.Now(),
 	}
 	err = probe.SaveFrictionIssueLink(ctx, link)
 	if err == nil {
@@ -318,8 +318,8 @@ func (s *Store) probeFrictionIssueLinkWrite(ctx context.Context) bool {
 		_, err = probe.AddFrictionIssueLink(ctx, link)
 	}
 	if err == nil {
-		err = probe.SaveFrictionFilingState(ctx, db.FrictionFilingState{
-			Fingerprint: link.Fingerprint, State: db.FrictionFilingPaused, UpdatedAt: link.LinkedAt,
+		err = probe.SaveFrictionFilingState(ctx, frictiondb.FrictionFilingState{
+			Fingerprint: link.Fingerprint, State: frictiondb.FrictionFilingPaused, UpdatedAt: link.LinkedAt,
 		})
 	}
 	if err == nil {
@@ -331,4 +331,4 @@ func (s *Store) probeFrictionIssueLinkWrite(ctx context.Context) bool {
 	return err == nil
 }
 
-var _ db.FrictionIssueLinkWriter = (*Store)(nil)
+var _ frictiondb.FrictionIssueLinkWriter = (*Store)(nil)

@@ -11,13 +11,13 @@ const piSourceUUIDScopeVersion = 238
 // as the parser even for archived sessions whose files have disappeared.
 // A bare parent or evidence endpoint can only be resolved while its message
 // still has the original ID, so update those references first.
-func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *writerHandle) error {
+func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning Pi source UUID rewrite: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	version, _, err := readUserVersion(ctx, tx)
+	version, _, err := ReadUserVersion(ctx, tx)
 	if err != nil || version >= piSourceUUIDScopeVersion {
 		return err
 	}
@@ -29,7 +29,7 @@ func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *writerHandle) error 
 	if err != nil {
 		return fmt.Errorf("finding legacy Pi messages: %w", err)
 	}
-	ids, err := scanStrings(rows)
+	ids, err := ScanStrings(rows)
 	if err != nil || len(ids) == 0 {
 		return err
 	}
@@ -67,7 +67,7 @@ func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *writerHandle) error 
 		return fmt.Errorf("scoping Pi conversation exports: %w", err)
 	}
 	for _, id := range ids {
-		if err := bumpTranscriptRevisionTx(tx, id); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, id); err != nil {
 			return err
 		}
 	}

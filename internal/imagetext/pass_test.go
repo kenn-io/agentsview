@@ -17,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -150,7 +152,7 @@ func TestImageTextTimeout(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT failures FROM image_text_cache WHERE image_hash=?`, hash).Scan(&failures))
 		require.Equal(t, 1, failures)
 		require.NoError(t, manager.Run(ctx))
-		page, err := d.Search(ctx, db.SearchFilter{Query: "invoice"})
+		page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: "invoice"})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
 		require.Equal(t, "fast", page.Results[0].SessionID)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"go.kenn.io/agentsview/internal/filestat"
 	"golang.org/x/sys/windows"
 )
 
@@ -37,21 +38,21 @@ func pollScanFileSignature(path string, _ fs.DirEntry) (pollScanSignature, error
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return pollScanSignature{}, &os.PathError{Op: "GetFileInformationByHandle", Path: path, Err: err}
 	}
-	var basic windowsFileBasicInfo
+	var basic filestat.BasicInfo
 	if err := windows.GetFileInformationByHandleEx(
 		handle, windows.FileBasicInfo,
 		(*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic)),
 	); err != nil {
 		return pollScanSignature{}, &os.PathError{Op: "GetFileInformationByHandleEx", Path: path, Err: err}
 	}
-	if basic.changeTime == 0 {
+	if basic.ChangeTime == 0 {
 		// FAT volumes keep no change time.
 		return pollScanSignature{}, fmt.Errorf("%w: no change time", errPollScanIneligible)
 	}
 	return pollScanSignature{
 		size:   int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow),
 		mtime:  info.LastWriteTime.Nanoseconds(),
-		ctime:  basic.changeTime,
+		ctime:  basic.ChangeTime,
 		inode:  int64(uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)),
 		device: int64(info.VolumeSerialNumber),
 	}, nil

@@ -39,7 +39,7 @@ func restoreDialogue(m *Message, isContent bool) {
 // readers that build messages or digests in SQL. Search reads
 // COALESCE(dialogue_text, content), which needs no flag.
 const (
-	sqliteDialogueExprM    = `CASE WHEN m.dialogue_is_content THEN m.content ELSE m.dialogue_text END`
+	SQLiteDialogueExprM    = `CASE WHEN m.dialogue_is_content THEN m.content ELSE m.dialogue_text END`
 	sqliteDialogueExprBare = `CASE WHEN dialogue_is_content THEN content ELSE dialogue_text END`
 )
 
@@ -57,7 +57,7 @@ const (
 // trigger compare dialogue_text itself and would delete and reinsert each
 // row's identical index entry, so they are dropped for the UPDATE and
 // restored.
-func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenProgressFunc, deferRewrite bool) error {
+func addDialogueIsContent(ctx context.Context, w *WriteHandle, progress OpenProgressFunc, deferRewrite bool) error {
 	var present bool
 	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages')
 		WHERE name = 'dialogue_is_content')`).Scan(&present); err != nil {
@@ -149,7 +149,7 @@ func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenPro
 
 // dedupeDialogueBatchLocked deduplicates one bounded rowid batch of duplicate
 // dialogue copies when dialogue_dedupe_cursor is pending in stats.
-func dedupeDialogueBatchLocked(ctx context.Context, w *writerHandle) (bool, error) {
+func dedupeDialogueBatchLocked(ctx context.Context, w *WriteHandle) (bool, error) {
 	var cursor int64
 	err := w.QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, dialogueDedupeCursorKey).Scan(&cursor)
 	if errors.Is(err, sql.ErrNoRows) {

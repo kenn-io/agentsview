@@ -18,10 +18,7 @@
 
   let { evidence, label }: Props = $props();
 
-  function openEvidenceSession(
-    example: SignalSessionExample,
-    event: MouseEvent,
-  ) {
+  function openEvidenceSession(example: SignalSessionExample, event: MouseEvent) {
     event.preventDefault();
     const params = evidenceSessionParams(example);
     // Route-first: App's deep-link effect owns selection and
@@ -33,16 +30,11 @@
   }
 
   function openEvidenceListSession(event: MouseEvent) {
-    if (
-      !(event.target instanceof Element) ||
-      !(event.currentTarget instanceof HTMLElement)
-    ) return;
+    if (!(event.target instanceof Element) || !(event.currentTarget instanceof HTMLElement)) return;
     const link = event.target.closest<HTMLAnchorElement>("a.evidence-row");
     if (!link) return;
     const links = Array.from(
-      event.currentTarget.querySelectorAll<HTMLAnchorElement>(
-        "a.evidence-row",
-      ),
+      event.currentTarget.querySelectorAll<HTMLAnchorElement>("a.evidence-row"),
     );
     const example = evidence.examples[links.indexOf(link)];
     if (!example) return;
@@ -61,12 +53,8 @@
     };
   }
 
-  function evidenceSessionParams(
-    example: SignalSessionExample,
-  ): Record<string, string> {
-    return example.message_ordinal == null
-      ? {}
-      : { msg: String(example.message_ordinal) };
+  function evidenceSessionParams(example: SignalSessionExample): Record<string, string> {
+    return example.message_ordinal == null ? {} : { msg: String(example.message_ordinal) };
   }
 
   function qualityBadge(example: SignalSessionExample): string {
@@ -79,17 +67,13 @@
 <Card level="default" padding="none" class="evidence-panel">
   <section class="evidence-panel-live" aria-live="polite">
     <div class="evidence-head">
-    <div>
-      <span class="examples-label">{m.insights_page_session_evidence()}</span>
-      <h3>{label}</h3>
-    </div>
-    <button
-      class="text-btn"
-      type="button"
-      onclick={() => evidence.close()}
-    >
-      {m.insights_page_close()}
-    </button>
+      <div>
+        <span class="examples-label">{m.insights_page_session_evidence()}</span>
+        <h3>{label}</h3>
+      </div>
+      <button class="text-btn" type="button" onclick={() => evidence.close()}>
+        {m.insights_page_close()}
+      </button>
     </div>
     {#if evidence.loading}
       <p class="evidence-state">{m.insights_page_loading_examples()}</p>
@@ -110,10 +94,7 @@
             level="inset"
             padding="none"
             class="evidence-row"
-            href={router.buildSessionHref(
-            example.session_id,
-            evidenceSessionParams(example),
-          )}
+            href={router.buildSessionHref(example.session_id, evidenceSessionParams(example))}
           >
             <span class="evidence-main">
               <strong>{example.project || m.insights_page_unassigned_project()}</strong>
@@ -123,7 +104,11 @@
               <span>{agentLabel(example.agent)}</span>
               <span>{example.outcome || m.insights_page_unknown()}</span>
               <span>{qualityBadge(example)}</span>
-              {#if example.failure_signals != null}<span>{m.insights_page_failures({ count: formatCount(example.failure_signals) })}</span>{/if}
+              {#if example.failure_signals != null}
+                <span>
+                  {m.insights_page_failures({ count: formatCount(example.failure_signals) })}
+                </span>
+              {/if}
             </span>
           </Card>
         {/each}
@@ -227,7 +212,6 @@
   .text-btn:hover {
     color: var(--text-primary);
   }
-
 
   @media (max-width: 900px) {
     .evidence-list :global(.evidence-row) {

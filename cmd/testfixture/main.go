@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -81,7 +82,7 @@ func run() error {
 		return fmt.Errorf("removing existing db: %w", err)
 	}
 
-	database, err := db.Open(ctx, *out)
+	database, err := archivedb.Wrap(db.Open(ctx, *out))
 	if err != nil {
 		return fmt.Errorf("opening db: %w", err)
 	}
@@ -153,7 +154,7 @@ func run() error {
 }
 
 func createProjectReclassificationFixture(
-	ctx context.Context, database *db.DB, start time.Time,
+	ctx context.Context, database *archivedb.DB, start time.Time,
 ) error {
 	const (
 		machine      = "remote-example-host"
@@ -226,7 +227,7 @@ func createProjectReclassificationFixture(
 }
 
 func createToolSequencesFixture(
-	ctx context.Context, database *db.DB, start time.Time,
+	ctx context.Context, database *archivedb.DB, start time.Time,
 ) error {
 	const sessionID = "test-session-tool-sequences"
 	msgs := dbtest.ToolSequencesExampleMessages(sessionID)
@@ -272,7 +273,7 @@ func createToolSequencesFixture(
 }
 
 func createSessionFixture(ctx context.Context,
-	database *db.DB, spec sessionSpec,
+	database *archivedb.DB, spec sessionSpec,
 	index int, base time.Time,
 ) error {
 	sessionID := "test-session-" + spec.suffix
@@ -500,7 +501,7 @@ func generateContent(role string, idx, total int) string {
 
 // Copilot emits execution endpoints; the linked Task has a closed child interval.
 func createDurationShowcaseFixture(ctx context.Context,
-	database *db.DB, start time.Time,
+	database *archivedb.DB, start time.Time,
 ) error {
 	const (
 		parentID   = "test-session-duration-showcase"
@@ -923,7 +924,7 @@ func buildDurationSubagentMessages(
 // FilePath must be set directly on the ToolCall — InputJSON alone does
 // not propagate to the file_path column.
 func createRecentEditsFixture(ctx context.Context,
-	database *db.DB, start time.Time,
+	database *archivedb.DB, start time.Time,
 ) error {
 	const (
 		sessionID = "test-session-recent-edits"

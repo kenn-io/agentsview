@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -83,7 +84,7 @@ func TestCodexPageUpgradeRetiresMissingPostgresHead(t *testing.T) {
 				_, err = store.PinMessage(ctx, thread, 0, new("remote note"))
 				require.NoError(t, err)
 			}
-			filter := db.UsageFilter{From: "2026-09-25", To: "2026-09-25", Timezone: "UTC"}
+			filter := usagedb.UsageFilter{From: "2026-09-25", To: "2026-09-25", Timezone: "UTC"}
 			before, err := store.GetDailyUsage(ctx, filter)
 			require.NoError(t, err)
 			require.Equal(t, 10, before.Totals.InputTokens)
@@ -575,68 +576,106 @@ func TestFilteredFullPushKeepsCuratedCodexThreadWhosePageIsExcluded(t *testing.T
 }
 
 // Restoring a legacy Codex thread remotely stamps it with a current data
-// version, so page migration no longer recognizes it. A full push after an
-// archive rebuild must keep the thread and its curation rather than delete it.
-func TestFullPushKeepsRemotelyRestoredCodexThread(t *testing.T) {
+// version, so page migration no longer recognizes it. A push after an archive
+// rebuild must keep the thread and its curation rather than delete it, also when
+// it excludes the project the thread was in. Only when it excludes the page too
+// does the conversation go.
+func TestPushKeepsRemotelyRestoredCodexThread(t *testing.T) {
 	t.Parallel()
-	const thread = "codex:11111111-1111-4111-8111-111111111111"
-	const page = thread + "_22222222-2222-4222-8222-222222222222"
-	const schema = pgPushTestSchema
-	ctx := t.Context()
-	pgURL := testPGSchemaURL(t, schema)
-	source := testDB(t)
-	sourcePath := source.Path()
-	pagePath := filepath.Join(t.TempDir(), "rollout-2026-09-25T12-00-00-"+page[len("codex:"):]+".jsonl")
-	sess := db.Session{
-		ID: thread, Agent: "codex", Project: "sample", Machine: "machine",
-		FilePath: &pagePath, MessageCount: 1, CreatedAt: "2026-09-25T12:00:00Z",
+	for _, tt := range []struct {
+		name, pageProject string
+		full              bool
+		trashed           bool // the thread was in the trash here before the rebuild
+		exclude           []string
+		pins              int
+	}{
+		{"full push", "sample", true, false, nil, 1},
+		{"thread project excluded", "other", false, false, []string{"sample"}, 1},
+		{"full push with thread project excluded", "other", true, false, []string{"sample"}, 1},
+		{"trashed thread project excluded", "other", false, true, []string{"sample"}, 1},
+		{"thread and page projects excluded", "other", false, false, []string{"sample", "other"}, 0},
+		{"trashed thread and page projects excluded", "other", false, true, []string{"sample", "other"}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const thread = "codex:11111111-1111-4111-8111-111111111111"
+			const page = thread + "_22222222-2222-4222-8222-222222222222"
+			const schema = pgPushTestSchema
+			ctx := t.Context()
+			pgURL := testPGSchemaURL(t, schema)
+			if !takeFreshSchemaCopy(t, pgURL, schema) {
+				cleanNamedPGSchema(t, pgURL, schema)
+			}
+			source := testDB(t)
+			sourcePath := source.Path()
+			pagePath := filepath.Join(t.TempDir(), "rollout-2026-09-25T12-00-00-"+page[len("codex:"):]+".jsonl")
+			sess := db.Session{
+				ID: thread, Agent: "codex", Project: "sample", Machine: "machine",
+				FilePath: &pagePath, MessageCount: 1, CreatedAt: "2026-09-25T12:00:00Z",
+			}
+			require.NoError(t, source.UpsertSession(ctx, sess))
+			message := db.Message{
+				SessionID: thread, Role: "assistant", Content: "retained page answer",
+				Timestamp: "2026-09-25T12:00:00Z",
+			}
+			require.NoError(t, source.InsertMessages(ctx, []db.Message{message}))
+			require.NoError(t, source.SetSessionDataVersion(ctx, thread, 130))
+			syncer, err := New(t.Context(), pgURL, schema, source, "machine", true, storage.PusherOptions{})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+			pushed, err := syncer.Push(ctx, true, nil)
+			require.NoError(t, err)
+			require.Zero(t, pushed.Errors)
+			store := &Store{pg: syncer.pg}
+			_, err = store.PinMessage(ctx, thread, 0, new("remote note"))
+			require.NoError(t, err)
+			if tt.trashed {
+				require.NoError(t, source.SoftDeleteSession(ctx, thread))
+				_, err = syncer.Push(ctx, false, nil)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, store.SoftDeleteSession(ctx, thread))
+			}
+			_, err = store.RestoreSession(ctx, thread)
+			require.NoError(t, err)
+
+			require.NoError(t, source.Close())
+			raw, err := sql.Open("sqlite3", sourcePath)
+			require.NoError(t, err)
+			_, err = raw.ExecContext(ctx, "PRAGMA user_version=130")
+			require.NoError(t, err)
+			require.NoError(t, raw.Close())
+			rebuilt := testDB(t)
+			require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), sourcePath))
+			require.NoError(t, rebuilt.CopySyncStateFrom(t.Context(), sourcePath))
+			if tt.trashed {
+				_, err = rebuilt.CopyTrashedDataFrom(ctx, sourcePath)
+				require.NoError(t, err)
+				// The rebuild gave the page a row of its own and left the thread
+				// an empty one.
+				restored, err := rebuilt.RestoreSession(ctx, page)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, restored)
+			}
+			sess.ID = page
+			sess.Project = tt.pageProject
+			sess.ParentSessionID = new(thread)
+			sess.RelationshipType = "continuation"
+			require.NoError(t, rebuilt.UpsertSession(ctx, sess))
+			message.SessionID = page
+			require.NoError(t, rebuilt.ReplaceSessionMessages(ctx, page, []db.Message{message}))
+			require.NoError(t, rebuilt.SetSessionDataVersion(ctx, page, db.CurrentDataVersion()))
+
+			upgraded, err := New(t.Context(), pgURL, schema, rebuilt, "machine", true, storage.PusherOptions{ExcludeProjects: tt.exclude})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
+			_, err = upgraded.Push(ctx, tt.full, nil)
+			require.NoError(t, err)
+
+			pins, err := store.ListPinnedMessages(ctx, thread, "")
+			require.NoError(t, err)
+			pagePins, err := store.ListPinnedMessages(ctx, page, "")
+			require.NoError(t, err)
+			assert.Len(t, append(pins, pagePins...), tt.pins)
+		})
 	}
-	require.NoError(t, source.UpsertSession(ctx, sess))
-	message := db.Message{
-		SessionID: thread, Role: "assistant", Content: "retained page answer",
-		Timestamp: "2026-09-25T12:00:00Z",
-	}
-	require.NoError(t, source.InsertMessages(ctx, []db.Message{message}))
-	require.NoError(t, source.SetSessionDataVersion(ctx, thread, 130))
-	syncer, err := New(t.Context(), pgURL, schema, source, "machine", true, storage.PusherOptions{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
-	pushed, err := syncer.Push(ctx, true, nil)
-	require.NoError(t, err)
-	require.Zero(t, pushed.Errors)
-	store := &Store{pg: syncer.pg}
-	_, err = store.PinMessage(ctx, thread, 0, new("remote note"))
-	require.NoError(t, err)
-	require.NoError(t, store.SoftDeleteSession(ctx, thread))
-	_, err = store.RestoreSession(ctx, thread)
-	require.NoError(t, err)
-
-	require.NoError(t, source.Close())
-	raw, err := sql.Open("sqlite3", sourcePath)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(ctx, "PRAGMA user_version=130")
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	rebuilt := testDB(t)
-	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), sourcePath))
-	require.NoError(t, rebuilt.CopySyncStateFrom(t.Context(), sourcePath))
-	sess.ID = page
-	sess.ParentSessionID = new(thread)
-	sess.RelationshipType = "continuation"
-	require.NoError(t, rebuilt.UpsertSession(ctx, sess))
-	message.SessionID = page
-	require.NoError(t, rebuilt.InsertMessages(ctx, []db.Message{message}))
-	require.NoError(t, rebuilt.SetSessionDataVersion(ctx, page, db.CurrentDataVersion()))
-
-	upgraded, err := New(t.Context(), pgURL, schema, rebuilt, "machine", true, storage.PusherOptions{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-	_, err = upgraded.Push(ctx, true, nil)
-	require.NoError(t, err)
-
-	pins, err := store.ListPinnedMessages(ctx, thread, "")
-	require.NoError(t, err)
-	pagePins, err := store.ListPinnedMessages(ctx, page, "")
-	require.NoError(t, err)
-	assert.Len(t, append(pins, pagePins...), 1, "the push deleted the restored thread's pin")
 }

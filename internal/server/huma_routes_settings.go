@@ -16,13 +16,16 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/kit/fsname"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -180,7 +183,7 @@ func (s *Server) humaGetSettings(
 		provider := &resp.SessionProviders[i]
 		provider.FoundDirs = foundScanDirs(ctx, env, provider.ID, provider.Dirs)
 	}
-	resp.GithubConfigured = resolveGitHubToken(ctx, githubToken) != ""
+	resp.GithubConfigured = s.githubConfigured(ctx, githubToken)
 	return &jsonOutput[settingsResponse]{Body: resp}, nil
 }
 
@@ -204,6 +207,9 @@ func (s *Server) humaUpdateSettings(
 	ctx context.Context,
 	in *settingsInput,
 ) (*jsonOutput[settingsResponse], error) {
+	if (in.Body.AuthToken != nil || in.Body.RequireAuth != nil) && !isLocalhostContext(ctx) {
+		return nil, apiError(http.StatusForbidden, "authentication settings can only be changed from localhost")
+	}
 	// A read-only store blocks writes to session data, not to config.toml.
 	// Display preferences only change how this server renders data, so they
 	// stay editable; fields that change ingestion, archive content, or
@@ -381,7 +387,7 @@ func validateScanDirs(ctx context.Context, env environ.Env, previous map[parser.
 	for agent, roots := range dirs {
 		for _, root := range roots {
 			if strings.HasPrefix(strings.ToLower(root), "s3://") {
-				if !parser.AgentSupportsS3Discovery(agent) {
+				if !providers.AgentSupportsS3Discovery(agent) {
 					return apiError(http.StatusBadRequest, string(agent)+" does not support S3 discovery")
 				}
 				continue
@@ -481,7 +487,7 @@ func (s *Server) applyIngestionSettings(
 			s.onDemandReconfigureMu.Lock()
 			defer s.onDemandReconfigureMu.Unlock()
 			cfg := s.ingestionConfig()
-			onDemand.ReconfigureSources(syncpkg.SourceConfig{
+			onDemand.ReconfigureSources(sessionwrite.SourceConfig{
 				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
 				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 				SourceIdentities: cfg.SourceIdentities,
@@ -556,8 +562,8 @@ func (s *Server) intervalRollbackLocked(patch, rollback map[string]any) {
 	}
 }
 
-func (s *Server) localWorktreeMappingHumaDB() (*db.DB, string, error) {
-	localDB, ok := s.db.(*db.DB)
+func (s *Server) localWorktreeMappingHumaDB() (*archivedb.DB, string, error) {
+	localDB, ok := s.db.(*archivedb.DB)
 	if !ok || localDB == nil || localDB.ReadOnly() {
 		return nil, "", apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
@@ -735,7 +741,7 @@ func (s *Server) humaApplyWorktreeMappings(
 func (s *Server) humaPreviewWorktreeReclassification(
 	ctx context.Context,
 	in *worktreeReclassificationPreviewInput,
-) (*jsonOutput[db.WorktreeReclassificationPreview], error) {
+) (*jsonOutput[projectdb.WorktreeReclassificationPreview], error) {
 	localDB, _, err := s.localWorktreeMappingHumaDB()
 	if err != nil {
 		return nil, err
@@ -751,7 +757,7 @@ func (s *Server) humaPreviewWorktreeReclassification(
 	for _, label := range preview.MatchedProjects {
 		preview.MatchedProjectKeys = append(preview.MatchedProjectKeys, projects[label].ProjectKey)
 	}
-	return &jsonOutput[db.WorktreeReclassificationPreview]{Body: preview}, nil
+	return &jsonOutput[projectdb.WorktreeReclassificationPreview]{Body: preview}, nil
 }
 
 func (s *Server) humaReclassifyWorktreeProject(
@@ -787,7 +793,7 @@ func (s *Server) humaReclassifyWorktreeProject(
 func (s *Server) humaAssignSessionProject(
 	ctx context.Context,
 	in *sessionProjectAssignmentInput,
-) (*jsonOutput[db.SessionProjectAssignment], error) {
+) (*jsonOutput[projectdb.SessionProjectAssignment], error) {
 	localDB, _, err := s.localWorktreeMappingHumaDB()
 	if err != nil {
 		return nil, err
@@ -799,19 +805,19 @@ func (s *Server) humaAssignSessionProject(
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil, apiError(http.StatusNotFound, "session not found")
-		case errors.Is(err, db.ErrSessionProjectAssignmentInvalid):
+		case errors.Is(err, projectdb.ErrSessionProjectAssignmentInvalid):
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		default:
 			return nil, internalError("assign session project", err)
 		}
 	}
-	return &jsonOutput[db.SessionProjectAssignment]{Body: assignment}, nil
+	return &jsonOutput[projectdb.SessionProjectAssignment]{Body: assignment}, nil
 }
 
 func (s *Server) humaClearSessionProjectAssignment(
 	ctx context.Context,
 	in *sessionProjectAssignmentPathInput,
-) (*jsonOutput[db.ClearedSessionProjectAssignment], error) {
+) (*jsonOutput[projectdb.ClearedSessionProjectAssignment], error) {
 	localDB, _, err := s.localWorktreeMappingHumaDB()
 	if err != nil {
 		return nil, err
@@ -823,20 +829,20 @@ func (s *Server) humaClearSessionProjectAssignment(
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil, apiError(http.StatusNotFound, "session assignment not found")
-		case errors.Is(err, db.ErrSessionProjectAssignmentInvalid):
+		case errors.Is(err, projectdb.ErrSessionProjectAssignmentInvalid):
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		default:
 			return nil, internalError("clear session project assignment", err)
 		}
 	}
-	return &jsonOutput[db.ClearedSessionProjectAssignment]{Body: cleared}, nil
+	return &jsonOutput[projectdb.ClearedSessionProjectAssignment]{Body: cleared}, nil
 }
 
 func humaWorktreeReclassificationError(err error) error {
 	switch {
-	case errors.Is(err, db.ErrWorktreeMappingSetChanged):
+	case errors.Is(err, projectdb.ErrWorktreeMappingSetChanged):
 		return apiError(http.StatusConflict, err.Error())
-	case errors.Is(err, db.ErrWorktreeMappingInvalid):
+	case errors.Is(err, projectdb.ErrWorktreeMappingInvalid):
 		return apiError(http.StatusBadRequest, err.Error())
 	default:
 		return internalError("worktree reclassification", err)
@@ -845,9 +851,9 @@ func humaWorktreeReclassificationError(err error) error {
 
 func humaWorktreeMappingError(err error) error {
 	switch {
-	case errors.Is(err, db.ErrWorktreeMappingInvalid):
+	case errors.Is(err, projectdb.ErrWorktreeMappingInvalid):
 		return apiError(http.StatusBadRequest, err.Error())
-	case errors.Is(err, db.ErrWorktreeMappingDuplicate):
+	case errors.Is(err, projectdb.ErrWorktreeMappingDuplicate):
 		return apiError(http.StatusConflict, "worktree mapping already exists")
 	case errors.Is(err, sql.ErrNoRows):
 		return apiError(http.StatusNotFound, "mapping not found")

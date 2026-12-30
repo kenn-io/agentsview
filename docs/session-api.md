@@ -734,8 +734,14 @@ and private keys, using the same detector and masked form as search results.
 It reads the whole source before writing. For a JSON Lines source, it masks
 inside each record's decoded strings so JSON escapes like `\n` cannot hide a
 key and every record stays valid JSON. For any other source, it masks the file
-as a whole so a key block spanning multiple lines is still caught. Pass
-`--reveal` to stream the source unchanged.
+as a whole so a key block spanning multiple lines is still caught. A source that
+the agent compressed is decompressed first. Pass `--reveal` to stream the source
+unchanged.
+
+Masking needs text, so a session stored in a binary file, such as a database of
+its own or an Antigravity CLI `.pb` file, needs `--reveal`. A Cursor IDE chat shares one database with every other
+chat and cannot be exported this way; read it with
+[`session messages`](#agentsview-session-messages).
 
 ```bash
 agentsview session export <id>
@@ -749,6 +755,8 @@ Exit states:
 | Session in local archive, file on disk | Streams bytes, secrets masked unless `--reveal`  |
 | Session in local archive, file missing | Exit 1: error prefixed `source file not found`   |
 | Session in local archive, path empty   | Exit 1: `source file not found for session <id>` |
+| Source is a binary file                | Exit 1 unless `--reveal`                         |
+| Cursor IDE session                     | Exit 1: points to `session messages`             |
 | Session not in local archive           | Exit 1: `session not in local archive: <id>`     |
 
 For a DB-derived HTML or Markdown export, use the HTTP endpoints

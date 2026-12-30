@@ -9,9 +9,7 @@
   let { distribution }: Props = $props();
 
   const grades = ["A", "B", "C", "D", "F"] as const;
-  const maxCount = $derived(
-    Math.max(1, ...grades.map((g) => distribution[g] ?? 0)),
-  );
+  const maxCount = $derived(Math.max(1, ...grades.map((g) => distribution[g] ?? 0)));
 </script>
 
 <div class="grade-dist">
@@ -25,11 +23,7 @@
         {grade}
       </span>
       <div class="bar-track">
-        <div
-          class="bar-fill"
-          style:width="{pct}%"
-          style:background={style.bg}
-        ></div>
+        <div class="bar-fill" style:width="{pct}%" style:background={style.bg}></div>
       </div>
       <span class="bar-count">{count}</span>
     </div>

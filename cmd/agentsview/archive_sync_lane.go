@@ -9,9 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -29,11 +30,11 @@ type archivePushWatch struct {
 	appCfg config.Config
 	engine *syncpkg.Engine
 	// database is the archive for engine. Set both fields together.
-	database           *db.DB
+	database           *archivedb.DB
 	label              string
 	debounce, interval time.Duration
 	full               bool
-	push               func(ctx context.Context, reason pushReason, full bool, batch *syncpkg.WatchBatch) error
+	push               func(ctx context.Context, reason pushReason, full bool, batch *filewatch.WatchBatch) error
 	startNotifications func(context.Context, func()) (stop, open func())
 	wake               <-chan struct{}
 	startupSync        func(context.Context, *syncpkg.Engine, bool) (bool, error)
@@ -51,7 +52,7 @@ func (w archivePushWatch) run(ctx context.Context) error {
 	lane.fullPending.Store(w.full)
 	loop, stopLoop := newArchivePushLoop(
 		w.hooks, w.label, w.debounce, w.interval,
-		func(c context.Context, r pushReason, batch *syncpkg.WatchBatch) error {
+		func(c context.Context, r pushReason, batch *filewatch.WatchBatch) error {
 			return lane.push(c, r, batch, w.push)
 		},
 	)
@@ -66,10 +67,10 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		defer func() { cancelRemotes(); workers.Wait() }()
 	}
 
-	callback := func(c context.Context, batch syncpkg.WatchBatch) error {
+	callback := func(c context.Context, batch filewatch.WatchBatch) error {
 		return notifyPushForWatchBatchWithConfig(c, loop, w.appCfg, batch)
 	}
-	options := syncpkg.WatcherOptions{OnCoverageDegraded: loop.NotifyCoverageDegraded}
+	options := filewatch.WatcherOptions{OnCoverageDegraded: loop.NotifyCoverageDegraded}
 	unwatchedCoverage := fmt.Sprintf("relying on the %s floor for coverage", w.interval)
 	if w.engine != nil {
 		poller := newArchivePushUnwatchedPoller(ctx, w.hooks, w.engine)
@@ -198,7 +199,7 @@ type archiveSyncLane struct {
 	full        bool
 	// database and startDatabaseID detect a rebuild since the watch started:
 	// a rebuild gives the archive a new database ID. Local owners only.
-	database        *db.DB
+	database        *archivedb.DB
 	startDatabaseID string
 	// ready is set once the archive has caught up: after a complete local
 	// sync, or after the first successful push when the daemon owns the
@@ -238,8 +239,8 @@ func (l *archiveSyncLane) canPush() bool {
 func (l *archiveSyncLane) push(
 	ctx context.Context,
 	reason pushReason,
-	batch *syncpkg.WatchBatch,
-	push func(context.Context, pushReason, bool, *syncpkg.WatchBatch) error,
+	batch *filewatch.WatchBatch,
+	push func(context.Context, pushReason, bool, *filewatch.WatchBatch) error,
 ) error {
 	if !l.canPush() {
 		// Skipping instead of failing keeps the loop from retrying on its
@@ -290,8 +291,8 @@ func (l *archiveSyncLane) notifyCoverageDegraded(roots []string) error {
 	return l.loop.NotifyCoverageDegraded(roots)
 }
 
-func (l *archiveSyncLane) watchCallback(cfg config.Config) syncpkg.WatchCallback {
-	return func(ctx context.Context, batch syncpkg.WatchBatch) error {
+func (l *archiveSyncLane) watchCallback(cfg config.Config) filewatch.WatchCallback {
+	return func(ctx context.Context, batch filewatch.WatchBatch) error {
 		if watchBatchIsAffirmativelyNonData(ctx, cfg, batch) {
 			return nil
 		}

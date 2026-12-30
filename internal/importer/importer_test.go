@@ -16,11 +16,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -124,12 +127,12 @@ const testConversationsWithoutAttachmentJSON = `[{
   ]
 }]`
 
-func testDB(t *testing.T) *db.DB {
+func testDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	return dbtest.OpenTestDB(t)
 }
 
-func preventChatGPTMessageIDReuse(t *testing.T, d *db.DB) {
+func preventChatGPTMessageIDReuse(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	// Keep a higher message ID in another session so replacement cannot reuse the original IDs.
 	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
@@ -337,7 +340,7 @@ func TestImportClaudeAIReimportRefreshesAttachmentContent(t *testing.T) {
 	)
 }
 
-func rejectSessionUpdates(t *testing.T, d *db.DB) {
+func rejectSessionUpdates(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER reject_session_updates BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'unexpected session update'); END`)
@@ -1047,7 +1050,7 @@ func chatGPTMarkupConv(answer string) string {
 
 // storeOlderParse rewrites the archived answer as an earlier parser version
 // stored it: the export text with its component markup left in.
-func storeOlderParse(t *testing.T, d *db.DB, text string) db.Message {
+func storeOlderParse(t *testing.T, d *archivedb.DB, text string) db.Message {
 	t.Helper()
 	ctx := t.Context()
 	session, err := d.GetSession(ctx, "chatgpt:cg-1")
@@ -1181,7 +1184,7 @@ func TestImportChatGPTReimportKeepsLegacyEmptyReplies(t *testing.T) {
 		require.NoError(t, err)
 
 		for _, input := range []string{history, strings.Replace(history, `"current_node":"answer"`, `"current_node":"next-answer"`, 1)} {
-			result, err := parser.ParseChatGPTConversation([]byte(strings.Trim(input, "[]")))
+			result, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(input, "[]")))
 			require.NoError(t, err)
 			_, err = syncChatGPTConversation(ctx, d, result)
 			require.NoError(t, err)
@@ -1241,7 +1244,7 @@ func TestImportChatGPTReimportKeepsLegacyEmptyReplies(t *testing.T) {
 	assert.Empty(t, stats.Refusals)
 	assert.Equal(t, 1, stats.Skipped)
 
-	result, err := parser.ParseChatGPTConversation([]byte(strings.Trim(extended, "[]")))
+	result, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(extended, "[]")))
 	require.NoError(t, err)
 	status, err := syncChatGPTConversation(ctx, d, result)
 	require.NoError(t, err)
@@ -1578,7 +1581,7 @@ func chatGPTImageOutput(t *testing.T) string {
 	return strings.Trim(string(encoded), `"`)
 }
 
-func chatGPTTranscriptRevision(t *testing.T, d *db.DB) int {
+func chatGPTTranscriptRevision(t *testing.T, d *archivedb.DB) int {
 	t.Helper()
 	session, err := d.GetSession(t.Context(), "chatgpt:cg-tool")
 	require.NoError(t, err)
@@ -1712,7 +1715,7 @@ func TestImportChatGPTPolicyChangeBetweenImports(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			dbPath := filepath.Join(t.TempDir(), "test.db")
-			dbtest.EnsureTestDBAt(t, dbPath)
+			coretest.EnsureAt(t, dbPath)
 			toolAssets := t.TempDir()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "conversations-000.json")
@@ -1724,7 +1727,7 @@ func TestImportChatGPTPolicyChangeBetweenImports(t *testing.T) {
 
 			// A separate handle per import lets the archive policy loosen,
 			// which a single handle refuses.
-			d, err := db.OpenWithArchiveContent(ctx, dbPath, tt.firstArchive)
+			d, err := archivedb.Wrap(db.OpenWithArchiveContent(ctx, dbPath, tt.firstArchive))
 			require.NoError(t, err)
 			d.SetAssetsDir(toolAssets)
 			d.SetToolResultImages(tt.firstImages)
@@ -1740,7 +1743,7 @@ func TestImportChatGPTPolicyChangeBetweenImports(t *testing.T) {
 			preventChatGPTMessageIDReuse(t, d)
 			require.NoError(t, d.Close())
 
-			d, err = db.OpenWithArchiveContent(ctx, dbPath, tt.archive)
+			d, err = archivedb.Wrap(db.OpenWithArchiveContent(ctx, dbPath, tt.archive))
 			require.NoError(t, err)
 			t.Cleanup(func() { d.Close() })
 			d.SetAssetsDir(toolAssets)
@@ -1947,7 +1950,7 @@ func TestImportChatGPTSkipsTrashedSession(t *testing.T) {
 }
 
 // failFillStore fails the batch write just before it commits.
-type failFillStore struct{ *db.DB }
+type failFillStore struct{ *archivedb.DB }
 
 func (s failFillStore) WriteSessionBatchAtomic(
 	ctx context.Context, writes []db.SessionBatchWrite,
@@ -2194,7 +2197,7 @@ func TestImportChatGPTExtendsTruncatedText(t *testing.T) {
 	shiftedStamp := strings.Replace(chatGPTLongTextConv(full), firstStamp, `"m-n1","create_time":1706745605`, 1)
 	require.NotEqual(t, chatGPTLongTextConv(full), shiftedStamp)
 
-	setup := func(t *testing.T, archive config.ArchiveContent, initial string) (*db.DB, string, string, string) {
+	setup := func(t *testing.T, archive config.ArchiveContent, initial string) (*archivedb.DB, string, string, string) {
 		t.Helper()
 		d := testDB(t)
 		d.SetArchiveContent(archive)
@@ -2424,7 +2427,7 @@ func fullChatGPTConv(id string) string {
 }
 
 type chatGPTReplaceFixture struct {
-	d              *db.DB
+	d              *archivedb.DB
 	dir, assetsDir string
 }
 
@@ -2443,7 +2446,7 @@ func (f chatGPTReplaceFixture) write(t *testing.T, data string) {
 	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "conversations-000.json"), []byte(data), 0o644))
 }
 
-func (f chatGPTReplaceFixture) importWith(t *testing.T, store db.Store, replace ...string) ImportStats {
+func (f chatGPTReplaceFixture) importWith(t *testing.T, store archivedb.Store, replace ...string) ImportStats {
 	t.Helper()
 	stats, err := ImportChatGPTWithOptions(t.Context(), store, f.dir, f.assetsDir, nil, ImportOptions{Replace: replace})
 	require.NoError(t, err)
@@ -2451,7 +2454,7 @@ func (f chatGPTReplaceFixture) importWith(t *testing.T, store db.Store, replace 
 }
 
 // replacedCopies lists the trashed copies replace kept for id, or for every session when id is empty.
-func replacedCopies(t *testing.T, d *db.DB, id string) []db.Session {
+func replacedCopies(t *testing.T, d *archivedb.DB, id string) []db.Session {
 	t.Helper()
 	trashed, err := d.ListTrashedSessions(t.Context())
 	require.NoError(t, err)
@@ -2611,7 +2614,7 @@ func TestImportChatGPTReplaceRefusesOtherAgent(t *testing.T) {
 
 // diskFullStore fails every batch write and counts replace attempts.
 type diskFullStore struct {
-	*db.DB
+	*archivedb.DB
 	replaces *int
 }
 
@@ -2639,14 +2642,14 @@ func TestImportChatGPTReplaceIgnoresTransientError(t *testing.T) {
 
 func TestImportClaudeAIReplace(t *testing.T) {
 	const id = "claude-ai:import-test-001"
-	seed := func(t *testing.T) *db.DB {
+	seed := func(t *testing.T) *archivedb.DB {
 		t.Helper()
 		d := testDB(t)
 		_, err := ImportClaudeAI(t.Context(), d, strings.NewReader(claudeAIConversationWithMessages(t, 3)), nil)
 		require.NoError(t, err)
 		return d
 	}
-	replace := func(t *testing.T, d *db.DB) ImportStats {
+	replace := func(t *testing.T, d *archivedb.DB) ImportStats {
 		t.Helper()
 		stats, err := ImportClaudeAIWithOptions(t.Context(), d,
 			strings.NewReader(claudeAIConversationWithMessages(t, 2)), nil,
@@ -2683,7 +2686,7 @@ func TestImportClaudeAIReplace(t *testing.T) {
 	})
 }
 
-func failMessageWrites(t *testing.T, d *db.DB) {
+func failMessageWrites(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		for _, statement := range []string{
@@ -2925,7 +2928,7 @@ func TestChatGPTSyncDoesNotRestoreRecapOverFreshAnswer(t *testing.T) {
 					"recap":{"parent":"question","message":{"id":"r","create_time":%s,"author":{"role":"assistant"},"content":{"content_type":"reasoning_recap","content":"Thought"}}},
 					"answer":{"parent":"recap","message":{"id":"a","create_time":%s,"author":{"role":"assistant"},"content":{"content_type":"text","parts":["Answer"]}}}
 				}}`, timestamp, timestamp)
-				result, err := parser.ParseChatGPTConversation([]byte(conversation))
+				result, err := webchat.ParseChatGPTConversation([]byte(conversation))
 				require.NoError(t, err)
 				dir := t.TempDir()
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte("["+conversation+"]"), 0o644))
@@ -3134,7 +3137,7 @@ func TestChatGPTReimportHiddenInstructions(t *testing.T) {
 	const history = `{"id":"cg-hidden","current_node":"question","mapping":{
 "hidden":{"message":{"id":"h","author":{"role":"user"},"metadata":{"is_visually_hidden_from_conversation":true},"content":{"content_type":"user_editable_context"}}},
 "question":{"parent":"hidden","message":{"id":"q","author":{"role":"user"},"content":{"content_type":"text","parts":["Hello"]}}}}}`
-	result, err := parser.ParseChatGPTConversation([]byte(history))
+	result, err := webchat.ParseChatGPTConversation([]byte(history))
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Session.UserMessageCount)
 	assert.Equal(t, "Hello", result.Session.FirstMessage)
@@ -3618,7 +3621,7 @@ func TestImportChatGPTRestoresRequestInputs(t *testing.T) {
 	require.Equal(t, []string{"", ""}, inputs())
 
 	// A handle never loosens its policy, so full storage needs a new one.
-	full, err := db.Open(t.Context(), f.d.Path())
+	full, err := archivedb.Wrap(db.Open(t.Context(), f.d.Path()))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, full.Close()) })
 	f.d = full

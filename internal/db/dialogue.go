@@ -13,17 +13,17 @@ import (
 
 // The same corpus version invalidates ordinary FTS and the CJK fingerprint.
 const (
-	searchCorpusVersion         = "3"
-	searchCorpusVersionStatsKey = "message_search_corpus_version"
+	SearchCorpusVersion         = "3"
+	SearchCorpusVersionStatsKey = "message_search_corpus_version"
 )
 
 // refreshDialogueFTS upgrades the derived index once, preserving every message.
-func refreshDialogueFTS(ctx context.Context, w *writerHandle) (bool, error) {
+func refreshDialogueFTS(ctx context.Context, w *WriteHandle) (bool, error) {
 	var version string
-	err := w.QueryRowContext(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key = ?", searchCorpusVersionStatsKey).Scan(&version)
+	err := w.QueryRowContext(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key = ?", SearchCorpusVersionStatsKey).Scan(&version)
 	if err == nil {
 		stored, parseErr := strconv.Atoi(version)
-		current, _ := strconv.Atoi(searchCorpusVersion)
+		current, _ := strconv.Atoi(SearchCorpusVersion)
 		if parseErr == nil && stored > current {
 			return false, nil
 		}
@@ -46,7 +46,7 @@ func refreshDialogueFTS(ctx context.Context, w *writerHandle) (bool, error) {
 	return true, nil
 }
 
-func rebuildMessageFTS(ctx context.Context, w *writerHandle, progress OpenProgressFunc, rotateToken bool) error {
+func rebuildMessageFTS(ctx context.Context, w *WriteHandle, progress OpenProgressFunc, rotateToken bool) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -64,7 +64,7 @@ func rebuildMessageFTS(ctx context.Context, w *writerHandle, progress OpenProgre
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES(?, ?)
-  ON CONFLICT(key) DO UPDATE SET value = excluded.value`, searchCorpusVersionStatsKey, searchCorpusVersion); err != nil {
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value`, SearchCorpusVersionStatsKey, SearchCorpusVersion); err != nil {
 		return fmt.Errorf("storing search corpus version: %w", err)
 	}
 	return tx.Commit()
@@ -76,7 +76,7 @@ var messageFTSDrops = []string{
 	"DROP TABLE IF EXISTS messages_fts",
 }
 
-func prepareMessageFTSRepair(ctx context.Context, w *writerHandle) error {
+func PrepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -93,7 +93,7 @@ func prepareMessageFTSRepair(ctx context.Context, w *writerHandle) error {
 // BlockingSearchRepairPending reports whether search repair holds the writer
 // for a full index rebuild.
 func (db *DB) BlockingSearchRepairPending() bool {
-	return db.messageFTSRepairPending.Load() || db.searchIndexRepairPending.Load()
+	return db.MessageFTSRepairPending.Load() || db.SearchIndexRepairPending.Load()
 }
 
 // SearchRepairPending reports whether deferred search index repair is owed.
@@ -107,9 +107,9 @@ func (db *DB) SetRepairBatchHookForTest(afterBatch func()) {
 	db.repairBatchHook = afterBatch
 }
 
-// RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.mu.
+// RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.Mu.
 func (db *DB) RepairMessageFTS(ctx context.Context) error {
-	pending, err := usageCounterFillPending(db.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
+	pending, err := usageCounterFillPending(db.Reader().QueryRowContext(ctx, usageCounterFillPendingSQL))
 	if err != nil {
 		return err
 	}
@@ -125,15 +125,15 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			}
 		}
 		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
-			if err := db.lockWriterCtx(ctx); err != nil {
+			if err := db.LockWriterCtx(ctx); err != nil {
 				return false, err
 			}
-			defer db.mu.Unlock()
-			if db.writerClosed.Load() {
+			defer db.Mu.Unlock()
+			if db.WriterClosed() {
 				return false, ErrWriterClosed
 			}
-			w := db.getWriter()
-			if db.messageFTSRepairPending.Load() {
+			w := db.Writer()
+			if db.MessageFTSRepairPending.Load() {
 				var exists bool
 				if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {
 					return false, err
@@ -145,19 +145,19 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				} else if _, err := w.ExecContext(ctx, searchTokenSQL); err != nil {
 					return false, err
 				}
-				db.messageFTSRepairPending.Store(false)
+				db.MessageFTSRepairPending.Store(false)
 			}
-			if db.searchIndexRepairPending.Load() {
-				if _, err := ensureSubstringIndex(ctx, w, nil, false); err != nil {
+			if db.SearchIndexRepairPending.Load() {
+				if done, err := buildSubstringIndexBatch(ctx, w); err != nil || !done {
 					return false, err
 				}
 				if _, err := ensureCJKFTS(ctx, w, false, false); err != nil {
 					return false, err
 				}
-				db.searchIndexRepairPending.Store(false)
+				db.SearchIndexRepairPending.Store(false)
 			}
 			if db.recallFTSRepairPending.Load() {
-				if _, err := ensureRecallFTSLocked(ctx, w, false); err != nil {
+				if _, err := EnsureRecallFTSLocked(ctx, w, false); err != nil {
 					return false, err
 				}
 				db.recallFTSRepairPending.Store(false)

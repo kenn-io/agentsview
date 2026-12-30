@@ -11,6 +11,7 @@
   import { messages } from "../../stores/messages.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { hasVisibleSegments } from "../../utils/content-parser.js";
+  import { foldDeliveries } from "../../utils/deliveries.js";
   import { formatNumber, formatTimestamp } from "../../utils/format.js";
   import { isPromptMessage, previewMessage } from "../../utils/messages.js";
   import { setPromptPickerTrigger } from "./prompt-picker.js";
@@ -90,7 +91,7 @@
       const rows: Message[] = [];
       let revision: string | undefined;
       try {
-        for (let from = 0; ; ) {
+        for (let from = 0; ;) {
           const page = await SessionsService.getApiV1SessionsByIdMessages(
             { id },
             {
@@ -104,9 +105,11 @@
           );
           // The same value MessagesStore records as its loadedRevision.
           revision ??= page.transcript_revision ?? "";
-          rows.push(...page.messages.filter(isPromptMessage));
+          rows.push(...page.messages);
           const last = page.messages.at(-1);
-          if (page.messages.length < PAGE_SIZE || !last) return { rows, revision };
+          if (page.messages.length < PAGE_SIZE || !last) {
+            return { rows: foldDeliveries(rows, true).filter(isPromptMessage), revision };
+          }
           from = last.ordinal + 1;
         }
       } catch (err) {

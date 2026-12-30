@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 // seedSecretFindingsSession inserts a session, optional messages, and findings.
@@ -115,7 +116,7 @@ func TestPGListSecretFindings(t *testing.T) {
 	)
 
 	// All findings.
-	all, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{Limit: 50})
+	all, err := store.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{Limit: 50})
 	require.NoError(t, err, "ListSecretFindings all")
 	// At least 2 findings (may be more from other tests).
 	foundS1, foundS2 := false, false
@@ -136,7 +137,7 @@ func TestPGListSecretFindings(t *testing.T) {
 
 	// Project filter.
 	alpha, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{Project: "alpha-proj", Limit: 50})
+		annotationdb.SecretFindingFilter{Project: "alpha-proj", Limit: 50})
 	require.NoError(t, err, "ListSecretFindings project filter")
 	for _, f := range alpha.Findings {
 		assert.Equal(t, "alpha-proj", f.Project, "project filter leak")
@@ -151,7 +152,7 @@ func TestPGListSecretFindings(t *testing.T) {
 
 	// Agent filter.
 	codex, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{Agent: "codex", Limit: 50})
+		annotationdb.SecretFindingFilter{Agent: "codex", Limit: 50})
 	require.NoError(t, err, "ListSecretFindings agent filter")
 	for _, f := range codex.Findings {
 		assert.Equal(t, "codex", f.Agent, "agent filter leak")
@@ -159,7 +160,7 @@ func TestPGListSecretFindings(t *testing.T) {
 
 	// Confidence filter: definite.
 	def, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{Confidence: "definite", Limit: 50})
+		annotationdb.SecretFindingFilter{Confidence: "definite", Limit: 50})
 	require.NoError(t, err, "ListSecretFindings confidence filter")
 	for _, f := range def.Findings {
 		assert.Equal(t, "definite", f.Confidence, "confidence filter leak")
@@ -167,7 +168,7 @@ func TestPGListSecretFindings(t *testing.T) {
 
 	// Rules-version filter.
 	current, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{RulesVersions: []string{"v1"}, Limit: 50})
+		annotationdb.SecretFindingFilter{RulesVersions: []string{"v1"}, Limit: 50})
 	require.NoError(t, err, "ListSecretFindings rules version filter")
 	foundS1, foundS2 = false, false
 	for _, f := range current.Findings {
@@ -182,7 +183,7 @@ func TestPGListSecretFindings(t *testing.T) {
 	assert.True(t, foundS1 && foundS2,
 		"rules version filter foundS1=%v foundS2=%v", foundS1, foundS2)
 	stale, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{RulesVersions: []string{"v2"}, Limit: 50})
+		annotationdb.SecretFindingFilter{RulesVersions: []string{"v2"}, Limit: 50})
 	require.NoError(t, err, "ListSecretFindings stale rules version filter")
 	for _, f := range stale.Findings {
 		assert.NotContains(t, []string{"sf-s1", "sf-s2"}, f.SessionID,
@@ -191,7 +192,7 @@ func TestPGListSecretFindings(t *testing.T) {
 
 	// Rule filter.
 	jwt, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{Rule: "jwt", Limit: 50})
+		annotationdb.SecretFindingFilter{Rule: "jwt", Limit: 50})
 	require.NoError(t, err, "ListSecretFindings rule filter")
 	for _, f := range jwt.Findings {
 		assert.Equal(t, "jwt", f.RuleName, "rule filter leak")
@@ -229,7 +230,7 @@ func TestPGListSecretFindingsPagination(t *testing.T) {
 	cursor, pages := 0, 0
 	for {
 		page, err := store.ListSecretFindings(ctx,
-			db.SecretFindingFilter{
+			annotationdb.SecretFindingFilter{
 				Rule:  "pg-pagination-test",
 				Limit: 2, Cursor: cursor,
 			})
@@ -287,7 +288,7 @@ func TestPGListSecretFindingsDateFilter(t *testing.T) {
 
 	// Wide range includes both.
 	wide, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{
+		annotationdb.SecretFindingFilter{
 			Rule: "df-rule", DateFrom: "2000-01-01", Limit: 50,
 		})
 	require.NoError(t, err, "wide")
@@ -295,7 +296,7 @@ func TestPGListSecretFindingsDateFilter(t *testing.T) {
 
 	// March-only range.
 	mar, err := store.ListSecretFindings(ctx,
-		db.SecretFindingFilter{
+		annotationdb.SecretFindingFilter{
 			Rule:     "df-rule",
 			DateFrom: "2026-03-01", DateTo: "2026-03-31",
 			Limit: 50,

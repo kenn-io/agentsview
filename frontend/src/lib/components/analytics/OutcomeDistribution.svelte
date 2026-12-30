@@ -8,15 +8,9 @@
 
   let { distribution }: Props = $props();
 
-  const outcomes = [
-    "completed", "abandoned", "errored", "unknown",
-  ] as const;
+  const outcomes = ["completed", "abandoned", "errored", "unknown"] as const;
 
-  const total = $derived(
-    outcomes.reduce(
-      (sum, o) => sum + (distribution[o] ?? 0), 0,
-    ),
-  );
+  const total = $derived(outcomes.reduce((sum, o) => sum + (distribution[o] ?? 0), 0));
 </script>
 
 <div class="outcome-dist">
@@ -40,13 +34,8 @@
         {@const count = distribution[outcome] ?? 0}
         {#if count > 0}
           <div class="legend-item">
-            <span
-              class="legend-dot"
-              style:background={getOutcomeColor(outcome)}
-            ></span>
-            <span class="legend-text">
-              {outcome} {count}
-            </span>
+            <span class="legend-dot" style:background={getOutcomeColor(outcome)}></span>
+            <span class="legend-text">{outcome} {count}</span>
           </div>
         {/if}
       {/each}

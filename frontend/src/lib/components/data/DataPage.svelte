@@ -29,9 +29,7 @@
     projectWorkspaceEnabled?: boolean;
   }
 
-  let {
-    projectWorkspaceEnabled = PROJECT_MAPPING_WORKSPACE_ENABLED,
-  }: Props = $props();
+  let { projectWorkspaceEnabled = PROJECT_MAPPING_WORKSPACE_ENABLED }: Props = $props();
 
   const viewOptions: SegmentedControlOption[] = $derived([
     { value: "inventory", label: m.data_view_inventory() },
@@ -66,8 +64,7 @@
     if (value === "rules") {
       selectedProjectKeys = [];
       data.showRules();
-    }
-    else data.showInventory();
+    } else data.showInventory();
   }
 
   function openRules(machine: string) {
@@ -178,7 +175,11 @@
         {/if}
       </div>
       {#if data.view === "inventory"}
-        <RangePicker selection={data.dateSelection} onSelect={selectDateRange} busy={data.loading} />
+        <RangePicker
+          selection={data.dateSelection}
+          onSelect={selectDateRange}
+          busy={data.loading}
+        />
       {/if}
       <SegmentedControl
         options={viewOptions}
@@ -204,9 +205,7 @@
         refreshVersion={data.rulesRefreshVersion}
         onMachineChange={(machine) => data.setRulesMachine(machine)}
         onSelectProject={projectWorkspaceEnabled ? selectProjectByLabel : undefined}
-        onMutated={projectWorkspaceEnabled
-          ? () => void data.load({ background: true })
-          : undefined}
+        onMutated={projectWorkspaceEnabled ? () => void data.load({ background: true }) : undefined}
       />
     {/key}
   {:else if data.inventory}
@@ -238,7 +237,9 @@
         </div>
         {#if selectedRows.length > 1}
           <div class="pane-detail">
-            {#key `${tableSelectedKeys.join(":")}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`}
+            {#key
+              `${tableSelectedKeys.join(":")}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`
+            }
               <ProjectBatchWorkspace
                 rows={selectedRows}
                 projects={inventoryProjects}
@@ -252,7 +253,9 @@
           </div>
         {:else if selectedRows[0]}
           <div class="pane-detail">
-            {#key `${data.selectedProjectKey}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`}
+            {#key
+              `${data.selectedProjectKey}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`
+            }
               <ProjectWorkspace
                 row={selectedRows[0]}
                 projects={inventoryProjects}
@@ -370,8 +373,4 @@
       grid-column: 1 / -1;
     }
   }
-
-
-
-
 </style>

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -44,7 +44,7 @@ func (s *Store) ConfigureUsageCache(ctx context.Context, directory, targetURL, s
 	if column != "xmin" {
 		return nil
 	}
-	reader, err := db.NewUsageCacheReader(filepath.Join(directory, "usage-postgres", strings.ReplaceAll(fingerprint, ":", "-")), &pgUsageCacheSource{Store: s, target: fingerprint})
+	reader, err := usagedb.NewUsageCacheReader(filepath.Join(directory, "usage-postgres", strings.ReplaceAll(fingerprint, ":", "-")), &pgUsageCacheSource{Store: s, target: fingerprint})
 	if err != nil {
 		return err
 	}
@@ -73,12 +73,12 @@ type pgUsageCacheSource struct {
 
 // SummarizeUsageChanges counts journal entries committed after a revision.
 // Revision 0 marks entries a writer has not committed yet.
-func (source *pgUsageCacheSource) SummarizeUsageChanges(ctx context.Context, afterRevision int64) (db.UsageChangeSummary, error) {
-	var summary db.UsageChangeSummary
+func (source *pgUsageCacheSource) SummarizeUsageChanges(ctx context.Context, afterRevision int64) (usagedb.UsageChangeSummary, error) {
+	var summary usagedb.UsageChangeSummary
 	err := source.pg.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_session_changes
  WHERE revision > $1 AND session_id <> ''`, afterRevision).Scan(&summary.Sessions)
 	if isUndefinedTable(err) || isInsufficientPrivilege(err) {
-		return summary, db.ErrUsageSourceUnavailable
+		return summary, usagedb.ErrUsageSourceUnavailable
 	}
 	return summary, err
 }
@@ -92,7 +92,7 @@ func usageJournalOID(ctx context.Context, q storeExecutor) (uint32, error) {
 func (s *Store) activitySourceIdentity(ctx context.Context, target string) (string, error) {
 	oid, err := usageJournalOID(ctx, s.pg)
 	if isUndefinedTable(err) || isInsufficientPrivilege(err) {
-		return "", db.ErrUsageSourceUnavailable
+		return "", usagedb.ErrUsageSourceUnavailable
 	}
 	if err != nil {
 		return "", err
@@ -107,7 +107,7 @@ func (s *Store) activitySourceIdentity(ctx context.Context, target string) (stri
 		s.runtimeState().usageIdentityDenied.Store(false)
 	}
 	if errors.Is(err, sql.ErrNoRows) || isInsufficientPrivilege(err) {
-		return "", db.ErrUsageSourceUnavailable
+		return "", usagedb.ErrUsageSourceUnavailable
 	}
 	if err != nil {
 		return "", err
@@ -115,15 +115,15 @@ func (s *Store) activitySourceIdentity(ctx context.Context, target string) (stri
 	return fmt.Sprintf("%s|%d|%s|%s", target, oid, systemID, timeline), nil
 }
 
-func (source *pgUsageCacheSource) snapshot(ctx context.Context, view *Store) (db.UsageSourceSnapshot, error) {
-	snapshot := db.UsageSourceSnapshot{MissingTimestampsLast: true}
+func (source *pgUsageCacheSource) snapshot(ctx context.Context, view *Store) (usagedb.UsageSourceSnapshot, error) {
+	snapshot := usagedb.UsageSourceSnapshot{MissingTimestampsLast: true}
 	var err error
 	snapshot.ChangeRevision, err = view.UsageChangeRevision(ctx)
 	if err != nil {
 		return snapshot, err
 	}
 	if snapshot.ChangeRevision == 0 {
-		return snapshot, db.ErrUsageSourceUnavailable
+		return snapshot, usagedb.ErrUsageSourceUnavailable
 	}
 	snapshot.DatabaseID, err = view.activitySourceIdentity(ctx, source.target)
 	if err != nil {
@@ -131,22 +131,22 @@ func (source *pgUsageCacheSource) snapshot(ctx context.Context, view *Store) (db
 	}
 	err = view.pg.QueryRowContext(ctx, `SELECT COALESCE((SELECT value::bigint FROM sync_metadata WHERE key='usage_account_revision'), 0)`).Scan(&snapshot.CursorHighWater)
 	if isUndefinedTable(err) || isInsufficientPrivilege(err) {
-		return snapshot, db.ErrUsageSourceUnavailable
+		return snapshot, usagedb.ErrUsageSourceUnavailable
 	}
 	if err != nil {
 		return snapshot, err
 	}
 	if snapshot.CursorHighWater == 0 {
-		return snapshot, db.ErrUsageSourceUnavailable
+		return snapshot, usagedb.ErrUsageSourceUnavailable
 	}
 	snapshot.PricingRows, err = view.loadPricingMap(ctx)
 	return snapshot, err
 }
 
-func (source *pgUsageCacheSource) CaptureUsage(ctx context.Context, request db.UsageSourceRequest) (db.UsageSourceSnapshot, error) {
+func (source *pgUsageCacheSource) CaptureUsage(ctx context.Context, request usagedb.UsageSourceRequest) (usagedb.UsageSourceSnapshot, error) {
 	tx, err := source.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return db.UsageSourceSnapshot{}, err
+		return usagedb.UsageSourceSnapshot{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	view := source.readView(tx)
@@ -158,7 +158,7 @@ func (source *pgUsageCacheSource) CaptureUsage(ctx context.Context, request db.U
 	if request.AfterRevision != nil {
 		_, changes, err := view.loadUsageChanges(ctx, *request.AfterRevision)
 		if isInsufficientPrivilege(err) || isUndefinedTable(err) {
-			return snapshot, fmt.Errorf("%w: %w", db.ErrUsageSourceUnavailable, err)
+			return snapshot, fmt.Errorf("%w: %w", usagedb.ErrUsageSourceUnavailable, err)
 		}
 		if err != nil {
 			return snapshot, err
@@ -185,7 +185,7 @@ func (source *pgUsageCacheSource) CaptureUsage(ctx context.Context, request db.U
 	return snapshot, tx.Commit()
 }
 
-func pgUsageCacheCandidates(ctx context.Context, view *Store, filter db.UsageFilter) ([]string, error) {
+func pgUsageCacheCandidates(ctx context.Context, view *Store, filter usagedb.UsageFilter) ([]string, error) {
 	pb := &paramBuilder{}
 	bounds := pgUsageBoundsForFilter(pb, filter)
 	var query string
@@ -215,7 +215,7 @@ UNION ALL SELECT id AS session_id FROM sessions WHERE ` + appendPGUsageColumnBou
 	return ids, rows.Err()
 }
 
-func pgCaptureUsageMetadata(ctx context.Context, view *Store, ids []string, filter db.UsageFilter, snapshot *db.UsageSourceSnapshot) error {
+func pgCaptureUsageMetadata(ctx context.Context, view *Store, ids []string, filter usagedb.UsageFilter, snapshot *usagedb.UsageSourceSnapshot) error {
 	snapshot.Sessions = slices.Grow(snapshot.Sessions, len(ids))
 	snapshot.Versions = slices.Grow(snapshot.Versions, len(ids))
 	for batch := range slices.Chunk(ids, 512) {
@@ -231,15 +231,15 @@ func pgCaptureUsageMetadata(ctx context.Context, view *Store, ids []string, filt
    FROM sessions s LEFT JOIN usage_session_changes c ON c.session_id=s.id WHERE s.deleted_at IS NULL AND s.id IN (` + strings.Join(params, ",") + `) ORDER BY s.id`
 			rows, err := view.pg.QueryContext(ctx, query, pb.args...)
 			if isInsufficientPrivilege(err) || isUndefinedTable(err) {
-				return fmt.Errorf("%w: capturing PostgreSQL usage metadata: %w", db.ErrUsageSourceUnavailable, err)
+				return fmt.Errorf("%w: capturing PostgreSQL usage metadata: %w", usagedb.ErrUsageSourceUnavailable, err)
 			}
 			if err != nil {
 				return fmt.Errorf("capturing PostgreSQL usage metadata: %w", err)
 			}
 			defer rows.Close()
 			for rows.Next() {
-				var session db.UsageSourceSession
-				var version db.UsageSourceVersion
+				var session usagedb.UsageSourceSession
+				var version usagedb.UsageSourceVersion
 				var created, started, ended sql.NullTime
 				if err := rows.Scan(&session.ID, &session.Project, &session.Machine, &session.Agent, &session.GroupKey, &session.SessionName, &session.GitBranch, &created, &started, &ended, &session.DisplayName, &session.UserMessageCount, &session.TotalOutputTokens, &session.PeakContextTokens, &session.HasTotalOutput, &session.HasPeakContext, &session.IsAutomated, &session.TerminationStatus, &session.PassesFilter, &version.SyncMarker, &version.UsageEventFingerprint); err != nil {
 					_ = rows.Close()
@@ -270,10 +270,10 @@ func pgUsageCacheTime(value sql.NullTime) string {
 	return value.Time.UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
 
-func (source *pgUsageCacheSource) StreamUsage(ctx context.Context, ids []string, emit func(string, usagefacts.Fact) error) (db.UsageSourceSnapshot, error) {
+func (source *pgUsageCacheSource) StreamUsage(ctx context.Context, ids []string, emit func(string, usagefacts.Fact) error) (usagedb.UsageSourceSnapshot, error) {
 	tx, err := source.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return db.UsageSourceSnapshot{}, err
+		return usagedb.UsageSourceSnapshot{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	view := source.readView(tx)
@@ -281,7 +281,7 @@ func (source *pgUsageCacheSource) StreamUsage(ctx context.Context, ids []string,
 	if err != nil {
 		return snapshot, err
 	}
-	if err := pgCaptureUsageMetadata(ctx, view, ids, db.UsageFilter{}, &snapshot); err != nil {
+	if err := pgCaptureUsageMetadata(ctx, view, ids, usagedb.UsageFilter{}, &snapshot); err != nil {
 		return snapshot, err
 	}
 	for batch := range slices.Chunk(ids, 256) {
@@ -367,7 +367,7 @@ func (source *pgUsageCacheSource) StreamUsage(ctx context.Context, ids []string,
 
 const pgCursorUsageCacheColumns = `id,agent,occurred_at,model,input_tokens,output_tokens,cache_write_tokens,cache_read_tokens,charged_microdollars,is_headless,dedup_key`
 
-func (source *pgUsageCacheSource) StreamUsageAccounts(ctx context.Context, emit func(db.UsageSourceAccount) error) (string, int64, error) {
+func (source *pgUsageCacheSource) StreamUsageAccounts(ctx context.Context, emit func(usagedb.UsageSourceAccount) error) (string, int64, error) {
 	tx, err := source.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return "", 0, err
@@ -377,13 +377,13 @@ func (source *pgUsageCacheSource) StreamUsageAccounts(ctx context.Context, emit 
 	if err != nil {
 		return "", 0, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT row_number() OVER (ORDER BY kind, id), agent, occurred_at, model, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, charged_microdollars, is_headless, dedup_key FROM (SELECT 0 AS kind, `+pgCursorUsageCacheColumns+` FROM cursor_usage_events cu WHERE `+db.CursorUsageMirrorPredicate("")+` UNION ALL SELECT 1 AS kind, `+pgCursorUsageCacheColumns+` FROM cursor_usage_conversations) accounts ORDER BY kind, id`)
+	rows, err := tx.QueryContext(ctx, `SELECT row_number() OVER (ORDER BY kind, id), agent, occurred_at, model, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, charged_microdollars, is_headless, dedup_key FROM (SELECT 0 AS kind, `+pgCursorUsageCacheColumns+` FROM cursor_usage_events cu WHERE `+usagedb.CursorUsageMirrorPredicate("")+` UNION ALL SELECT 1 AS kind, `+pgCursorUsageCacheColumns+` FROM cursor_usage_conversations) accounts ORDER BY kind, id`)
 	if err != nil {
 		return "", 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var account db.UsageSourceAccount
+		var account usagedb.UsageSourceAccount
 		var timestamp sql.NullTime
 		if err := rows.Scan(&account.ID, &account.Agent, &timestamp, &account.Model, &account.InputTokens, &account.OutputTokens, &account.CacheWriteTokens, &account.CacheReadTokens, &account.ChargedMicrodollars, &account.Headless, &account.DedupKey); err != nil {
 			return "", 0, err
@@ -411,11 +411,11 @@ func (source *pgUsageCacheSource) UsageSessionNames(ctx context.Context, ids []s
 	return names, err
 }
 
-func directUsageRequired(ctx context.Context, cache *db.UsageCacheReader, err error) bool {
+func directUsageRequired(ctx context.Context, cache *usagedb.UsageCacheReader, err error) bool {
 	return err != nil && ctx.Err() == nil && logUsageFallback(cache, err)
 }
 
-func cachedUsage[T any](ctx context.Context, cache *db.UsageCacheReader, read func(*db.UsageCacheReader) (T, error)) (result T, release func(), handled bool, err error) {
+func cachedUsage[T any](ctx context.Context, cache *usagedb.UsageCacheReader, read func(*usagedb.UsageCacheReader) (T, error)) (result T, release func(), handled bool, err error) {
 	if cache == nil {
 		return result, func() {}, false, nil
 	}
@@ -426,8 +426,8 @@ func cachedUsage[T any](ctx context.Context, cache *db.UsageCacheReader, read fu
 	return result, cache.HoldWarm(), false, nil
 }
 
-func logUsageFallback(cache *db.UsageCacheReader, err error) bool {
-	if !errors.Is(err, db.ErrUsageCacheWarming) && !errors.Is(err, db.ErrUsageSourceUnavailable) {
+func logUsageFallback(cache *usagedb.UsageCacheReader, err error) bool {
+	if !errors.Is(err, usagedb.ErrUsageCacheWarming) && !errors.Is(err, usagedb.ErrUsageSourceUnavailable) {
 		cache.Logger().Printf("postgres usage cache: falling back to direct read: %v", err)
 	}
 	return true

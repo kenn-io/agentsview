@@ -83,7 +83,7 @@ func (db *DB) MessageContentFingerprints(ctx context.Context,
 	out := make(map[string]MessageContentAggregate, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, COUNT(*), SUM(content_length),
 				MAX(content_length),
 				MIN(content_length)
@@ -121,7 +121,7 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 				output_tokens, has_context_tokens, has_output_tokens,
 				claude_message_id, claude_request_id,
@@ -172,7 +172,7 @@ func (db *DB) MessageContentHashFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, content, content_length
 			 FROM messages
 			 WHERE session_id IN (`+ph+`)
@@ -217,7 +217,7 @@ func (db *DB) MessageRoleTimeFingerprintsWithTimestampNormalizer(ctx context.Con
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, role, COALESCE(timestamp, '')
 			 FROM messages
 			 WHERE session_id IN (`+ph+`)
@@ -261,7 +261,7 @@ func (db *DB) MessageFlagsFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, is_system, has_thinking,
 				has_tool_use, thinking_text
 			 FROM messages
@@ -309,7 +309,7 @@ func (db *DB) MessageDialogueCopies(ctx context.Context, sessionIDs []string) ([
 	var copies []MessageDialogueCopy
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `SELECT session_id, ordinal, content
+		rows, err := db.Reader().Query(ctx, `SELECT session_id, ordinal, content
 			FROM messages WHERE session_id IN (`+ph+`) AND thinking_text = ''
 			AND (dialogue_is_content OR dialogue_text = content)`, args...)
 		if err != nil {
@@ -336,7 +336,7 @@ func (db *DB) MessageDialogueFingerprints(ctx context.Context, sessionIDs []stri
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `SELECT session_id, ordinal, `+sqliteDialogueExprBare+`
+		rows, err := db.Reader().Query(ctx, `SELECT session_id, ordinal, `+sqliteDialogueExprBare+`
             FROM messages WHERE session_id IN (`+ph+`) AND (dialogue_text IS NOT NULL OR dialogue_is_content)
             ORDER BY session_id, ordinal`, args...)
 		if err != nil {
@@ -380,7 +380,7 @@ func (db *DB) SystemMessageFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal FROM messages
 			WHERE session_id IN (`+ph+`) AND is_system = 1
 			ORDER BY session_id, ordinal`,
@@ -421,7 +421,7 @@ func (db *DB) ToolCallCounts(ctx context.Context, sessionIDs []string) (map[stri
 	out := make(map[string]int, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, COUNT(*) FROM tool_calls
 			WHERE session_id IN (`+ph+`)
 			GROUP BY session_id`,
@@ -455,7 +455,7 @@ func (db *DB) ToolCallContentFingerprints(ctx context.Context,
 	out := make(map[string]int64, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, COALESCE(SUM(result_content_length), 0)
 			FROM tool_calls
 			WHERE session_id IN (`+ph+`)
@@ -489,7 +489,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category,
 				COALESCE(tc.tool_use_id, ''), COALESCE(tc.input_json, ''),
 				COALESCE(tc.skill_name, ''),
@@ -527,7 +527,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 			} else {
 				r.CallIndex = pos
 			}
-			r.appendTo(builders.get(sessionID))
+			r.AppendTo(builders.get(sessionID))
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -550,7 +550,7 @@ func (db *DB) ToolResultEventFingerprintsWithTimestampNormalizer(ctx context.Con
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, tool_call_message_ordinal, call_index,
 				event_index, COALESCE(tool_use_id, ''),
 				COALESCE(agent_id, ''),
@@ -606,7 +606,7 @@ func (db *DB) SessionSecretFindingsBySession(
 	}
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT session_id, rule_name, confidence,
 			       location_kind, message_ordinal, call_index, event_index,
 			       match_start, match_end, match_index,
@@ -650,7 +650,7 @@ func (db *DB) PinnedMessagesBySession(
 	out := make(map[string][]PinnedMessage, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().QueryContext(ctx,
+		rows, err := db.Reader().QueryContext(ctx,
 			"SELECT "+pinnedBaseCols+
 				" FROM pinned_messages WHERE session_id IN ("+ph+")"+
 				" ORDER BY session_id, created_at DESC",
@@ -805,7 +805,7 @@ func (r ToolCallFingerprintFields) sanitized() ToolCallFingerprintFields {
 	return r
 }
 
-func (r ToolCallFingerprintFields) appendTo(b *strings.Builder) {
+func (r ToolCallFingerprintFields) AppendTo(b *strings.Builder) {
 	AppendToolCallFingerprintFields(b, r.sanitized())
 }
 

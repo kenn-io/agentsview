@@ -17,9 +17,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawtest"
@@ -52,7 +54,7 @@ func TestHostedSemanticUnavailableGuidance(t *testing.T) {
 			cfg.Vector = tc.vector
 			cfg.Vector.Enabled = tc.enabled
 			cfg.DeploymentEmbeddings = tc.server
-			require.NoError(t, wireReplicaVectorSearch(t.Context(), cfg, pgReplica{}, store, "hosted", nil))
+			require.NoError(t, vectors.WireReplicaVectorSearch(t.Context(), cfg, pgReplica{}, store, "hosted", nil))
 			_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "hello", Mode: "semantic"})
 			require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 			assert.Contains(t, err.Error(), tc.want)
@@ -119,7 +121,7 @@ func TestHostedDeploymentEmbeddingsSearch(t *testing.T) {
 	cfg.Vector.Embeddings.MaxInputChars = 128
 	cfg.Vector.Embeddings.DefaultServer = "fixture"
 	cfg.Vector.Embeddings.Servers = map[string]config.VectorEmbeddingsServerConfig{"fixture": {Endpoint: endpoint.URL, Timeout: "30s"}}
-	gen := vectorGeneration(cfg.Vector.Embeddings)
+	gen := vectors.VectorGeneration(cfg.Vector.Embeddings)
 	info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions, Params: gen.Params}
 	_, err = admin.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public`)
 	require.NoError(t, err)
@@ -174,7 +176,7 @@ func TestHostedEmbeddingsRetriesFailedPass(t *testing.T) {
 	cfg.Vector.Embeddings.Servers = map[string]config.VectorEmbeddingsServerConfig{"fixture": {Endpoint: endpoint.URL, BatchSize: 1, Concurrency: 1, MaxRetries: 1, Timeout: "30s"}}
 	_, err = admin.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public`)
 	require.NoError(t, err)
-	gen := vectorGeneration(cfg.Vector.Embeddings)
+	gen := vectors.VectorGeneration(cfg.Vector.Embeddings)
 	info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions, Params: gen.Params}
 	require.NoError(t, postgres.ProvisionHostedVector(t.Context(), admin, cfg.PG.Schema, cfg.PG.RawTenant, info))
 	id, _, ok, err := postgres.LookupVectorGeneration(t.Context(), admin, info.Fingerprint)
@@ -208,7 +210,7 @@ func TestHostedEmbeddingsRetriesFailedPass(t *testing.T) {
 func TestHostedCaptureSemanticSearch(t *testing.T) {
 	original := newHostedRawParser
 	newHostedRawParser = func(time.Duration) (hostedRawParser, error) {
-		p, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted")
+		p, err := rawderive.NewProviderParser(providers.Factories(), "hosted")
 		return testHostedRawParser{p}, err
 	}
 	t.Cleanup(func() { newHostedRawParser = original })
@@ -240,7 +242,7 @@ func TestHostedCaptureSemanticSearch(t *testing.T) {
 		cfg.Vector.Embeddings.Servers = map[string]config.VectorEmbeddingsServerConfig{"fixture": {Endpoint: endpoint.URL, BatchSize: 32, Timeout: "30s"}}
 		_, err = admin.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector SCHEMA public`)
 		require.NoError(t, err)
-		gen := vectorGeneration(cfg.Vector.Embeddings)
+		gen := vectors.VectorGeneration(cfg.Vector.Embeddings)
 		info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions, Params: gen.Params}
 		require.NoError(t, postgres.ProvisionHostedVector(t.Context(), admin, cfg.PG.Schema, cfg.PG.RawTenant, info))
 		id, _, ok, err := postgres.LookupVectorGeneration(t.Context(), admin, info.Fingerprint)
@@ -281,7 +283,6 @@ func TestHostedCaptureSemanticSearch(t *testing.T) {
 		}
 		assert.True(c, original)
 	}, 30*time.Second, time.Second)
-
 }
 
 type testHostedRawParser struct{ *rawderive.ProviderParser }

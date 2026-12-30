@@ -20,11 +20,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -181,7 +184,7 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 		{"type":"gemini","timestamp":"2026-04-23T16:12:44Z","content":"Listing","toolCalls":[
 			{"id":"list-1","name":"list_directory","args":{"dir_path":"src"},"displayName":"ReadFolder"}]}
 	]}`), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	provider, ok := providers.New(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
 	sources, err := provider.Discover(ctx)
 	require.NoError(t, err)
@@ -198,7 +201,7 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, written.Errors)
 	const sid = "gemini:directory"
-	checkReads := func(d *db.DB) {
+	checkReads := func(d *archivedb.DB) {
 		t.Helper()
 		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
 		defer func() {
@@ -315,7 +318,7 @@ func TestGetRecentReads_PagesByFile(t *testing.T) {
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{"path": "write-only"}))
 	require.NoError(t, err)
 	empty := decodeStructured[recentFilesOut](t, res)
-	assert.Equal(t, []db.FileActivity{}, empty.Files)
+	assert.Equal(t, []analyticsdb.FileActivity{}, empty.Files)
 	assert.Nil(t, empty.NextCursor)
 }
 
@@ -774,7 +777,7 @@ func TestGetToolCalls_IncludesResults(t *testing.T) {
 
 type changingCallsService struct {
 	service.SessionService
-	d *db.DB
+	d *archivedb.DB
 }
 
 func (s changingCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
@@ -791,7 +794,7 @@ func (s changingCallsService) ToolCalls(ctx context.Context, id string) (*servic
 type appendAfterToolCallsService struct {
 	service.SessionService
 	t *testing.T
-	d *db.DB
+	d *archivedb.DB
 }
 
 func (s appendAfterToolCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
@@ -875,7 +878,7 @@ func (s *recordingMessageService) Messages(ctx context.Context, id string, filte
 
 type changingMessagesService struct {
 	service.SessionService
-	d     *db.DB
+	d     *archivedb.DB
 	reads int
 }
 
@@ -916,12 +919,12 @@ func (s mismatchedCallsService) ToolCalls(ctx context.Context, id string) (*serv
 func TestGetToolCalls_RejectsMismatchedCall(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		wrap func(service.SessionService, *db.DB) service.SessionService
+		wrap func(service.SessionService, *archivedb.DB) service.SessionService
 	}{
-		{"changed call ID", func(s service.SessionService, d *db.DB) service.SessionService {
+		{"changed call ID", func(s service.SessionService, d *archivedb.DB) service.SessionService {
 			return changingCallsService{SessionService: s, d: d}
 		}},
-		{"changed tool name", func(s service.SessionService, _ *db.DB) service.SessionService {
+		{"changed tool name", func(s service.SessionService, _ *archivedb.DB) service.SessionService {
 			return mismatchedCallsService{SessionService: s}
 		}},
 	} {
@@ -1005,7 +1008,9 @@ func TestGetToolCalls_ResultCursorVersions(t *testing.T) {
 			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: tc.raw})
 			require.NoError(t, err)
 			cursor.Version = 1
-			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			raw, err := encodeToolResultCursor(cursor)
+			require.NoError(t, err)
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: raw})
 			if tc.name == "event" {
 				require.ErrorIs(t, err, service.ErrSourceChanged)
 				require.ErrorContains(t, err, "restart from get_tool_calls with include_results")
@@ -1013,7 +1018,9 @@ func TestGetToolCalls_ResultCursorVersions(t *testing.T) {
 				require.NoError(t, err)
 			}
 			cursor.Version = 3
-			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: encodeToolResultCursor(cursor)})
+			raw, err = encodeToolResultCursor(cursor)
+			require.NoError(t, err)
+			_, _, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "versions", ResultCursor: raw})
 			require.ErrorContains(t, err, "invalid result_cursor")
 		})
 	}

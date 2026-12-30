@@ -312,8 +312,13 @@ projects = ["alpha", "beta"]
 # or: exclude_projects = ["scratch"]
 ```
 
-CLI flags override config values. To list available project names, run
+CLI flags override config values. A name with a hyphen, such as `my-app`, also
+matches the label `my_app` that import gives that folder. To list available
+project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
+
+The next push after a filter changes checks every session. It deletes this
+archive's sessions that the new filter leaves out from ClickHouse.
 
 #### Push batch size
 
@@ -358,20 +363,18 @@ matches a pushed generation.
 #### Enabling semantic search
 
 On the machine that owns the sessions, go to **Settings → Search by meaning →
-Turn on** to approve the download and build the local index without restarting.
+Turn on** to download the model and build the local index without restarting.
 To set it up from the CLI instead, follow these steps:
 
 1. Build the local index. AgentsView uses Kit's shared local server with Granite
    30M by default; an explicit Nomic recipe can also use a running Ollama
    server. For other providers, see
-   [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI asks
-   before the first download, and declining stops the download and build.
-   Passing `--yes` skips rebuild confirmation but does not approve this
-   download; approve the first install interactively before running unattended
-   builds. Confirm that an active generation exists:
+   [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI downloads
+   the local model without prompting. For initial setup, run the command while
+   a writable AgentsView daemon is running. Confirm that an active generation exists:
 
     ```bash
-    agentsview index embeddings build --yes
+    agentsview index embeddings build
     agentsview index embeddings list
     ```
 

@@ -1,31 +1,70 @@
-# agentsview
+<p align="center">
+  <img src="https://agentsview.io/favicon.svg" width="160" height="160" alt="agentsview logo">
+</p>
 
-Browse, search, and track costs across your AI coding agents. Your session
-archive stays on your machine unless you choose a feature that shares it.
+<h1 align="center">agentsview</h1>
 
-This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.52.0**. Check the
-[changelog](https://agentsview.io/docs/changelog/) for what it includes.
+<p align="center">
+  <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27.5+-00ADD8?logo=go" alt="Go 1.27.5+"></a>
+  <a href="https://github.com/kenn-io/agentsview/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://agentsview.io/docs/"><img src="https://img.shields.io/badge/Docs-agentsview.io-blue" alt="Docs"></a>
+  <a href="https://discord.gg/nEB7VaAnU9"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+</p>
 
-Version 0.52 adds Git branch filtering and grouping across sessions,
-[Activity](https://agentsview.io/docs/activity/), and
-[Usage](https://agentsview.io/docs/token-usage/#usage-dashboard), Granite 30M as
-the built-in [semantic search](https://agentsview.io/docs/semantic-search/)
-model,
-[daemon-managed hosted raw capture and upload](https://agentsview.io/docs/hosted-raw-sync/#laptop-raw-watch-daemon),
-[saved default remote hub routing](https://agentsview.io/docs/configuration/#default-remote-reads),
-Codex and retained-archive
-[`agentsview session materialize`](https://agentsview.io/docs/commands/#agentsview-session),
-in-app setup for
-[Recall extraction](https://agentsview.io/docs/recall/#turn-on-extraction-in-settings)
-and [Chrome Sync](https://agentsview.io/docs/chat-import/), Usage hidden-spend
-callouts, model filtering on session lists, selective
-[`--fields` and `--start-folder` session exports](https://agentsview.io/docs/session-export/),
-and major search and sidebar speedups.
+<p align="center">
+  <a href="https://agentsview.io/docs/">Documentation</a> ·
+  <a href="https://agentsview.io/docs/quickstart/">Setup Guide</a> ·
+  <a href="https://agentsview.io/docs/usage/">Usage Guide</a>
+</p>
+
+**Browse, search, and track costs across your AI coding agents.**
+
+agentsview finds the sessions your coding agents already record, syncs them into
+a local SQLite archive, and serves them in a web UI, desktop app, and CLI. Your
+session archive stays on your machine unless you choose a feature that shares
+it.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
 </p>
+
+## What you can do
+
+- **Full-text search.** Search all message content (FTS5), with project and date
+  filters in the command palette and optional CJK character and phrase search
+  for Chinese, Japanese, and Korean text in SQLite, including Chinese word
+  segmentation through `simple`/cppjieba.
+- **Semantic search (opt-in).** Search by meaning using local embeddings by
+  default. Choose Settings → Search by meaning → Turn on or run
+  `agentsview index embeddings build` to set it up. Agents use keyword search
+  until indexing is ready; content-search matches cite the conversation unit
+  they came from. Configure other providers in
+  [Semantic Search](https://agentsview.io/semantic-search/#enabling-vector).
+- **Token usage and cost dashboard.** Per-session and per-model cost breakdowns,
+  total and uncached input counts, and daily spend charts with Smooth, Lines,
+  and Bars views.
+- **Analytics dashboard.** Activity heatmaps, tool usage, velocity metrics,
+  project breakdowns, message roles, and Git outcome totals.
+- **Activity dashboard.** Concurrency, user-message and assistant-message
+  frequency, active time, and cost over the selected dates.
+- **Tool sequences.** Follow errors, retries, tool switches, and recovery back
+  to the recorded calls, with no model calls or token charges.
+- **Recent Edits feed.** The files your agents changed most recently across
+  every session, grouped by project and path, each linking to the message that
+  made the change.
+- **Project mapping.** Manage worktree rules from Data. An
+  [opt-in workspace](https://agentsview.io/docs/data/#enable-the-project-workspace)
+  adds folder suggestions, session previews, and bulk corrections.
+- **Recall corpus browser.** Approve or archive experimental extracted knowledge
+  and jump from entries to their supporting transcript evidence.
+- **Conversation memory.** Claude Code and Codex setup lets agents search past
+  decisions and cite source messages; see
+  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route).
+- **Export.** Save sessions as HTML or publish to GitHub Gist.
+
+This README and the [documentation](https://agentsview.io/docs/) follow `main`.
+The [changelog](https://agentsview.io/docs/changelog/) lists what each release
+includes.
 
 ## Install
 
@@ -308,42 +347,11 @@ agentsview report stats --include-git-outcomes
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | ![Search](https://agentsview.io/assets/generated/screenshots/search-results.png) | ![Heatmap](https://agentsview.io/assets/generated/screenshots/heatmap.png) |
 
-- **Full-text search** across all message content (FTS5), with project and date
-  filters in the command palette and optional CJK character and phrase search
-  for Chinese, Japanese, and Korean text in SQLite, including Chinese word
-  segmentation through `simple`/cppjieba
-- **Semantic search** (opt-in) -- search by meaning using local embeddings by
-  default. Choose Settings → Search by meaning → Turn on or run
-  `agentsview index embeddings build` to set it up. Agents use keyword search
-  until indexing is ready; content-search matches cite the conversation unit
-  they came from. Configure other providers in
-  [Semantic Search](https://agentsview.io/semantic-search/#enabling-vector)
-- **Token usage and cost dashboard** -- per-session and per-model cost
-  breakdowns, total and uncached input counts, and daily spend charts with
-  Smooth, Lines, and Bars views
-- **Analytics dashboard** -- activity heatmaps, tool usage, velocity metrics,
-  project breakdowns, message roles, and Git outcome totals
-- **Activity dashboard** -- concurrency, user-message and assistant-message
-  frequency, active time, and cost over the selected dates
-- **Tool sequences** -- follow errors, retries, tool switches, and recovery back
-  to the recorded calls, with no model calls or token charges
-- **Recent Edits feed** -- the files your agents changed most recently across
-  every session, grouped by project and path, each linking to the message that
-  made the change
-- **Project mapping** -- manage worktree rules from Data. An
-  [opt-in workspace](https://agentsview.io/docs/data/#enable-the-project-workspace)
-  adds folder suggestions, session previews, and bulk corrections
-- **Recall corpus browser** -- approve or archive experimental extracted
-  knowledge and jump from entries to their supporting transcript evidence
-- **Conversation memory** -- Claude Code and Codex setup lets agents search past
-  decisions and cite source messages; see
-  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route)
 - **Eight interface languages** -- Azerbaijani, English, French, Japanese,
   Korean, Spanish, Simplified Chinese, and Traditional Chinese
 - **Live updates** via SSE as active sessions receive new messages
 - **Keyboard-first** navigation (`j`/`k`/`[`/`]`, `Ctrl/Cmd+K` search,
   `Ctrl/Cmd+G` to open a session by ID or UUID, `?` for all shortcuts)
-- **Export** sessions as HTML or publish to GitHub Gist
 
 ## Supported Agents
 
@@ -356,6 +364,7 @@ local Amp thread JSON files.
 | Agent                 | Session Directory                                                                                                                                                                                                                                    |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | `<repo>/.aider.chat.history.md` (per repo; opt in with `AIDER_DIR` or `agents.aider.dirs`)                                                                                                                                                           |
+| Alma                  | `~/Library/Application Support/alma/` (macOS), `~/.config/alma/` (Linux), `%APPDATA%\alma\` (Windows), `~/.local/share/alma/` (server)                                                                                                               |
 | Amp (deprecated)      | `~/.local/share/amp/threads/` (historical local thread JSON only)                                                                                                                                                                                    |
 | Augure Code           | `~/.augure/sessions/`                                                                                                                                                                                                                                |
 | Augure Desktop        | `~/.augure-desktop/` (macOS/Linux), `%LOCALAPPDATA%\augure-desktop\` (Windows)                                                                                                                                                                       |
@@ -395,6 +404,7 @@ local Amp thread JSON files.
 | Mistral Vibe          | `~/.vibe/logs/session/`                                                                                                                                                                                                                              |
 | Muse Code             | `~/.local/share/muse/sessions/` (`$XDG_DATA_HOME/muse/sessions/` when `XDG_DATA_HOME` is set)                                                                                                                                                        |
 | Muse Personal         | `~/agents/agent-<uuid>/sessions/` on your Muse's hosted machine                                                                                                                                                                                      |
+| Octop                 | `~/.octop/octop.db` (`$OCTOP_HOME/octop.db` when `OCTOP_HOME` is set)                                                                                                                                                                                |
 | OpenClaw              | `~/.openclaw/agents/`                                                                                                                                                                                                                                |
 | OpenCode              | `~/.local/share/opencode/`                                                                                                                                                                                                                           |
 | Open Code Review      | `~/.opencodereview/sessions/`                                                                                                                                                                                                                        |
@@ -404,6 +414,7 @@ local Amp thread JSON files.
 | OhMyPi                | `~/.omp/agent/sessions/`                                                                                                                                                                                                                             |
 | Omnigent              | `~/.omnigent/chat.db`                                                                                                                                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                                                                                                              |
+| Pi Roam               | `~/Library/Application Support/Pi/pis/` (macOS), `~/.local/share/pi/pis/` (Linux), `~/AppData/Local/Pi/pis/` (Windows)                                                                                                                               |
 | fx                    | `~/.fx/sessions/`                                                                                                                                                                                                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                                                                                                                   |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                                                                                                           |
@@ -419,6 +430,7 @@ local Amp thread JSON files.
 | QwenPaw               | `~/.copaw/workspaces/`, `~/.qwenpaw/workspaces/`                                                                                                                                                                                                     |
 | Reasonix              | `~/.reasonix/`, `%APPDATA%\\reasonix\\` (Windows)                                                                                                                                                                                                    |
 | RooCode               | `~/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/` (macOS), `~/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/` (Linux), `%APPDATA%\\Code\\User\\globalStorage\\rooveterinaryinc.roo-cline\\` (Windows) |
+| Rovo CLI              | `~/.rovo/sessions/` and `~/.rovodev/sessions/` (Rovo Dev CLI)                                                                                                                                                                                        |
 | VSCode Copilot        | `~/Library/Application Support/Code/User/` (macOS)                                                                                                                                                                                                   |
 | Visual Studio Copilot | `%LOCALAPPDATA%\\Temp\\VSGitHubCopilotLogs\\traces\\` (Windows), `~/Library/Caches/VSGitHubCopilotLogs/traces/` (macOS), `~/.cache/VSGitHubCopilotLogs/traces/` (Linux)                                                                              |
 | Windsurf              | `~/Library/Application Support/Windsurf/User/` (macOS), `~/.config/Windsurf/User/` (Linux), `%APPDATA%\\Windsurf\\User\\` (Windows)                                                                                                                  |
@@ -800,8 +812,8 @@ make e2e            # Playwright E2E tests
 
 `make bench-backends` requires Docker. It starts a PostgreSQL container with
 testcontainers, mirrors the same SQLite fixture into PostgreSQL, and benchmarks
-the shared `db.Store` read queries for relative comparison. The default fixture
-is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
+the shared `archivedb.Store` read queries for relative comparison. The default
+fixture is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
 `BENCH_BACKENDS_MESSAGES_PER_SESSION` to scale it. When the Docker CLI uses a
 non-default socket, export `DOCKER_HOST` for that socket before running the
 benchmark.

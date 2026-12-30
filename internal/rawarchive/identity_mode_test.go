@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -41,7 +42,7 @@ func TestReparseHistoricalLocalMachineKeys(t *testing.T) {
 			dbtest.WriteTestFile(t, filepath.Join(opts.DataDir, "telemetry-install-id"), []byte(owner))
 			path := filepath.Join(opts.Roots[0].Path, "project-a", id+".jsonl")
 			dbtest.WriteTestFile(t, path, []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-01T00:00:00Z", "retained original", id).String()))
-			source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+			source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 			require.NoError(t, err)
 			require.NoError(t, source.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "project-a", Machine: machine, FilePath: new(path), MessageCount: 1}))
 			require.NoError(t, source.InsertMessages(ctx, []db.Message{{SessionID: id, Role: "user", Content: "saved projection"}}))
@@ -56,7 +57,7 @@ func TestReparseHistoricalLocalMachineKeys(t *testing.T) {
 			report, err := Seed(ctx, descriptor, target, nil)
 			require.NoError(t, err)
 			assert.Equal(t, []db.MachineIdentityCandidate{{Machine: "unowned-host", Sessions: 1}}, report.UnownedMachines)
-			database, err := db.OpenIsolatedContext(ctx, filepath.Join(target, "sessions.db"))
+			database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(target, "sessions.db")))
 			require.NoError(t, err)
 			defer database.Close()
 			before, err := database.GetSessionFull(ctx, id)

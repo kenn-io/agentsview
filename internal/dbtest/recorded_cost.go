@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
@@ -28,11 +30,11 @@ type RecordedCostCase struct {
 	// Unpriced lists models the catalog cannot price and no cost covers.
 	Unpriced []string
 	// Comparison is the expected computed-versus-recorded summary.
-	Comparison *db.SessionRecordedCost
+	Comparison *usagedb.SessionRecordedCost
 }
 
-func comparison(recorded, computed int64, rows, fallback, unpriced int) *db.SessionRecordedCost {
-	return &db.SessionRecordedCost{
+func comparison(recorded, computed int64, rows, fallback, unpriced int) *usagedb.SessionRecordedCost {
+	return &usagedb.SessionRecordedCost{
 		Recorded: money.Money{Microdollars: recorded}, Computed: money.Money{Microdollars: computed},
 		Difference: money.Money{Microdollars: computed - recorded},
 		Rows:       rows, FallbackRows: fallback, UnpricedRows: unpriced,
@@ -78,7 +80,7 @@ const RecordedCostDailyTotal = 2_000 + 7_000 + 0 + 5_000 + 4_000 + 1_500
 
 // SeedRecordedCostSessions writes the RecordedCostCases sessions and the
 // rc-priced catalog row through the normal batch write path.
-func SeedRecordedCostSessions(tb testing.TB, local *db.DB) {
+func SeedRecordedCostSessions(tb testing.TB, local *archivedb.DB) {
 	tb.Helper()
 	require.NoError(tb, local.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "rc-priced",
@@ -150,7 +152,7 @@ func SeedRecordedCostSessions(tb testing.TB, local *db.DB) {
 // AssertRecordedCostUsage checks a store holding SeedRecordedCostSessions
 // against RecordedCostCases through session usage, daily usage, and top
 // sessions.
-func AssertRecordedCostUsage(t *testing.T, store db.Store) {
+func AssertRecordedCostUsage(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	ctx := t.Context()
 	for _, want := range RecordedCostCases {
@@ -166,7 +168,7 @@ func AssertRecordedCostUsage(t *testing.T, store db.Store) {
 			breakdown += entry.Cost.Microdollars
 		}
 		assert.Equal(t, want.Cost, breakdown, "%s breakdown cost", want.SessionID)
-		summary, err := db.SummarizeRecordedCost(got.Breakdown)
+		summary, err := usagedb.SummarizeRecordedCost(got.Breakdown)
 		require.NoError(t, err)
 		assert.Equal(t, want.Comparison, summary, "%s recorded-cost comparison", want.SessionID)
 		if rows, ok := store.(interface {
@@ -196,7 +198,7 @@ func AssertRecordedCostUsage(t *testing.T, store db.Store) {
 			"%s breakdown count without rows", want.SessionID)
 	}
 
-	filter := db.UsageFilter{From: RecordedCostDay, To: RecordedCostDay, Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: RecordedCostDay, To: RecordedCostDay, Timezone: "UTC"}
 	daily, err := store.GetDailyUsage(ctx, filter)
 	require.NoError(t, err, "daily usage")
 	assert.Equal(t, []string{"rc-custom"}, daily.UnpricedModels)
@@ -271,7 +273,7 @@ func SessionUsageTotalFixture() *db.SessionUsageTotal {
 
 // SeedSessionUsageTotal writes a session with one priced message and a
 // recorded session total through the full-parse batch write.
-func SeedSessionUsageTotal(tb testing.TB, local *db.DB) {
+func SeedSessionUsageTotal(tb testing.TB, local *archivedb.DB) {
 	tb.Helper()
 	require.NoError(tb, local.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "rc-priced",
@@ -296,7 +298,7 @@ func SeedSessionUsageTotal(tb testing.TB, local *db.DB) {
 
 // AssertSessionUsageTotal checks that a store holding SeedSessionUsageTotal
 // reports the total beside, and never inside, the session's usage.
-func AssertSessionUsageTotal(t *testing.T, store db.Store) {
+func AssertSessionUsageTotal(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	ctx := t.Context()
 	got, err := store.GetSessionUsage(ctx, SessionTotalSessionID, true)
@@ -304,7 +306,7 @@ func AssertSessionUsageTotal(t *testing.T, store db.Store) {
 	require.NotNil(t, got)
 	assert.Equal(t, int64(2_000), got.Cost.Microdollars, "the total is not added to cost")
 	assert.Equal(t, SessionUsageTotalFixture(), got.SessionTotal)
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: RecordedCostDay, To: RecordedCostDay, Timezone: "UTC", Project: "recorded-cost",
 		Agent: "claude",
 	})

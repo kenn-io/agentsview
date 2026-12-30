@@ -122,6 +122,26 @@ it("opens a copied message link with its target hidden by saved filters", async 
   expect(scroll).toHaveBeenCalledWith(1, "session-1", { index: 0, toolUseId: "call-1" });
 });
 
+it("keeps a running publish on screen when the desktop menu asks for About", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  onTestFinished(() => {
+    ui.publishPending = false;
+    ui.activeModal = null;
+  });
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  ui.activeModal = "publish";
+  await flushEffects();
+  ui.publishPending = true;
+  window.dispatchEvent(new Event("show-about"));
+  expect(ui.activeModal).toBe("publish");
+
+  ui.publishPending = false;
+  window.dispatchEvent(new Event("show-about"));
+  expect(ui.activeModal).toBe("about");
+});
+
 it("selects the final ordinal for msg=last only after the target session loads", async () => {
   stubAppDependencies();
   vi.spyOn(sessions, "load").mockResolvedValue();
@@ -613,6 +633,7 @@ describe("saved remote API version", () => {
           onmessage: null,
           postMessage: (value: unknown) => requests.push(value),
           start() {},
+          close() {},
         };
       },
     );
@@ -779,7 +800,7 @@ describe("App session URL date state", () => {
       start: () => void;
     };
     class Worker {
-      port = { onmessage: null, postMessage: vi.fn(), start() {} };
+      port = { onmessage: null, postMessage: vi.fn(), start() {}, close() {} };
       constructor() {
         port = this.port;
       }
