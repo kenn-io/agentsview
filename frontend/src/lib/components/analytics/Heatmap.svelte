@@ -124,15 +124,16 @@
     const pressed = draft.from;
     draft = null;
     tooltip = null;
-    if (from === to) {
+    const current = analytics.selectedActivityRange;
+    if (current?.from === from && current.to === to) {
+      analytics.clearActivitySelection();
+    } else if (from === to) {
       // A day without activity has nothing to show, unless it is selected
       // and the click clears it.
       if (pressed.value > 0 || analytics.selectedDate === from) analytics.selectDate(from);
-      return;
+    } else {
+      analytics.setActivitySelection(from, to);
     }
-    const current = analytics.selectedActivityRange;
-    if (current?.from === from && current.to === to) analytics.clearActivitySelection();
-    else analytics.setActivitySelection(from, to);
   }
 
   function cancelDraft() {
@@ -145,7 +146,12 @@
   }
 
   function handleWindowKeydown(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !pressedHere || !selection) return;
+    if (event.key !== "Escape") {
+      // Any other key may open a control that needs Escape itself.
+      pressedHere = false;
+      return;
+    }
+    if (!pressedHere || !selection) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (draft) cancelDraft();

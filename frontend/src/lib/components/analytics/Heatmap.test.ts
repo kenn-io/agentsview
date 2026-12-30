@@ -170,6 +170,17 @@ describe("Heatmap", () => {
     await drag(cell, [0, 5], [2, 2]);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(clear).toHaveBeenCalledTimes(2);
+
+    // Ctrl+K opens the command palette, which then owns Escape.
+    await drag(cell, [0, 5], [2, 2]);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(clear).toHaveBeenCalledTimes(2);
+
+    // A click clears a one-day range made on the activity timeline.
+    analytics.selectedActivityRange = { from: "2026-03-06", to: "2026-03-06" };
+    await drag(cell, [0, 5], [0, 5]);
+    expect(clear).toHaveBeenCalledTimes(3);
     unmount(component);
   });
 });

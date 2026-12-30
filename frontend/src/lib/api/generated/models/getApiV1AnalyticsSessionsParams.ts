@@ -53,7 +53,7 @@ export type GetApiV1AnalyticsSessionsParams = {
    */
   hour?: number;
   /**
-   * Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00). Only the local SQLite archive supports it.
+   * Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
    */
   week_hours?: string;
   /**
