@@ -449,9 +449,7 @@ specific fix:
 - Connection refusal usually means the daemon is not running, is still bound to
   loopback, or uses a different port than the URL.
 - DNS and connection timeout messages point back to the configured `url`.
-- A sync that ran out of time reached the one-hour limit on scheduled syncs. The
-  message says whether that happened before or after the import step began. That
-  step includes waiting for other saves to finish.
+- A sync that ran out of time reached the one-hour limit on scheduled syncs.
 
 An HTTP remote that sends nothing for three minutes times out; transfers that
 keep making progress can take longer.
