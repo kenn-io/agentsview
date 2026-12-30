@@ -516,6 +516,29 @@ describe("FrictionPage", () => {
       expect(link).not.toHaveBeenCalled();
     });
 
+    it("cancels the link box on Escape and claims the key", async () => {
+      vi.spyOn(friction, "checkKata").mockImplementation(async () => {
+        friction.kataReady = true;
+      });
+      await render();
+      await tick();
+      const row = headlineRow("command not found");
+      Array.from(row.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("Link issue"))!
+        .click();
+      await tick();
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      row.querySelector("input")!.dispatchEvent(escape);
+      await tick();
+      expect(row.querySelector("input")).toBeNull();
+      // An unclaimed press would also reach the app-wide Escape shortcut.
+      expect(escape.defaultPrevented).toBe(true);
+    });
+
     it("links any pattern but files only kinds whose text may leave the machine", async () => {
       vi.spyOn(friction, "checkKata").mockImplementation(async () => {
         friction.kataReady = true;

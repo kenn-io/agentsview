@@ -182,13 +182,6 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || isComposingKey(e)) return;
-    if (e.key === "Escape") {
-      if (openers.menuOpen) {
-        openers.menuOpen = false;
-        e.preventDefault();
-      }
-      return;
-    }
     if (openers.menuOpen && openers.canLaunch) {
       // Number key shortcuts (1-9) for quick selection.
       const num = parseInt(e.key);

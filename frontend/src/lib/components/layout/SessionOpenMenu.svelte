@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { escapeLayer } from "@kenn-io/kit-ui";
   import {
     CheckIcon,
     ChevronDownIcon,
@@ -14,19 +15,26 @@
   import type { SessionOpeners } from "./sessionOpeners.svelte.js";
 
   // The session header's Resume/Open trigger and its menu. The header owns
-  // the state, closes the menu on Escape or an outside click, and handles
-  // the number-key shortcuts.
+  // the state, closes the menu on an outside click, and handles the
+  // number-key shortcuts.
   interface Props {
     openers: SessionOpeners;
   }
 
   let { openers }: Props = $props();
+  let triggerEl = $state<HTMLButtonElement | null>(null);
+
+  function closeOnEscape() {
+    openers.menuOpen = false;
+    triggerEl?.focus({ preventScroll: true });
+  }
 </script>
 
 {#if openers.showDropdown}
   <span class="open-group">
     <button
       class="resume-btn"
+      bind:this={triggerEl}
       class:has-feedback-success={openers.feedback !== "" && openers.feedbackKind === "success"}
       class:has-feedback-error={openers.feedback !== "" && openers.feedbackKind === "error"}
       onclick={(e) => {
@@ -78,7 +86,7 @@
       {openers.feedback}
     </span>
     {#if openers.menuOpen}
-      <div class="open-menu">
+      <div class="open-menu" {@attach (menu) => escapeLayer(closeOnEscape, menu)}>
         {#if openers.canLaunch}
           {#each openers.terminalOpeners as opener, i (opener.id)}
             <button class="open-menu-item" onclick={() => openers.resumeIn(opener)}>
