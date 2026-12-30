@@ -645,6 +645,9 @@ func TestKiroProviderMarksFailedToolResults(t *testing.T) {
 					source, status, text := "", "", "ok"
 					if strings.HasPrefix(result.ToolUseID, "failed") {
 						source, status, text = "tool_result", "errored", "No such file"
+					} else if name == "legacy" {
+						// A known success keeps error text in the output from counting as a failure.
+						source, status = "tool_result", "completed"
 					}
 					assert.Contains(t, result.DecodedContent(), text, result.ToolUseID)
 					assert.Equal(t, source, result.Source, result.ToolUseID)

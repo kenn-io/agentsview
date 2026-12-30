@@ -3577,11 +3577,13 @@ func TestKiroPiebaldToolErrorUpgradeReparsesInPlace(t *testing.T) {
 	for _, tt := range []struct {
 		agent     parser.AgentType
 		file, id  string
-		old, want string // Result text before and after the upgrade.
+		old       string // Result text and length before the upgrade.
+		oldLength int
+		want      string
 	}{
-		{parser.AgentKiro, "failed.jsonl", "kiro:failed", "", "missing notes"},
-		{parser.AgentKiro, "workspace/sess_0123456789abcdef/messages.jsonl", "kiro:sess_0123456789abcdef", "No such file", "No such file"},
-		{parser.AgentPiebald, "app.db", "piebald:8", "permission denied", "permission denied"},
+		{parser.AgentKiro, "failed.jsonl", "kiro:failed", "", 94, "missing notes"},
+		{parser.AgentKiro, "workspace/sess_0123456789abcdef/messages.jsonl", "kiro:sess_0123456789abcdef", "No such file", 12, "No such file"},
+		{parser.AgentPiebald, "app.db", "piebald:8", "permission denied", 17, "permission denied"},
 	} {
 		t.Run(tt.id, func(t *testing.T) {
 			ctx := t.Context()
@@ -3601,7 +3603,7 @@ func TestKiroPiebaldToolErrorUpgradeReparsesInPlace(t *testing.T) {
 					DELETE FROM tool_result_events;
 					UPDATE tool_calls SET result_content='%s', result_content_length=%d, observed_outcome=NULL;
 					UPDATE sessions SET tool_failure_signal_count=0, data_version=%d;
-					PRAGMA user_version=%d`, tt.old, len(tt.old), version-1, version-1))
+					PRAGMA user_version=%d`, tt.old, tt.oldLength, version-1, version-1))
 				return err
 			}))
 			path := database.Path()
@@ -3621,7 +3623,9 @@ func TestKiroPiebaldToolErrorUpgradeReparsesInPlace(t *testing.T) {
 			}
 			require.Len(t, calls, 1)
 			assert.Equal(t, tt.want, calls[0].ResultContent)
+			assert.Equal(t, len(tt.want), calls[0].ResultContentLength)
 			require.Len(t, calls[0].ResultEvents, 1)
+			assert.Equal(t, tt.want, calls[0].ResultEvents[0].Content)
 			assert.Equal(t, "errored", calls[0].ResultEvents[0].Status)
 			session, err := database.GetSessionFull(ctx, tt.id)
 			require.NoError(t, err)

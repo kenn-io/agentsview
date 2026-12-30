@@ -513,34 +513,19 @@ func parseKiroSQLiteAssistant(
 func kiroSQLiteToolResults(results gjson.Result) []parser.ParsedToolResult {
 	var parsed []parser.ParsedToolResult
 	results.ForEach(func(_, result gjson.Result) bool {
-		id := result.Get("tool_use_id").Str
-		output, shellFailed := kiroToolOutput(result.Get("content"))
-		tr := parser.ParsedToolResult{
-			ToolUseID: id, Source: "tool_result",
-			ContentText: output, ContentLength: len(output),
-		}
-		switch result.Get("status").Str {
-		case "Success":
-			tr.Status = "completed"
-		case "Error":
-			tr.Status = "errored"
-		}
-		if shellFailed {
-			tr.Status = "errored"
-		}
-		parsed = append(parsed, tr)
+		parsed = append(parsed, kiroToolResult(result.Get("tool_use_id").Str, result))
 		return true
 	})
 	return parsed
 }
 
-// kiroToolOutput joins the text of a tool result's content blocks and reports
-// whether a shell command failed. SQLite keys a block by its kind, as in
-// {"Text": ...}; JSONL writes {"kind": "text", "data": ...}.
-func kiroToolOutput(content gjson.Result) (string, bool) {
+// kiroToolResult reads a result from a SQLite or legacy JSONL session. SQLite
+// writes the status as "Success" and a block as {"Text": ...}; JSONL writes
+// "success" and {"kind": "text", "data": ...}.
+func kiroToolResult(id string, result gjson.Result) parser.ParsedToolResult {
 	var parts []string
 	var shellFailed bool
-	content.ForEach(func(_, block gjson.Result) bool {
+	result.Get("content").ForEach(func(_, block gjson.Result) bool {
 		text, value := block.Get("Text"), block.Get("Json")
 		switch block.Get("kind").Str {
 		case "text":
@@ -567,7 +552,22 @@ func kiroToolOutput(content gjson.Result) (string, bool) {
 		}
 		return true
 	})
-	return strings.Join(parts, "\n"), shellFailed
+	output := strings.Join(parts, "\n")
+	tr := parser.ParsedToolResult{
+		ToolUseID: id, Source: "tool_result",
+		ContentText: output, ContentLength: len(output),
+	}
+	switch result.Get("status").Str {
+	case "Success", "success":
+		tr.Status = "completed"
+	case "Error", "error":
+		tr.Status = "errored"
+	}
+	// Kiro calls a command that ran a success, whatever its exit status.
+	if shellFailed {
+		tr.Status = "errored"
+	}
+	return tr
 }
 
 func kiroSQLiteToolCalls(

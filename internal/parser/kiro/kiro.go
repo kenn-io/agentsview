@@ -615,13 +615,7 @@ func kiroExtractToolResults(
 		if toolUseID == "" {
 			return true
 		}
-		output, shellFailed := kiroToolOutput(tr.Get("content"))
-		result := parser.ParsedToolResult{ToolUseID: toolUseID, ContentText: output, ContentLength: len(output)}
-		// Kiro calls a command that ran a success, whatever its exit status.
-		if shellFailed || tr.Get("status").Str == "error" {
-			result.Source, result.Status = "tool_result", "errored"
-		}
-		results = append(results, result)
+		results = append(results, kiroToolResult(toolUseID, tr))
 		return true
 	})
 	return results
