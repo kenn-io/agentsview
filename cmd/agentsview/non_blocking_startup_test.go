@@ -336,15 +336,11 @@ func TestStartupSessionRefreshDuringScopedUpgrade(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	const id = "upgrade-session"
 	path := writeRestartSession(t, cfg, id)
-	const unchanged = "unchanged-session"
-	writeRestartSession(t, cfg, unchanged)
+	const unchanged = "session0"
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 	clitest.PromoteScopedUpgrade(t, cfg.DBPath)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = f.WriteString(testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:03Z", "while closed").String())
-	require.NoError(t, errors.Join(err, f.Close()))
+	testutil.AppendFile(t, path, testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-02T00:00:03Z", "while closed").String())
 
 	database, _ := openTestWriteDB(t, cfg)
 	require.NoError(t, database.SetSessionDataVersions([]string{id, unchanged}, clitest.ScopedUpgradeFixtureVersion))
