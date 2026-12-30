@@ -390,6 +390,45 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 	check(d)
 }
 
+func TestToolPayloadRetentionImportedProse(t *testing.T) {
+	t.Parallel()
+	const prose = "The marker [Bash: description] denotes a command.\n[Bash: description] is an example."
+	const generic = "Before.\n[Tool: mcp__example__lookup]\nAfter."
+	for _, tc := range []struct {
+		agent, tool, category, input, content, dialogue, thinking, want string
+	}{
+		{"claude", "mcp__example__lookup", "Tool", `{"query":"private"}`, generic, "Before.\nAfter.", "", generic},
+		{"rovo", "mcp__example__lookup", "Tool", `{"query":"private"}`, generic, "Before.\nAfter.", "", generic},
+		{"claude", "Bash", "Bash", `{"command":"echo test"}`, prose + "\n[Bash]\n$ echo test", prose, "", prose + "\n[Bash]"},
+		{"piebald", "Bash", "Bash", `{"command":"echo test"}`, "Answer.", "Answer.", "Reasoning.", "Answer."},
+	} {
+		t.Run(tc.agent+"/"+tc.tool, func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			d.ToolPayloadRetentionDays = 30
+			receipt, write := coretest.SessionPushFixture("import")
+			write.Session.Agent, write.Session.UserMessageCount = tc.agent, 0
+			write.Messages[0] = db.Message{
+				SessionID: "import", Role: "assistant", Timestamp: coretest.TsZero, HasToolUse: true,
+				Content: tc.content, DialogueText: &tc.dialogue, ThinkingText: tc.thinking,
+				ContentLength: len(tc.content) + len(tc.thinking),
+				ToolCalls:     []db.ToolCall{{ToolName: tc.tool, Category: tc.category, InputJSON: tc.input}},
+			}
+			created, err := d.ApplySessionPush(t.Context(), receipt, write)
+			require.NoError(t, err)
+			require.True(t, created)
+			msgs, err := d.GetAllMessages(t.Context(), "import")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.Equal(t, tc.want, msgs[0].Content)
+			assert.Equal(t, &tc.dialogue, msgs[0].DialogueText)
+			assert.Equal(t, len(tc.want)+len(tc.thinking), msgs[0].ContentLength)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			assert.Empty(t, msgs[0].ToolCalls[0].InputJSON)
+		})
+	}
+}
+
 func TestToolPayloadRetentionImports(t *testing.T) {
 	t.Parallel()
 	for _, agent := range []string{"codex", "openhands"} {

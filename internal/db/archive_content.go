@@ -307,6 +307,17 @@ func transcriptMessages(messages []Message) []Message {
 	return projectToolPayloads(messages, time.Time{})
 }
 
+func setRedactedContent(m *Message, content string) {
+	if content == m.Content {
+		return
+	}
+	// A parser's length may count separate reasoning or exclude wrappers.
+	// Only infer it from the displayed text when no length was supplied.
+	m.ContentLength = cmp.Or(m.ContentLength, len(m.Content))
+	SubtractRemovedBytes(&m.ContentLength, len(m.Content)-len(content))
+	m.Content = content
+}
+
 // A zero cutoff here means the transcripts policy applies to every message.
 func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 	var stored []Message
@@ -334,8 +345,7 @@ func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 		if redacted, changed := RedactToolUseRenderings(
 			stored[i].Content, stored[i].ToolCalls,
 		); changed {
-			stored[i].Content = redacted
-			stored[i].ContentLength = len(redacted)
+			setRedactedContent(&stored[i], redacted)
 		}
 		if stored[i].DialogueText != nil {
 			if redacted, changed := RedactToolUseRenderings(
@@ -1099,12 +1109,11 @@ func redactStoredToolUseRenderingsTx(
 	}
 	rows.Close()
 	for _, entry := range entries {
-		content := redactCopiedUnrecoverableToolRenderings(entry.content, entry.calls, entry.agent)
-		redacted, _ := RedactToolUseRenderings(content, entry.calls)
 		dialogue := entry.dialogue
+		content, text := redactCopiedToolSummaries(entry.content, dialogue.String, entry.calls, entry.agent)
+		redacted, _ := RedactToolUseRenderings(content, entry.calls)
 		if dialogue.Valid {
-			dialogue.String = redactCopiedUnrecoverableToolRenderings(dialogue.String, entry.calls, entry.agent)
-			dialogue.String, _ = RedactToolUseRenderings(dialogue.String, entry.calls)
+			dialogue.String, _ = RedactToolUseRenderings(text, entry.calls)
 		}
 		if redacted == entry.content && dialogue == entry.dialogue {
 			continue
@@ -1126,12 +1135,39 @@ func redactStoredToolUseRenderingsTx(
 	return nil
 }
 
+func redactCopiedToolSummaries(content, dialogue string, calls []ToolCall, agent parser.AgentType) (string, string) {
+	// ExtractTextContentWith joins Claude blocks with newlines and records
+	// text blocks separately. A distinct dialogue projection identifies
+	// quoted labels even at the start of a line. The exact replacement
+	// pass still removes quoted commands from both fields.
+	var prose map[string]bool
+	if agent == parser.AgentClaude || agent == parser.AgentOpenClaude ||
+		agent == parser.AgentCowork || agent == parser.AgentClaudeAI {
+		prose = make(map[string]bool)
+		if dialogue != content {
+			for line := range strings.SplitSeq(dialogue, "\n") {
+				if strings.HasPrefix(line, "[") {
+					prose[line] = true
+				}
+			}
+		}
+	}
+	clean := redactCopiedUnrecoverableToolRenderings(content, calls, agent, prose)
+	if dialogue == content {
+		return clean, clean
+	}
+	if prose == nil && dialogue != "" {
+		dialogue = redactCopiedUnrecoverableToolRenderings(dialogue, calls, agent, nil)
+	}
+	return clean, dialogue
+}
+
 // Legacy rows and imported sessions lack exact rendering boundaries.
 // Some providers store event summaries outside the arguments.
 // Keep exact renderings on the normal replacement path; for an unrecognized
 // rendering, retain preceding prose and the tool label, discarding the tail
 // because arguments and subsequent prose cannot be separated reliably.
-func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType) string {
+func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType, prose map[string]bool) string {
 	type knownRendering struct {
 		full     string
 		complete bool
@@ -1177,8 +1213,9 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 		if full != "" {
 			path := parser.ResolveFilePathFromJSON(call.InputJSON)
 			known = append(known, knownRendering{
-				full:     full,
-				complete: full != redacted || headerComplete && path != "" && strings.Contains(full, path),
+				full: full,
+				complete: full != redacted || headerComplete && (full == "[Tool: "+call.ToolName+"]" ||
+					path != "" && strings.Contains(full, path)),
 			})
 		}
 		labels[call.Category], labels[call.ToolName] = true, true
@@ -1200,6 +1237,13 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 		}
 		index += offset
 		tail := content[index:]
+		if prose != nil {
+			line, _, _ := strings.Cut(tail, "\n")
+			if index > 0 && content[index-1] != '\n' || prose[line] {
+				offset = index + len(line)
+				continue
+			}
+		}
 		matched := false
 		for _, rendering := range known {
 			// A bare header can be a prefix of an unknown rendering.

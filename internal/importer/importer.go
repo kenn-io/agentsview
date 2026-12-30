@@ -531,7 +531,13 @@ func upsertChatGPTConversation(
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
-	stored, canonical := canonicalChatGPTConversation(store, importedSession(s), msgs, policy)
+	// Explicit imports can restore missing inputs after switching from
+	// transcripts to full storage. Only browser sync matches stripped history.
+	var syncHistory []db.Message
+	if sync {
+		syncHistory = archived
+	}
+	stored, canonical := canonicalChatGPTConversation(store, importedSession(s), msgs, syncHistory)
 	// Sync replaces rows that diverge itself.
 	if !sync && restoresChatGPTVoice(store, result, archived, canonical) {
 		restored := identityMessages(s.ID, result.Messages)
@@ -611,7 +617,7 @@ func restoresChatGPTVoice(store archivedb.Store, result parser.ParseResult, arch
 	old := alignChatGPTLegacyReplies(store, *result.ChatGPTUnvoiced, archived)
 	msgs := identityMessages(old.Session.ID, old.Messages)
 	_, canonical := canonicalChatGPTConversation(
-		store, importedSession(old.Session), msgs, storeArchiveContent(store),
+		store, importedSession(old.Session), msgs, nil,
 	)
 	return startsWithArchived(archived, canonical)
 }
@@ -738,11 +744,10 @@ func storeArchiveContent(store archivedb.Store) config.ArchiveContent {
 	return config.ArchiveContentFull
 }
 
-// canonicalChatGPTConversation applies the same validation and storage
-// projection the batch write applies, without writing anything.
+// canonicalChatGPTConversation compares each turn using the evidence still
+// stored for it. The original messages remain available for appends.
 func canonicalChatGPTConversation(
-	store archivedb.Store, sess db.Session, msgs []db.Message,
-	policy config.ArchiveContent,
+	store archivedb.Store, sess db.Session, msgs, syncHistory []db.Message,
 ) (db.Session, []db.Message) {
 	out := make([]db.Message, len(msgs))
 	copy(out, msgs)
@@ -754,6 +759,20 @@ func canonicalChatGPTConversation(
 		out, _ = localDB.ProjectToolResultImagesWithPolicy(
 			localDB.FilterBlockedResults(out), localDB.ToolResultImages(),
 		)
+		if syncHistory == nil {
+			return localDB.ProjectSessionForStorage(sess, out)
+		}
+	}
+	policy := storeArchiveContent(store)
+	if syncHistory != nil && !policy.OmitsToolContent() {
+		// The stripped marker survives a change to the retention window.
+		// Project only those turns so edits to recent results still count.
+		for i := range min(len(syncHistory), len(out)) {
+			if syncHistory[i].ToolPayloadStripped() && sameTurn(syncHistory[i], out[i]) {
+				_, row := db.ProjectSessionForStoragePolicy(sess, out[i:i+1], config.ArchiveContentTranscripts)
+				copy(out[i:i+1], row)
+			}
+		}
 	}
 	return db.ProjectSessionForStoragePolicy(sess, out, policy)
 }

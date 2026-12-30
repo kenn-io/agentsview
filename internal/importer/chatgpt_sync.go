@@ -322,7 +322,7 @@ func syncChatGPTConversation(ctx context.Context, store archivedb.Store, result 
 	keepChatGPTResultImages(&result, archived)
 	msgs := identityMessages(result.Session.ID, keepChatGPTArchivedRequests(store, result.Messages, archived))
 	keepArchivedChatGPTModels(msgs, archived)
-	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
+	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, archived)
 	if chatGPTToolsChanged(archived, canonical) {
 		status, err := replaceSyncedConversation(ctx, store, result, msgs, true)
 		if errors.Is(err, db.ErrReplaceUnchanged) {

@@ -1577,6 +1577,57 @@ func TestSyncChatGPTUpdatesArchivedToolCalls(t *testing.T) {
 	}
 }
 
+func TestSyncChatGPTAppendAfterToolPayloadExpiry(t *testing.T) {
+	t.Parallel()
+	for _, days := range []int{30, 0} {
+		t.Run(fmt.Sprintf("retention=%d", days), func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			d.ToolPayloadRetentionDays = 30
+			ctx := t.Context()
+			first := strings.ReplaceAll(chatGPTToolRunConv("41", false), "print(42)", "print(41)")
+			initial, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(first, "[]")))
+			require.NoError(t, err)
+			_, err = syncChatGPTConversation(ctx, d, initial)
+			require.NoError(t, err)
+			id := initial.Session.ID
+			before, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+			require.Len(t, before[1].ToolCalls, 1)
+			require.Empty(t, before[1].ToolCalls[0].ResultContent)
+			require.Positive(t, before[1].ToolCalls[0].ResultContentLength)
+
+			d.ToolPayloadRetentionDays = days
+			body := chatGPTTwoToolRunsConv("41", "42")
+			next, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(body, "[]")))
+			require.NoError(t, err)
+			require.Len(t, next.Messages, 4)
+			next.Messages[3].Timestamp = time.Now().UTC()
+			status, err := syncChatGPTConversation(ctx, d, next)
+			require.NoError(t, err)
+			assert.Equal(t, importUpdated, status)
+			assert.Empty(t, replacedCopies(t, d, id))
+			after, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, after, 4)
+			assert.Equal(t, before[1].ID, after[1].ID)
+			require.Len(t, after[1].ToolCalls, 1)
+			assert.Empty(t, after[1].ToolCalls[0].ResultContent)
+			require.Len(t, after[3].ToolCalls, 1)
+			assert.Contains(t, after[3].ToolCalls[0].ResultContent, "42")
+
+			// A same-length edit to the recent result still replaces history.
+			edited, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(chatGPTTwoToolRunsConv("41", "43"), "[]")))
+			require.NoError(t, err)
+			edited.Messages[3].Timestamp = next.Messages[3].Timestamp
+			_, err = syncChatGPTConversation(ctx, d, edited)
+			require.NoError(t, err)
+			assert.Len(t, replacedCopies(t, d, id), 1)
+		})
+	}
+}
+
 func TestSyncChatGPTBlockedResultsStayUnchanged(t *testing.T) {
 	d := testDB(t)
 	d.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"bash"}), ingest.ComputeSignalsAndSecrets)

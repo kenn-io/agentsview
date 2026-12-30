@@ -135,10 +135,14 @@ func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionB
 				continue
 			}
 			expired = true
-			m.Content = redactCopiedUnrecoverableToolRenderings(m.Content, m.ToolCalls, agent)
-			m.ContentLength = len(m.Content)
+			var dialogue string
 			if m.DialogueText != nil {
-				m.DialogueText = new(redactCopiedUnrecoverableToolRenderings(*m.DialogueText, m.ToolCalls, agent))
+				dialogue = *m.DialogueText
+			}
+			content, text := redactCopiedToolSummaries(m.Content, dialogue, m.ToolCalls, agent)
+			setRedactedContent(m, content)
+			if m.DialogueText != nil {
+				m.DialogueText = &text
 			}
 		}
 	}
