@@ -3,6 +3,7 @@ import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vite-plus/test";
 import { flushSync, mount, unmount, tick } from "svelte";
 import { createClassComponent } from "svelte/legacy";
+import { escapeLayer } from "@kenn-io/kit-ui";
 import SessionItem from "./SessionItem.svelte";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { starred } from "../../stores/starred.svelte.js";
@@ -365,6 +366,30 @@ describe("SessionItem identity", () => {
     expect(document.querySelector(".context-menu")).toBeNull();
     expect(document.activeElement).toBe(link);
     expect(deselect).not.toHaveBeenCalled();
+  });
+
+  it("leaves Escape to a layer opened over the context menu", () => {
+    mountSession({ id: "menu-beneath" });
+    document
+      .querySelector<HTMLElement>(".session-info-link")!
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    const closeAbove = vi.fn();
+    const removeAbove = escapeLayer(closeAbove);
+    const pressEscape = () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      flushSync();
+    };
+
+    pressEscape();
+    expect(closeAbove).toHaveBeenCalledOnce();
+    expect(document.querySelector(".context-menu")).not.toBeNull();
+
+    removeAbove();
+    pressEscape();
+    expect(document.querySelector(".context-menu")).toBeNull();
   });
 
   it("lets keyboard users expand a continuation chain and reports its state", () => {

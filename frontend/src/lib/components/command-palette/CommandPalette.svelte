@@ -1,9 +1,11 @@
 <script lang="ts">
   import { m } from "../../i18n/index.js";
   import {
+    backdropCloses,
     Button,
     CopyValue,
     EmptyState,
+    escapeLayer,
     foldText,
     IconButton,
     KbdBadge,
@@ -19,7 +21,7 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
-  import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
+  import { protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
@@ -275,18 +277,10 @@
     if (button) button.tabIndex = -1;
   }
 
-  // The range picker claims Escape at document level. Handle the outer
-  // palette at window level so one keypress dismisses only the top layer.
   // A typed query is a layer too: the first press clears it, the next closes.
-  function handleEscape(e: KeyboardEvent) {
-    if (e.key === "Escape" && !ignoreShortcut(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      // A held key's repeats belong to the press that cleared the query.
-      if (e.repeat) return;
-      if (inputValue) clearSearch();
-      else close();
-    }
+  function handleEscape() {
+    if (inputValue) clearSearch();
+    else close();
   }
 
   // Selects the more row's single cell before loading, so a click without a
@@ -349,27 +343,6 @@
     ui.activeModal = null;
   }
 
-  // A click event targets the common ancestor of its mousedown and mouseup, so a
-  // drag crossing the palette edge (selecting the query text, say) targets the
-  // overlay. Dismiss only when press and release both land on the overlay.
-  let pressedOverlay = false;
-
-  function isOverlay(e: MouseEvent) {
-    return (e.target as HTMLElement).classList.contains("palette-overlay");
-  }
-
-  function handleOverlayMousedown(e: MouseEvent) {
-    pressedOverlay = isOverlay(e);
-  }
-
-  function handleOverlayMouseup(e: MouseEvent) {
-    const pressed = pressedOverlay;
-    pressedOverlay = false;
-    if (pressed && isOverlay(e)) {
-      close();
-    }
-  }
-
   $effect(() => {
     if (inputRef) {
       inputRef.focus();
@@ -389,8 +362,6 @@
     });
   });
 </script>
-
-<svelte:window onkeydown={handleEscape} />
 
 <!-- A snippet is one line, so it starts near its first match to keep it in view. -->
 {#snippet snippetText(result: PaletteSearchResult)}
@@ -421,12 +392,13 @@
 {/snippet}
 
 <!-- The backdrop: a press that starts and ends on it closes the palette;
-     keyboard users clear it, then close it, with Escape (handled on the window). -->
+     keyboard users clear it, then close it, with Escape. Both share kit-ui's
+     layer stack, so a list open in the palette closes first. -->
 <div
   class="palette-overlay"
   role="presentation"
-  onmousedown={handleOverlayMousedown}
-  onmouseup={handleOverlayMouseup}
+  {@attach (overlay) => escapeLayer(handleEscape, overlay)}
+  {@attach backdropCloses(close)}
 >
   <!-- trapFocus keeps Tab inside the modal and restores focus on close. -->
   <div
