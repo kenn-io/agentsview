@@ -169,10 +169,10 @@ while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
-separately as `writes_paused`. During a scoped startup upgrade, the daemon
-keeps the writer open for live changes. Manual sync and the daily audit can
-retry once the first attempt finishes. Writes that reach a closed
-writer receive HTTP 503 with `Retry-After: 5`.
+separately as `writes_paused`. During a scoped startup upgrade, the daemon keeps
+the writer open for live changes. Manual sync and the daily audit can retry once
+the first attempt finishes. Writes that reach a closed writer receive HTTP 503
+with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
 for the bulk load. The daemon's first import raises the live writer to the same
@@ -548,13 +548,14 @@ trailing line without a terminating newline), `ingest.ReconcileProviderHistory`
 preserves the archived session if the parsed messages form an unchanged prefix
 that would discard stored messages, or if a shorter file (`file_size` below the
 archived size) stopped inside the tail message or trailing `tool_result` line
-(matching the tail message or its `claude_message_id`). Comparisons project both
-sides under the active `archive_content` policy (`transcripts` or `usage`)
-without modifying the candidate, and allow `web_search_requests <= archived`
-because response-wide search counts come from later `tool_result` lines.
-Complete edits with messages (`IsTruncated` false), diverged prefixes, valid
-branch changes, longer parses, and equal-length parses whose file grew replace
-the archive as usual.
+(matching the tail message or its `claude_message_id`). Tool turns compare call
+identities, dialogue and thinking independently of payload retention. Older rows
+without separate dialogue compare flattened text with tool arguments removed.
+Usage-only comparisons project both sides under that policy. All comparisons
+allow `web_search_requests <= archived` because response-wide search counts come
+from later `tool_result` lines. Complete edits with messages (`IsTruncated`
+false), diverged prefixes, valid branch changes, longer parses, and equal-length
+parses whose file grew replace the archive as usual.
 
 Preserving a truncated rewrite marks the live archived session stale
 (`data_version` below current) without modifying its messages, search index, or
@@ -836,10 +837,12 @@ written.
 - Resync copies archived rows with `ATTACH`, which bypasses the write path.
   `ApplyArchiveContentToCopiedSessionsTx` mirrors the Go projection in SQL for
   the orphan and trash copies. Keep the two in step when either changes.
-- Copied tool renderings use exact reconstructed text where possible. When
-  stored inputs cannot reconstruct a recognizable tool rendering, transcript
-  projection keeps the preceding prose and tool label but discards the
-  remaining message tail, whose argument boundaries are unknown.
+- `tool_calls.rendering_start` and `rendering_end` record the half-open byte
+  range of the parser's rendering in the stored message. Expiry and transcript
+  copies clear both offsets to zero when stripping the payload. Later copies
+  leave that text alone. NULL offsets mean the range is unknown. For those
+  rows, use the original input to reconstruct the rendering. If a recognizable
+  tool header has no recoverable end, keep only the preceding prose and label.
 - Usage-only rows retain normalized context/output token values and their
   presence flags as well as `token_usage`; model-mix totals use these columns.
 - PostgreSQL pushes record `prompt_evidence_discarded` per session from the
@@ -1792,8 +1795,8 @@ Substring, terms, and regex searches scan until then. Word search uses
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
-finishes. The daemon then builds the index between syncs.
-Workers leave an incomplete tool index for the daemon to build.
+finishes. The daemon then builds the index between syncs. Workers leave an
+incomplete tool index for the daemon to build.
 
 The build yields the writer between batches. A batch holds at most 1,024 rows, 1
 MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes

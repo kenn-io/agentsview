@@ -134,12 +134,6 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 			stored[i].ToolCalls[j].ObservedOutcome, stored[i].ToolCalls[j].ObservedRepeat, stored[i].ToolCalls[j].SequenceEnding = nil, nil, nil
 		}
 	}
-	for i := range expected {
-		for j := range expected[i].ToolCalls {
-			// Rendering is parser input to the write projection, not a stored field.
-			expected[i].ToolCalls[j].Rendering = ""
-		}
-	}
 	require.Equal(t, expected, stored)
 }
 

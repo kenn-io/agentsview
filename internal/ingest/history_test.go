@@ -911,6 +911,24 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 	)
 	require.NotEqual(t, a1Tool.Content, priorTranscriptsMsgs[1].Content)
 
+	// An older projection collapsed the path in the displayed tool label,
+	// while the separately stored dialogue still identifies the conversation.
+	glob := msg(1, "assistant", "a1", "u1", "m1", a1.Timestamp, "[Glob: *.go in /example]\nExplanation", 10)
+	glob.DialogueText = new("Explanation")
+	glob.ToolCalls = []db.ToolCall{{
+		ToolUseID: "glob", ToolName: "Glob", Category: "Glob",
+		InputJSON: `{"pattern":"*.go","path":"/example"}`, Rendering: "[Glob: *.go in /example]",
+	}}
+	storedGlob := glob
+	storedGlob.Content = "[Glob]\nExplanation"
+	storedGlob.ContentLength = len(storedGlob.Content)
+	storedGlob.ToolCalls = []db.ToolCall{{ToolUseID: "glob", ToolName: "Glob", Category: "Glob"}}
+	priorGlob := &ingest.PriorSession{Session: priorFour.Session, Messages: []db.Message{u1, storedGlob, u2, a2}}
+	changedGlob := glob
+	changedGlob.Content = "[Glob: *.go in /example]\nChanged"
+	changedGlob.ContentLength = len(changedGlob.Content)
+	changedGlob.DialogueText = new("Changed")
+
 	priorUsageFourMsgs := projectFor(
 		config.ArchiveContentUsage, []db.Message{u1, a1, u2, a2},
 	)
@@ -1079,6 +1097,16 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			truncated:  false,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
+		},
+		{
+			name:  "preserves the tail across different tool renderings",
+			prior: priorGlob, candidate: []db.Message{u1, glob, u2},
+			fileSize: 420, truncated: true, wantAction: ingest.HistoryPreserve, wantPrior: true,
+		},
+		{
+			name:  "accepts different dialogue around the same tool",
+			prior: priorGlob, candidate: []db.Message{u1, changedGlob, u2},
+			fileSize: 420, truncated: true, wantAction: ingest.HistoryReplace,
 		},
 		{
 			name: "preserves truncated prefix in transcripts archive with redacted tool args",

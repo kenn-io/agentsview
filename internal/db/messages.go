@@ -78,7 +78,7 @@ const (
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
 	messageInsertRowsPerStmt         = 30  // 33 params per row
-	toolCallInsertRowsPerStmt        = 62  // 16 params per row
+	toolCallInsertRowsPerStmt        = 55  // 18 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
 )
@@ -112,9 +112,44 @@ type ToolCall struct {
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.
 	Rendering string `json:"-"`
+	span      toolRenderingSpan
 	// Commands lists the shell commands a Codex code-mode script runs. It is
 	// read from InputJSON when the call is encoded and never persisted.
 	Commands []string `json:"commands,omitempty"`
+}
+
+// Half-open byte offsets into the final stored message. NULL means the
+// rendering is unknown (including legacy rows), [0,0) means already stripped.
+// Keeping offsets lets us recover the parser's exact text without copying
+// any arguments into another column.
+type toolRenderingSpan struct {
+	start, end sql.Null[int]
+}
+
+func knownToolRendering(start, end int) toolRenderingSpan {
+	return toolRenderingSpan{
+		start: sql.Null[int]{V: start, Valid: true},
+		end:   sql.Null[int]{V: end, Valid: true},
+	}
+}
+
+func (c ToolCall) renderingSpan(content string) toolRenderingSpan {
+	if c.Rendering != "" {
+		if start := strings.Index(content, c.Rendering); start >= 0 {
+			return knownToolRendering(start, start+len(c.Rendering))
+		}
+	} else if c.span.end.Valid && c.span.end.V == 0 {
+		return c.span
+	}
+	return toolRenderingSpan{}
+}
+
+func (span toolRenderingSpan) text(content string) string {
+	start, end := span.start, span.end
+	if start.Valid && end.Valid && 0 <= start.V && start.V < end.V && end.V <= len(content) {
+		return content[start.V:end.V]
+	}
+	return ""
 }
 
 // MarshalJSON adds Commands, leaving the stored script as the call's input.
@@ -1432,7 +1467,7 @@ func insertToolCallsChunkTx(
 	if len(calls) == 0 {
 		return nil
 	}
-	args := make([]any, 0, len(calls)*16)
+	args := make([]any, 0, len(calls)*18)
 	for _, tc := range calls {
 		touches, err := EncodeRepositoryTouches(tc)
 		if err != nil {
@@ -1449,7 +1484,7 @@ func insertToolCallsChunkTx(
 			nilIfEmpty(tc.SubagentSessionID),
 			nilIfEmpty(tc.FilePath),
 			tc.CallIndex, tc.ObservedOutcome, tc.ObservedRepeat, tc.SequenceEnding,
-			touches,
+			touches, tc.span.start, tc.span.end,
 		)
 	}
 	query := `
@@ -1458,8 +1493,8 @@ func insertToolCallsChunkTx(
 			 tool_use_id, input_json, skill_name,
 			 result_content_length, result_content, subagent_session_id,
 			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
-			 repository_touches)
-		VALUES ` + MultiRowPlaceholders(len(calls), 16)
+			 repository_touches, rendering_start, rendering_end)
+		VALUES ` + MultiRowPlaceholders(len(calls), 18)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_calls batch (%d rows): %w",
@@ -3517,7 +3552,8 @@ func attachToolCallsBatch(
 		SELECT message_id, session_id, tool_name, category,
 			tool_use_id, input_json, skill_name,
 			result_content_length, %s, subagent_session_id,
-			file_path, call_index, observed_outcome, observed_repeat, sequence_ending
+			file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
+			rendering_start, rendering_end
 		FROM tool_calls
 		WHERE message_id IN (%s)
 		ORDER BY message_id, call_index`,
@@ -3542,6 +3578,7 @@ func attachToolCallsBatch(
 			&toolUseID, &inputJSON, &skillName,
 			&resultLen, &resultContent, &subagentSessionID,
 			&filePath, &callIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding,
+			&tc.span.start, &tc.span.end,
 		); err != nil {
 			return fmt.Errorf("scanning tool_call: %w", err)
 		}
@@ -3571,6 +3608,12 @@ func attachToolCallsBatch(
 		}
 
 		if idx, ok := idToIdx[tc.MessageID]; ok {
+			tc.Rendering = tc.span.text(msgs[idx].Content)
+			// The exact text can follow the message through edits. Its old
+			// offsets cannot. Only the stripped marker survives a round trip.
+			if tc.Rendering != "" {
+				tc.span = toolRenderingSpan{}
+			}
 			msgs[idx].ToolCalls = append(
 				msgs[idx].ToolCalls, tc,
 			)
@@ -4620,6 +4663,7 @@ func resolveToolCalls(
 	for i, m := range msgs {
 		for callIdx, tc := range m.ToolCalls {
 			calls = append(calls, ToolCall{
+				span:      tc.renderingSpan(m.Content),
 				MessageID: ids[i],
 				SessionID: m.SessionID,
 				ToolName:  tc.ToolName,

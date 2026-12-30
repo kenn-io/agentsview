@@ -293,3 +293,37 @@ func TestToolPayloadRetentionPRLinks(t *testing.T) {
 	// Structured metadata, the prompt and the recent call still support these links.
 	assert.ElementsMatch(t, []int{1, 2, 4}, links())
 }
+
+func TestToolPayloadRetentionRenderingBoundaries(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	const id = "boundaries"
+	coretest.InsertSession(t, d.DB, id, "project")
+	// The external summary cannot be recreated from the input. The parser
+	// knows where it ends, even with embedded newlines and closing brackets.
+	const rendering = "[Bash: check ]\nprivate detail]\n$ echo test"
+	const before = "Résumé\n"
+	const after = "\nFollowing explanation."
+	coretest.InsertMessages(t, d.DB, db.Message{
+		SessionID: id, Role: "assistant", HasToolUse: true, Timestamp: coretest.TsZero, Content: before + rendering + after,
+		ToolCalls: []db.ToolCall{{ToolName: "terminal", Category: "Bash", Rendering: rendering}},
+	})
+	d.ToolPayloadRetentionDays = 30
+	n, err := d.ExpireToolPayloads(ctx, time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	check := func(store *Rebuild) {
+		t.Helper()
+		messages, err := store.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		require.Equal(t, before+"[Bash]"+after, messages[0].Content)
+	}
+	check(d)
+	dest := testDB(t)
+	dest.SetArchiveContent(config.ArchiveContentTranscripts)
+	_, err = dest.CopyOrphanedDataFrom(ctx, d.Path())
+	require.NoError(t, err)
+	check(dest)
+}

@@ -616,3 +616,41 @@ func TestClaudeTruncatedRewriteStartingWithUsagePreservesArchive(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, sess)
 }
+
+func TestClaudeTruncatedReturnAfterExpiredOrphanCopy(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
+	env.DB.ToolPayloadRetentionDays = 30
+	lines := []string{
+		testjsonl.ClaudeEntryJSON("user", "start", "2026-01-01T00:00:00Z", "u1", ""),
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Before call."},{"type":"tool_use","id":"tool1","name":"Glob","input":{"path":"/example","pattern":"private-*.go"}},{"type":"text","text":"Following explanation."}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"tool1","content":"private-output"}]}}`,
+		testjsonl.ClaudeEntryJSON("user", "more", "2026-01-01T00:00:03Z", "u3", "u2"),
+		claudeUsageAssistantJSON("a2", "u3", "m2", "2026-01-01T00:00:04Z", "tail reply", 10),
+	}
+	path := env.WriteClaudeSession(t, "project", "orphan.jsonl", testjsonl.JoinJSONL(lines...))
+	env.WriteClaudeSession(t, "project", "other.jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("different", "2026-01-01T00:00:00Z")))
+	require.Equal(t, 2, env.Engine.SyncAll(ctx, nil).Synced)
+	inspect := func(label string) {
+		ms, err := env.DB.GetAllMessages(ctx, "orphan")
+		require.NoError(t, err)
+		require.Len(t, ms, 4, label)
+		require.Len(t, ms[1].ToolCalls, 1)
+		assert.Empty(t, ms[1].ToolCalls[0].InputJSON)
+		assert.Empty(t, ms[1].ToolCalls[0].ResultContent)
+		assert.Contains(t, ms[1].Content, "Following explanation.")
+		assert.NotContains(t, ms[1].Content, "private-")
+		assert.Equal(t, "tail reply", ms[3].Content)
+	}
+	inspect("initial")
+	require.NoError(t, os.Rename(path, filepath.Join(t.TempDir(), "saved.jsonl")))
+	env.DB.SetArchiveContent(config.ArchiveContentTranscripts)
+	stats := env.Engine.ResyncAll(ctx, nil)
+	require.True(t, stats.ArchiveRebuilt, "%v", stats.Warnings)
+	inspect("copy")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[:4]...)+lines[4][:24]), 0o600))
+	require.NoError(t, env.Engine.SyncPathsContext(ctx, []string{path}))
+	inspect("partial return")
+}

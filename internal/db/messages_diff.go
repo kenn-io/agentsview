@@ -139,6 +139,7 @@ func toolCallRowEqual(a, b ToolCall) bool {
 		a.Category == b.Category &&
 		a.ToolUseID == b.ToolUseID &&
 		a.InputJSON == b.InputJSON &&
+		a.span == b.span &&
 		a.SkillName == b.SkillName &&
 		a.ResultContentLength == b.ResultContentLength &&
 		a.ResultContent == b.ResultContent &&

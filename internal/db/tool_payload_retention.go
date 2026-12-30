@@ -14,7 +14,7 @@ const expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_tool_payload_
 	((m.role = 'tool' OR m.source_subtype = '` + parser.SourceSubtypeToolResult + `')
 		AND (octet_length(m.content)>0 OR octet_length(m.dialogue_text)>0))
 	OR EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id=m.id
-		AND (octet_length(tc.input_json)>0 OR octet_length(tc.result_content)>0))
+		AND (tc.rendering_end>0 OR octet_length(tc.input_json)>0 OR octet_length(tc.result_content)>0))
 	OR EXISTS (SELECT 1 FROM tool_result_events ev WHERE ev.session_id=m.session_id
 		AND ev.tool_call_message_ordinal=m.ordinal AND octet_length(ev.content)>0)
 )`
@@ -62,19 +62,15 @@ func dropStoredToolContentTx(ctx context.Context, tx *sql.Tx, sessions string, c
 		state += " AND message_ordinal" + ordinals
 		events += " AND tool_call_message_ordinal" + ordinals
 	}
-	// Reconstruct inline summaries while the inputs are still available.
-	renderings := "m." + messages
-	if !cutoff.IsZero() {
-		// A previous sweep may have kept a path and subsequent prose. Without
-		// the original input the fallback cannot reconstruct their boundaries.
-		renderings += " AND octet_length(tc.input_json)>0"
-	}
+	// Only legacy calls with input need best-effort reconstruction. An
+	// already stripped rendering is terminal, even across policy changes.
+	renderings := "m." + messages + " AND (tc.rendering_end>0 OR (tc.rendering_end IS NULL AND octet_length(tc.input_json)>0))"
 	if err := redactStoredToolUseRenderingsTx(ctx, tx, renderings, args...); err != nil {
 		return err
 	}
 	for _, query := range []string{
 		`UPDATE tool_calls SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL,
-			input_json = NULL, result_content = NULL WHERE ` + calls,
+			rendering_start = 0, rendering_end = 0, input_json = NULL, result_content = NULL WHERE ` + calls,
 		`DELETE FROM tool_call_occurrence_agent_state WHERE ` + state,
 		`UPDATE tool_result_events SET content = '' WHERE ` + events,
 		`UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0

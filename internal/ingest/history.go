@@ -681,7 +681,7 @@ func shouldPreserveTruncatedClaudeArchive(
 	cur := candidate.Messages
 	prev := prior.Messages
 	usageOnly := options.ArchiveContent.UsageOnly()
-	if options.ArchiveContent.OmitsToolContent() {
+	if usageOnly {
 		policySession := db.Session{Agent: string(agent)}
 		_, cur = db.ProjectSessionForStoragePolicy(
 			policySession, cur, options.ArchiveContent,
@@ -689,9 +689,6 @@ func shouldPreserveTruncatedClaudeArchive(
 		_, prev = db.ProjectSessionForStoragePolicy(
 			policySession, prev, options.ArchiveContent,
 		)
-	} else {
-		cur = db.ProjectExpiredToolPayloads(cur, options.ToolPayloadCutoff)
-		prev = db.ProjectExpiredToolPayloads(prev, options.ToolPayloadCutoff)
 	}
 	// The candidate's prompt images were already dropped when it was read.
 	if options.ToolResultImages == config.ToolResultImagesDrop {
@@ -752,11 +749,17 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if usageOnly {
 		return true
 	}
-	// A longer or disabled retention window cannot restore expired inputs.
-	// Compare the same transcript projection for this matching tool turn.
-	if cur.Content != prev.Content && len(prev.ToolCalls) > 0 &&
-		!slices.ContainsFunc(prev.ToolCalls, func(c db.ToolCall) bool { return c.InputJSON != "" }) {
-		cur.Content, _ = db.RedactToolUseRenderings(cur.Content, cur.ToolCalls)
+	// Inline tool summaries are presentation, and can change independently
+	// of the conversation. Compare the parser's dialogue when available.
+	// Older messages may only have flattened text.
+	if len(cur.ToolCalls) > 0 {
+		if cur.DialogueText != nil && prev.DialogueText != nil {
+			cur.Content, prev.Content = *cur.DialogueText, *prev.DialogueText
+		}
+		if cur.Content != prev.Content {
+			cur.Content, _ = db.RedactToolUseRenderings(cur.Content, cur.ToolCalls)
+			prev.Content, _ = db.RedactToolUseRenderings(prev.Content, prev.ToolCalls)
+		}
 	}
 	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
 		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)

@@ -255,16 +255,7 @@ func (db *DB) ProjectToolPayloads(messages []Message) []Message {
 	if db.ToolPayloadRetentionDays <= 0 || db.ArchiveContent().OmitsToolContent() {
 		return messages
 	}
-	return ProjectExpiredToolPayloads(messages, db.ToolPayloadCutoff(time.Now()))
-}
-
-// ProjectExpiredToolPayloads lets history comparisons use one cutoff for
-// both the parsed and archived copies without changing either input.
-func ProjectExpiredToolPayloads(messages []Message, cutoff time.Time) []Message {
-	if cutoff.IsZero() {
-		return messages
-	}
-	return projectToolPayloads(messages, cutoff)
+	return projectToolPayloads(messages, db.ToolPayloadCutoff(time.Now()))
 }
 
 // transcriptMessages keeps every message row and tool call while dropping
@@ -317,10 +308,9 @@ func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 		}
 		calls := slices.Clone(stored[i].ToolCalls)
 		for j := range calls {
+			calls[j].Rendering = ""
+			calls[j].span = knownToolRendering(0, 0)
 			if !cutoff.IsZero() {
-				// The writer may project this message again. Without the
-				// input, the original rendering would collapse a retained path.
-				calls[j].Rendering = ""
 				calls[j].ResultContentLength = ResolveResultContentLength(calls[j].ResultContent, calls[j].ResultContentLength)
 			}
 			calls[j].InputJSON = ""
@@ -380,8 +370,8 @@ func RedactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 }
 
 // ToolUseRenderingToReplace finds the text a parser inlined for call inside
-// content. A freshly parsed call carries the exact text; a copied row only
-// has the call's name and input, so every renderer's output is tried.
+// content. Parsed and stored calls can supply the exact text. Legacy rows
+// may only have the name and input, so every renderer's output is tried.
 func ToolUseRenderingToReplace(content string, call ToolCall) (string, string) {
 	if call.Rendering != "" && strings.Contains(content, call.Rendering) {
 		return call.Rendering, parser.RedactToolUseRendering(
@@ -944,7 +934,7 @@ func compactCopiedSessionsForUsageTx(
 			SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL,
 			    tool_name = CASE WHEN COALESCE(subagent_session_id, '') != '' OR category = 'Task' OR tool_name LIKE '%subagent%' THEN 'subagent' ELSE '' END,
 			    category = CASE WHEN COALESCE(subagent_session_id, '') != '' OR category = 'Task' OR tool_name LIKE '%subagent%' THEN 'Task' ELSE '' END,
-			    input_json = NULL, skill_name = NULL,
+			    input_json = NULL, skill_name = NULL, rendering_start = 0, rendering_end = 0,
 			    result_content_length = NULL, result_content = NULL,
 			    file_path = NULL
 			WHERE session_id` + inCopied},
@@ -1025,7 +1015,7 @@ func redactStoredToolUseRenderingsTx(
 ) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
-		       COALESCE(tc.input_json, ''), COALESCE(tc.file_path, '')
+		       COALESCE(tc.input_json, ''), tc.rendering_start, tc.rendering_end
 		  FROM messages m
 		  JOIN tool_calls tc ON tc.message_id = m.id
 		 WHERE `+where+`
@@ -1050,7 +1040,7 @@ func redactStoredToolUseRenderingsTx(
 		var dialogue sql.NullString
 		var call ToolCall
 		if err := rows.Scan(
-			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.FilePath,
+			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.span.start, &call.span.end,
 		); err != nil {
 			rows.Close()
 			return fmt.Errorf("scanning copied tool rendering: %w", err)
@@ -1059,6 +1049,7 @@ func redactStoredToolUseRenderingsTx(
 			entries = append(entries, pending{id: id, content: content, thinking: thinking, dialogue: dialogue})
 		}
 		last := &entries[len(entries)-1]
+		call.Rendering = call.span.text(last.content)
 		last.calls = append(last.calls, call)
 	}
 	if err := rows.Err(); err != nil {
@@ -1094,7 +1085,7 @@ func redactStoredToolUseRenderingsTx(
 	return nil
 }
 
-// Copied rows lack exact rendering boundaries. Event summaries (for example
+// Legacy rows lack exact rendering boundaries. Event summaries (for example
 // Codex and OpenHands) are not part of input_json and cannot be regenerated.
 // Keep exact renderings on the normal replacement path; for an unrecognized
 // rendering, retain preceding prose and the tool label, discarding the tail
@@ -1104,17 +1095,18 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 		full     string
 		complete bool
 	}
+	if !slices.ContainsFunc(calls, func(c ToolCall) bool { return c.Rendering == "" }) {
+		return content
+	}
 	var known []knownRendering
 	labels := make(map[string]bool)
 	for _, call := range calls {
+		if call.Rendering != "" {
+			known = append(known, knownRendering{full: call.Rendering, complete: true})
+			continue
+		}
 		if call.Category == "Read" {
 			known = append(known, knownRendering{full: "[Read: ]", complete: true})
-		}
-		// Expiry removes the input but keeps the path. Only an exact match
-		// establishes where the projected header ends and prose resumes.
-		if call.InputJSON == "" && call.FilePath != "" {
-			header := "[" + call.Category + ": " + call.FilePath + "]"
-			known = append(known, knownRendering{full: header, complete: true})
 		}
 		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full != "" {

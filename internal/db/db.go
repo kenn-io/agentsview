@@ -2866,6 +2866,14 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
 		},
 		{
+			"tool_calls", "rendering_start",
+			"ALTER TABLE tool_calls ADD COLUMN rendering_start INTEGER",
+		},
+		{
+			"tool_calls", "rendering_end",
+			"ALTER TABLE tool_calls ADD COLUMN rendering_end INTEGER",
+		},
+		{
 			"worktree_project_mappings", "layout",
 			"ALTER TABLE worktree_project_mappings ADD COLUMN layout TEXT NOT NULL DEFAULT 'explicit'",
 		},

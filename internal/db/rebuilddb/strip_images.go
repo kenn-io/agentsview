@@ -273,6 +273,11 @@ func rewriteImagesTx(ctx context.Context, tx *sql.Tx, sessionID string, project 
 		}
 	}
 	for _, update := range prompts {
+		// Removing an image can shift later byte offsets in the prompt.
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET rendering_start = NULL, rendering_end = NULL
+			WHERE message_id = ? AND rendering_end > 0`, update.id); err != nil {
+			return false, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ?, dialogue_text = ? WHERE id = ?`, update.message.Content, update.message.ContentLength, update.message.DialogueText, update.id); err != nil {
 			return false, err
 		}

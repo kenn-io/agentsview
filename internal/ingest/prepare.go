@@ -4,7 +4,6 @@ package ingest
 
 import (
 	"context"
-	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -16,7 +15,6 @@ type ContentOptions struct {
 	BlockedResultCategories map[string]bool
 	ToolResultImages        config.ToolResultImages
 	ArchiveContent          config.ArchiveContent
-	ToolPayloadCutoff       time.Time
 }
 
 // Candidate is normalized parser output before caller-owned identity,
