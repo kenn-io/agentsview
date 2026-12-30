@@ -206,6 +206,7 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	290: {}, // Reserved for the retry marker. No parser shipped at 290.
 	291: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	292: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	293: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -232,6 +233,7 @@ var DataVersionSessionScopes = map[int]string{
 		WHERE session_id = sessions.id AND claude_message_id != '' AND has_output_tokens != 0
 		GROUP BY claude_message_id, claude_request_id HAVING COUNT(*) > 1)`,
 	292: TranscriptContains("CommandExecution"),
+	293: "CASE WHEN termination_status = 'tool_call_pending' THEN " + TranscriptContains("turn_aborted") + " ELSE 0 END",
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

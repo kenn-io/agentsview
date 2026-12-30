@@ -256,6 +256,7 @@ describe("TopSessions", () => {
 
   describe("status column", () => {
     function mountWithFourStates() {
+      const ended_at = new Date(Date.now() - 2 * 3_600_000).toISOString();
       analytics.topSessions = {
         metric: "messages",
         sessions: [
@@ -277,6 +278,7 @@ describe("TopSessions", () => {
             output_tokens: 0,
             duration_min: 0,
             active_duration_min: 0,
+            ended_at,
             termination_status: "tool_call_pending",
           },
           {
@@ -287,6 +289,7 @@ describe("TopSessions", () => {
             output_tokens: 0,
             duration_min: 0,
             active_duration_min: 0,
+            ended_at,
             termination_status: "truncated",
           },
           {
@@ -312,11 +315,6 @@ describe("TopSessions", () => {
       const component = mountWithFourStates();
       await tick();
 
-      // Two flagged statuses (tool_call_pending + truncated)
-      // resolve to "unclean" once past the active window —
-      // the sessions in this fixture have no timestamps, so
-      // age comparisons fail and they fall straight into the
-      // unclean tier.
       expect(document.querySelectorAll(".session-row .kit-status-dot--unclean").length).toBe(2);
 
       // The clean and NULL sessions resolve to "quiet" — a

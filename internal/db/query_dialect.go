@@ -1603,7 +1603,7 @@ func renderTerminationPredicate(status, statusExpr string, activeSince func(time
 			pred := activeSince(staleCutoff) + " AND NOT (" + activeSince(activeCutoff) + ")"
 			preds = append(preds, "("+pred+" AND "+flagged+")")
 		case "unclean":
-			pred := "NOT (" + activeSince(staleCutoff) + ")"
+			pred := activeSince(now.Add(-uncleanWindow)) + " AND NOT (" + activeSince(staleCutoff) + ")"
 			preds = append(preds, "("+pred+" AND "+flagged+")")
 		case "clean":
 			preds = append(preds,

@@ -3625,6 +3625,7 @@ func TestUsageActivityFallbackEmptyEndedAt(t *testing.T) {
 		OutputPerMTok: money.MustParseDollars("15.0"),
 	}}), "UpsertModelPricing")
 
+	start := time.Now().UTC().Add(-2 * time.Hour)
 	flagged := "tool_call_pending"
 	// started_at set; ended_at persisted as the empty string, the legacy
 	// state every other read query guards with NULLIF(ended_at, '').
@@ -3632,23 +3633,23 @@ func TestUsageActivityFallbackEmptyEndedAt(t *testing.T) {
 		s.MessageCount = 4
 		s.UserMessageCount = 3
 		s.TerminationStatus = &flagged
-		s.StartedAt = new("2024-06-15T10:00:00Z")
+		s.StartedAt = new(start.Format(time.RFC3339))
 		s.EndedAt = new("")
 	})
 	coretest.InsertMessages(t, d.DB, db.Message{
 		SessionID:  "untimed",
 		Ordinal:    0,
 		Role:       "assistant",
-		Timestamp:  "2024-06-15T10:30:00Z",
+		Timestamp:  start.Format(time.RFC3339),
 		Model:      "claude-sonnet",
 		TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":500}`),
 	})
 
 	// active_since before started_at must keep the session via the fallback.
 	activeCounts, err := d.GetUsageSessionCounts(ctx, UsageFilter{
-		From:        "2024-06-01",
-		To:          "2024-06-30",
-		ActiveSince: "2024-06-01T00:00:00Z",
+		From:        start.Format(time.DateOnly),
+		To:          start.Format(time.DateOnly),
+		ActiveSince: start.Add(-time.Hour).Format(time.RFC3339),
 	})
 	require.NoError(t, err, "GetUsageSessionCounts active_since")
 	assert.Equal(t, 1, activeCounts.Total,
@@ -3657,8 +3658,8 @@ func TestUsageActivityFallbackEmptyEndedAt(t *testing.T) {
 	// The unclean filter evaluates the activity epoch expression; the flagged
 	// session with an old started_at must be matched.
 	uncleanCounts, err := d.GetUsageSessionCounts(ctx, UsageFilter{
-		From:        "2024-06-01",
-		To:          "2024-06-30",
+		From:        start.Format(time.DateOnly),
+		To:          start.Format(time.DateOnly),
 		Termination: "unclean",
 	})
 	require.NoError(t, err, "GetUsageSessionCounts unclean")

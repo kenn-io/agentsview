@@ -92,15 +92,15 @@ func TestFilterMatrixTermination(t *testing.T) {
 			flagged := "s.termination_status IN ('tool_call_pending', 'truncated')"
 			active := activity + " > " + ph
 			stale := "(" + active + " AND NOT (" + active + ") AND " + flagged + ")"
-			unclean := "(NOT (" + active + ") AND " + flagged + ")"
+			unclean := "(" + active + " AND NOT (" + active + ") AND " + flagged + ")"
 			for _, c := range []struct {
 				status, sql string
 				cutoffs     []time.Duration
 			}{
 				{"active", active, []time.Duration{10 * time.Minute}},
 				{"stale", stale, []time.Duration{60 * time.Minute, 10 * time.Minute}},
-				{"unclean", unclean, []time.Duration{60 * time.Minute}},
-				{"active,stale,unclean", "(" + active + " OR " + stale + " OR " + unclean + ")", []time.Duration{10 * time.Minute, 60 * time.Minute, 10 * time.Minute, 60 * time.Minute}},
+				{"unclean", unclean, []time.Duration{24 * time.Hour, 60 * time.Minute}},
+				{"active,stale,unclean", "(" + active + " OR " + stale + " OR " + unclean + ")", []time.Duration{10 * time.Minute, 60 * time.Minute, 10 * time.Minute, 24 * time.Hour, 60 * time.Minute}},
 			} {
 				for _, report := range []string{"usage", "analytics"} {
 					t.Run(report+"/"+c.status, func(t *testing.T) {

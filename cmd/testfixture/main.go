@@ -280,6 +280,9 @@ func createSessionFixture(ctx context.Context,
 	startedAt := base.Add(
 		time.Duration(index) * 24 * time.Hour,
 	)
+	if spec.terminationStatus != "" {
+		startedAt = time.Now().UTC().Add(-2 * time.Hour)
+	}
 	endedAt := startedAt.Add(
 		time.Duration(spec.msgCount) * time.Minute,
 	)

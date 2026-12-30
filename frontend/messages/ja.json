@@ -490,7 +490,7 @@
   "sidebar_stale": "古い",
   "sidebar_stale_title": "フラグ付きセッション、アイドル状態は 10 分から 1 時間",
   "sidebar_unclean": "不潔な",
-  "sidebar_unclean_title": "ツールコールの途中で終了しました（アイドル状態が 1 時間以上）",
+  "sidebar_unclean_title": "フラグ付きセッション、アイドル状態が 1 時間以上 24 時間未満",
   "sidebar_expand_group": "{name} グループを展開します",
   "sidebar_collapse_group": "{name} グループを折りたたむ",
   "sidebar_subagents": "サブエージェント",

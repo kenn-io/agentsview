@@ -2153,6 +2153,13 @@ fixtures retain this field; missing identities remain source-local.
   as-is; direct Git arguments are quoted word by word. Other executables are
   not classified.
 
+- **Interrupted turns (2026-12-30):** Local Codex rollouts and the
+  [interruption fixture](../../internal/parser/testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T12-00-00-0198c0de-0000-7000-8000-000000004714.jsonl)
+  record an explicit cancellation as `turn_aborted` with `reason` set to
+  `interrupted` and no `error`. AgentsView classifies that ending as clean and
+  keeps pending call metadata for late results. Data version 293 reparses
+  Codex-format sessions marked `tool_call_pending` that may contain an abort.
+
 - **Pending calls reverified 2026-09-07:** the pinned upstream
   [task abort path](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/core/src/tasks/mod.rs#L846-L915)
   cancels work, allows a short grace period, and emits `turn_aborted`; it

@@ -475,7 +475,7 @@
   "sidebar_stale": "闲置",
   "sidebar_stale_title": "已标记会话，闲置 10 分钟到 1 小时",
   "sidebar_unclean": "异常终止",
-  "sidebar_unclean_title": "Tool call 中途终止（闲置超过 1 小时）",
+  "sidebar_unclean_title": "已标记会话，闲置 1 到 24 小时",
   "sidebar_expand_group": "展开 {name} 分组",
   "sidebar_collapse_group": "折叠 {name} 分组",
   "sidebar_subagents": "Subagents",

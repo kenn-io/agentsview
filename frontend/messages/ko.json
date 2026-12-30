@@ -475,7 +475,7 @@
   "sidebar_stale": "정체됨",
   "sidebar_stale_title": "플래그된 세션, 10분에서 1시간 동안 유휴",
   "sidebar_unclean": "비정상 종료",
-  "sidebar_unclean_title": "도구 호출 도중 종료됨 (1시간 이상 유휴)",
+  "sidebar_unclean_title": "플래그된 세션, 1시간 이상 24시간 미만 유휴",
   "sidebar_expand_group": "{name} 그룹 펼치기",
   "sidebar_collapse_group": "{name} 그룹 접기",
   "sidebar_subagents": "서브에이전트",

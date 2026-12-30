@@ -493,7 +493,7 @@
   "sidebar_stale": "Passiv",
   "sidebar_stale_title": "İşarələnmiş sessiya, 10 dəqiqə ilə 1 saat arasında boşdayanma",
   "sidebar_unclean": "Yarımçıq",
-  "sidebar_unclean_title": "Alət çağırışının gedişində sonlandırılıb (1 saatdan çox boşdayanma)",
+  "sidebar_unclean_title": "İşarələnmiş sessiya, 1 saatdan 24 saata qədər boşdayanma",
   "sidebar_expand_group": "{name} qrupunu genişləndir",
   "sidebar_collapse_group": "{name} qrupunu yığ",
   "sidebar_subagents": "Alt agentlər",

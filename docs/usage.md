@@ -458,17 +458,17 @@ tooltip explaining the current state.
 | Working | Pulsing green     | Last write within the last minute                                                                                       |
 | Waiting | Tan speech bubble | Session ended on the agent's "your turn" stop reason and was active in the last 10 minutes                              |
 | Idle    | Muted green       | 1–10 minutes idle, not awaiting user input                                                                              |
-| Stale   | Amber             | 10–60 minutes idle and last assistant message has an unresolved tool call (or the session file was truncated mid-write) |
-| Unclean | Red               | Same flagged state as Stale, but idle for more than an hour                                                             |
-| Quiet   | Hidden            | Cleanly-ended sessions older than 10 minutes; no dot is rendered                                                        |
+| Stale   | Amber             | Idle for 10 minutes to 1 hour with an unfinished turn, unresolved tool call, or truncated session file                  |
+| Unclean | Red               | Same flagged state as Stale, idle for at least 1 hour but less than 24 hours                                            |
+| Quiet   | Hidden            | No flag after 10 minutes idle, or any session after 24 hours idle                                                       |
 
 When you filter the session list by **Status**, recent activity in a subagent
 counts as activity in the session that started it. The same filter on the
 dashboard looks only at each session's own activity.
 
-The flagged tier (**Stale** and **Unclean**) highlights sessions where an agent
-looks like it crashed mid-tool-call or had its session file truncated, so you
-can tell them apart from sessions that have not been touched in a while.
+After 24 hours without activity, the dot disappears and the session leaves
+the **Unclean** filter. The archive keeps the session and its termination
+details. Codex turns explicitly interrupted without an error count as clean.
 
 Termination classification runs for Claude Code, OpenClaude, Claude Cowork,
 Codex, Cline, Codebuff, DeepSeek Harness, IcodeMate, Kilo (legacy), Open Code

@@ -491,7 +491,7 @@
   "sidebar_stale": "Stale",
   "sidebar_stale_title": "Flagged session, idle 10 minutes to 1 hour",
   "sidebar_unclean": "Unclean",
-  "sidebar_unclean_title": "Terminated mid tool call (over 1 hour idle)",
+  "sidebar_unclean_title": "Flagged session, idle for 1 to 24 hours",
   "sidebar_expand_group": "Expand {name} group",
   "sidebar_collapse_group": "Collapse {name} group",
   "sidebar_subagents": "Subagents",

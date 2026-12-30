@@ -491,7 +491,7 @@
   "sidebar_stale": "Dormante",
   "sidebar_stale_title": "Session signalée, inactive depuis 10 minutes à 1 heure",
   "sidebar_unclean": "Interrompue",
-  "sidebar_unclean_title": "Terminée en plein appel d'outil (inactive depuis plus d'une heure)",
+  "sidebar_unclean_title": "Session signalée, inactive depuis 1 à 24 heures",
   "sidebar_expand_group": "Déplier le groupe {name}",
   "sidebar_collapse_group": "Replier le groupe {name}",
   "sidebar_subagents": "Sous-agents",

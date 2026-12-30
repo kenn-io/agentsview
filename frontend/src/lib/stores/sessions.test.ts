@@ -4911,35 +4911,44 @@ describe("buildSessionGroups", () => {
     ).toBe("waiting");
   });
 
+  it("expires flags after a day of inactivity across the session group", () => {
+    const parent = { ended_at: "2024-01-01T00:00:00Z", termination_status: "truncated" };
+    const child = { ended_at: new Date(Date.now() - 2 * 3_600_000).toISOString() };
+    expect(getSessionStatus(parent)).toBe("quiet");
+    expect(getSessionStatus(parent, [parent, child])).toBe("unclean");
+  });
+
   it("status-tier sort puts unclean below quiet", () => {
     // All four sessions are >1h idle so the time-based tier is
-    // either quiet (clean/null) or unclean (flagged). Within a
+    // either quiet (clean/expired) or unclean (flagged). Within a
     // tier, freshness wins. Order should be:
     //   quiet-newer → quiet-older → unclean-newer → unclean-older
     // i.e. unclean sinks to the very bottom regardless of
     // recency relative to quiet rows.
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
     const sessions = [
       makeSession({
         id: "unclean-newer",
         project: "u-new",
-        ended_at: "2024-01-04T00:00:00Z",
+        ended_at: hoursAgo(2),
         termination_status: "tool_call_pending",
       }),
       makeSession({
         id: "quiet-older",
         project: "q-old",
-        ended_at: "2024-01-01T00:00:00Z",
+        ended_at: hoursAgo(25),
+        termination_status: "tool_call_pending",
       }),
       makeSession({
         id: "unclean-older",
         project: "u-old",
-        ended_at: "2024-01-02T00:00:00Z",
+        ended_at: hoursAgo(23),
         termination_status: "truncated",
       }),
       makeSession({
         id: "quiet-newer",
         project: "q-new",
-        ended_at: "2024-01-03T00:00:00Z",
+        ended_at: hoursAgo(3),
       }),
     ];
 
