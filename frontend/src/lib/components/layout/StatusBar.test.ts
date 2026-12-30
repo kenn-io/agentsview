@@ -86,7 +86,9 @@ describe("StatusBar", () => {
     other.click();
     await tick();
     expect(
-      [...document.querySelectorAll(".remote-sync-detail")].map((panel) => panel.textContent?.trim()),
+      [...document.querySelectorAll(".remote-sync-detail")].map((panel) =>
+        panel.textContent?.trim(),
+      ),
     ).toEqual(["beta: timeout, never synced"]);
     expect(trigger!.getAttribute("aria-expanded")).toBe("false");
     trigger!.click();
