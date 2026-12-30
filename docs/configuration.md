@@ -3366,8 +3366,12 @@ notice appears as a line on stderr after `agentsview serve` or
 `agentsview daemon start` succeeds in a terminal, or as a banner in the web UI,
 whichever comes first. People who already have Kenn desktop never see it:
 AgentsView checks for the `Kenn` folder that the app creates in your user config
-directory. The notice makes no outbound request and reports nothing. The
-file `desktop-beta-notice-seen` in the data directory records that it was shown.
+directory. The file `desktop-beta-notice-seen` in the data directory records that
+it was shown.
+
+If you turned on [usage reporting](#usage-reporting), AgentsView reports that the
+banner was shown and that its link was clicked, with no other details about the
+notice. Otherwise it reports nothing. The terminal line never reports anything.
 
 To never show it, set `disable_promo = true` in `~/.agentsview/config.toml` or
 `KENN_NO_PROMO=1` in the environment, then restart the server.

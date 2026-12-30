@@ -4,6 +4,7 @@
   import { orvalFetch } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
   import { InfoIcon } from "../../icons.js";
+  import { reportTelemetry } from "../../utils/telemetry.js";
 
   let notice = $state<{ text: string; url: string }>();
 
@@ -11,6 +12,7 @@
     try {
       // The server answers with the notice once per install, then with nothing.
       notice = await orvalFetch("/api/v1/desktop-beta-notice/claim", { method: "POST" });
+      if (notice) reportTelemetry("beta_notice_shown");
     } catch {
       // The notice is optional.
     }
@@ -27,7 +29,14 @@
   >
     {#snippet icon()}<InfoIcon />{/snippet}
     {notice.text}
-    <a href={notice.url} target="_blank" rel="noreferrer">{notice.url}</a>
+    <a
+      href={notice.url}
+      target="_blank"
+      rel="noreferrer"
+      onclick={() => reportTelemetry("beta_notice_clicked")}
+    >
+      {notice.url}
+    </a>
   </Notice>
 {/if}
 

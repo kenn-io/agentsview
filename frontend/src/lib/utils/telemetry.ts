@@ -97,7 +97,9 @@ export type TelemetryEvent =
   | "session_viewed"
   | "export_run"
   | "insight_generated"
-  | "analytics_viewed";
+  | "analytics_viewed"
+  | "beta_notice_shown"
+  | "beta_notice_clicked";
 
 /** Posts a UI event to the daemon, which applies its allowlist; failures are ignored. */
 export function reportTelemetry(event: TelemetryEvent, properties?: Record<string, string>): void {

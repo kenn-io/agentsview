@@ -2,6 +2,9 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { flushSync, mount, unmount } from "svelte";
 import DesktopBetaNotice from "./DesktopBetaNotice.svelte";
+import * as telemetry from "../../utils/telemetry.js";
+
+const reportTelemetry = vi.spyOn(telemetry, "reportTelemetry").mockImplementation(() => {});
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -19,6 +22,7 @@ afterEach(async () => {
   if (component) await unmount(component);
   component = undefined;
   vi.unstubAllGlobals();
+  reportTelemetry.mockClear();
 });
 
 it("shows the claimed notice until it is dismissed", async () => {
@@ -27,6 +31,11 @@ it("shows the claimed notice until it is dismissed", async () => {
   );
   expect(document.body.textContent).toContain("Join the beta:");
   expect(document.querySelector("a")?.href).toBe("https://example.com/beta");
+
+  expect(reportTelemetry.mock.calls).toEqual([["beta_notice_shown"]]);
+
+  document.querySelector("a")!.click();
+  expect(reportTelemetry.mock.calls).toEqual([["beta_notice_shown"], ["beta_notice_clicked"]]);
 
   document.querySelector("button")!.click();
   flushSync();
@@ -40,4 +49,5 @@ it.each([
 ])("shows nothing when %s", async (_name, respond) => {
   await render(respond);
   expect(document.querySelector(".desktop-beta-notice")).toBeNull();
+  expect(reportTelemetry).not.toHaveBeenCalled();
 });
