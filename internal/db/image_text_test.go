@@ -58,7 +58,7 @@ func TestImageTextRebuildRollsBackInterruptedScan(t *testing.T) {
 		coretest.InsertMessages(t, dest, coretest.TestImageMessage(id))
 	}
 	_, err := dest.Writer().ExecContext(ctx, `CREATE TRIGGER interrupt_rebuild BEFORE INSERT ON image_text_occurrences
-		WHEN NEW.session_id='first' BEGIN SELECT RAISE(ABORT,'rebuild interrupted'); END`)
+		WHEN NEW.session_id='last' BEGIN SELECT RAISE(ABORT,'rebuild interrupted'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, dest.CopyImageTextWithOccurrencesFrom(ctx, source.Path()), "rebuild interrupted")
 	var count int
