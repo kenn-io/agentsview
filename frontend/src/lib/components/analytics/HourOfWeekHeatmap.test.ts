@@ -151,7 +151,11 @@ describe("HourOfWeekHeatmap", () => {
   async function drag(
     from: [number, number],
     to: [number, number],
-    options: { add?: boolean; end?: "pointerup" | "pointercancel" } = {},
+    options: {
+      add?: boolean;
+      end?: "pointerup" | "pointercancel";
+      via?: [number, number];
+    } = {},
   ) {
     const chart = document.querySelector(".how-chart")!;
     const send = (type: string, point: [number, number]) =>
@@ -166,6 +170,7 @@ describe("HourOfWeekHeatmap", () => {
         }),
       );
     send("pointerdown", from);
+    if (options.via) send("pointermove", options.via);
     send("pointermove", to);
     await tick();
     send(options.end ?? "pointerup", to);
@@ -221,6 +226,15 @@ describe("HourOfWeekHeatmap", () => {
     await drag([2, -1], [2, -1]);
     await drag([7, 7.6], [7, 7.6]);
     expect(selected()).toEqual([24 + 9]);
+
+    // A drag off a label reaches the hour beside it: left past the edge, or
+    // out and back.
+    analytics.selectedWeekHours = new Set();
+    await drag([7, 0], [7, -2]);
+    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24, d * 24 + 1]));
+    analytics.selectedWeekHours = new Set();
+    await drag([-1, 0], [-1, 1], { via: [-1, 4] });
+    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24, d * 24 + 1]));
 
     // Small movements on the outermost labels still pick one hour.
     for (const [row, from, to, hour] of [

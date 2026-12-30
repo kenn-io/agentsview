@@ -154,8 +154,7 @@
   }
 
   // Even hours are labeled above the grid and odd hours below it, so every
-  // label gets a pair of columns. Once a drag leaves the pressed label's pair,
-  // it follows single columns.
+  // label gets a pair of columns.
   function labelHour(column: number, below: boolean): number {
     const pair = Math.min(11, Math.max(0, Math.floor(column / 2)));
     return pair * 2 + (below ? 1 : 0);
@@ -171,9 +170,12 @@
     const inRows = y >= 0 && y < 7 * ROW_STEP;
     const zone = x >= 0 ? (inRows ? "cell" : "hour") : inRows ? "day" : null;
     const point = { row: clamp(y / ROW_STEP, 6), hour: clamp(x / cellStep, 23) };
-    const pressed = draft?.zone === "hour" ? draft.from.hour : null;
-    if (pressed !== null) {
-      if (labelHour(x / cellStep, pressed % 2 === 1) === pressed) point.hour = pressed;
+    if (draft?.zone === "hour") {
+      // Until the drag leaves the pressed label, with half a column to spare
+      // for an unsteady finger, it still means that label.
+      const pressed = draft.from.hour;
+      const column = x / cellStep - Math.floor(pressed / 2) * 2;
+      if (draft.to.hour === pressed && column >= -0.5 && column < 2.5) point.hour = pressed;
     } else if (zone === "hour" && !draft) {
       point.hour = labelHour(x / cellStep, y >= 0);
     }
