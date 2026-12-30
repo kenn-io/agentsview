@@ -93,7 +93,7 @@ for (const showYear of [false, true]) {
     const sp = new SessionsPage(page);
     await sp.goto();
     await sp.sessionItems.first().locator(".session-name").dblclick();
-    await expect(sp.sessionItems.first().locator(".rename-input")).toBeFocused();
+    await expect(sp.sessionItems.first().locator(".kit-inline-rename input")).toBeFocused();
   });
 }
 

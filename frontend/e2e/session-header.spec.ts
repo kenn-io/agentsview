@@ -652,7 +652,7 @@ for (const locale of PHONE_LOCALES) {
     const renamed = "A much longer session name than a phone header can show";
     await page.locator(".session-breadcrumb .actions-btn").click();
     await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
-    const input = page.locator(".session-breadcrumb .rename-input");
+    const input = page.locator(".session-breadcrumb .kit-inline-rename input");
     await expect(input).toBeFocused();
     await input.fill(renamed);
     await expectPhoneHeaderFits(page, "rename");
@@ -853,12 +853,12 @@ test("a failed rename at 320px shows its error and keeps every action on screen"
   );
   await page.locator(".session-breadcrumb .actions-btn").click();
   await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
-  const input = page.locator(".session-breadcrumb .rename-input");
+  const input = page.locator(".session-breadcrumb .kit-inline-rename input");
   await expect(input).toBeFocused();
   await input.fill("Synthetic name");
   await input.press("Enter");
 
-  const error = page.locator(".session-breadcrumb .rename-error");
+  const error = page.locator(".session-breadcrumb .kit-inline-rename__error");
   await expect(error).toHaveText(message);
   await expect(error).toHaveAttribute("title", message);
   await expect(error).toBeVisible();
@@ -968,6 +968,38 @@ test.describe("Escape in the session actions", () => {
     await expect(header).toBeVisible();
   });
 
+  test("closes the command palette before a rename beneath it", async ({ page }) => {
+    let failSave = () => {};
+    const held = new Promise<void>((resolve) => (failSave = resolve));
+    await page.route("**/api/v1/sessions/*/rename", async (route) => {
+      await held;
+      await route.fulfill({ status: 400, json: { error: "Synthetic rename failure" } });
+    });
+    const header = page.locator(".session-breadcrumb");
+    const input = header.locator(".kit-inline-rename input");
+    const palette = page.getByRole("dialog");
+    const escapePalette = async () => {
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(palette).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(palette).toBeHidden();
+      await expect(input).toHaveValue("Unsaved name");
+    };
+    await header.getByRole("button", { name: "Session actions" }).click();
+    await header.getByRole("button", { name: "Rename" }).click();
+    await input.fill("Unsaved name");
+    await input.press("Enter");
+    try {
+      await expect(input).toHaveAttribute("readonly", "");
+      await escapePalette();
+    } finally {
+      // The cleanup waits for the held request, also after a failure here.
+      failSave();
+    }
+    await expect(header.getByRole("alert")).toHaveText("Synthetic rename failure");
+    await escapePalette();
+  });
+
   test("cancels a rename without saving it, then closes the session", async ({ page }) => {
     const saves: string[] = [];
     await page.route("**/api/v1/sessions/*/rename", async (route) => {
@@ -979,7 +1011,7 @@ test.describe("Escape in the session actions", () => {
     const title = await header.locator(".breadcrumb-current").textContent();
     await trigger.click();
     await header.getByRole("button", { name: "Rename" }).click();
-    const input = header.locator(".rename-input");
+    const input = header.locator(".kit-inline-rename input");
     await expect(input).toBeFocused();
     await input.fill("Discarded name");
 
