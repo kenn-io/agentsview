@@ -244,14 +244,17 @@ func (store *Usage) prepareJournaledUsageWindowWithPricing(ctx context.Context, 
 			return UsagePreparedWindow{claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 		}
 	}
-	if summarizer, ok := store.usageSource.(UsageChangeSummarizer); ok && usageWorkDeferred(ctx) {
+	limit := usageDeferredRefreshLimit
+	summarizer, ok := store.usageSource.(UsageChangeSummarizer)
+	if ok && usageWorkDeferred(ctx) {
+		limit = usageJournalRefreshLimit(filter)
 		// Check the batch size before capturing its source metadata. The
 		// capture separately checks the pricing and account revisions.
 		changes, err := summarizer.SummarizeUsageChanges(ctx, zone.revision.Int64)
 		if err != nil {
 			return UsagePreparedWindow{}, false, err
 		}
-		if changes.Sessions+len(lost) > usageDeferredRefreshLimit {
+		if changes.Sessions+len(lost) > limit {
 			return UsagePreparedWindow{}, false, ErrUsageCacheWarming
 		}
 	}
@@ -269,12 +272,27 @@ func (store *Usage) prepareJournaledUsageWindowWithPricing(ctx context.Context, 
 		return UsagePreparedWindow{Snapshot: snapshot, claimZone: &zone, claimDatabaseID: databaseID}, false, fallback()
 	}
 	if usageWorkDeferred(ctx) {
-		ready, err := cache.usageRefreshReady(ctx, zone.id, refreshIDs, snapshot.CursorHighWater)
+		if len(refreshIDs) > limit {
+			return UsagePreparedWindow{}, false, ErrUsageCacheWarming
+		}
+		ready, err := cache.usageAccountRefreshReady(ctx, zone.id, snapshot.CursorHighWater)
 		if err != nil {
 			return UsagePreparedWindow{}, false, err
 		}
 		if !ready {
 			return UsagePreparedWindow{}, false, ErrUsageCacheWarming
+		}
+		if len(refreshIDs) > usageDeferredRefreshLimit {
+			// Even a one-row append requires reading the entire session.
+			// Use the captured IDs, including missing installs, not the
+			// earlier journal estimate. Fill still verifies source versions.
+			fits, err := summarizer.UsageRefreshFits(ctx, refreshIDs, 200_000)
+			if err != nil {
+				return UsagePreparedWindow{}, false, err
+			}
+			if !fits {
+				return UsagePreparedWindow{}, false, ErrUsageCacheWarming
+			}
 		}
 	}
 	captureDuration := time.Since(started)
