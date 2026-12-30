@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -41,6 +42,7 @@ func syncLimitError(ctx context.Context, err error, summary timeLimitError) erro
 	if ctx.Err() == context.DeadlineExceeded &&
 		(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) &&
 		len(cleanupRetriers(err)) == 0 {
+		log.Printf("remote sync time limit: %v", err)
 		return summary
 	}
 	return err
