@@ -31,9 +31,7 @@
   // The trend belongs to the grouping it was fetched with; hide it while
   // the selected grouping is loading or has failed.
   const skills = $derived(
-    analytics.requestedSkillsGranularity === analytics.skillsGranularity
-      ? analytics.skills
-      : null,
+    analytics.requestedSkillsGranularity === analytics.skillsGranularity ? analytics.skills : null,
   );
   const trendEntries = $derived(skills?.trend ?? []);
 
@@ -79,9 +77,7 @@
       key: skill,
       label: skill,
       total: skillTotals.get(skill) ?? 0,
-      values: trendEntries.map(
-        (entry) => entry.by_skill[skill] ?? 0,
-      ),
+      values: trendEntries.map((entry) => entry.by_skill[skill] ?? 0),
     }));
     if (otherTotal > 0) {
       const top = new Set(topSkills);
@@ -91,9 +87,7 @@
         total: otherTotal,
         values: trendEntries.map((entry) => {
           let sum = 0;
-          for (const [skill, count] of Object.entries(
-            entry.by_skill,
-          )) {
+          for (const [skill, count] of Object.entries(entry.by_skill)) {
             if (!top.has(skill)) sum += count;
           }
           return sum;
@@ -111,16 +105,16 @@
       : [...hiddenKeys, key];
   }
 
-  const visibleSeries = $derived(
-    allSeries.filter((s) => !hiddenKeys.includes(s.key)),
-  );
+  const visibleSeries = $derived(allSeries.filter((s) => !hiddenKeys.includes(s.key)));
 
-  const colorMap = $derived(chartSeriesColorMap(
-    allSeries.map((series) => series.key),
-    settings.chartPalette,
-    CHART_SERIES_COLORS,
-    "var(--chart-series-other)",
-  ));
+  const colorMap = $derived(
+    chartSeriesColorMap(
+      allSeries.map((series) => series.key),
+      settings.chartPalette,
+      CHART_SERIES_COLORS,
+      "var(--chart-series-other)",
+    ),
+  );
 
   const maxValue = $derived.by(() => {
     let max = 1;
@@ -136,9 +130,7 @@
   // that never report layout sizes).
   const FALLBACK_WIDTH = 600;
   let measuredWidth = $state(0);
-  const chartWidth = $derived(
-    measuredWidth > 0 ? measuredWidth : FALLBACK_WIDTH,
-  );
+  const chartWidth = $derived(measuredWidth > 0 ? measuredWidth : FALLBACK_WIDTH);
 
   function xAt(index: number): number {
     const n = trendEntries.length;
@@ -151,9 +143,7 @@
     return colorMap.get(key) ?? "var(--text-muted)";
   }
 
-  const labelStep = $derived(
-    Math.max(Math.ceil(trendEntries.length / MAX_X_LABELS), 1),
-  );
+  const labelStep = $derived(Math.max(Math.ceil(trendEntries.length / MAX_X_LABELS), 1));
 
   function bucketLabel(date: string): string {
     const parsed = parseLocalDate(date);
@@ -182,10 +172,8 @@
 
   const xTicks = $derived(
     trendEntries
-      .filter((_, index) =>
-        index === 0 ||
-        index === trendEntries.length - 1 ||
-        index % labelStep === 0
+      .filter(
+        (_, index) => index === 0 || index === trendEntries.length - 1 || index % labelStep === 0,
       )
       .map((entry) => entry.date),
   );
@@ -198,15 +186,10 @@
   function handleMove(e: MouseEvent) {
     const n = trendEntries.length;
     if (n === 0 || chartWidth <= 0) return;
-    const rect = (
-      e.currentTarget as SVGElement
-    ).getBoundingClientRect();
+    const rect = (e.currentTarget as SVGElement).getBoundingClientRect();
     const x = e.clientX - rect.left;
     const span = Math.max(chartWidth - PLOT_LEFT - PLOT_RIGHT, 1);
-    const index = Math.min(
-      Math.max(Math.round(((x - PLOT_LEFT) / span) * (n - 1)), 0),
-      n - 1,
-    );
+    const index = Math.min(Math.max(Math.round(((x - PLOT_LEFT) / span) * (n - 1)), 0), n - 1);
     hoverIndex = index;
     tooltipPos = {
       x: rect.left + xAt(index),
@@ -238,10 +221,7 @@
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const delta = e.key === "ArrowRight" ? 1 : -1;
-    const index = Math.min(
-      Math.max((hoverIndex ?? 0) + delta, 0),
-      trendEntries.length - 1,
-    );
+    const index = Math.min(Math.max((hoverIndex ?? 0) + delta, 0), trendEntries.length - 1);
     setKeyboardHover(e.currentTarget as HTMLElement, index);
   }
 
@@ -288,11 +268,7 @@
     loadingLabel={m.analytics_skill_trend_loading()}
   />
   {#if trendEntries.length > 0 && allSeries.length > 0}
-    <div
-      class="legend"
-      role="group"
-      aria-label={m.analytics_skill_trend_legend()}
-    >
+    <div class="legend" role="group" aria-label={m.analytics_skill_trend_legend()}>
       {#each allSeries as series (series.key)}
         <button
           class="legend-chip"
@@ -300,10 +276,7 @@
           aria-pressed={!hiddenKeys.includes(series.key)}
           onclick={() => toggleSeries(series.key)}
         >
-          <span
-            class="legend-key"
-            style="background: {seriesColor(series.key)}"
-          ></span>
+          <span class="legend-key" style="background: {seriesColor(series.key)}"></span>
           <span class="legend-name">{series.label}</span>
           <span class="legend-count">
             {formatCount(series.total)}
@@ -322,9 +295,7 @@
       aria-valuemin="0"
       aria-valuemax={Math.max(trendEntries.length - 1, 0)}
       aria-valuenow={hoverIndex ?? 0}
-      aria-valuetext={bucketDateLabel(
-        trendEntries[hoverIndex ?? 0]?.date ?? "",
-      )}
+      aria-valuetext={bucketDateLabel(trendEntries[hoverIndex ?? 0]?.date ?? "")}
       onmousemove={handleMove}
       onmouseleave={handleLeave}
       onfocus={handleFocus}
@@ -397,7 +368,9 @@
       </Chart>
       <div id="skill-trend-data" class="kit-sr-only">
         <Table bare unsorted>
-          <caption>{m.analytics_skill_trend_title()}</caption>
+          <caption>
+            {m.analytics_skill_trend_title()}
+          </caption>
           <thead>
             <tr>
               <th scope="col">{m.analytics_skill_trend_date()}</th>
@@ -432,10 +405,7 @@
         </div>
         {#each hoverReadout as row (row.key)}
           <div class="tooltip-row">
-            <span
-              class="tip-key"
-              style="background: {seriesColor(row.key)}"
-            ></span>
+            <span class="tip-key" style="background: {seriesColor(row.key)}"></span>
             <span class="tip-value">
               {formatCount(row.value)}
             </span>
@@ -479,7 +449,8 @@
     margin-bottom: 10px;
   }
 
-  .legend-chip { /* kit-ui-check-ignore: the legend is a pressed-state toggle, and the current kit Chip and Button controls cannot preserve aria-pressed. */
+  /* kit-ui-check-ignore: the legend is a pressed-state toggle, and the current kit Chip and Button controls cannot preserve aria-pressed. */
+  .legend-chip {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
@@ -491,7 +462,9 @@
     color: var(--text-secondary);
     font-size: 11px;
     cursor: pointer;
-    transition: opacity 0.1s, background 0.1s;
+    transition:
+      opacity 0.1s,
+      background 0.1s;
   }
 
   .legend-chip:hover {

@@ -12,11 +12,11 @@
   } from "../../icons.js";
   import { agentColor, agentLabel } from "../../utils/agents.js";
   import { m } from "../../i18n/index.js";
+  import { branchTokenLabel, BRANCH_LIST_SEP } from "../../branchFilters.js";
   import {
-    branchTokenLabel,
-    BRANCH_LIST_SEP,
-  } from "../../branchFilters.js";
-  import { parseTerminationStatuses, terminationStatusLabel } from "../../utils/terminationStatus.js";
+    parseTerminationStatuses,
+    terminationStatusLabel,
+  } from "../../utils/terminationStatus.js";
 
   interface Props {
     // False on a page that doesn't apply the model filter and has its own
@@ -34,9 +34,7 @@
     showPageFilters || analytics.projectMatchesSessions ? analytics.project : "",
   );
   const automatedScope = $derived(
-    showPageFilters || analytics.scopeMatchesSessions
-      ? analytics.automatedScope
-      : "human",
+    showPageFilters || analytics.scopeMatchesSessions ? analytics.automatedScope : "human",
   );
   const selectedAgents = $derived(
     (showPageFilters || analytics.agentMatchesSessions) && analytics.agent
@@ -58,30 +56,28 @@
       : [],
   );
 
-  const selectedStatuses = $derived(
-    parseTerminationStatuses(analytics.termination),
-  );
+  const selectedStatuses = $derived(parseTerminationStatuses(analytics.termination));
 
   // The dashboard shows these chips in its toolbar, where they move nothing.
   // They still count toward Clear all there.
   const selectionCount = $derived(
     (analytics.selectedDate !== null ? 1 : 0) +
-    (analytics.selectedActivityRange !== null ? 1 : 0) +
-    (analytics.selectedWeekHours.size > 0 ? 1 : 0)
+      (analytics.selectedActivityRange !== null ? 1 : 0) +
+      (analytics.selectedWeekHours.size > 0 ? 1 : 0),
   );
 
   const filterCount = $derived(
     (project !== "" ? 1 : 0) +
-    (analytics.excludeUnknownProject ? 1 : 0) +
-    selectedMachines.length +
-    selectedBranches.length +
-    selectedAgents.length +
-    selectedModels.length +
-    selectedStatuses.length +
-    (analytics.minUserMessages > 0 ? 1 : 0) +
-    (!analytics.includeOneShot ? 1 : 0) +
-    (automatedScope !== "human" ? 1 : 0) +
-    (analytics.recentlyActive ? 1 : 0)
+      (analytics.excludeUnknownProject ? 1 : 0) +
+      selectedMachines.length +
+      selectedBranches.length +
+      selectedAgents.length +
+      selectedModels.length +
+      selectedStatuses.length +
+      (analytics.minUserMessages > 0 ? 1 : 0) +
+      (!analytics.includeOneShot ? 1 : 0) +
+      (automatedScope !== "human" ? 1 : 0) +
+      (analytics.recentlyActive ? 1 : 0),
   );
 </script>
 
@@ -157,10 +153,7 @@
         onclick={() => analytics.toggleAgent(agent)}
         title={m.shared_active_filters_remove_agent({ agent: agentLabel(agent) })}
       >
-        <span
-          class="agent-chip-dot"
-          style:background={agentColor(agent)}
-        ></span>
+        <span class="agent-chip-dot" style:background={agentColor(agent)}></span>
         {agentLabel(agent)}
         <span class="chip-x">
           <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
@@ -296,18 +289,14 @@
     font-size: 11px;
     font-weight: 500;
     color: var(--accent-blue);
-    background: color-mix(
-      in srgb, var(--accent-blue) 10%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
     border-radius: var(--radius-sm);
     cursor: pointer;
     transition: background 0.1s;
   }
 
   .filter-chip:hover {
-    background: color-mix(
-      in srgb, var(--accent-blue) 18%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
   }
 
   .chip-icon {
@@ -343,7 +332,9 @@
     color: var(--text-muted);
     border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .clear-all:hover {

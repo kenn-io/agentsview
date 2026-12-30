@@ -6,10 +6,7 @@
   import { inclusiveDayCount, today } from "../../utils/dates.js";
   import { formatCount } from "../../utils/format.js";
   import { ZERO_MONEY, compareMoney, divideMoney, formatMoney } from "../../money.js";
-  import {
-    ALL_TOKEN_TYPES,
-    sumSelectedTokens,
-  } from "../../stores/usageTokenTypes.js";
+  import { ALL_TOKEN_TYPES, sumSelectedTokens } from "../../stores/usageTokenTypes.js";
 
   function fmtPct(v: number): string {
     return `${(v * 100).toFixed(1)}%`;
@@ -17,34 +14,19 @@
 
   const isTokenMode = $derived(usage.mode === "token");
 
-  const inputTokens = $derived(
-    usage.summary?.totals.inputTokens ?? 0,
-  );
+  const inputTokens = $derived(usage.summary?.totals.inputTokens ?? 0);
 
-  const outputTokens = $derived(
-    usage.summary?.totals.outputTokens ?? 0,
-  );
+  const outputTokens = $derived(usage.summary?.totals.outputTokens ?? 0);
 
-  const cacheCreationTokens = $derived(
-    usage.summary?.totals.cacheCreationTokens ?? 0,
-  );
+  const cacheCreationTokens = $derived(usage.summary?.totals.cacheCreationTokens ?? 0);
 
-  const cacheReadTokens = $derived(
-    usage.summary?.totals.cacheReadTokens ?? 0,
-  );
+  const cacheReadTokens = $derived(usage.summary?.totals.cacheReadTokens ?? 0);
 
   // Everything the model read: uncached input plus cache writes and reads.
-  const totalInputTokens = $derived(
-    inputTokens + cacheCreationTokens + cacheReadTokens,
-  );
+  const totalInputTokens = $derived(inputTokens + cacheCreationTokens + cacheReadTokens);
 
   const totalTokens = $derived(
-    usage.summary
-      ? sumSelectedTokens(
-          usage.summary.totals,
-          usage.selectedTokenTypes,
-        )
-      : 0,
+    usage.summary ? sumSelectedTokens(usage.summary.totals, usage.selectedTokenTypes) : 0,
   );
 
   // "cached" here means input tokens that were actually
@@ -53,9 +35,7 @@
   // cache-write surcharge rather than being replayed from
   // cache — so folding them in would overstate cache usage
   // on workloads that only warm the cache.
-  const cachedTokens = $derived(
-    usage.summary?.totals.cacheReadTokens ?? 0,
-  );
+  const cachedTokens = $derived(usage.summary?.totals.cacheReadTokens ?? 0);
 
   const elapsedDays = $derived.by(() => {
     const s = usage.summary;
@@ -65,7 +45,9 @@
   });
 
   const dailyBurnCost = $derived(
-    usage.summary && elapsedDays ? divideMoney(usage.summary.totals.totalCost, elapsedDays) : ZERO_MONEY,
+    usage.summary && elapsedDays
+      ? divideMoney(usage.summary.totals.totalCost, elapsedDays)
+      : ZERO_MONEY,
   );
 
   const dailyBurnTokens = $derived(elapsedDays ? totalTokens / elapsedDays : 0);
@@ -132,9 +114,7 @@
     const daily = usage.summary?.daily;
     if (!daily) return 0;
     return daily.filter((day) =>
-      isTokenMode
-        ? breakdownTokens(day) > 0
-        : day.totalCost.microdollars > 0
+      isTokenMode ? breakdownTokens(day) > 0 : day.totalCost.microdollars > 0,
     ).length;
   });
 
@@ -220,7 +200,9 @@
     sub?: () => string;
     subLines?: 1 | 2;
     featured?: boolean;
-    note?: () => { prefix?: string; action: string; title: string; onAction: () => void } | undefined;
+    note?: () =>
+      | { prefix?: string; action: string; title: string; onAction: () => void }
+      | undefined;
     /** Context counts (projects, models, days) read one step quieter. */
     context?: boolean;
   }
@@ -268,8 +250,7 @@
         {
           label: () => m.analytics_summary_projects(),
           context: true,
-          value: () =>
-            formatCount(usage.summary?.projectTotals.length ?? 0),
+          value: () => formatCount(usage.summary?.projectTotals.length ?? 0),
         },
         {
           label: () => m.usage_models(),
@@ -333,20 +314,17 @@
       },
       {
         label: () => m.usage_summary_cache_hit(),
-        value: () =>
-          fmtPct(usage.summary?.cacheStats.hitRate ?? 0),
+        value: () => fmtPct(usage.summary?.cacheStats.hitRate ?? 0),
       },
       {
         label: () => m.analytics_summary_projects(),
         context: true,
-        value: () =>
-          formatCount(usage.summary?.projectTotals.length ?? 0),
+        value: () => formatCount(usage.summary?.projectTotals.length ?? 0),
       },
       {
         label: () => m.usage_models(),
         context: true,
-        value: () =>
-          formatCount(usage.summary?.modelTotals.length ?? 0),
+        value: () => formatCount(usage.summary?.modelTotals.length ?? 0),
       },
       {
         label: () => m.analytics_summary_active_days(),

@@ -25,7 +25,9 @@
 
 <!-- The day, date range, and hours selected on the charts. -->
 {#if analytics.selectedDate}
-  {@render chip(CalendarIcon, dateLabel, m.analytics_filters_clear_date(), () => analytics.clearDate())}
+  {@render chip(CalendarIcon, dateLabel, m.analytics_filters_clear_date(), () =>
+    analytics.clearDate(),
+  )}
 {/if}
 {#if analytics.selectedActivityRange}
   {@const range = analytics.selectedActivityRange}

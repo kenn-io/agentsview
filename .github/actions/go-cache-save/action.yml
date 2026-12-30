@@ -2,6 +2,11 @@ name: Save Go caches
 description: >-
   Save the group's Go caches from a main push. Pull requests only restore, so
   their runs cannot evict main's caches from the repository's cache quota.
+inputs:
+  trim-modules:
+    description: Drop modules that go.mod and tools/go.mod do not select, and all module zip files
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -20,6 +25,13 @@ runs:
         find "${paths[@]}" -mindepth 2 -maxdepth 2 \( -type f -o -type d \) \( -name '*-a' -o -name '*-d' \) ! -newer "$GO_CACHE_TRACKING" -print |
           awk 'FILENAME == ARGV[1] { keep[$0]=1; next } { n=split($0, parts, "/"); if (!(parts[n] in keep)) printf "%s%c", $0, 0 }' "$keep" - |
           xargs -0 rm -rf --
+
+    - name: Trim the module cache
+      if: inputs.trim-modules == 'true' && env.GO_CACHE_HIT != 'true' && env.GO_CACHE_TRACKING != ''
+      shell: bash
+      env:
+        CACHE_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$CACHE_ACTION_PATH/trim-modules.sh"
 
     - name: Save caches
       if: >-

@@ -53,7 +53,12 @@
   <div bind:this={anchor}></div>
 {/if}
 {#if error}
-  <LoadError class="panel-status-error" message={error} onRetry={pending ? undefined : onRetry} telemetry="analytics" />
+  <LoadError
+    class="panel-status-error"
+    message={error}
+    onRetry={pending ? undefined : onRetry}
+    telemetry="analytics"
+  />
 {:else if !hasData && skeleton}
   <PanelSkeleton label={loadingLabel} shape={skeleton} height={loadedHeight || height} />
 {/if}

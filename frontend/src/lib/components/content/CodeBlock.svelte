@@ -24,12 +24,16 @@
     highlighted = null;
     if (!lang) return;
     let cancelled = false;
-    void highlightToHtml(source, lang).then((html) => {
-      if (!cancelled) highlighted = html;
-    }).catch(() => {
-      // Keep the original text if the optional syntax highlighter fails.
-    });
-    return () => { cancelled = true; };
+    void highlightToHtml(source, lang)
+      .then((html) => {
+        if (!cancelled) highlighted = html;
+      })
+      .catch(() => {
+        // Keep the original text if the optional syntax highlighter fails.
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   // Keep copy controlled through the application's clipboard utility.
@@ -38,10 +42,14 @@
     if (!ok) return;
     clearTimeout(copyTimer);
     copied = true;
-    copyTimer = setTimeout(() => { copied = false; }, 1500);
+    copyTimer = setTimeout(() => {
+      copied = false;
+    }, 1500);
   }
 
-  onDestroy(() => { clearTimeout(copyTimer); });
+  onDestroy(() => {
+    clearTimeout(copyTimer);
+  });
 </script>
 
 <!-- kit-ui-check-ignore: controlled clipboard behavior and a search attachment on pre require the app-owned code block. -->
@@ -59,7 +67,11 @@
   {#if language}
     <div class="code-lang">{language}</div>
   {/if}
-  <pre class="code-content" {@attach searchBlock(searchKey)} {@attach overlayScrollbars({ axis: "x", host: rootEl })}><code>{#if highlighted !== null}{@html highlighted}{:else}{content}{/if}</code></pre>
+  <pre
+    class="code-content"
+    {@attach searchBlock(searchKey)}
+    {@attach overlayScrollbars({ axis: "x", host: rootEl })}
+  ><code>{#if highlighted !== null}{@html highlighted}{:else}{content}{/if}</code></pre>
 </div>
 
 <style>
@@ -79,7 +91,9 @@
     z-index: 1;
   }
   /* kit-ui-check-ignore: app-owned code block, see markup note above */
-  .code-block:hover :global(.code-copy.kit-copy-btn) { opacity: 1; }
+  .code-block:hover :global(.code-copy.kit-copy-btn) {
+    opacity: 1;
+  }
   .code-lang {
     padding: 4px 12px;
     font-family: var(--font-mono);
@@ -97,8 +111,12 @@
     color: var(--code-text);
     overflow-x: auto;
   }
-  .code-content code { font-family: inherit; }
+  .code-content code {
+    font-family: inherit;
+  }
   @media (max-width: 760px) {
-    .code-content { max-width: calc(100vw - 32px); }
+    .code-content {
+      max-width: calc(100vw - 32px);
+    }
   }
 </style>

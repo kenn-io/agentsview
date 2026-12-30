@@ -13,11 +13,7 @@
   } from "./weekHours.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { m } from "../../i18n/index.js";
-  import {
-    heatmapLevel,
-    heatmapLevelColor,
-    quartileThresholds,
-  } from "./heatmapRamp.js";
+  import { heatmapLevel, heatmapLevelColor, quartileThresholds } from "./heatmapRamp.js";
 
   const CELL_GAP = 2;
   // Rows and label strips are 24px, the smallest pointer target we allow.
@@ -54,9 +50,7 @@
     // It is the full-size way to pick one hour: cells can be narrower than 24px.
     const current = analytics.selectedWeekHours;
     const crosses = zone === "day" ? isWholeHours(current) : isWholeDays(current);
-    return crosses && !draft.add
-      ? new Set([...block].filter((hour) => current.has(hour)))
-      : block;
+    return crosses && !draft.add ? new Set([...block].filter((hour) => current.has(hour))) : block;
   });
 
   const selection = $derived.by<ReadonlySet<number>>(() => {
@@ -121,18 +115,11 @@
 
   let availableWidth = $state(0);
   const chartWidth = $derived(availableWidth || FALLBACK_WIDTH);
-  const cellStep = $derived(
-    Math.max((chartWidth - ROW_LABEL_WIDTH - 4) / 24, 1),
-  );
+  const cellStep = $derived(Math.max((chartWidth - ROW_LABEL_WIDTH - 4) / 24, 1));
   const cellWidth = $derived(Math.max(cellStep - CELL_GAP, 1));
   const svgHeight = COL_LABEL_HEIGHT + 7 * ROW_STEP + COL_LABEL_HEIGHT;
 
-  function showCellTooltip(
-    target: EventTarget | null,
-    day: string,
-    hour: number,
-    value: number,
-  ) {
+  function showCellTooltip(target: EventTarget | null, day: string, hour: number, value: number) {
     if (!(target instanceof Element)) return;
     const rect = target.getBoundingClientRect();
     tooltip = {
@@ -310,7 +297,6 @@
     if (event.relatedTarget instanceof Node && chartEl?.contains(event.relatedTarget)) return;
     cancelDraft();
   }
-
 </script>
 
 <div class="how-container">
@@ -319,7 +305,13 @@
     pending={analytics.querying.hourOfWeek}
     error={analytics.errors.hourOfWeek}
     onRetry={() => analytics.fetchHourOfWeek()}
-    skeleton={{ kind: "cells", columns: 24, left: ROW_LABEL_WIDTH, top: COL_LABEL_HEIGHT, bottom: COL_LABEL_HEIGHT }}
+    skeleton={{
+      kind: "cells",
+      columns: 24,
+      left: ROW_LABEL_WIDTH,
+      top: COL_LABEL_HEIGHT,
+      bottom: COL_LABEL_HEIGHT,
+    }}
     height={svgHeight}
   />
   {#if grid}
@@ -336,11 +328,7 @@
       onkeyup={handleKeyup}
       onfocusout={handleFocusOut}
     >
-      <Chart
-        width={chartWidth}
-        height={svgHeight}
-        padding={0}
-      >
+      <Chart width={chartWidth} height={svgHeight} padding={0}>
         <Layer class="how-svg">
           {#each { length: 24 } as _, hour}
             <Text
@@ -365,7 +353,11 @@
           {/each}
 
           <!-- One tab stop for the whole matrix; arrow keys move between cells. -->
-          <g role="grid" aria-multiselectable="true" aria-label={m.analytics_activity_by_day_hour()}>
+          <g
+            role="grid"
+            aria-multiselectable="true"
+            aria-label={m.analytics_activity_by_day_hour()}
+          >
             {#each grid as row, rowIdx}
               <g role="row" aria-label={row.day}>
                 {#each row.hours as cell}
@@ -384,7 +376,8 @@
                     aria-label={cellLabel(row.day, cell.hour, cell.value)}
                     aria-selected={selection.has(weekHour(rowIdx, cell.hour))}
                     onmouseenter={(event) => {
-                      if (!draft) showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
+                      if (!draft)
+                        showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
                     }}
                     onmouseleave={() => {
                       if (!draft) tooltip = null;
@@ -392,7 +385,8 @@
                     onfocus={(event) => {
                       activeRow = rowIdx;
                       activeHour = cell.hour;
-                      if (!draft) showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
+                      if (!draft)
+                        showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
                     }}
                     onblur={() => {
                       if (!draft) tooltip = null;
@@ -413,10 +407,7 @@
     </div>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}

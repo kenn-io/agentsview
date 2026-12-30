@@ -2,6 +2,7 @@
   import { onDestroy, tick, untrack } from "svelte";
   import {
     autoReposition,
+    dismissable,
     floatingPopoverStyle,
     SearchInput,
     isComposingKey,
@@ -82,9 +83,7 @@
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let requestVersion = 0;
 
-  const normalizedSelected = $derived(
-    selected.filter((value) => value !== ""),
-  );
+  const normalizedSelected = $derived(selected.filter((value) => value !== ""));
   const selectedSet = $derived(new Set(normalizedSelected));
   const pinnedRows = $derived([
     ...(noBranchLabel ? [NO_BRANCH_FILTER_TOKEN] : []),
@@ -140,7 +139,7 @@
       const response = await search(params);
       if (version !== requestVersion) return;
       results = response.branches.map(({ branch }) =>
-        branch === "" ? NO_BRANCH_FILTER_TOKEN : branch
+        branch === "" ? NO_BRANCH_FILTER_TOKEN : branch,
       );
       hasMore = response.has_more;
     } catch (e) {
@@ -206,9 +205,9 @@
   async function refocusRow(branch: string) {
     await tick();
     if (!open) return;
-    const row = Array.from(
-      panel?.querySelectorAll<HTMLButtonElement>("[role=option]") ?? [],
-    ).find((option) => option.dataset.branch === branch);
+    const row = Array.from(panel?.querySelectorAll<HTMLButtonElement>("[role=option]") ?? []).find(
+      (option) => option.dataset.branch === branch,
+    );
     (row ?? input)?.focus();
   }
 
@@ -222,23 +221,18 @@
 
   function onPanelKeydown(event: KeyboardEvent) {
     if (isComposingKey(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close();
-      trigger?.focus();
-      return;
-    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const options = Array.from(
-      panel?.querySelectorAll<HTMLButtonElement>("[role=option]") ?? [],
-    );
+    const options = Array.from(panel?.querySelectorAll<HTMLButtonElement>("[role=option]") ?? []);
     if (options.length === 0) return;
     event.preventDefault();
     const current = options.indexOf(document.activeElement as HTMLButtonElement);
     const delta = event.key === "ArrowDown" ? 1 : -1;
-    const next = current < 0
-      ? (delta > 0 ? 0 : options.length - 1)
-      : (current + delta + options.length) % options.length;
+    const next =
+      current < 0
+        ? delta > 0
+          ? 0
+          : options.length - 1
+        : (current + delta + options.length) % options.length;
     options[next]?.focus();
   }
 
@@ -264,13 +258,19 @@
 
   $effect(() => {
     if (!open) return;
-    function closeOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      if (trigger?.contains(target) || panel?.contains(target)) return;
+    const owners = () => [panel, trigger];
+    // dismissable() closes on a mouse press outside. Focus that moves outside,
+    // by keyboard or into a dialog that opens over the picker, closes it too.
+    function closeOnFocusOutside(event: FocusEvent) {
+      if (owners().some((owner) => owner?.contains(event.target as Node))) return;
       close();
     }
-    document.addEventListener("click", closeOutside, true);
-    return () => document.removeEventListener("click", closeOutside, true);
+    document.addEventListener("focusin", closeOnFocusOutside);
+    const stopDismiss = dismissable({ owners, dismiss: close, escapeFocus: () => trigger });
+    return () => {
+      document.removeEventListener("focusin", closeOnFocusOutside);
+      stopDismiss();
+    };
   });
 
   onDestroy(() => {

@@ -27,10 +27,7 @@
   import SessionFilterControl from "../filters/SessionFilterControl.svelte";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
   import FilterDropdown from "../usage/FilterDropdown.svelte";
-  import {
-    analytics,
-    ANALYTICS_DEFAULT_WINDOW_DAYS,
-  } from "../../stores/analytics.svelte.js";
+  import { analytics, ANALYTICS_DEFAULT_WINDOW_DAYS } from "../../stores/analytics.svelte.js";
   import { outcomeTotals } from "../../stores/outcomeTotals.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
   import { analyticsPageDates } from "../../stores/analyticsPageDates.js";
@@ -110,9 +107,7 @@
     }
   }
 
-  function parseSessionAnalyticsWindowDays(
-    raw: string | undefined,
-  ): number | null {
+  function parseSessionAnalyticsWindowDays(raw: string | undefined): number | null {
     if (!raw) return null;
     const n = Number.parseInt(raw, 10);
     if (!Number.isInteger(n) || n <= 0 || String(n) !== raw) {
@@ -167,30 +162,24 @@
   }
 
   function sessionDateFiltersAreClear(): boolean {
-    return !sessions.filters.date &&
-      !sessions.filters.dateFrom &&
-      !sessions.filters.dateTo;
+    return !sessions.filters.date && !sessions.filters.dateFrom && !sessions.filters.dateTo;
   }
 
   function analyticsDateYokeIsClear(): boolean {
     return (
       !hasSessionDateParams(router.params) &&
-      parseSessionAnalyticsWindowDays(
-        router.params[SESSION_ANALYTICS_WINDOW_PARAM],
-      ) === null &&
+      parseSessionAnalyticsWindowDays(router.params[SESSION_ANALYTICS_WINDOW_PARAM]) === null &&
       sessionDateFiltersAreClear() &&
       yokedDates.range === null
     );
   }
 
-  function syncSessionFiltersForDateState(
-    state: PanelDateState,
-  ): boolean {
+  function syncSessionFiltersForDateState(state: PanelDateState): boolean {
     const before = JSON.stringify(filtersToParams(sessions.filters));
     const params = panelDateToSessionFilterParams(state);
     sessions.applyPanelDateFilters(
       params,
-      state.mode === "rolling" ? state.windowDays ?? null : null,
+      state.mode === "rolling" ? (state.windowDays ?? null) : null,
     );
     const after = JSON.stringify(filtersToParams(sessions.filters));
     return before !== after;
@@ -250,10 +239,11 @@
   // to show: every chart failed alike, and the GitHub totals are empty or
   // failed the same way. Otherwise each part keeps its own error box.
   const loadFailed = $derived(
-    analytics.allPanelsFailed && outcomeTotals.stats === null &&
-    (outcomeTotals.error === null ||
-      (outcomeTotals.error === analytics.errors.summary &&
-        outcomeTotals.errorCode === analytics.errorCodes.summary)),
+    analytics.allPanelsFailed &&
+      outcomeTotals.stats === null &&
+      (outcomeTotals.error === null ||
+        (outcomeTotals.error === analytics.errors.summary &&
+          outcomeTotals.errorCode === analytics.errorCodes.summary)),
   );
 
   async function refreshAnalytics(): Promise<void> {
@@ -261,11 +251,18 @@
     const refresh = analytics.fetchAll();
     // A pull-request lookup can take minutes, so refresh keeps its totals;
     // changing the window or filters reloads them through the outcome effect.
-    const outcomes = outcomeWindow && !outcomeFiltersUnsupported &&
+    const outcomes =
+      outcomeWindow &&
+      !outcomeFiltersUnsupported &&
       (!outcomeTotals.includePullRequests || outcomeTotals.pullRequestLookupFailed)
-      ? outcomeTotals.load(outcomeWindow)
-      : undefined;
-    if (!router.isRootPath && !suppressSessionDateRefresh && (!hasSessionDateParams(router.params) || parseSessionAnalyticsWindowDays(router.params[SESSION_ANALYTICS_WINDOW_PARAM]) !== null)) {
+        ? outcomeTotals.load(outcomeWindow)
+        : undefined;
+    if (
+      !router.isRootPath &&
+      !suppressSessionDateRefresh &&
+      (!hasSessionDateParams(router.params) ||
+        parseSessionAnalyticsWindowDays(router.params[SESSION_ANALYTICS_WINDOW_PARAM]) !== null)
+    ) {
       const state = currentAnalyticsPanelDate();
       if (state && !analyticsDateYokeIsClear()) {
         yokedDates.updateFromPanel(state);
@@ -285,9 +282,7 @@
 
   function shortTz(tz: string): string {
     const slash = tz.lastIndexOf("/");
-    return slash >= 0
-      ? tz.slice(slash + 1).replace(/_/g, " ")
-      : tz;
+    return slash >= 0 ? tz.slice(slash + 1).replace(/_/g, " ") : tz;
   }
 
   let knownModels: string[] = $state([]);
@@ -390,11 +385,17 @@
   // The outcome totals are read on their own, not through analytics.fetchAll,
   // because the GitHub half of the aggregation shells out once per repository
   // and must never be pulled into the page's normal refresh.
-  const outcomeFiltersUnsupported = $derived(Boolean(
-    analytics.branch || analytics.machine || analytics.model || analytics.termination ||
-    analytics.minUserMessages > 0 || analytics.recentlyActive ||
-    analytics.selectedWeekHours.size > 0,
-  ));
+  const outcomeFiltersUnsupported = $derived(
+    Boolean(
+      analytics.branch ||
+      analytics.machine ||
+      analytics.model ||
+      analytics.termination ||
+      analytics.minUserMessages > 0 ||
+      analytics.recentlyActive ||
+      analytics.selectedWeekHours.size > 0,
+    ),
+  );
 
   const outcomeWindow = $derived.by(() => {
     if (sync.serverVersion?.session_stats_available !== true) return null;
@@ -457,12 +458,9 @@
     const headerAgent = sessions.filters.agent;
     const headerTermination = sessions.filters.termination;
     const headerRecentlyActive = sessions.filters.recentlyActive;
-    const headerMinUserMessages =
-      sessions.filters.minUserMessages;
-    const headerIncludeOneShot =
-      sessions.filters.includeOneShot;
-    const headerIncludeAutomated =
-      sessions.filters.includeAutomated;
+    const headerMinUserMessages = sessions.filters.minUserMessages;
+    const headerIncludeOneShot = sessions.filters.includeOneShot;
+    const headerIncludeAutomated = sessions.filters.includeAutomated;
     const headerDays = sessions.listDays;
 
     const curProject = untrack(() => analytics.project);
@@ -470,21 +468,11 @@
     const curBranch = untrack(() => analytics.branch);
     const curAgent = untrack(() => analytics.agent);
     const curTermination = untrack(() => analytics.termination);
-    const curRecentlyActive = untrack(
-      () => analytics.recentlyActive,
-    );
-    const curMinUser = untrack(
-      () => analytics.minUserMessages,
-    );
-    const curIncludeOneShot = untrack(
-      () => analytics.includeOneShot,
-    );
-    const curIncludeAutomated = untrack(
-      () => analytics.includeAutomated,
-    );
-    const curAutomatedScope = untrack(
-      () => analytics.automatedScope,
-    );
+    const curRecentlyActive = untrack(() => analytics.recentlyActive);
+    const curMinUser = untrack(() => analytics.minUserMessages);
+    const curIncludeOneShot = untrack(() => analytics.includeOneShot);
+    const curIncludeAutomated = untrack(() => analytics.includeAutomated);
+    const curAutomatedScope = untrack(() => analytics.automatedScope);
     const curSelectedDays = untrack(() =>
       analytics.selectedDate
         ? { from: analytics.selectedDate, to: analytics.selectedDate }
@@ -531,9 +519,7 @@
       changed = true;
     }
 
-    const minUserVal = headerMinUserMessages > 0
-      ? headerMinUserMessages
-      : 0;
+    const minUserVal = headerMinUserMessages > 0 ? headerMinUserMessages : 0;
     if (curMinUser !== minUserVal) {
       analytics.minUserMessages = minUserVal;
       changed = true;
@@ -548,9 +534,7 @@
       analytics.includeAutomated = headerIncludeAutomated;
       changed = true;
     }
-    const headerAutomatedScope = headerIncludeAutomated
-      ? "all"
-      : "human";
+    const headerAutomatedScope = headerIncludeAutomated ? "all" : "human";
     if (curAutomatedScope !== headerAutomatedScope) {
       analytics.automatedScope = headerAutomatedScope;
       changed = true;
@@ -570,9 +554,7 @@
       if (route !== "sessions") return;
       if (router.isRootPath) {
         if (lastAnalyticsDateUrlSignature !== "root-landing") {
-          analytics.applyRollingWindow(
-            ANALYTICS_DEFAULT_WINDOW_DAYS,
-          );
+          analytics.applyRollingWindow(ANALYTICS_DEFAULT_WINDOW_DAYS);
           startAnalyticsLoad(lastAnalyticsDateUrlSignature === null && !analyticsDateUrlInitRan);
         }
         lastAnalyticsDateUrlSignature = "root-landing";
@@ -586,9 +568,7 @@
         earliest: earliestSession,
       });
       const hasDateParams = hasSessionDateParams(params);
-      const windowDays = parseSessionAnalyticsWindowDays(
-        params[SESSION_ANALYTICS_WINDOW_PARAM],
-      );
+      const windowDays = parseSessionAnalyticsWindowDays(params[SESSION_ANALYTICS_WINDOW_PARAM]);
       let state: PanelDateState | null = null;
 
       if (windowDays !== null) {
@@ -600,12 +580,8 @@
       const firstRun = !analyticsDateUrlInitRan;
       const initialHydration = firstRun && !userDateSelectionPending;
       userDateSelectionPending = false;
-      const dateSignature = sessionAnalyticsDateUrlSignature(
-        params,
-        state,
-      );
-      const dateChanged = firstRun ||
-        lastAnalyticsDateUrlSignature !== dateSignature;
+      const dateSignature = sessionAnalyticsDateUrlSignature(params, state);
+      const dateChanged = firstRun || lastAnalyticsDateUrlSignature !== dateSignature;
 
       if (!state) {
         if (hasDateParams) {
@@ -624,14 +600,9 @@
             onSessionDateRestoreSuppressed?.();
           } else {
             const seed = yokedDates.seedForPanel();
-            const retained = seed
-              ? null
-              : analyticsPageDates.restoreWithIntent("sessions");
-            state = seed
-              ? rangeToPanelDate(seed)
-              : retained?.state ?? null;
-            sessionDateIntentEstablished = seed !== null ||
-              retained?.explicitDateIntent === true;
+            const retained = seed ? null : analyticsPageDates.restoreWithIntent("sessions");
+            state = seed ? rangeToPanelDate(seed) : (retained?.state ?? null);
+            sessionDateIntentEstablished = seed !== null || retained?.explicitDateIntent === true;
           }
           if (state) {
             changed = applyAnalyticsPanelDate(state);
@@ -647,8 +618,7 @@
           state = rollingPanelDate(analytics.windowDays);
           if (state) {
             changed = applyAnalyticsPanelDate(state);
-            const sessionChanged =
-              syncSessionFiltersForDateState(state);
+            const sessionChanged = syncSessionFiltersForDateState(state);
             yokedDates.updateFromPanel(state);
             if (sessionChanged) sessions.load();
           }
@@ -689,11 +659,7 @@
     outcomeTotals.reset();
     const state = currentAnalyticsPanelDate();
     if (state) {
-      analyticsPageDates.retain(
-        "sessions",
-        state,
-        sessionDateIntentEstablished,
-      );
+      analyticsPageDates.retain("sessions", state, sessionDateIntentEstablished);
     }
     unsubEvents?.();
   });
@@ -703,10 +669,7 @@
 <div class="analytics-page" bind:this={analyticsPageEl}>
   <div class="analytics-toolbar">
     {#if !ui.isMobileViewport && !ui.sidebarOpen}
-      <div
-        class="toolbar-filter-anchor"
-        data-sidebar-focus-region="content"
-      >
+      <div class="toolbar-filter-anchor" data-sidebar-focus-region="content">
         <SidebarToggleButton placement="content" />
         <SessionFilterControl
           showDisplay={false}
@@ -742,7 +705,11 @@
       onSelectAll={() => analytics.clearModel()}
     />
     <SelectionChips />
-    <button class="export-btn" onclick={handleExportCSV} disabled={analytics.isQuerying || exporting}>
+    <button
+      class="export-btn"
+      onclick={handleExportCSV}
+      disabled={analytics.isQuerying || exporting}
+    >
       {m.analytics_export_csv()}
     </button>
   </div>
@@ -897,7 +864,9 @@
     font-size: 11px;
     font-weight: 500;
     color: var(--text-muted);
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
     margin-left: auto;
   }
 
@@ -936,11 +905,7 @@
     z-index: 4;
     height: 2px;
     overflow: hidden;
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 16%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
   }
 
   .query-progress::before {

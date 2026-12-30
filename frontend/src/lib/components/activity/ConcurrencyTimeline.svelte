@@ -15,9 +15,7 @@
   }: {
     report: Report;
     selectedRange?: { start: number; end: number } | null;
-    onSelectRange?: (
-      sel: { start: number; end: number; label: string } | null,
-    ) => void;
+    onSelectRange?: (sel: { start: number; end: number; label: string } | null) => void;
   } = $props();
 
   const TOP_PAD = 8;
@@ -34,8 +32,16 @@
   let metric = $state<TimelineMetric>("concurrency");
   const metricOptions = $derived([
     { value: "concurrency", label: m.activity_concurrency() },
-    { value: "user_messages", label: m.activity_user_messages(), title: m.activity_user_messages_help() },
-    { value: "assistant_messages", label: m.activity_assistant_messages(), title: m.activity_assistant_messages_help() },
+    {
+      value: "user_messages",
+      label: m.activity_user_messages(),
+      title: m.activity_user_messages_help(),
+    },
+    {
+      value: "assistant_messages",
+      label: m.activity_assistant_messages(),
+      title: m.activity_assistant_messages_help(),
+    },
   ]);
   const metricLabel = $derived(metricOptions.find((option) => option.value === metric)!.label);
   const messageTotal = $derived.by(() => {
@@ -191,10 +197,7 @@
     e.preventDefault();
     const next = Math.max(
       0,
-      Math.min(
-        liveBars.length - 1,
-        idx + (e.key === "ArrowRight" ? 1 : -1),
-      ),
+      Math.min(liveBars.length - 1, idx + (e.key === "ArrowRight" ? 1 : -1)),
     );
     if (e.shiftKey) {
       const anchor = keyboardAnchorIndex ?? idx;
@@ -204,9 +207,7 @@
       keyboardAnchorIndex = next;
     }
     queueMicrotask(() => {
-      document.querySelector<SVGElement>(
-        `[data-concurrency-bucket-index="${next}"]`,
-      )?.focus();
+      document.querySelector<SVGElement>(`[data-concurrency-bucket-index="${next}"]`)?.focus();
     });
   }
 
@@ -325,12 +326,8 @@
     return () => ro.disconnect();
   });
 
-  const rightAxisW = $derived(
-    overlayMetric === "none" ? RIGHT_PAD : OVERLAY_AXIS_W,
-  );
-  const plotWidth = $derived(
-    Math.max(containerWidth - Y_LABEL_W - rightAxisW, 100),
-  );
+  const rightAxisW = $derived(overlayMetric === "none" ? RIGHT_PAD : OVERLAY_AXIS_W);
+  const plotWidth = $derived(Math.max(containerWidth - Y_LABEL_W - rightAxisW, 100));
 
   // The plot maps the full [range_start, range_end) window onto plotWidth; every
   // bucket positions itself by its real bounds within that span.
@@ -359,11 +356,13 @@
     const steps = DISPLAY_STEPS_SECONDS.filter((s) => s > raw && s % raw === 0);
     return steps.find(wideEnough) ?? steps.at(-1) ?? raw;
   });
-  const messageInterval = $derived(new Intl.NumberFormat(getLocale(), {
-    style: "unit",
-    unit: report.bucket_unit,
-    unitDisplay: "short",
-  }).format(report.bucket_unit === "minute" ? displayStepSeconds / 60 : 1));
+  const messageInterval = $derived(
+    new Intl.NumberFormat(getLocale(), {
+      style: "unit",
+      unit: report.bucket_unit,
+      unitDisplay: "short",
+    }).format(report.bucket_unit === "minute" ? displayStepSeconds / 60 : 1),
+  );
 
   // The merged bar's stack comes from its tallest member, so the segments
   // still sum to the combined peak at a single instant.
@@ -382,9 +381,10 @@
       agent_minutes: a.agent_minutes + b.agent_minutes,
       user_messages: a.user_messages + b.user_messages,
       assistant_messages: a.assistant_messages + b.assistant_messages,
-      input_tokens: a.input_tokens === undefined && b.input_tokens === undefined
-        ? undefined
-        : (a.input_tokens ?? 0) + (b.input_tokens ?? 0),
+      input_tokens:
+        a.input_tokens === undefined && b.input_tokens === undefined
+          ? undefined
+          : (a.input_tokens ?? 0) + (b.input_tokens ?? 0),
       output_tokens: a.output_tokens + b.output_tokens,
       cost: moneyFromMicrodollars(a.cost.microdollars + b.cost.microdollars),
     };
@@ -394,7 +394,8 @@
   const displayBuckets = $derived.by(() => {
     const stepMs = displayStepSeconds * 1000;
     const merge = displayStepSeconds !== report.bucket_seconds;
-    const out: Array<{ bucket: ActivityBucket; rawStart: number; rawEnd: number; slot: number }> = [];
+    const out: Array<{ bucket: ActivityBucket; rawStart: number; rawEnd: number; slot: number }> =
+      [];
     buckets.forEach((bucket, i) => {
       const slot = merge ? Math.floor((Date.parse(bucket.start) - rangeStartMs) / stepMs) : i;
       const last = out.at(-1);
@@ -481,9 +482,14 @@
 
   // Each metric gets its own scale so assistant volume cannot hide user prompts.
   const yScale = $derived(
-    niceScale(Math.max(0, ...displayBuckets.map(({ bucket }) =>
-      metric === "concurrency" ? bucket.max_agents : bucket[metric],
-    ))),
+    niceScale(
+      Math.max(
+        0,
+        ...displayBuckets.map(({ bucket }) =>
+          metric === "concurrency" ? bucket.max_agents : bucket[metric],
+        ),
+      ),
+    ),
   );
   const yTicks = $derived(
     Array.from({ length: Math.round(yScale.max / yScale.step) + 1 }, (_, i) => ({
@@ -499,35 +505,44 @@
   // The stacked bar and selection share bucket bounds.
   // Segments are stacked from the baseline in class order; zero-count classes
   // draw nothing.
-  const bars = $derived(displayBuckets.map(({ bucket, rawStart, rawEnd }, idx) => {
-    const start = Date.parse(bucket.start);
-    const end = Date.parse(bucket.end);
-    const cellX = xForMs(start);
-    const cellW = Math.max(((end - start) / rangeSpanMs) * plotWidth, 1);
-    const gap = barGap(cellW);
-    let top = PLOT_BOTTOM;
-    const segments = metric === "concurrency" ? classes.flatMap((cls) => {
-      const count = bucket[cls.atPeak];
-      if (count <= 0) return [];
-      const height = segmentHeight(count);
-      top -= height;
-      return [{ kind: cls.kind, y: top, height }];
-    }) : bucket[metric] > 0 ? [{
-      kind: metric,
-      y: PLOT_BOTTOM - segmentHeight(bucket[metric]),
-      height: segmentHeight(bucket[metric]),
-    }] : [];
-    return {
-      x: cellX + gap / 2,
-      w: Math.max(cellW - gap, 1),
-      cellX,
-      cellW,
-      idx,
-      rawStart,
-      rawEnd,
-      segments,
-    };
-  }));
+  const bars = $derived(
+    displayBuckets.map(({ bucket, rawStart, rawEnd }, idx) => {
+      const start = Date.parse(bucket.start);
+      const end = Date.parse(bucket.end);
+      const cellX = xForMs(start);
+      const cellW = Math.max(((end - start) / rangeSpanMs) * plotWidth, 1);
+      const gap = barGap(cellW);
+      let top = PLOT_BOTTOM;
+      const segments =
+        metric === "concurrency"
+          ? classes.flatMap((cls) => {
+              const count = bucket[cls.atPeak];
+              if (count <= 0) return [];
+              const height = segmentHeight(count);
+              top -= height;
+              return [{ kind: cls.kind, y: top, height }];
+            })
+          : bucket[metric] > 0
+            ? [
+                {
+                  kind: metric,
+                  y: PLOT_BOTTOM - segmentHeight(bucket[metric]),
+                  height: segmentHeight(bucket[metric]),
+                },
+              ]
+            : [];
+      return {
+        x: cellX + gap / 2,
+        w: Math.max(cellW - gap, 1),
+        cellX,
+        cellW,
+        idx,
+        rawStart,
+        rawEnd,
+        segments,
+      };
+    }),
+  );
 
   const selectionBounds = $derived.by(() => {
     if (!activeRange) return null;
@@ -559,8 +574,7 @@
 
   const overlayTicks = $derived.by(() => {
     if (overlayMetric === "none") return [];
-    const values =
-      overlayDataMax <= 0 ? [0] : [0, overlayDataMax / 2, overlayDataMax];
+    const values = overlayDataMax <= 0 ? [0] : [0, overlayDataMax / 2, overlayDataMax];
     return values.map((val) => ({
       y: PLOT_BOTTOM - (val / overlayMax) * PLOT_H,
       label: fmtOverlayTick(val),
@@ -638,9 +652,7 @@
   const effEndMs = $derived(Date.parse(report.effective_end));
   const futureStartMs = $derived(Math.min(effEndMs, rangeEndMs));
   const futureX = $derived(xForMs(futureStartMs));
-  const futureW = $derived(
-    Math.max(((rangeEndMs - futureStartMs) / rangeSpanMs) * plotWidth, 0),
-  );
+  const futureW = $derived(Math.max(((rangeEndMs - futureStartMs) / rangeSpanMs) * plotWidth, 0));
 
   // Buckets that start at or after the effective end are entirely in the
   // future. They get no hit target, so they cannot be hovered, focused,
@@ -661,10 +673,7 @@
   }
 </script>
 
-<svelte:window
-  onpointerup={finishRangeDrag}
-  onpointercancel={cancelRangeDrag}
-/>
+<svelte:window onpointerup={finishRangeDrag} onpointercancel={cancelRangeDrag} />
 
 <div class="timeline">
   <div class="timeline-header">
@@ -672,13 +681,17 @@
       options={metricOptions}
       value={metric}
       ariaLabel={m.activity_timeline_metric()}
-      onchange={(value) => metric = value as TimelineMetric}
+      onchange={(value) => (metric = value as TimelineMetric)}
     >
       {#snippet segment(option)}
         <span class="metric-label-full">{option.label}</span>
-        <span class="metric-label-short">{option.value === "user_messages"
-          ? m.message_content_role_user()
-          : option.value === "assistant_messages" ? m.message_content_role_assistant() : option.label}</span>
+        <span class="metric-label-short">
+          {option.value === "user_messages"
+            ? m.message_content_role_user()
+            : option.value === "assistant_messages"
+              ? m.message_content_role_assistant()
+              : option.label}
+        </span>
       {/snippet}
     </SegmentedControl>
     <div class="panel-actions">
@@ -709,19 +722,20 @@
     <div class="legend" aria-hidden="true">
       {#if metric === "concurrency"}
         {#each classes as cls (cls.kind)}
-          <span class="legend-item">
-            <span class={`swatch ${cls.kind}`}></span>{cls.label}
-          </span>
+          <span class="legend-item"><span class={`swatch ${cls.kind}`}></span>{cls.label}</span>
         {/each}
       {:else}
         <span class="legend-item">
-          <span class={`swatch ${metric}`}></span>{m.activity_messages_per_interval({ interval: messageInterval })}
+          <span class={`swatch ${metric}`}></span
+          >{m.activity_messages_per_interval({ interval: messageInterval })}
         </span>
       {/if}
     </div>
-    <span class="chart-peak">{metric === "concurrency"
-      ? peakLabel
-      : m.activity_total_count({ count: formatCount(messageTotal) })}</span>
+    <span class="chart-peak">
+      {metric === "concurrency"
+        ? peakLabel
+        : m.activity_total_count({ count: formatCount(messageTotal) })}
+    </span>
   </div>
 
   <div
@@ -787,13 +801,7 @@
         {/each}
 
         {#if overlayMetric !== "none" && overlayPoints.length > 0}
-          <Spline
-            class="overlay-line"
-            data={overlayPoints}
-            x="time"
-            y="value"
-            fill="none"
-          />
+          <Spline class="overlay-line" data={overlayPoints} x="time" y="value" fill="none" />
           <Line
             class="overlay-axis-line"
             x1={Y_LABEL_W + plotWidth}
@@ -825,11 +833,13 @@
             x={tick.x}
             y={svgH - 4}
             class="x-label"
-            textAnchor={tick.x <= Y_LABEL_W + 1
-              ? "start"
-              : tick.x >= Y_LABEL_W + plotWidth - 1
-                ? "end"
-                : "middle"}
+            textAnchor={
+              tick.x <= Y_LABEL_W + 1
+                ? "start"
+                : tick.x >= Y_LABEL_W + plotWidth - 1
+                  ? "end"
+                  : "middle"
+            }
           />
         {/each}
 
@@ -856,9 +866,15 @@
             role="button"
             tabindex={0}
             aria-pressed={isBarSelected(bar)}
-            aria-label={metric === "concurrency" ? m.activity_filter_active_in_range() : m.activity_message_bucket_label({
-              range: fmtBucketRange(b), metric: metricLabel, count: formatCount(b[metric]),
-            })}
+            aria-label={
+              metric === "concurrency"
+                ? m.activity_filter_active_in_range()
+                : m.activity_message_bucket_label({
+                    range: fmtBucketRange(b),
+                    metric: metricLabel,
+                    count: formatCount(b[metric]),
+                  })
+            }
             onmouseenter={(event) => showSlotTip(event, b)}
             onmouseleave={hideTip}
             onpointerdown={(event) => beginRangeDrag(event, bar.idx)}
@@ -873,9 +889,11 @@
       <div
         bind:this={tooltipEl}
         class="tooltip"
-        style={tooltipPos
-          ? `left: ${tooltipPos.left}px; top: ${tooltipPos.top}px;`
-          : "visibility: hidden;"}
+        style={
+          tooltipPos
+            ? `left: ${tooltipPos.left}px; top: ${tooltipPos.top}px;`
+            : "visibility: hidden;"
+        }
       >
         <div class="tooltip-date">{fmtBucketRange(tooltip.bucket)}</div>
         <dl class="tooltip-metrics">

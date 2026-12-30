@@ -3,7 +3,10 @@
   import { formatSecondsDuration } from "../../utils/duration.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
-  import type { DbVelocityOverview as VelocityOverview, DbVelocityBreakdown as VelocityBreakdown } from "../../api/generated/index.js";
+  import type {
+    DbVelocityOverview as VelocityOverview,
+    DbVelocityBreakdown as VelocityBreakdown,
+  } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
 
   function formatRate(val: number): string {
@@ -33,12 +36,8 @@
   <div class="velocity-header">
     <h3 class="chart-title">{m.analytics_velocity_title()}</h3>
     <div class="tab-toggle">
-      {#each (["overall", "agent", "complexity"] as const) as t}
-        <button
-          class="toggle-btn"
-          class:active={activeTab === t}
-          onclick={() => (activeTab = t)}
-        >
+      {#each ["overall", "agent", "complexity"] as const as t}
+        <button class="toggle-btn" class:active={activeTab === t} onclick={() => (activeTab = t)}>
           {t === "overall"
             ? m.analytics_velocity_overview()
             : t === "agent"
@@ -174,7 +173,9 @@
     font-weight: 500;
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .toggle-btn:hover {

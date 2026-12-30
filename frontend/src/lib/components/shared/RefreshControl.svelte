@@ -103,9 +103,7 @@
   // breakdown only shows beside one while a query is running. A running
   // query keeps the breakdown up before its first step starts, so an open
   // popover stays open across the switch from the last query to the next.
-  const showSteps = $derived(
-    elapsedMs !== null || (status === undefined && steps.length > 0),
-  );
+  const showSteps = $derived(elapsedMs !== null || (status === undefined && steps.length > 0));
 
   // Time zero on the axis is the first request going out, not the refresh
   // being asked for: the sub-millisecond setup before the first send would
@@ -162,9 +160,11 @@
   {...rest}
   onRefresh={refreshWhenVisible}
   lastUpdatedAt={status === undefined ? lastUpdatedAt : null}
-  formatAge={status === undefined
-    ? (at, now) => formatRefreshStatus(at, durationMs, now)
-    : () => formatRefreshProgress(status ?? "", elapsedMs)}
+  formatAge={
+    status === undefined
+      ? (at, now) => formatRefreshStatus(at, durationMs, now)
+      : () => formatRefreshProgress(status ?? "", elapsedMs)
+  }
   locale={getLocale()}
   {ageWidthSamples}
   ageTooltip={showSteps ? querySteps_tooltip : undefined}

@@ -628,27 +628,34 @@ func SaveLaunchedRuns(
 	return applyStoredExternalParents(ctx, tx, saved)
 }
 
-// SaveLaunchedRuns links each run to parentID in one writer transaction,
+// SaveLaunchedRuns links runs to parentID in batches so sync can write between them,
 // keeping links the runs already have. skip, called under the writer lock,
 // names runs to leave alone. It reports whether any session's parent moved.
 func (db *DB) SaveLaunchedRuns(ctx context.Context, parentID string, runs []string, skip func(id string) bool) (bool, error) {
-	var moved int
-	err := db.WithSessionParentWriter(ctx, func(*SessionParentWriter) error {
-		tx, err := db.Writer().BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning launched run links: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		var keep []string
-		for _, run := range runs {
-			if skip == nil || !skip(run) {
-				keep = append(keep, run)
+	moved := false
+	err := forEachSessionIDBatch(runs, func(batch []string) error {
+		return db.WithSessionParentWriter(ctx, func(*SessionParentWriter) error {
+			tx, err := db.Writer().BeginTx(ctx, nil)
+			if err != nil {
+				return fmt.Errorf("beginning launched run links: %w", err)
 			}
-		}
-		if moved, err = SaveLaunchedRuns(ctx, tx, parentID, keep); err != nil {
-			return err
-		}
-		return tx.Commit()
+			defer func() { _ = tx.Rollback() }()
+			var keep []string
+			for _, run := range batch {
+				if skip == nil || !skip(run) {
+					keep = append(keep, run)
+				}
+			}
+			changed, err := SaveLaunchedRuns(ctx, tx, parentID, keep)
+			if err != nil {
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			moved = moved || changed > 0
+			return nil
+		})
 	})
-	return moved > 0, err
+	return moved, err
 }

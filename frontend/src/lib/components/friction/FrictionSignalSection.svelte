@@ -57,7 +57,13 @@
       {#each diagnostics as group}
         <li class="signal-row" data-kind="diagnostic">
           <FrictionFinding
-            finding={{ kind: "diagnostic", label: group.source, text: group.message, tool_name: "", evidence: "" }}
+            finding={{
+              kind: "diagnostic",
+              label: group.source,
+              text: group.message,
+              tool_name: "",
+              evidence: "",
+            }}
             count={group.count}
             showCount={diagnostics.length > 1}
           />

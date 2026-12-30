@@ -34,17 +34,13 @@
     }
   });
 
-  const maxCount = $derived(
-    Math.max(1, ...activeBuckets.map((b) => b.count)),
-  );
+  const maxCount = $derived(Math.max(1, ...activeBuckets.map((b) => b.count)));
 
   function barWidth(bucket: DistributionBucket): string {
     return `${(bucket.count / maxCount) * 100}%`;
   }
 
-  function parseLengthBucket(
-    label: string,
-  ): { min: number; max?: number } {
+  function parseLengthBucket(label: string): { min: number; max?: number } {
     if (label.endsWith("+")) {
       return { min: parseInt(label, 10) };
     }
@@ -73,10 +69,7 @@
 {#snippet bucketContent(bucket: DistributionBucket)}
   <span class="bar-label">{bucket.label}</span>
   <span class="bar-track" aria-hidden="true">
-    <span
-      class="bar-fill"
-      style="width: {barWidth(bucket)}"
-    ></span>
+    <span class="bar-fill" style="width: {barWidth(bucket)}"></span>
   </span>
   <span class="bar-count">{formatCount(bucket.count)}</span>
 {/snippet}
@@ -85,12 +78,8 @@
   <div class="shape-header">
     <h3 class="chart-title">{m.analytics_session_shape_title()}</h3>
     <div class="view-toggle">
-      {#each (["length", "duration", "autonomy"] as const) as v}
-        <button
-          class="toggle-btn"
-          class:active={activeView === v}
-          onclick={() => (activeView = v)}
-        >
+      {#each ["length", "duration", "autonomy"] as const as v}
+        <button class="toggle-btn" class:active={activeView === v} onclick={() => (activeView = v)}>
           {viewLabel(v)}
         </button>
       {/each}
@@ -108,11 +97,7 @@
     <div class="bar-chart">
       {#each activeBuckets as bucket}
         {#if activeView === "length" && bucket.count > 0}
-          <button
-            type="button"
-            class="bar-row clickable"
-            onclick={() => handleBucketClick(bucket)}
-          >
+          <button type="button" class="bar-row clickable" onclick={() => handleBucketClick(bucket)}>
             {@render bucketContent(bucket)}
           </button>
         {:else}
@@ -170,7 +155,9 @@
     font-weight: 500;
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .toggle-btn:hover {

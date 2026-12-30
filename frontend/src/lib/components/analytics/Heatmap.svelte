@@ -219,25 +219,18 @@
     if (chartAreaWidth === 0) {
       return MAX_CELL_STEP;
     }
-    return Math.min(
-      MAX_CELL_STEP,
-      Math.max(
-        1,
-        (chartAreaWidth - LABEL_WIDTH - 4) / columns,
-      ),
-    );
+    return Math.min(MAX_CELL_STEP, Math.max(1, (chartAreaWidth - LABEL_WIDTH - 4) / columns));
   });
   const cellGap = $derived(Math.min(MAX_CELL_GAP, cellStep * 0.2));
   const cellSize = $derived(Math.max(1, cellStep - cellGap));
-  const svgWidth = $derived(
-    columns * cellStep + LABEL_WIDTH + 4,
-  );
-  const svgHeight = $derived(
-    7 * cellStep + HEADER_HEIGHT + 4,
-  );
+  const svgWidth = $derived(columns * cellStep + LABEL_WIDTH + 4);
+  const svgHeight = $derived(7 * cellStep + HEADER_HEIGHT + 4);
 </script>
 
-<svelte:window onpointerdowncapture={handleWindowPointerDown} onkeydowncapture={handleWindowKeydown} />
+<svelte:window
+  onpointerdowncapture={handleWindowPointerDown}
+  onkeydowncapture={handleWindowKeydown}
+/>
 
 <div class="heatmap-container" bind:clientWidth={chartAreaWidth}>
   <div class="heatmap-header">
@@ -293,11 +286,7 @@
       onpointerup={handlePointerUp}
       onpointercancel={cancelDraft}
     >
-      <Chart
-        width={svgWidth}
-        height={svgHeight}
-        padding={0}
-      >
+      <Chart width={svgWidth} height={svgHeight} padding={0}>
         <Layer class="heatmap-svg">
           {#each DAY_LABELS as label, i}
             {#if label}
@@ -333,7 +322,10 @@
                 data-date={cell.date}
                 onmouseenter={(event) => {
                   if (!draft) {
-                    showTooltip(event.currentTarget, `${dayLabel(cell.date)}: ${valueLabel(cell.value)}`);
+                    showTooltip(
+                      event.currentTarget,
+                      `${dayLabel(cell.date)}: ${valueLabel(cell.value)}`,
+                    );
                   }
                 }}
                 onmouseleave={() => {
@@ -348,7 +340,9 @@
 
     <!-- A screen-reader copy of the chart data: never shown, so nothing to sort. -->
     <Table bare unsorted class="kit-sr-only">
-      <caption>{m.analytics_activity_title()}</caption>
+      <caption>
+        {m.analytics_activity_title()}
+      </caption>
       <thead>
         <tr>
           <th scope="col">{m.analytics_skill_trend_date()}</th>
@@ -366,10 +360,7 @@
     </Table>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}
@@ -413,7 +404,9 @@
     font-weight: 500;
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .toggle-btn:hover {

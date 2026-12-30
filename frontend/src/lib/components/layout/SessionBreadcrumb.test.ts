@@ -355,7 +355,7 @@ async function openMenuRename() {
 
 async function submitMenuRename(value: string) {
   await openMenuRename();
-  const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+  const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -441,28 +441,35 @@ describe("SessionBreadcrumb", () => {
     expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
   });
 
-  it("keeps a rejected rename for retry", async () => {
+  it("keeps a rejected rename for retry and returns focus once it is saved", async () => {
+    let finishSave = () => {};
     const rename = vi
       .spyOn(sessions, "renameSession")
       .mockRejectedValueOnce(new Error("retry shortly"))
-      .mockResolvedValueOnce(undefined);
+      .mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
     onTestFinished(() => rename.mockRestore());
     mount(SessionBreadcrumb, {
       target: document.body,
       props: { session: makeSession("claude"), onBack: () => {} },
     });
     await submitMenuRename("My new name");
-    await tick();
-    await tick();
-    expect(document.querySelector<HTMLInputElement>(".rename-input")?.value).toBe("My new name");
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly");
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly"),
+    );
+    expect(document.querySelector<HTMLInputElement>(".kit-inline-rename input")?.value).toBe(
+      "My new name",
+    );
     document
-      .querySelector<HTMLInputElement>(".rename-input")!
+      .querySelector<HTMLInputElement>(".kit-inline-rename input")!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
-    await tick();
     expect(rename).toHaveBeenLastCalledWith("run:123456789abcdef", "My new name");
-    expect(document.querySelector(".rename-input")).toBeNull();
+    expect(document.querySelector(".kit-inline-rename input")).not.toBeNull();
+    finishSave();
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector(".actions-btn")),
+    );
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
   });
   it("does not save the prefilled title when Rename loses focus unchanged", async () => {
     const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
@@ -472,12 +479,10 @@ describe("SessionBreadcrumb", () => {
       props: { session: makeSession("claude"), onBack: () => {} },
     });
     await openMenuRename();
-    document
-      .querySelector<HTMLInputElement>(".rename-input")!
-      .dispatchEvent(new FocusEvent("blur"));
+    document.querySelector<HTMLInputElement>(".kit-inline-rename input")!.blur();
     await tick();
     expect(rename).not.toHaveBeenCalled();
-    expect(document.querySelector(".rename-input")).toBeNull();
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
   });
 
   it("clears a saved name when the field is emptied", async () => {
@@ -506,12 +511,12 @@ describe("SessionBreadcrumb", () => {
       .find((button) => button.textContent?.trim() === "Rename")!
       .click();
     await tick();
-    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
     for (const event of [...composingKeydowns("Enter"), ...composingKeydowns("Escape")]) {
       input.dispatchEvent(event);
     }
     await tick();
-    expect(document.querySelector(".rename-input")).toBe(input);
+    expect(document.querySelector(".kit-inline-rename input")).toBe(input);
     expect(rename).not.toHaveBeenCalled();
   });
 
@@ -530,7 +535,7 @@ describe("SessionBreadcrumb", () => {
     pending.reject(new Error("retry shortly"));
     await tick();
     await tick();
-    expect(document.querySelector(".rename-input")).toBeNull();
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
     expect(rename).toHaveBeenCalledTimes(1);
     expect(rename).toHaveBeenCalledWith("first", "First title");
   });

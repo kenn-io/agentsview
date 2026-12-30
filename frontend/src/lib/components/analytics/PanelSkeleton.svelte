@@ -4,7 +4,14 @@
     | { kind: "rows" }
     | { kind: "tiles" }
     /** A seven-row grid. `left`, `top`, and `bottom` leave room for its labels. */
-    | { kind: "cells"; columns: number; left: number; top: number; bottom?: number; width?: number };
+    | {
+        kind: "cells";
+        columns: number;
+        left: number;
+        top: number;
+        bottom?: number;
+        width?: number;
+      };
 </script>
 
 <script lang="ts">
@@ -97,8 +104,12 @@
   }
 
   @keyframes skeleton-pulse {
-    from { opacity: 1; }
-    to { opacity: 0.5; }
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0.5;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
