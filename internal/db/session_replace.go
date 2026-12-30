@@ -42,6 +42,10 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if src.DeletedAt != nil {
 		return "", ErrSessionTrashed
 	}
+	images, err := db.ExpiredToolImageFiles(ctx, db.ToolPayloadWriteCutoff(ctx), id)
+	if err != nil {
+		return "", err
+	}
 	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return "", fmt.Errorf("beginning session replace: %w", err)
@@ -105,6 +109,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("committing session replace: %w", err)
 	}
+	db.RemoveExpiredToolImagesAfterCommit(ctx, images)
 	changed := []string{id}
 	if copyID != "" {
 		changed = append(changed, copyID)

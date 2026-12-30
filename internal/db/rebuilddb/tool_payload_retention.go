@@ -3,9 +3,7 @@ package rebuilddb
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
-	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -44,51 +42,14 @@ func (store *Rebuild) ExpiredToolImageCleanup(ctx context.Context, cutoff time.T
 		return nil, err
 	}
 	defer release()
-	var scope string
-	args := []any{cutoff.UnixMicro()}
-	if len(sessionIDs) > 0 {
-		ids, err := json.Marshal(sessionIDs)
-		if err != nil {
-			return nil, err
-		}
-		scope = "r.session_id IN (SELECT value FROM json_each(?2)) AND "
-		args = append(args, string(ids))
-	}
-	rows, err := store.Reader().QueryContext(ctx, `
-		SELECT r.result_content FROM tool_calls r JOIN messages m ON m.id = r.message_id
-		WHERE `+scope+`instr(r.result_content, 'asset://') > 0 AND m.timestamp IS NOT NULL
-		  AND agentsview_tool_payload_expired(m.timestamp, ?1)
-		UNION ALL
-		SELECT r.content FROM tool_result_events r JOIN messages m
-		  ON m.session_id = r.session_id AND m.ordinal = r.tool_call_message_ordinal
-		WHERE `+scope+`instr(r.content, 'asset://') > 0 AND m.timestamp IS NOT NULL
-		  AND agentsview_tool_payload_expired(m.timestamp, ?1)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	candidates := make(map[string]bool)
-	for rows.Next() {
-		var content string
-		if err := rows.Scan(&content); err != nil {
-			return nil, err
-		}
-		if err := walkAssetReferences(nil, content, true, func(ref string) error {
-			if _, _, valid := db.AssetImageDigest(ref); valid {
-				candidates[strings.TrimPrefix(ref, "asset://")] = true
-			}
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-	}
-	if err := rows.Err(); err != nil || len(candidates) == 0 {
+	candidates, err := store.ExpiredToolImageFiles(ctx, cutoff, sessionIDs...)
+	if err != nil || len(candidates) == 0 {
 		return nil, err
 	}
 	return func(ctx context.Context) error {
 		store.Mu.Lock()
 		defer store.Mu.Unlock()
-		return store.removeUnreferencedAssetFiles(ctx, candidates)
+		return store.RemoveUnreferencedAssetFiles(ctx, candidates)
 	}, nil
 }
 

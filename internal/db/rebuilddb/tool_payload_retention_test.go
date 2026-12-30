@@ -79,7 +79,7 @@ func TestToolPayloadRetentionLegacyOutput(t *testing.T) {
 
 func TestToolPayloadRetentionOffloadedImages(t *testing.T) {
 	t.Parallel()
-	for _, share := range []string{"none", "prompt", "input", "recent", "undated", "expired import"} {
+	for _, share := range []string{"none", "prompt", "input", "recent", "undated", "expired import", "trash copy"} {
 		t.Run(share, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -135,6 +135,23 @@ func TestToolPayloadRetentionOffloadedImages(t *testing.T) {
 			unrelated := filepath.Join(dir, strings.Repeat("a", 64)+".png")
 			require.NoError(t, os.WriteFile(unrelated, []byte("unrelated"), 0o600))
 			d.ToolPayloadRetentionDays = 30
+			if share == "trash copy" {
+				session, err := d.GetSessionFull(ctx, "old")
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				id, err := d.ReplaceSessionKeepingTrashedCopy(ctx, db.SessionBatchWrite{
+					Session: *session, Messages: []db.Message{{SessionID: "old", Role: "assistant", Content: "new reply"}},
+				})
+				require.NoError(t, err)
+				require.NotEmpty(t, id)
+				copyRows, err := d.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, copyRows, 1)
+				require.Equal(t, "answer", copyRows[0].Content)
+				require.NoFileExists(t, path)
+				require.FileExists(t, unrelated)
+				return
+			}
 			n, err := d.ExpireToolPayloads(ctx, now)
 			require.NoError(t, err)
 			require.Equal(t, 1, n)
@@ -525,4 +542,38 @@ func TestToolPayloadRetentionImports(t *testing.T) {
 			check()
 		})
 	}
+}
+
+func TestToolPayloadRetentionArtifactUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	d.SetAssetsDir(t.TempDir())
+	const origin = "peer-a1b2c3"
+	const id = origin + "~image"
+	store := artifactdb.New(d.DB)
+	update := func(hash string) {
+		t.Helper()
+		image := coretest.TestImageMessage(id)
+		image.Timestamp = coretest.TsZero
+		result, err := store.ApplyArtifactImportedSession(ctx, artifactdb.ArtifactImportedSession{
+			Origin: origin, GID: id, ImportedSessionID: id, ManifestHash: strings.Repeat(hash, 64),
+		}, db.SessionBatchWrite{
+			Session:  db.Session{ID: id, Machine: origin, Agent: "codex", Project: "example"},
+			Messages: []db.Message{image}, ReplaceMessages: true,
+		})
+		require.NoError(t, err)
+		require.True(t, result.Written)
+	}
+	update("a")
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	d.ToolPayloadRetentionDays = 30
+	update("b")
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+	_, err = d.ExpireToolPayloads(ctx, time.Now())
+	require.NoError(t, err)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
 }

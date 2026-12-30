@@ -122,8 +122,8 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time
 	return write
 }
 
-func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
-	cutoff := db.ToolPayloadCutoff(time.Now())
+func (db *DB) StorageImportedSessionBatchWrite(ctx context.Context, write SessionBatchWrite) SessionBatchWrite {
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
 	expired := !cutoff.IsZero() && slices.ContainsFunc(write.Messages, func(m Message) bool {
 		return (len(m.ToolCalls) > 0 || isToolOutputRow(m)) && ToolPayloadExpired(m.Timestamp, cutoff)
 	})
