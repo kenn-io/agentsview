@@ -206,7 +206,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (isComposingKey(e)) return;
+    if (e.defaultPrevented || isComposingKey(e)) return;
     if (e.key === "Escape") {
       if (openers.menuOpen) {
         openers.menuOpen = false;
@@ -395,6 +395,7 @@
   </button>
   <span class="breadcrumb-sep">/</span>
   {#if renaming}
+    <!-- kit-ui-check-ignore: moves to InlineRename in the next change -->
     <input
       class="rename-input"
       type="text"

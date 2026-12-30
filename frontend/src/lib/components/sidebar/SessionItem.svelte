@@ -568,6 +568,7 @@
 
   <div class="session-info">
     {#if renaming}
+      <!-- kit-ui-check-ignore: moves to InlineRename in the next change -->
       <input
         bind:value={renameValue}
         class="rename-input"
