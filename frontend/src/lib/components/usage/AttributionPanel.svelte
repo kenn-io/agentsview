@@ -88,6 +88,7 @@
   }
 
   function handleBackKey(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
     const target = event.target as HTMLElement;
     if (!zoomedProject || !panel.contains(document.activeElement) || target.closest("input, textarea, select, [contenteditable]")) return;
     if (event.key === "Escape" || event.key === "Backspace") {

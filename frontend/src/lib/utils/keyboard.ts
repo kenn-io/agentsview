@@ -61,7 +61,14 @@ function handleEscape(): void {
     inSessionSearch.close();
     return;
   }
-  if (sessions.activeSessionId && !isInputFocused()) {
+  if (isInputFocused()) return;
+  // Same as Cancel in the session list's batch toolbar, which only the
+  // sessions page shows.
+  if (sessions.selectMode && router.route === "sessions") {
+    sessions.toggleSelectMode();
+    return;
+  }
+  if (sessions.activeSessionId) {
     sessions.deselectSession();
   }
 }
@@ -92,9 +99,10 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
     if (ignoreShortcut(e)) return;
     const meta = e.metaKey || e.ctrlKey;
 
-    // Cmd+K — always works
+    // Cmd+K — works everywhere except over a running publish request
     if (meta && e.key === "k") {
       e.preventDefault();
+      if (ui.publishPending) return;
       ui.activeModal = ui.activeModal === "commandPalette" ? null : "commandPalette";
       return;
     }
@@ -304,6 +312,8 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
     // The palette handles Escape after its nested popovers have had a
     // chance to claim it.
     if (ui.activeModal === "commandPalette") return;
+    // A held key's repeats belong to the press that closed the first layer.
+    if (e.repeat) return;
     handleEscape();
   }
 

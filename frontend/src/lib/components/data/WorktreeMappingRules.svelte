@@ -2,7 +2,7 @@
   import {
     Button,
     Chip,
-    Modal,
+    ConfirmDialog,
     overlayScrollbars,
     SegmentedControl,
     TableHeaderCell,
@@ -366,25 +366,6 @@
   }
 </script>
 
-{#snippet confirmationActions()}
-  <Button
-    label={m.worktree_cancel()}
-    tone="neutral"
-    surface="outline"
-    disabled={saving}
-    onclick={() => (confirmation = null)}
-  />
-  <Button
-    label={confirmation?.kind === "delete"
-      ? m.worktree_delete_confirm_action()
-      : m.worktree_disable_confirm_action()}
-    tone="danger"
-    surface="solid"
-    disabled={saving}
-    onclick={confirmChange}
-  />
-{/snippet}
-
 {#snippet loadFailure()}
   <LoadError
     message={loadError}
@@ -621,18 +602,20 @@
 </section>
 
 {#if confirmation}
-  <Modal
+  <ConfirmDialog
+    open
     title={confirmation.kind === "delete"
       ? m.worktree_delete_confirm_title()
       : m.worktree_disable_confirm_title()}
-    closeLabel={m.worktree_confirmation_close()}
-    tone="danger"
-    width="440px"
-    onclose={() => (confirmation = null)}
-    footer={confirmationActions}
-  >
-    <p class="confirmation-copy">{m.worktree_change_warning()}</p>
-  </Modal>
+    message={m.worktree_change_warning()}
+    confirmLabel={confirmation.kind === "delete"
+      ? m.worktree_delete_confirm_action()
+      : m.worktree_disable_confirm_action()}
+    cancelLabel={m.worktree_cancel()}
+    busy={saving}
+    onconfirm={confirmChange}
+    oncancel={() => (confirmation = null)}
+  />
 {/if}
 
 <style>
@@ -844,13 +827,6 @@
 
   .success-text {
     color: var(--accent-green);
-  }
-
-  .confirmation-copy {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 13px;
-    line-height: 1.5;
   }
 
   @media (max-width: 760px) {

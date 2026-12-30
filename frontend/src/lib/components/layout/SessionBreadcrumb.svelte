@@ -182,7 +182,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (isComposingKey(e)) return;
+    if (e.defaultPrevented || isComposingKey(e)) return;
     if (e.key === "Escape") {
       if (openers.menuOpen) {
         openers.menuOpen = false;

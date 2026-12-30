@@ -1246,8 +1246,8 @@ Click the **Multi-select** toggle in the sidebar header to enter selection mode.
 A checkbox appears beside each session. Click sessions to check them, click
 **All** to select every visible session, or click **Clear** to deselect. The
 batch toolbar shows how many sessions are selected and provides a **Delete**
-action that moves the entire selection to the trash at once. Turn off
-**Multi-select** to return to normal browsing.
+action that moves the entire selection to the trash at once. Press `Esc` or
+turn off **Multi-select** to clear the selection and return to normal browsing.
 
 ### Pinned messages
 
@@ -1508,6 +1508,9 @@ file and reuses it for future publishes.
     Secret gists are unlisted, not access-controlled: they don't appear in your
     public gist list or in search, but anyone who has the URL can read them.
 
+The dialog stays open while a request runs, so you see the result. If there is no
+answer after 35 seconds, you can close it.
+
 After publishing, the modal displays two URLs:
 
 - **View URL.** Rendered view of the gist.
@@ -1557,7 +1560,7 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Cmd+K`   | Open command palette              |
 | `Cmd+G`   | Open a session by ID or UUID       |
 | `Cmd+F`   | Search within current session     |
-| `Esc`     | Close modal / deselect session    |
+| `Esc`     | Close modal / clear selection / deselect session |
 | `j` / `↓` | Next message                      |
 | `k` / `↑` | Previous message                  |
 | `Shift+J` | Next user prompt                  |
