@@ -499,7 +499,7 @@ func addSessionExportProjectEntry(
 		Identity:     export.ProjectCatalogIdentity(ref.Identity),
 	}
 	if existing, ok := projects[ref.ProjectKey]; ok {
-		projects[ref.ProjectKey] = MergeSessionProjectCatalogEntry(existing, next)
+		projects[ref.ProjectKey] = mergeSessionProjectCatalogEntry(existing, next)
 	} else {
 		projects[ref.ProjectKey] = next
 	}
@@ -1227,7 +1227,7 @@ func (store *Export) exportSessionSummariesTx(
 	}, nil
 }
 
-func MergeSessionProjectCatalogEntry(
+func mergeSessionProjectCatalogEntry(
 	existing, next export.ProjectMapEntry,
 ) export.ProjectMapEntry {
 	if existing.Resolution == export.ProjectResolutionAmbiguous ||
