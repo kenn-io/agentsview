@@ -380,17 +380,6 @@ const scopedUpgradeFromKey = "scoped_upgrade_from"
 const RetryDataVersionSQL = `MIN(data_version, COALESCE(
     (SELECT value - 1 FROM stats WHERE key = '` + scopedUpgradeFromKey + `' AND sessions.data_version < ?), ?))`
 
-func (db *DB) loadScopedUpgradeFrom(ctx context.Context, conn interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) error {
-	var from int64
-	if err := conn.QueryRowContext(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)", scopedUpgradeFromKey).Scan(&from); err != nil {
-		return err
-	}
-	db.scopedUpgradeFrom.Store(from)
-	return nil
-}
-
 // ScopedUpgradePending reports whether a successful full sync pass still needs
 // to reparse the sources affected by a scoped parser upgrade.
 func (db *DB) ScopedUpgradePending(ctx context.Context) (bool, error) {

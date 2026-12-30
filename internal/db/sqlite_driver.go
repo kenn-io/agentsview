@@ -150,10 +150,8 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_virtual_member", func(agent, path string) bool {
-		// As in storedSourcePathHintInRoot, a member is a single nonempty segment.
 		base := path[strings.LastIndexAny(path, `/\`)+1:]
-		container, member, ok := strings.Cut(base, "#")
-		return ok && container != "" && member != "" && !isPlainTranscript(parser.AgentType(agent), path)
+		return strings.Contains(base, "#") && !isPlainTranscript(parser.AgentType(agent), path)
 	}, true); err != nil {
 		return err
 	}

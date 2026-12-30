@@ -126,9 +126,7 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `DataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change. Reserve an empty data version before each
-  new transcript check so it runs during sync. An archive only one version
-  behind needs the check at open because its version also marks failed writes
-  for retry.
+  new transcript check so it runs during sync.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the

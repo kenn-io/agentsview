@@ -5908,7 +5908,12 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := AdvanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage()); err != nil {
 			return err
 		}
-		return db.loadScopedUpgradeFrom(ctx, tx)
+		var from int64
+		if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)", scopedUpgradeFromKey).Scan(&from); err != nil {
+			return err
+		}
+		db.scopedUpgradeFrom.Store(from)
+		return nil
 	})
 }
 
@@ -6515,9 +6520,6 @@ func (db *DB) ReopenWriter() error {
 		return fmt.Errorf("configuring reopened writer: %w", err)
 	}
 
-	if err := db.loadScopedUpgradeFrom(context.Background(), writer); err != nil {
-		log.Printf("warning: refreshing scoped upgrade version: %v", err)
-	}
 	db.ConnMu.Lock()
 	old := db.writer.Swap(writer)
 	db.writerClosed.Store(false)
