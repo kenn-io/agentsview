@@ -2015,6 +2015,15 @@ func (store *Searcher) validateHybridExpression(ctx context.Context, pattern str
 	return classifyFTSError(err)
 }
 
+type hybridFallbackKey struct{}
+
+// HybridKeywordFallback closes when a hybrid search stops waiting for meaning
+// because it has usable word matches. Other searches return a nil channel.
+func HybridKeywordFallback(ctx context.Context) <-chan struct{} {
+	fallback, _ := ctx.Value(hybridFallbackKey{}).(chan struct{})
+	return fallback
+}
+
 // searchContentHybrid runs mode "hybrid": lexical (FTS) and semantic (vector)
 // rankings are each over-fetched to k, the vector leg is filtered down to
 // sessions passing the filter's metadata scope (the FTS leg filters in SQL),
@@ -2055,6 +2064,11 @@ func (store *Searcher) searchContentHybrid(
 		err error
 	}
 	lookups, cancel := context.WithCancel(ctx)
+	var fallback chan struct{}
+	if f.AllowPartial {
+		fallback = make(chan struct{})
+		lookups = context.WithValue(lookups, hybridFallbackKey{}, fallback)
+	}
 	semantic, keyword := make(chan result, 1), make(chan result, 1)
 	go func(out chan<- result) {
 		leg, err := store.hybridVectorLeg(lookups, f, searcher, k)
@@ -2108,7 +2122,8 @@ func (store *Searcher) searchContentHybrid(
 		}
 		page.KeywordLate = keyword != nil || words.err != nil
 		page.SemanticErr = vectors.err
-		if semantic != nil {
+		if semantic != nil && ctx.Err() == nil {
+			close(fallback)
 			page.SemanticErr = db.NewSemanticUnavailableError("it took longer than 10 seconds")
 		}
 		return page, nil

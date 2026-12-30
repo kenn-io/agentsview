@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/kit/embedconfig"
@@ -23,6 +24,7 @@ var queryKeepWarmInterval = 4 * time.Minute
 
 type warmQuery struct {
 	identity  warmIdentity
+	loading   bool
 	armed     bool
 	checked   bool
 	short     bool
@@ -120,9 +122,17 @@ func (t embeddingTouchTransport) RoundTrip(req *http.Request) (*http.Response, e
 	return resp, err
 }
 
-func warmEmbeddingClient(endpoint, model string, timeout time.Duration) *http.Client {
+func localOllamaURL(endpoint string) *url.URL {
 	u, err := url.Parse(endpoint)
 	if err != nil || !managedcaddy.IsLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
+		return nil
+	}
+	return u
+}
+
+func warmEmbeddingClient(endpoint, model string, timeout time.Duration) *http.Client {
+	u := localOllamaURL(endpoint)
+	if u == nil {
 		return nil
 	}
 	path := strings.TrimSuffix(u.Path, "/")
@@ -143,7 +153,7 @@ func (w *QueryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 	if current == nil {
 		return enc.Encode
 	}
-	return func(ctx context.Context, texts []string) ([][]float32, error) {
+	encode := func(ctx context.Context, texts []string) ([][]float32, error) {
 		touch := &embeddingTouch{}
 		vectors, err := enc.Encode(context.WithValue(ctx, embeddingTouchKey{}, touch), texts)
 		if err == nil {
@@ -159,6 +169,53 @@ func (w *QueryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 			}
 		}
 		return vectors, err
+	}
+	if identity.endpoint != "" && localOllamaURL(identity.endpoint) == nil {
+		return encode
+	}
+	return w.keepLoading(current, encode)
+}
+
+// Ollama aborts a cold load when its last client disconnects. Let one
+// request finish under the encoder timeout and daemon lifetime when
+// hybrid search returns word matches before the model is ready.
+func (w *QueryWarmer) keepLoading(current *warmQuery, encode kitvec.EncodeFunc) kitvec.EncodeFunc {
+	return func(ctx context.Context, texts []string) ([][]float32, error) {
+		fallback := searchdb.HybridKeywordFallback(ctx)
+		if fallback == nil {
+			return encode(ctx, texts)
+		}
+		w.mu.Lock()
+		if current.loading || current.notOllama || w.stopped || w.current != current {
+			w.mu.Unlock()
+			return encode(ctx, texts)
+		}
+		current.loading = true
+		load, cancel := context.WithCancel(w.Ctx)
+		done := make(chan struct{})
+		var vectors [][]float32
+		var err error
+		w.wg.Go(func() {
+			defer cancel()
+			vectors, err = encode(load, texts)
+			w.mu.Lock()
+			current.loading = false
+			w.mu.Unlock()
+			close(done)
+		})
+		w.mu.Unlock()
+		select {
+		case <-done:
+			return vectors, err
+		case <-ctx.Done():
+			select {
+			case <-fallback:
+			default:
+				cancel()
+				<-done
+			}
+			return nil, ctx.Err()
+		}
 	}
 }
 
@@ -287,8 +344,8 @@ var ollamaWarmClient = &http.Client{}
 // warmOllama leaves a short or absent model alone after an embedding. On a
 // later tick it refreshes a loaded model using the server's own retention.
 func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch func() (time.Time, bool)) warmCheck {
-	u, err := url.Parse(endpoint)
-	if err != nil || !managedcaddy.IsLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
+	u := localOllamaURL(endpoint)
+	if u == nil {
 		return warmCheck{}
 	}
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")
