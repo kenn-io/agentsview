@@ -911,7 +911,7 @@ func TestSessionSearchRebuilding(t *testing.T) {
 	refused := db.ErrSemanticTransient.Error() + ": dial tcp: connection refused"
 	starting := db.ErrSemanticTransient.Error() + ": search by meaning is still starting; try again in a few seconds"
 	for _, tc := range []struct{ mode, message, display, hint string }{
-		{"--fts", rebuilding + ". Search will work again when it finishes", rebuilding, "try again when it finishes"},
+		{"--fts", rebuilding + ". Try again when it finishes", rebuilding, "try again when it finishes"},
 		{"--semantic", refused, refused, embeddingsHint},
 		{"--hybrid", starting, starting, embeddingsHint},
 	} {

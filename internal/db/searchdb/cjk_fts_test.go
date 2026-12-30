@@ -565,13 +565,6 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 				assert.False(t, d.HasCJKFTS(t.Context()))
 				_, err = d.SearchContent(t.Context(), filter)
 				require.ErrorIs(t, err, ErrSearchRebuilding)
-				searcher := &fakeVectorSearcher{}
-				d.SetVectorSearcher(searcher)
-				hybrid := filter
-				hybrid.Mode = "hybrid"
-				_, err = d.SearchContent(t.Context(), hybrid)
-				require.ErrorIs(t, err, ErrSearchRebuilding)
-				assert.Zero(t, searcher.calls)
 				substring := filter
 				substring.Mode = "substring"
 				content, err := d.SearchContent(t.Context(), substring)

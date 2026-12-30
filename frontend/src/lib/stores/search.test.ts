@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { SearchService } from "../api/generated/index.js";
-import { ApiError, TransportError, setServerUrl } from "../api/runtime.js";
+import { ApiError, setServerUrl } from "../api/runtime.js";
 import type { SearchResponse } from "../api/generated/index.js";
 import type { DbContentMatch, ServiceContentSearchResult } from "../api/generated/index.js";
 import {
@@ -488,58 +488,17 @@ describe("SearchStore", () => {
     expect(store.results[0]?.session_id).toBe("full-0");
   });
 
-  it("repeats a hybrid search when the index is ready", async () => {
-    const store = createSearchStore(memoryStorage());
-    store.setMode("hybrid");
-    searchService.getApiV1SearchContent
-      .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
-      .mockResolvedValueOnce(contentResult([contentMatch("match", 1, 1)]));
-    store.search("needle", "alpha");
-    await runDebounce();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(searchService.getApiV1SearchContent).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pattern: "needle", mode: "hybrid", project: "alpha" }),
-      expect.anything(),
-    );
-    expect(store.error).toBeNull();
-    expect(store.results[0]?.session_id).toBe("match");
-  });
-
-  it("stops rebuild checks when the connection fails", async () => {
-    const store = createSearchStore(memoryStorage());
-    store.setMode("hybrid");
-    searchService.getApiV1SearchContent
-      .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
-      .mockRejectedValueOnce(new TransportError(new TypeError("offline")));
-    store.search("needle");
-    await runDebounce();
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(store.error?.detail).toBe("offline");
-    expect(searchService.getApiV1SearchContent).toHaveBeenCalledTimes(2);
-  });
-
   it.each(["clear", "new query"] as const)("stops rebuild checks on %s", async (action) => {
     const store = createSearchStore(memoryStorage());
-    store.setMode("hybrid");
-    searchService.getApiV1SearchContent
+    searchService.getApiV1Search
       .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
-      .mockResolvedValue(contentResult([]));
+      .mockResolvedValue(fullTextResponse("another"));
     store.search("needle");
     await runDebounce();
     if (action === "clear") store.clear();
     else store.search("another");
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(searchService.getApiV1SearchContent).toHaveBeenCalledTimes(action === "clear" ? 1 : 2);
-  });
-
-  it("does not poll an unrelated 503", async () => {
-    const store = createSearchStore(memoryStorage());
-    store.setMode("hybrid");
-    searchService.getApiV1SearchContent.mockRejectedValue(new ApiError(503, "Unavailable"));
-    store.search("needle");
-    await runDebounce();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(searchService.getApiV1SearchContent).toHaveBeenCalledOnce();
+    expect(searchService.getApiV1Search).toHaveBeenCalledTimes(action === "clear" ? 1 : 2);
   });
 
   it("recovers a search after its response body is interrupted", async () => {

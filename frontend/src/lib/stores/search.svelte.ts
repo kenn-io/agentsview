@@ -427,7 +427,7 @@ export class SearchStore {
       if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) {
         return;
       }
-      if (isSearchRebuilding(error)) {
+      if (mode === "fulltext" && isSearchRebuilding(error)) {
         this.rebuildTimer = setTimeout(() => {
           this.rebuildTimer = null;
           if (getServerUrl() === server) void this.executeSearch(query, project, true);

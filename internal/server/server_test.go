@@ -2725,9 +2725,13 @@ func TestSearch_Rebuilding(t *testing.T) {
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 			assertStatus(t, w, http.StatusServiceUnavailable)
-			resp := decode[map[string]string](t, w)
-			assert.Equal(t, "search_rebuilding", resp["code"])
-			assert.Equal(t, "AgentsView is rebuilding its search index, which can take several minutes. Search will work again when it finishes", resp["error"])
+			if req.URL.Path == "/api/v1/search" {
+				resp := decode[map[string]string](t, w)
+				assert.Equal(t, "search_rebuilding", resp["code"])
+				assert.Equal(t, "AgentsView is rebuilding its search index, which can take several minutes. Search will work again when it finishes", resp["error"])
+				return
+			}
+			assertErrorResponse(t, w, "AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes")
 		})
 	}
 }

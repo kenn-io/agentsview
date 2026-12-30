@@ -1458,7 +1458,7 @@ const SearchRebuildReason = "AgentsView is rebuilding its search index, which ca
 
 // ErrSearchRebuilding means search will work again once the pending index
 // rebuild finishes.
-var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Search will work again when it finishes")
+var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes")
 
 // FTSUnavailableError returns the rebuild reason when a pending repair blocks search.
 func (store *Searcher) FTSUnavailableError(fallback error) error {
@@ -2013,15 +2013,6 @@ func (store *Searcher) searchContentHybrid(
 			return db.ContentSearchPage{}, db.ErrSemanticUnavailable
 		}
 	}
-	if !store.HasFTS(ctx) {
-		if err := ctx.Err(); err != nil {
-			return db.ContentSearchPage{}, err
-		}
-		return db.ContentSearchPage{}, store.FTSUnavailableError(errFTSUnavailable)
-	}
-	if _, err := store.prepareMessageFTSQuery(ctx, f.Pattern); err != nil {
-		return db.ContentSearchPage{}, err
-	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
 	var vecLeg hybridLeg
 	var err error
@@ -2030,9 +2021,17 @@ func (store *Searcher) searchContentHybrid(
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
+	}
+	if searcher != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = WithContentScanDeadline(ctx)
 		defer cancel()
+	}
+	if !store.HasFTS(ctx) {
+		if err := ctx.Err(); err != nil {
+			return db.ContentSearchPage{}, err
+		}
+		return db.ContentSearchPage{}, store.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := store.AcquireFTSLane(ctx)
