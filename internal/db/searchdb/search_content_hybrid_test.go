@@ -92,7 +92,8 @@ func TestSearchContentHybridFTSUnavailable(t *testing.T) {
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
 	}
-	d.SetVectorSearcher(&fakeVectorSearcher{})
+	searcher := &fakeVectorSearcher{}
+	d.SetVectorSearcher(searcher)
 	_, err := d.Writer().Exec(t.Context(), "DROP TABLE IF EXISTS messages_fts")
 	require.NoError(t, err, "drop messages_fts")
 
@@ -102,6 +103,7 @@ func TestSearchContentHybridFTSUnavailable(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errFTSUnavailable,
 		"expected errFTSUnavailable, got %v", err)
+	assert.Zero(t, searcher.calls)
 }
 
 // TestSearchContentHybridBothLegsOutrankSingleLeg pins reciprocal-rank

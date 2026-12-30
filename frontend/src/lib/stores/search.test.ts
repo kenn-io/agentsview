@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { SearchService } from "../api/generated/index.js";
-import { ApiError, setServerUrl } from "../api/runtime.js";
+import { ApiError, TransportError, setServerUrl } from "../api/runtime.js";
 import type { SearchResponse } from "../api/generated/index.js";
 import type { DbContentMatch, ServiceContentSearchResult } from "../api/generated/index.js";
 import {
@@ -474,14 +474,12 @@ describe("SearchStore", () => {
     searchService.getApiV1Search.mockRejectedValue(rebuilding);
     store.search("needle", "alpha");
     await runDebounce();
-    await vi.advanceTimersByTimeAsync(300);
     expect(store.error?.detail).toBe("Rebuilding");
 
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(searchService.getApiV1Search).toHaveBeenCalledTimes(3);
+    expect(searchService.getApiV1Search).toHaveBeenCalledTimes(2);
     expect(store.isSearching).toBe(false);
     expect(store.error?.detail).toBe("Rebuilding");
-    await vi.advanceTimersByTimeAsync(300);
     expect(reportErrorShown).toHaveBeenCalledTimes(1);
 
     searchService.getApiV1Search.mockResolvedValue(fullTextResponse("needle"));
@@ -495,9 +493,13 @@ describe("SearchStore", () => {
     store.setMode("hybrid");
     searchService.getApiV1SearchContent
       .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
+      .mockRejectedValueOnce(new TransportError(new TypeError("offline")))
       .mockResolvedValueOnce(contentResult([contentMatch("match", 1, 1)]));
     store.search("needle", "alpha");
     await runDebounce();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store.error?.detail).toBe("Rebuilding");
+    expect(reportErrorShown).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(searchService.getApiV1SearchContent).toHaveBeenLastCalledWith(
       expect.objectContaining({ pattern: "needle", mode: "hybrid", project: "alpha" }),

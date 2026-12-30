@@ -1,6 +1,6 @@
 import { debounce, Setting } from "@kenn-io/kit-ui";
 import { SearchService } from "../api/generated/index.js";
-import { ApiError, getServerUrl, isAbortError, isTransient } from "../api/runtime.js";
+import { ApiError, TransportError, getServerUrl, isAbortError, isTransient } from "../api/runtime.js";
 import type { DbSearchResult as SearchResult } from "../api/generated/index.js";
 import type { GetApiV1SearchParams } from "../api/generated/models/getApiV1SearchParams.js";
 import { resolveRange, type RangeSelection } from "../components/shared/rangeSelection.js";
@@ -115,13 +115,18 @@ function failureKind(
   return isTimeoutDetail(detail) ? "timeout" : "generic";
 }
 
+function isSearchRebuilding(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && error.code === "search_rebuilding";
+}
+
 /** Retries one transient failure, unless another tab selected a different server meanwhile. */
 async function searchFullText(params: GetApiV1SearchParams, signal: AbortSignal) {
   const server = getServerUrl();
   try {
     return await SearchService.getApiV1Search(params, { signal });
   } catch (error: unknown) {
-    if ((error instanceof ApiError && error.status === 501) || !isTransient(error)) throw error;
+    if (!isTransient(error) || isSearchRebuilding(error)) throw error;
+    if (error instanceof ApiError && error.status === 501) throw error;
     await new Promise((resolve) => setTimeout(resolve, 300));
     if (getServerUrl() !== server) throw error;
     return SearchService.getApiV1Search(params, { signal });
@@ -422,7 +427,7 @@ export class SearchStore {
       if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) {
         return;
       }
-      if (error instanceof ApiError && error.status === 503 && error.code === "search_rebuilding") {
+      if (isSearchRebuilding(error) || (background && error instanceof TransportError)) {
         this.rebuildTimer = setTimeout(() => {
           this.rebuildTimer = null;
           if (getServerUrl() === server) void this.executeSearch(query, project, true);

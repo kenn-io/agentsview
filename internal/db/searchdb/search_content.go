@@ -2013,6 +2013,12 @@ func (store *Searcher) searchContentHybrid(
 			return db.ContentSearchPage{}, db.ErrSemanticUnavailable
 		}
 	}
+	if !store.HasFTS(ctx) {
+		if err := ctx.Err(); err != nil {
+			return db.ContentSearchPage{}, err
+		}
+		return db.ContentSearchPage{}, store.FTSUnavailableError(errFTSUnavailable)
+	}
 	k := max(f.Limit*4, SemanticOverfetchMin)
 	var vecLeg hybridLeg
 	var err error
@@ -2021,17 +2027,9 @@ func (store *Searcher) searchContentHybrid(
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
-	}
-	if searcher != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = WithContentScanDeadline(ctx)
 		defer cancel()
-	}
-	if !store.HasFTS(ctx) {
-		if err := ctx.Err(); err != nil {
-			return db.ContentSearchPage{}, err
-		}
-		return db.ContentSearchPage{}, store.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := store.AcquireFTSLane(ctx)
