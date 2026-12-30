@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,129 +82,41 @@ func TestHTTPBackendHybridKeywordFallback(t *testing.T) {
 	assert.NotEmpty(t, result.Note)
 }
 
-type timedHybridSearcher struct {
-	conceptVectorSearcher
-	wait             time.Duration
-	failure, unitErr error
-}
-
-func (s *timedHybridSearcher) PrepareSemanticSearch(ctx context.Context, query string) (db.VectorSearchPage, int, error) {
-	select {
-	case <-ctx.Done():
-		time.Sleep(time.Second) // Model cleanup before the canceled lookup releases its reader.
-		return nil, 0, ctx.Err()
-	case <-time.After(s.wait):
-	}
-	if s.failure != nil {
-		return nil, 0, s.failure
-	}
-	return s.conceptVectorSearcher.PrepareSemanticSearch(ctx, query)
-}
-
-func (s *timedHybridSearcher) ResolveMessageUnits(ctx context.Context, refs []db.MessageRef) ([]db.UnitRef, error) {
-	if s.unitErr != nil {
-		return nil, s.unitErr
-	}
-	return s.conceptVectorSearcher.ResolveMessageUnits(ctx, refs)
-}
-
 func TestHybridFallbackWithContext(t *testing.T) {
 	t.Parallel()
-	// Start the shared SQLite syntax checker outside the virtual clock.
-	db.FTSSyntaxDB()
-	hit := []db.VectorHit{{SessionID: "found"}}
-	gone := []db.VectorHit{{SessionID: "found", Ordinal: 5, OrdinalStart: 5, OrdinalEnd: 5}}
 	for _, tc := range []struct {
-		name, expression            string
-		wantErr                     error
-		hits                        []db.VectorHit
-		failure, unitErr            error
-		emptyWords, strict, invalid bool
-		words, meaning, want        int
-		mode, note                  string
+		name, mode, note string
+		semanticErr      error
+		empty            bool
 	}{
-		{name: "invalid expression", expression: `"absent" OR`, invalid: true, hits: hit, words: 15},
-		{name: "valid expression", expression: `"absent" OR "needle"`, hits: hit, words: 15, want: 10, mode: "hybrid_semantic"},
-		{name: "word timeout before hit", hits: hit, words: 122, meaning: 121, want: 121, mode: "hybrid_semantic"},
-		{name: "word timeout without hit", words: 122, meaning: 121, want: 121, wantErr: context.DeadlineExceeded},
-		{name: "all word slots busy", hits: hit, words: 15, want: 10, mode: "hybrid_semantic", note: "word lookup took too long"},
-		{name: "meaning blocked", meaning: 15, want: 11, mode: "hybrid_keyword", note: "longer than 10 seconds"},
-		{name: "no meaning matches", words: 15, want: 15},
-		{name: "message gone", hits: gone, words: 15, want: 15},
-		{name: "failure after words", failure: db.ErrSemanticTransient, meaning: 5, want: 5, mode: "hybrid_keyword", note: db.SemanticTransientReason},
-		{name: "failure after empty words", failure: db.ErrSemanticTransient, emptyWords: true, meaning: 5, want: 5, mode: "hybrid_keyword", note: db.SemanticTransientReason},
-		{name: "failure before words", failure: db.ErrSemanticTransient, words: 8, meaning: 5, want: 8, mode: "hybrid_keyword", note: db.SemanticTransientReason},
-		{name: "strict failure", failure: db.ErrSemanticTransient, strict: true, meaning: 5, want: 5},
-		{name: "unavailable units", failure: db.ErrSemanticUnavailable, unitErr: db.ErrSemanticUnavailable, meaning: 5, want: 5, mode: "hybrid_keyword", note: "not set up"},
-		{name: "slow meaning", hits: hit, emptyWords: true, meaning: 121, want: 121},
-		{name: "strict slow meaning", hits: hit, emptyWords: true, strict: true, meaning: 121, want: 121},
+		{name: "late words", mode: "hybrid_semantic", note: "word lookup took too long"},
+		{name: "late meaning", semanticErr: db.NewSemanticUnavailableError("it took longer than 10 seconds"), mode: "hybrid_keyword", note: "longer than 10 seconds"},
+		{name: "failure after words", semanticErr: db.ErrSemanticTransient, mode: "hybrid_keyword", note: db.SemanticTransientReason},
+		{name: "failure after empty words", semanticErr: db.ErrSemanticTransient, empty: true, mode: "hybrid_keyword", note: db.SemanticTransientReason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := dbtest.OpenTestDB(t)
-			if !d.HasFTS(t.Context()) {
-				t.Skip("fts5 not available")
+			store := &fakeContentStore{
+				page:    db.ContentSearchPage{KeywordLate: tc.semanticErr == nil, SemanticErr: tc.semanticErr},
+				windows: map[string][]db.Message{contextWindowKey("found", 5): contextWindowFixture("found", 5)[1:4]},
 			}
-			seedServiceSearchSession(t, d, "found", "project", "needle")
-			req := service.ContentSearchRequest{Pattern: "needle", Mode: "hybrid", KeywordFallback: !tc.strict, Context: 1}
-			if tc.expression != "" {
-				req.Pattern = tc.expression
+			if !tc.empty {
+				store.page.Matches = []db.ContentMatch{{SessionID: "found", Ordinal: 5}}
 			}
-			if tc.emptyWords {
-				req.Pattern = "absent"
-			}
-			if tc.meaning > 120 {
-				req.Context = 0
-			}
-			d.SetVectorSearcher(&timedHybridSearcher{
-				wait: time.Duration(tc.meaning) * time.Second, failure: tc.failure, unitErr: tc.unitErr,
-				conceptVectorSearcher: conceptVectorSearcher{hits: map[string][]db.VectorHit{req.Pattern: tc.hits}, ks: make(map[string][]int)},
+			result, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{
+				Pattern: "needle", Mode: "hybrid", KeywordFallback: true, Context: 1,
 			})
-			synctest.Test(t, func(t *testing.T) {
-				holdSlots := func(seconds int) {
-					for range db.FTSSearchSlots {
-						release, ok := d.FTSSearches.TryAcquire(db.FTSSearchSlots)
-						if assert.True(t, ok) {
-							time.AfterFunc(time.Duration(seconds)*time.Second, release)
-						}
-					}
-				}
-				if tc.words > 0 {
-					holdSlots(tc.words)
-				} else if tc.failure != nil {
-					// Occupy every slot after words finish so a retry would delay the answer.
-					time.AfterFunc(time.Second, func() { holdSlots(30) })
-				}
-				start := time.Now()
-				result, err := service.NewDirectBackend(d, nil).SearchContent(t.Context(), req)
-				if tc.invalid {
-					require.ErrorAs(t, err, new(*db.SearchInputError))
-					return
-				}
-				assert.Equal(t, time.Duration(tc.want)*time.Second, time.Since(start))
-				if tc.wantErr != nil {
-					require.ErrorIs(t, err, tc.wantErr)
-					return
-				}
-				if tc.failure != nil && tc.strict {
-					require.ErrorIs(t, err, tc.failure)
-					return
-				}
-				require.NoError(t, err)
-				assert.Equal(t, tc.mode, result.EffectiveMode)
-				if tc.note != "" {
-					assert.Contains(t, result.Note, tc.note)
-				}
-				if tc.emptyWords && tc.failure != nil {
-					assert.Empty(t, result.Matches)
-					return
-				}
-				require.Len(t, result.Matches, 1)
-				assert.Equal(t, 0, result.Matches[0].Ordinal)
-				if req.Context > 0 {
-					require.Len(t, result.Matches[0].ContextAfter, 1)
-					assert.Equal(t, "understood", result.Matches[0].ContextAfter[0].Content)
-				}
-			})
+			require.NoError(t, err)
+			require.Len(t, store.filters, 1, "a completed word search must not be repeated")
+			assert.True(t, store.filters[0].AllowPartial)
+			assert.Equal(t, tc.mode, result.EffectiveMode)
+			assert.Contains(t, result.Note, tc.note)
+			if tc.empty {
+				assert.Empty(t, result.Matches)
+				return
+			}
+			require.Len(t, result.Matches, 1)
+			require.Len(t, result.Matches[0].ContextAfter, 1)
+			assert.Equal(t, "after1", result.Matches[0].ContextAfter[0].Content)
 		})
 	}
 }

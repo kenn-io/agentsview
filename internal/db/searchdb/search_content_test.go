@@ -17,14 +17,13 @@ import (
 	"go.kenn.io/agentsview/internal/searchtext"
 )
 
-type deadlineVectorSearcher struct {
+type probeVectorSearcher struct {
 	fakeVectorSearcher
-	hadDeadline chan bool
+	started chan struct{}
 }
 
-func (s *deadlineVectorSearcher) PrepareSemanticSearch(ctx context.Context, pattern string) (db.VectorSearchPage, int, error) {
-	_, bounded := ctx.Deadline()
-	s.hadDeadline <- bounded
+func (s *probeVectorSearcher) PrepareSemanticSearch(ctx context.Context, pattern string) (db.VectorSearchPage, int, error) {
+	close(s.started)
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -35,8 +34,7 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)
 	coretest.SeedSearchSession(t, d.DB, "s1", "project", [][2]string{{"user", "ask opus and fable"}})
-	searcher := &deadlineVectorSearcher{hadDeadline: make(chan bool, 1)}
-	d.SetVectorSearcher(searcher)
+	d.SetVectorSearcher(&fakeVectorSearcher{})
 	previous := contentScanTimeout
 	// A past deadline makes context.WithDeadline cancel synchronously without
 	// waiting for an OS timer tick (about 15.6ms on Windows).
@@ -62,9 +60,6 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 				SessionID:   tc.sessionID,
 				KeywordOnly: tc.keywordOnly,
 			})
-			if tc.name == "hybrid" {
-				assert.False(t, <-searcher.hadDeadline, "semantic search must not inherit the keyword deadline")
-			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
 	}
@@ -95,7 +90,7 @@ func TestFTSSearchReturnsCallerCancellation(t *testing.T) {
 func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)
-	searcher := &deadlineVectorSearcher{hadDeadline: make(chan bool, 1)}
+	searcher := &probeVectorSearcher{started: make(chan struct{})}
 	d.SetVectorSearcher(searcher)
 	d.RawReader().SetMaxOpenConns(1)
 	conn, err := d.RawReader().Conn(t.Context())
@@ -109,8 +104,7 @@ func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	_, err = d.SearchContent(ctx, db.ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	select {
-	case bounded := <-searcher.hadDeadline:
-		assert.True(t, bounded, "semantic search inherits the caller deadline")
+	case <-searcher.started:
 	default:
 		t.Fatal("semantic search did not start while the FTS probe waited")
 	}

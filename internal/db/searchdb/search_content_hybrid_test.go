@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -13,6 +15,92 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type timedHybridSearcher struct {
+	fakeVectorSearcher
+	wait time.Duration
+}
+
+func (s *timedHybridSearcher) PrepareSemanticSearch(ctx context.Context, query string) (db.VectorSearchPage, int, error) {
+	select {
+	case <-ctx.Done():
+		time.Sleep(time.Second) // Model cleanup before the canceled lookup releases its reader.
+		return nil, 0, ctx.Err()
+	case <-time.After(s.wait):
+		return s.fakeVectorSearcher.PrepareSemanticSearch(ctx, query)
+	}
+}
+
+func TestSearchContentHybridPartialResults(t *testing.T) {
+	t.Parallel()
+	// Start the shared SQLite syntax checker outside the virtual clock.
+	db.FTSSyntaxDB()
+	hit := []db.VectorHit{{SessionID: "found"}}
+	gone := []db.VectorHit{{SessionID: "found", Ordinal: 5, OrdinalStart: 5, OrdinalEnd: 5}}
+	for _, tc := range []struct {
+		name, pattern, lateReason    string
+		hits                         []db.VectorHit
+		failure, unitErr, wantErr    error
+		strict, invalid, keywordLate bool
+		words, meaning, want         int
+	}{
+		{name: "invalid expression", pattern: `"absent" OR`, invalid: true, hits: hit, words: 15},
+		{name: "valid expression", pattern: `"absent" OR "needle"`, hits: hit, words: 15, want: 10, keywordLate: true},
+		{name: "word timeout before hit", hits: hit, words: 122, meaning: 121, want: 121, keywordLate: true},
+		{name: "word timeout without hit", words: 122, meaning: 121, want: 121, wantErr: context.DeadlineExceeded},
+		{name: "meaning blocked", meaning: 15, want: 11, lateReason: "longer than 10 seconds"},
+		{name: "message gone", hits: gone, words: 15, want: 15},
+		{name: "failure before words", failure: db.ErrSemanticTransient, words: 8, meaning: 5, want: 8},
+		{name: "strict failure", failure: db.ErrSemanticTransient, strict: true, meaning: 5, want: 5, wantErr: db.ErrSemanticTransient},
+		{name: "unavailable units", failure: db.ErrSemanticUnavailable, unitErr: db.ErrSemanticUnavailable, meaning: 5, want: 5},
+		{name: "slow meaning", pattern: "absent", hits: hit, meaning: 121, want: 121},
+		{name: "strict slow meaning", hits: hit, strict: true, meaning: 121, want: 121},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			coretest.RequireFTS(t, d.DB)
+			coretest.SeedSearchSession(t, d.DB, "found", "project", [][2]string{{"user", "needle"}})
+			d.SetVectorSearcher(&timedHybridSearcher{
+				wait:               time.Duration(tc.meaning) * time.Second,
+				fakeVectorSearcher: fakeVectorSearcher{hits: tc.hits, err: tc.failure, resolveErr: tc.unitErr},
+			})
+			if tc.pattern == "" {
+				tc.pattern = "needle"
+			}
+			synctest.Test(t, func(t *testing.T) {
+				if tc.words > 0 {
+					for range db.FTSSearchSlots {
+						release, err := d.AcquireFTSLane(t.Context())
+						require.NoError(t, err)
+						time.AfterFunc(time.Duration(tc.words)*time.Second, release)
+					}
+				}
+				ctx := WithContentScanBudget(t.Context())
+				start := time.Now()
+				page, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: tc.pattern, Mode: "hybrid", AllowPartial: !tc.strict})
+				assert.Equal(t, time.Duration(tc.want)*time.Second, time.Since(start))
+				if tc.invalid {
+					require.ErrorAs(t, err, new(*db.SearchInputError))
+					return
+				}
+				if tc.wantErr != nil {
+					require.ErrorIs(t, err, tc.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.True(t, ContentScanDeadline(ctx).After(time.Now()), "follow-up reads still have time")
+				assert.Equal(t, tc.keywordLate, page.KeywordLate)
+				if tc.lateReason != "" {
+					assert.ErrorContains(t, page.SemanticErr, tc.lateReason)
+				} else {
+					assert.ErrorIs(t, page.SemanticErr, tc.failure)
+				}
+				require.Len(t, page.Matches, 1)
+				assert.Equal(t, 0, page.Matches[0].Ordinal)
+			})
+		})
+	}
+}
 
 // TestSearchContentHybridNoSearcherUnavailable pins the same capability gate
 // as "semantic": hybrid needs a wired VectorSearcher regardless of FTS
@@ -790,7 +878,11 @@ func TestSearchContentHybridFTSLegScopeExcludedRowsRefill(t *testing.T) {
 		pattern     string
 		keywordOnly bool
 	}{{"zebra", false}, {"zebra", true}, {`"zebra" OR "absent"`, false}} {
-		t.Run(tc.pattern, func(t *testing.T) {
+		name := tc.pattern
+		if tc.keywordOnly {
+			name += " keyword only"
+		}
+		t.Run(name, func(t *testing.T) {
 			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
 				Pattern: tc.pattern, Mode: "hybrid", Scope: "subordinate", Limit: 10, KeywordOnly: tc.keywordOnly,
 			})
