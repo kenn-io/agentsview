@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,54 +17,90 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
+const codexRollout = "rollout-2026-01-02T03-04-05-0198b6a2-0000-7000-8000-000000000000.jsonl"
+
 func TestCheckDeploymentSessionAccess(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs Unix permissions and a non-root user")
 	}
+	const claude, readme, memory = "agents/claude", "agents/claude/README.md", "agents/claude/a/memory/MEMORY.md"
+	const one, two = "agents/claude/a/one.jsonl", "agents/claude/b/two.jsonl"
+	claudeEnv := map[string]string{"CLAUDE_PROJECTS_DIR": claude}
 	for _, tc := range []struct {
 		name    string
-		mode    string
-		modes   map[string]fs.FileMode
-		wantErr bool
+		native  bool
+		env     map[string]string // values are paths below the test's home
+		files   []string
+		links   map[string]string
+		denied  []string
+		wantErr string // agent and directory that the error names
 	}{
-		{"root dir denied", "serve", map[string]fs.FileMode{"": 0}, true},
-		{"project dirs denied", "serve", map[string]fs.FileMode{"a": 0, "b": 0}, true},
-		{"files denied", "serve", map[string]fs.FileMode{"a/one.jsonl": 0, "b/two.jsonl": 0}, true},
-		{"one project readable", "serve", map[string]fs.FileMode{"a": 0}, false},
-		{"all readable", "serve", nil, false},
-		{"native install", "", map[string]fs.FileMode{"": 0}, false},
+		{name: "root dir denied", env: claudeEnv, files: []string{one}, denied: []string{claude}, wantErr: "claude sessions in " + claude},
+		{name: "project dirs denied", env: claudeEnv, files: []string{one, two}, denied: []string{claude + "/a", claude + "/b"}, wantErr: "claude sessions in " + claude},
+		{name: "files denied", env: claudeEnv, files: []string{one, two}, denied: []string{one, two}, wantErr: "claude sessions in " + claude},
+		{name: "one project readable", env: claudeEnv, files: []string{one, two}, denied: []string{claude + "/a"}},
+		{name: "all readable", env: claudeEnv, files: []string{one, two}},
+		{name: "native install", native: true, env: claudeEnv, files: []string{one}, denied: []string{claude}},
+		{name: "only other files readable", env: claudeEnv, files: []string{one, readme, memory}, denied: []string{one}, wantErr: "claude sessions in " + claude},
+		{name: "only other files denied", env: claudeEnv, files: []string{readme}, denied: []string{readme}},
+		{name: "linked project readable", env: claudeEnv, files: []string{one, "elsewhere/two.jsonl"}, links: map[string]string{claude + "/b": "elsewhere"}, denied: []string{one}},
+		{name: "directory missing", env: claudeEnv},
+		{name: "home variable", env: map[string]string{"CODEX_HOME": "codex"}, files: []string{"codex/sessions/2026/01/02/" + codexRollout}, denied: []string{"codex/sessions/2026"}, wantErr: "codex sessions in codex/sessions"},
+		{name: "default directory", files: []string{".claude/projects/a/one.jsonl"}, denied: []string{".claude/projects/a"}, wantErr: "claude sessions in .claude/projects"},
+		{name: "database denied", env: map[string]string{"OPENCODE_DIR": "opencode"}, files: []string{"opencode/opencode.db"}, denied: []string{"opencode/opencode.db"}, wantErr: "opencode sessions in opencode"},
+		{name: "unlistable database directory", env: map[string]string{"OPENCODE_DIR": "opencode"}, files: []string{"opencode/opencode.db"}, denied: []string{"opencode"}, wantErr: "opencode sessions in opencode"},
+		// Docker sets HOME=/ for a user without a passwd entry, which makes the
+		// image's parent directory for mounts, /agents, a default directory.
+		{name: "another agent's default holds the mounts", env: claudeEnv, files: []string{one, two}, denied: []string{one}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateDeploymentEnv(t)
-			t.Setenv("AGENTSVIEW_MODE", tc.mode)
-			// macOS reaches its temporary directory through a link, which the config resolves.
-			temp, err := filepath.EvalSymlinks(t.TempDir())
-			require.NoError(t, err)
-			root := filepath.Join(temp, "claude")
-			t.Setenv("CLAUDE_PROJECTS_DIR", root)
-			for _, file := range []string{"a/one.jsonl", "b/two.jsonl"} {
-				path := filepath.Join(root, filepath.FromSlash(file))
-				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-				require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+			if !tc.native {
+				t.Setenv("AGENTSVIEW_MODE", "serve")
 			}
-			for name, mode := range tc.modes {
-				path := filepath.Join(root, filepath.FromSlash(name))
-				require.NoError(t, os.Chmod(path, mode))
-				t.Cleanup(func() { assert.NoError(t, os.Chmod(path, 0o700)) })
+			// macOS reaches its temporary directory through a link, which the config resolves.
+			home := canonicalTempDir(t)
+			at := func(name string) string { return filepath.Join(home, filepath.FromSlash(name)) }
+			t.Setenv("HOME", home)
+			for name, dir := range tc.env {
+				t.Setenv(name, at(dir))
+			}
+			for _, file := range tc.files {
+				require.NoError(t, os.MkdirAll(filepath.Dir(at(file)), 0o700))
+				require.NoError(t, os.WriteFile(at(file), []byte("{}\n"), 0o600))
+			}
+			for link, target := range tc.links {
+				requireSymlink(t, at(target), at(link))
+			}
+			for _, name := range tc.denied {
+				require.NoError(t, os.Chmod(at(name), 0))
+				t.Cleanup(func() { assert.NoError(t, os.Chmod(at(name), 0o700)) })
 			}
 			cfg, err := config.LoadPFlags(parseCommand(t, []string{"serve"}).Flags())
 			require.NoError(t, err)
 
 			err = checkDeploymentSessionAccess(t.Context(), cfg)
-			if !tc.wantErr {
+			if tc.wantErr == "" {
 				require.NoError(t, err)
 				return
 			}
 			require.ErrorIs(t, err, fs.ErrPermission)
-			require.ErrorContains(t, err, "cannot read any claude sessions in "+root)
+			agent, dir, _ := strings.Cut(tc.wantErr, " in ")
+			require.ErrorContains(t, err, "cannot read any "+agent+" in "+at(dir)+":")
 			assert.Contains(t, cli.DeploymentPermissionHint(err), "--user UID:GID")
 		})
 	}
+}
+
+func TestCheckDeploymentSessionAccessCancelled(t *testing.T) {
+	isolateDeploymentEnv(t)
+	t.Setenv("AGENTSVIEW_MODE", "serve")
+	t.Setenv("CLAUDE_PROJECTS_DIR", t.TempDir())
+	cfg, err := config.LoadPFlags(parseCommand(t, []string{"serve"}).Flags())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	assert.Equal(t, context.Canceled, checkDeploymentSessionAccess(ctx, cfg))
 }
 
 func TestDeploymentDataDirPermissionHint(t *testing.T) {
