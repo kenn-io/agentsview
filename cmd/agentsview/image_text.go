@@ -177,9 +177,6 @@ func (r *imageTextRuntime) job(idle *server.IdleTracker) poller.Job {
 			clear = has
 		}
 		if !clear && !read {
-			r.mu.Lock()
-			r.clearPending = false
-			r.mu.Unlock()
 			return nil
 		}
 		done, ok := idle.BeginWork()

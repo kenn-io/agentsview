@@ -40,12 +40,6 @@ func (c ImageTextConfig) Validate() error {
 	return nil
 }
 
-func (c ImageTextConfig) TurnedOn() ImageTextConfig {
-	c.Enabled = true
-	c.Local = c.Endpoint == ""
-	return c
-}
-
 func (c *Config) SaveImageText(turnOn, paused bool) (ImageTextConfig, error) {
 	if err := c.migrateJSONToTOML(); err != nil {
 		return ImageTextConfig{}, err
@@ -58,7 +52,7 @@ func (c *Config) SaveImageText(turnOn, paused bool) (ImageTextConfig, error) {
 		}
 		next = saved.ImageText
 		if turnOn {
-			next = next.TurnedOn()
+			next.Enabled, next.Local = true, next.Endpoint == ""
 		}
 		next.Paused = paused
 		if err := next.Validate(); err != nil {

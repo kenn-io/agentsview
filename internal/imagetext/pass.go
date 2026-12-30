@@ -71,7 +71,7 @@ func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
 	if err != nil {
 		return ImageTextStatus{}, err
 	}
-	s := ImageTextStatus{Enabled: true, Tiny: tiny, Configured: m.Processor != ""}
+	s := ImageTextStatus{Enabled: true}
 	if r, ok := m.Client.(*LocalReader); ok {
 		s.DownloadBytes = r.downloading.Load()
 	}
@@ -185,9 +185,6 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			return err
 		}
 		result, err := m.Client.Process(ctx, source)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		if err != nil {
 			if errors.Is(err, errReaderNotReady) {
 				return err
