@@ -101,13 +101,18 @@ var dropSubstringBuildSQL = append(slices.Clone(dropSubstringBuildTriggersSQL),
 	"DELETE FROM stats WHERE key='"+substringBuildCursorKey+"'",
 )
 
-var DropSubstringIndexSQL = append(slices.Clone(dropSubstringBuildSQL),
+var dropLiveSubstringIndexSQL = append(slices.Clone(dropSubstringBuildSQL),
 	"DROP TRIGGER IF EXISTS messages_trigram_ai",
 	"DROP TRIGGER IF EXISTS messages_trigram_ad",
 	"DROP TRIGGER IF EXISTS messages_trigram_au",
 	"DROP TABLE IF EXISTS message_trigram_fts",
 	"DROP TABLE IF EXISTS thinking_trigram_fts",
 	"DROP VIEW IF EXISTS message_trigram_source",
+)
+
+var DropSubstringIndexSQL = append(slices.Clone(dropLiveSubstringIndexSQL),
+	"DROP TABLE IF EXISTS message_trigram_fts_retired_data",
+	"DROP TABLE IF EXISTS thinking_trigram_fts_retired_data",
 )
 
 const (
@@ -221,6 +226,11 @@ func newerToolIndex(state sql.NullString) bool {
 }
 
 func dropToolIndexTx(ctx context.Context, tx *sql.Tx) error {
+	for _, f := range ToolSubstringFields {
+		if err := detachFTSData(ctx, tx, f.Index, f.Index); err != nil {
+			return err
+		}
+	}
 	for _, stmt := range DropToolSubstringSQL() {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return err
@@ -385,6 +395,11 @@ func BuildToolSubstringBatch(ctx context.Context, w *WriteHandle, builder *toolS
 	// wait for the latest committed state instead of upgrading a stale snapshot.
 	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", ToolSubstringStateKey); err != nil {
 		return false, err
+	}
+	if cleaned, err := deleteRetiredFTSBatchTx(ctx, tx, "tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts", SessionNameIndexTable); err != nil {
+		return false, err
+	} else if cleaned {
+		return false, tx.Commit()
 	}
 	if built, err := buildSessionNameBatchTx(ctx, tx); err != nil {
 		return false, err
@@ -706,17 +721,28 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if cleaned, err := deleteRetiredFTSBatchTx(ctx, tx, "message_trigram_fts", "thinking_trigram_fts"); err != nil {
+		return false, err
+	} else if cleaned {
+		return false, tx.Commit()
+	}
 	var legacy bool
 	if err := tx.QueryRowContext(ctx, "SELECT "+legacySubstringViewSQL).Scan(&legacy); err != nil {
 		return false, err
 	}
 	if legacy {
+		for _, table := range []string{"message_trigram_fts", "thinking_trigram_fts"} {
+			if err := detachFTSData(ctx, tx, table, table); err != nil {
+				return false, err
+			}
+		}
 		// An unfinished build also uses the old source view and triggers.
-		for _, stmt := range DropSubstringIndexSQL {
+		for _, stmt := range dropLiveSubstringIndexSQL {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return false, fmt.Errorf("retiring raw message trigram index: %w", err)
 			}
 		}
+		return false, tx.Commit()
 	}
 	started, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO stats(key, value) VALUES(?, 0)", substringBuildCursorKey)
 	if err != nil {

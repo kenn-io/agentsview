@@ -111,14 +111,7 @@ func PrepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 			return fmt.Errorf("preparing message FTS repair: %w", err)
 		}
 	}
-	exists, err := TxHasTable(ctx, tx, "messages_fts")
-	if err != nil {
-		return err
-	}
-	if exists {
-		return retireMessageFTS(ctx, tx, "messages_fts")
-	}
-	return tx.Commit()
+	return retireMessageFTS(ctx, tx, "messages_fts")
 }
 
 // Other views may reference columns that startup hasn't added yet.
@@ -131,10 +124,22 @@ func alterMessageFTS(ctx context.Context, tx *sql.Tx, query string) error {
 	return errors.Join(renameErr, resetErr)
 }
 
+// Detach the large data table before dropping the index so quick_check
+// never sees a partially deleted FTS index. Names come from the schema.
+func detachFTSData(ctx context.Context, tx *sql.Tx, table, retired string) error {
+	if exists, err := TxHasTable(ctx, tx, table); err != nil || !exists {
+		return err
+	}
+	data := retired + "_retired_data"
+	return alterMessageFTS(ctx, tx, "DROP TABLE IF EXISTS "+data+"; ALTER TABLE "+table+"_data RENAME TO "+data)
+}
+
 func retireMessageFTS(ctx context.Context, tx *sql.Tx, table string) error {
-	// Detach the large data table so quick_check never sees a partially deleted FTS index.
-	if err := alterMessageFTS(ctx, tx, dropRetiredMessageFTS+"; ALTER TABLE "+table+"_data RENAME TO messages_fts_retired_data; DROP TABLE "+table); err != nil {
+	if err := detachFTSData(ctx, tx, table, "messages_fts"); err != nil {
 		return fmt.Errorf("retiring message FTS: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+table); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -152,6 +157,11 @@ func buildMessageFTSBatch(ctx context.Context, w *WriteHandle) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if cleaned, err := deleteRetiredFTSBatchTx(ctx, tx, "messages_fts"); err != nil {
+		return false, err
+	} else if cleaned {
+		return false, tx.Commit()
+	}
 	var after int64
 	err = tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key=?", messageFTSBuildKey).Scan(&after)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -192,18 +202,27 @@ func buildMessageFTSBatch(ctx context.Context, w *WriteHandle) (bool, error) {
 	return false, tx.Commit()
 }
 
-func deleteRetiredMessageFTSBatch(ctx context.Context, w *WriteHandle) error {
-	result, err := w.ExecContext(ctx, `DELETE FROM messages_fts_retired_data WHERE id IN (
- SELECT id FROM messages_fts_retired_data ORDER BY id LIMIT 2000)`)
-	if err != nil {
-		return err
+// Delete one batch from the first retired index left, yielding the writer
+// before the next batch or the final drop.
+func deleteRetiredFTSBatchTx(ctx context.Context, tx *sql.Tx, indexes ...string) (bool, error) {
+	for _, index := range indexes {
+		data := index + "_retired_data"
+		if exists, err := TxHasTable(ctx, tx, data); err != nil {
+			return false, err
+		} else if !exists {
+			continue
+		}
+		result, err := tx.ExecContext(ctx, "DELETE FROM "+data+" WHERE id IN (SELECT id FROM "+data+" ORDER BY id LIMIT 2000)")
+		if err != nil {
+			return false, err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 0 {
+			return true, err
+		}
+		_, err = tx.ExecContext(ctx, "DROP TABLE "+data)
+		return true, err
 	}
-	n, err := result.RowsAffected()
-	if err != nil || n != 0 {
-		return err
-	}
-	_, err = w.ExecContext(ctx, dropRetiredMessageFTS)
-	return err
+	return false, nil
 }
 
 // BlockingSearchRepairPending reports whether message search indexes still need repair.
@@ -249,14 +268,9 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			}
 			w := db.Writer()
 			if db.MessageFTSRepairPending.Load() {
-				var exists, retired bool
-				if err := w.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts'),
- EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts_retired_data')`).Scan(&exists, &retired); err != nil {
+				var exists bool
+				if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {
 					return false, err
-				}
-				if retired {
-					return false, deleteRetiredMessageFTSBatch(ctx, w)
 				}
 				if !exists {
 					if done, err := buildMessageFTSBatch(ctx, w); err != nil || !done {

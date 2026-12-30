@@ -2,6 +2,7 @@ package searchdb
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -316,6 +317,8 @@ func TestSubstringIndexBuiltForExistingArchiveAndBulkImport(t *testing.T) {
 		_, err := d.Writer().Exec(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
+	_, err = d.Writer().Exec(ctx, "CREATE TABLE message_trigram_fts_retired_data(id INTEGER PRIMARY KEY)")
+	require.NoError(t, err)
 	coretest.SeedSearchSession(t, d, "s1", "proj", [][2]string{
 		{"user", "written before the upgrade"},
 		{"assistant", "kept answer"},
@@ -326,6 +329,7 @@ func TestSubstringIndexBuiltForExistingArchiveAndBulkImport(t *testing.T) {
 	require.NoError(t, err)
 	defer d.Close()
 	require.True(t, d.HasSubstringIndex(ctx, d.Reader()))
+	require.Empty(t, coretest.ArchiveSchema(t, d)["table message_trigram_fts_retired_data"])
 	countMessagesForSubstringIndex(t, New(d), "s1")
 	requireSubstringIndexIntact(t, New(d))
 	assert.Equal(t, []substringHit{{"message", 0}},
@@ -1717,11 +1721,49 @@ func TestSubstringInlineImages(t *testing.T) {
 	reopened, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	d = New(reopened)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	require.False(t, d.HasSubstringIndex(ctx, d.Reader()))
 	require.False(t, db.HasToolSubstringIndex(ctx, d.Reader()))
 	require.False(t, db.HasSessionNameIndex(ctx, d.Reader()))
-	require.NoError(t, d.RepairMessageFTS(ctx))
+	schema := coretest.ArchiveSchema(t, d.DB)
+	for _, index := range []string{"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts", db.SessionNameIndexTable} {
+		require.NotEmpty(t, schema["table "+index+"_retired_data"], index)
+	}
+	// Restart after each committed batch, including the gap between retiring
+	// an index and deleting the first page of its data.
+	saved, sawMessages := false, false
+	for batch := 0; d.SearchRepairPending(); batch++ {
+		require.Less(t, batch, 50)
+		run, cancel := context.WithCancel(ctx)
+		d.SetRepairBatchHookForTest(func() {
+			cancel()
+			schema := coretest.ArchiveSchema(t, d.DB)
+			if !saved && schema["table tool_event_trigram_fts_retired_data"] != "" {
+				coretest.SeedSearchSession(t, d.DB, "new", "proj", [][2]string{{"user", "new conversation"}})
+				saved = true
+			}
+			if schema["table message_trigram_fts_retired_data"] != "" {
+				require.NotEmpty(t, schema["table thinking_trigram_fts_retired_data"])
+				sawMessages = true
+			}
+		})
+		err := d.RepairMessageFTS(run)
+		cancel()
+		if err == nil {
+			break
+		}
+		require.ErrorIs(t, err, context.Canceled)
+		require.NoError(t, d.Close())
+		d = New(coretest.OpenDaemonArchive(t, path))
+		var check string
+		require.NoError(t, d.Reader().QueryRow(ctx, "PRAGMA quick_check").Scan(&check))
+		require.Equal(t, "ok", check)
+	}
+	require.True(t, saved)
+	require.True(t, sawMessages)
+	for name := range coretest.ArchiveSchema(t, d.DB) {
+		require.NotContains(t, name, "_retired_data")
+	}
 	require.True(t, d.HasSubstringIndex(ctx, d.Reader()))
 	require.True(t, db.HasToolSubstringIndex(ctx, d.Reader()))
 	require.True(t, db.HasSessionNameIndex(ctx, d.Reader()))

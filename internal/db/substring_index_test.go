@@ -329,12 +329,12 @@ func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
 	d := coretest.OpenUnmanaged(t, path, "source")
 	coretest.SeedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
 	coretest.SeedToolSubstringRows(t, d, "needle input", "needle result", "needle event")
-	coretest.DropToolSubstringIndexForTest(t, d)
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := db.WriteUserVersion(ctx, tx, 193); err != nil {
+		if err := db.WriteUserVersion(ctx, tx, 240); err != nil {
 			return err
 		}
-		return db.AdvanceDataVersion(ctx, tx, 194)
+		_, err := tx.ExecContext(ctx, "UPDATE stats SET value='1:ready' WHERE key=?", db.ToolSubstringStateKey)
+		return err
 	}))
 	require.NoError(t, d.Close())
 	d, err := db.OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, db.WithDeferredToolIndex())
@@ -350,11 +350,21 @@ func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
 	default:
 		require.FailNow(t, "scoped completion did not queue repair")
 	}
-	done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
-	require.NoError(t, err)
-	require.False(t, done)
+	require.NotEmpty(t, coretest.ArchiveSchema(t, d)["table tool_event_trigram_fts_retired_data"])
 	var cursor string
-	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+	readCursor := func() {
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+	}
+	readCursor()
+	start := cursor
+	builder := db.NewToolSubstringBuilder()
+	for batch := 0; cursor == start; batch++ {
+		require.Less(t, batch, 20)
+		done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), builder)
+		require.NoError(t, err)
+		require.False(t, done)
+		readCursor()
+	}
 	require.NoError(t, d.Close())
 	d, err = db.OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, db.WithDeferredToolIndex())
 	require.NoError(t, err)
