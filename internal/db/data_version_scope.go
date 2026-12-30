@@ -261,10 +261,14 @@ func TranscriptContains(text string) string {
 	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
 }
 
+func isPlainTranscript(agent parser.AgentType, path string) bool {
+	return slices.Contains(plainTranscripts[agent], filepath.Ext(path))
+}
+
 // transcriptMayContain returns false only after reading a plain file to EOF.
 func transcriptMayContain(agent, path, text string) bool {
 	agentType := parser.AgentType(agent)
-	if exts, ok := plainTranscripts[agentType]; !ok || !slices.Contains(exts, filepath.Ext(path)) {
+	if !isPlainTranscript(agentType, path) {
 		return true
 	}
 	// Codex titles and run labels can come from sidecars outside the transcript.
@@ -661,7 +665,7 @@ func affectedSessions(current, target int, usageOnly, atOpen bool) (string, []an
 		clause := "agent IN " + ph
 		if condition, ok := DataVersionSessionScopes[version]; ok {
 			if atOpen {
-				condition = "CASE WHEN instr(file_path, '#') > 0 AND agentsview_virtual_member(file_path) THEN (" + condition + ") ELSE 1 END"
+				condition = "CASE WHEN instr(file_path, '#') > 0 AND agentsview_virtual_member(agent, file_path) THEN (" + condition + ") ELSE 1 END"
 			}
 			clause += " AND COALESCE((" + condition + "), 0)"
 		}

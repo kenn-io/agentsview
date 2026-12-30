@@ -2956,7 +2956,11 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 		if i < 2 {
 			message = "CommandExecution"
 		}
-		path := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl")
+		name := "rollout-2026-09-01T10-00-00-" + id + ".jsonl"
+		if i == 2 {
+			name = "rollout-project#2-" + id + ".jsonl"
+		}
+		path := filepath.Join(root, name)
 		dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"),
 			testjsonl.CodexMsgJSON("user", message, "2026-09-01T10:00:01Z"),
