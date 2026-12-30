@@ -9,7 +9,11 @@ import (
 	"go.kenn.io/agentsview/internal/imagetext"
 )
 
-var ErrImageTextUnavailable = errors.New("Screenshot search needs a writable local archive with transcripts, on Windows, Linux, or a Mac with Apple silicon.")
+var ErrImageTextUnavailable = errors.New("screenshot search unavailable")
+
+func imageTextUnavailable() error {
+	return apiError(http.StatusNotImplemented, "Screenshot search needs a writable local archive with transcripts, on Windows, Linux, or a Mac with Apple silicon.")
+}
 
 type ImageTextRuntime interface {
 	Status(context.Context) (imagetext.ImageTextStatus, error)
@@ -37,7 +41,7 @@ func (s *Server) humaSetImageText(ctx context.Context, in *imageTextInput) (*jso
 	if s.imageTextRuntime != nil {
 		if err := s.imageTextRuntime.SetPaused(in.Body.Paused); err != nil {
 			if errors.Is(err, ErrImageTextUnavailable) {
-				return nil, apiError(http.StatusNotImplemented, err.Error())
+				return nil, imageTextUnavailable()
 			}
 			return nil, apiError(http.StatusInternalServerError, err.Error())
 		}
@@ -47,11 +51,11 @@ func (s *Server) humaSetImageText(ctx context.Context, in *imageTextInput) (*jso
 
 func (s *Server) humaImageTextStatus(ctx context.Context, _ *emptyInput) (*jsonOutput[imagetext.ImageTextStatus], error) {
 	if s.imageTextRuntime == nil {
-		return nil, apiError(http.StatusNotImplemented, ErrImageTextUnavailable.Error())
+		return nil, imageTextUnavailable()
 	}
 	status, err := s.imageTextRuntime.Status(ctx)
 	if errors.Is(err, ErrImageTextUnavailable) {
-		return nil, apiError(http.StatusNotImplemented, err.Error())
+		return nil, imageTextUnavailable()
 	}
 	if err != nil {
 		return nil, apiError(http.StatusInternalServerError, err.Error())

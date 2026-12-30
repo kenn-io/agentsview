@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -588,7 +589,7 @@ func TestImageTextFirstScanError(t *testing.T) {
 	require.NoError(t, err)
 
 	m := Manager{DB: d, Client: localOCRClient(t, func(http.ResponseWriter, *http.Request) {
-		t.Fatal("unexpected read during first scan")
+		assert.Fail(t, "unexpected read during first scan")
 	})}
 	require.ErrorContains(t, m.Run(ctx), "scan interrupted")
 	status, err := m.Status(ctx)
@@ -596,4 +597,23 @@ func TestImageTextFirstScanError(t *testing.T) {
 	require.True(t, status.Scanning)
 	require.Zero(t, status.Left)
 	require.Contains(t, status.Error, "scan interrupted")
+}
+
+func TestImageTextServerUnreachable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		policy, err := (config.ImageTextConfig{Enabled: true}).Policy()
+		require.NoError(t, err)
+		transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, syscall.ECONNREFUSED
+		})
+		client, err := glmocr.NewClient(policy, glmocr.ClientConfig{HTTPClient: &http.Client{Transport: transport}})
+		require.NoError(t, err)
+		m := Manager{DB: localArchive(t, pngHeader+"one"), Client: client}
+		require.ErrorIs(t, m.Run(ctx), syscall.ECONNREFUSED)
+		status, err := m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "Couldn't reach the model server.", status.Error)
+	})
 }

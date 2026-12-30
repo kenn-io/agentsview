@@ -84,11 +84,12 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 
 type slowImageReader struct {
 	ocr.Processor
+	ready <-chan time.Time
 }
 
-func (slowImageReader) Process(_ context.Context, source ocr.Source) (ocr.Result, error) {
+func (r slowImageReader) Process(_ context.Context, source ocr.Source) (ocr.Result, error) {
 	defer source.Content.Close()
-	time.Sleep(2 * time.Second)
+	<-r.ready
 	return ocr.Result{}, nil
 }
 
@@ -107,7 +108,7 @@ func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 		manager, err := setupImageText(t.Context(), config.Config{ImageText: config.ImageTextConfig{Enabled: true, Endpoint: "http://127.0.0.1:1234/glmocr/parse"}}, d)
 		require.NoError(t, err)
 		manager.OnBattery = func() bool { return false }
-		manager.Client = slowImageReader{manager.Client}
+		manager.Client = slowImageReader{manager.Client, time.After(2 * time.Second)}
 		idled := make(chan time.Time, 1)
 		tracker := server.NewIdleTracker(time.Second, func() { idled <- time.Now() })
 		go tracker.Run(ctx)
@@ -118,7 +119,7 @@ func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 		case at := <-idled:
 			require.GreaterOrEqual(t, at.Sub(start), 2*time.Second)
 		default:
-			t.Fatal("daemon did not idle after OCR")
+			require.FailNow(t, "daemon did not idle after OCR")
 		}
 		policy, err := (config.ImageTextConfig{Enabled: true}).Policy()
 		require.NoError(t, err)
@@ -169,7 +170,7 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	endpoint := srv.URL + "/glmocr/parse"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), fmt.Appendf(nil, "[image_text]\nendpoint = %q\n", endpoint), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), fmt.Appendf(nil, "[image_text]\nendpoint = %q\n", endpoint), 0o600))
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test", MessageCount: 2}))
 	for i := range 2 {
 		image := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\n%d", i))
@@ -205,7 +206,7 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
-		t.Fatal("reader did not start")
+		require.FailNow(t, "reader did not start")
 	}
 	status, err = r.Status(ctx)
 	require.NoError(t, err)
@@ -214,7 +215,7 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 	select {
 	case <-canceled:
 	case <-time.After(10 * time.Second):
-		t.Fatal("request not canceled")
+		require.FailNow(t, "request not canceled")
 	}
 	stop()
 	var count int
@@ -265,7 +266,7 @@ func TestImageTextSavedReader(t *testing.T) {
 			}
 			path := filepath.Join(dir, "config.toml")
 			data := fmt.Appendf(nil, "[image_text]\nendpoint = %q\n", tc.saved)
-			require.NoError(t, os.WriteFile(path, data, 0600))
+			require.NoError(t, os.WriteFile(path, data, 0o600))
 			status, err := r.Status(ctx)
 			if !r.localSupported && tc.saved == "" {
 				require.ErrorIs(t, err, server.ErrImageTextUnavailable)
@@ -301,6 +302,7 @@ func TestImageTextStartupCleanup(t *testing.T) {
 		{"paused", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			dir := t.TempDir()
 			d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(dir, "archive.db")))
@@ -325,7 +327,7 @@ func TestImageTextStartupCleanup(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, d.SaveImageText(ctx, db.MarkdownAssetImages(content)[0].SHA256, identity, "old", false))
 			if tc.turnOn {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[image_text]\nendpoint = 'http://127.0.0.1:1234/glmocr/parse'\n"), 0600))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[image_text]\nendpoint = 'http://127.0.0.1:1234/glmocr/parse'\n"), 0o600))
 				require.NoError(t, r.SetPaused(false))
 				require.NoError(t, r.SetPaused(true))
 			}
@@ -348,7 +350,7 @@ func TestImageTextInvalidSavedSettings(t *testing.T) {
 local = true
 endpoint = "http://127.0.0.1:1234/glmocr/parse"
 `
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(invalid), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(invalid), 0o600))
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		var body io.Reader
 		if method == http.MethodPut {

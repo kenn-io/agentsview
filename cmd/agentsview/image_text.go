@@ -157,26 +157,30 @@ func (r *imageTextRuntime) SetPaused(paused bool) error {
 		}
 	} else if r.scheduler != nil {
 		// TriggerNow waits for the pass, which belongs to the daemon scheduler.
-		go r.scheduler.TriggerNow("image-text")
+		go r.trigger()
 	}
 	return nil
+}
+
+func (r *imageTextRuntime) trigger() {
+	_ = r.scheduler.TriggerNow("image-text")
 }
 
 func (r *imageTextRuntime) job(idle *server.IdleTracker) poller.Job {
 	return poller.Job{Name: "image-text", Interval: time.Minute, RunAtStart: r.manager != nil, Run: func(ctx context.Context) error {
 		r.mu.Lock()
-		clear := r.manager == nil || r.clearPending
+		needsCleanup := r.manager == nil || r.clearPending
 		read := r.manager != nil && !r.paused
 		r.mu.Unlock()
 		// The scheduler serializes cleanup with reading, even if Turn on wins the startup race.
-		if clear {
+		if needsCleanup {
 			has, err := r.database.HasImageTextData(ctx)
 			if err != nil {
 				return err
 			}
-			clear = has
+			needsCleanup = has
 		}
-		if !clear && !read {
+		if !needsCleanup && !read {
 			return nil
 		}
 		done, ok := idle.BeginWork()
@@ -184,7 +188,7 @@ func (r *imageTextRuntime) job(idle *server.IdleTracker) poller.Job {
 			return nil
 		}
 		defer done()
-		if clear {
+		if needsCleanup {
 			if err := r.database.ClearImageText(ctx); err != nil {
 				return err
 			}

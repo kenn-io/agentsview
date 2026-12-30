@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -82,7 +83,7 @@ func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
 		if errors.Is(m.result, errBattery) {
 			s.WaitingForPower = true
 		} else {
-			s.Error = m.result.Error()
+			s.Error = m.readErrorMessage()
 		}
 	}
 	if m.timed >= 5 {
@@ -91,8 +92,19 @@ func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
 	return s, err
 }
 
-var errBattery = errors.New("waiting for power")
-var errPassBudget = errors.New("image text pass budget exhausted")
+func (m *Manager) readErrorMessage() string {
+	_, configured := m.Client.(*glmocr.Client)
+	_, requestFailed := errors.AsType[*url.Error](m.result)
+	if errors.Is(m.result, errReaderLost) || (configured && requestFailed) {
+		return "Couldn't reach the model server."
+	}
+	return m.result.Error()
+}
+
+var (
+	errBattery    = errors.New("waiting for power")
+	errPassBudget = errors.New("image text pass budget exhausted")
+)
 
 func (m *Manager) Run(ctx context.Context) error {
 	err := m.pass(ctx)
@@ -103,13 +115,13 @@ func (m *Manager) Run(ctx context.Context) error {
 	} else {
 		m.result = err
 	}
-	if err == errPassBudget && ctx.Err() == nil {
+	if errors.Is(err, errPassBudget) && ctx.Err() == nil {
 		// Include the gap between budget-limited passes in the estimate.
 		m.result = nil
 		return nil
 	}
 	m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
-	if err == errBattery || errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
+	if errors.Is(err, errBattery) || errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
 		return nil
 	}
 	return err

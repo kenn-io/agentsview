@@ -33,7 +33,7 @@ func TestSaveImageText(t *testing.T) {
 [image_text]
 endpoint = 'http://127.0.0.1:1234/glmocr/parse' # server
 `
-	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0600))
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
 	_, err := cfg.SaveImageText(false, true)
 	require.NoError(t, err)
 	paused, err := os.ReadFile(cfg.configPath())
