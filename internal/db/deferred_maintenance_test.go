@@ -1,10 +1,12 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,6 +90,61 @@ func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
 	require.NoError(t, daemon.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
 	assert.Positive(t, stats)
 	require.NoError(t, daemon.Close())
+}
+
+func TestDeferredMaintenanceWriterTurns(t *testing.T) {
+	for _, action := range []string{"save", "handoff"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, d.Close()) })
+			session := Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}
+			require.NoError(t, d.UpsertSession(ctx, session))
+
+			var done chan struct{}
+			var writeErr error
+			err = d.runDeferredWriterTurns(ctx, func(turnCtx context.Context, w *WriteHandle) error {
+				if done == nil {
+					done = make(chan struct{})
+					t.Cleanup(func() { <-done })
+					go func() {
+						defer close(done)
+						if action == "save" {
+							session.ID = "saved"
+							writeErr = d.UpsertSession(ctx, session)
+						} else if writeErr = d.CloseWriter(); writeErr == nil {
+							writeErr = d.ReopenWriter()
+						}
+					}()
+				}
+				select {
+				case <-done:
+					if writeErr != nil {
+						return writeErr
+					}
+					return optimizeStatisticsLocked(turnCtx, w)
+				default:
+					// Only a SQLite interrupt can end this scan and let the writer in.
+					_, err := w.Exec(turnCtx, `WITH RECURSIVE n(i) AS (
+						VALUES(1) UNION ALL SELECT i+1 FROM n
+					) SELECT count(*) FROM n`)
+					return err
+				}
+			})
+			require.NoError(t, err)
+			if action == "save" {
+				var saved bool
+				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = 'saved')`).Scan(&saved))
+				assert.True(t, saved)
+			}
+			var stats int
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'sessions'`).Scan(&stats))
+			assert.Positive(t, stats)
+		})
+	}
 }
 
 func TestInterruptedDeferredMaintenanceRetry(t *testing.T) {

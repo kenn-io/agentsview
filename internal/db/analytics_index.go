@@ -9,6 +9,23 @@ import (
 // ensureAnalyticsIndexLocked keeps model and tool-time lookups off message
 // body pages. Call after opening the writer and after a deferred bulk build.
 func ensureAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
+	if err := buildAnalyticsIndexLocked(ctx, w); err != nil {
+		return err
+	}
+	return optimizeStatisticsLocked(ctx, w)
+}
+
+func (db *DB) refreshStatistics(ctx context.Context) error {
+	// An interrupted index build would have to start over from scratch.
+	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+		return buildAnalyticsIndexLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	return db.runDeferredWriterTurns(ctx, optimizeStatisticsLocked)
+}
+
+func buildAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
 	var exists bool
 	if err := w.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata')
@@ -26,6 +43,10 @@ func ensureAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
 			return fmt.Errorf("creating analytics metadata index: %w", err)
 		}
 	}
+	return nil
+}
+
+func optimizeStatisticsLocked(ctx context.Context, w *WriteHandle) error {
 	// Include tables not yet queried on this connection (0x10000), run
 	// ANALYZE where needed (0x02), and limit its samples (0x10). Analyzing
 	// only the new index can favor an un-analyzed, non-covering competitor.
