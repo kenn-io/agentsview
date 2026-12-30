@@ -760,15 +760,14 @@ func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *Wr
 			return fmt.Errorf("committing active session source index rebuild: %w", err)
 		}
 	}
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_artifact_checkpoint_stage_pending`,
-	); err != nil {
-		return fmt.Errorf("dropping superseded artifact stage index: %w", err)
-	}
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_recall_extract_progress_state`,
-	); err != nil {
-		return fmt.Errorf("dropping legacy extract progress index: %w", err)
+	for _, name := range []string{
+		"idx_artifact_checkpoint_stage_pending",
+		"idx_recall_extract_progress_state",
+		"idx_messages_claude_output",
+	} {
+		if _, err := w.Exec(ctx, "DROP INDEX IF EXISTS "+name); err != nil {
+			return fmt.Errorf("dropping superseded index %s: %w", name, err)
+		}
 	}
 	if err := ensureIndexColumnsLocked(ctx, w,
 		"idx_insights_lookup", []string{"type", "date_from", "date_to", "project"},
