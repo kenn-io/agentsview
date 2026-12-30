@@ -20,11 +20,16 @@ func TestToolPayloadRetention(t *testing.T) {
 	cutoff := now.AddDate(0, 0, -30)
 	old := cutoff.Add(-time.Hour).Format(time.RFC3339)
 	call := func(i int, stamp string) db.Message {
-		return db.Message{SessionID: "session", Ordinal: i, Timestamp: stamp, Role: "assistant", Content: "Checking", HasToolUse: true,
-			ToolCalls: []db.ToolCall{{ToolName: "exec_command", ToolUseID: "reused", Category: "Bash", InputJSON: `{"cmd":"echo example"}`,
-				ResultContent: "output", ResultEvents: []db.ToolResultEvent{{Content: "output", Status: "success", Timestamp: now.Format(time.RFC3339)}}}}}
+		return db.Message{
+			SessionID: "session", Ordinal: i, Timestamp: stamp, Role: "assistant", Content: "Checking", HasToolUse: true,
+			ToolCalls: []db.ToolCall{{
+				ToolName: "exec_command", ToolUseID: "reused", Category: "Bash", InputJSON: `{"cmd":"echo example"}`,
+				ResultContent: "output", ResultEvents: []db.ToolResultEvent{{Content: "output", Status: "success", Timestamp: now.Format(time.RFC3339)}},
+			}},
+		}
 	}
-	msgs := []db.Message{call(0, old), call(1, cutoff.In(time.FixedZone("west", -7*3600)).Format(time.RFC3339)), call(2, ""),
+	msgs := []db.Message{
+		call(0, old), call(1, cutoff.In(time.FixedZone("west", -7*3600)).Format(time.RFC3339)), call(2, ""),
 		{SessionID: "session", Ordinal: 3, Role: "tool", Content: "old standalone result", Timestamp: old},
 		{SessionID: "session", Ordinal: 4, Role: "user", Content: "keep this prompt", Timestamp: old},
 	}
