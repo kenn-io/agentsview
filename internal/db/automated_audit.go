@@ -72,15 +72,11 @@ func applyUsageOnlyMetadataAutomation(ctx context.Context, w *WriteHandle, onlyA
 	if onlyAudited {
 		auditFilter = " AND automation_audit = 1"
 	}
-	return applyMetadataRules(ctx, w, auditFilter)
-}
-
-func applyMetadataRules(ctx context.Context, w *WriteHandle, filter string, args ...any) error {
-	args = append([]any{parser.SessionKindRoborev, parser.SessionKindMuseBackground, parser.SessionKindRoborev}, args...)
 	if _, err := w.Exec(ctx, `UPDATE sessions
 		SET is_automated = 1, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE is_automated = 0
-		  AND (session_kind IN (?, ?) OR entrypoint = ?)`+filter, args...,
+		  AND (session_kind IN (?, ?) OR entrypoint = ?)`+auditFilter,
+		parser.SessionKindRoborev, parser.SessionKindMuseBackground, parser.SessionKindRoborev,
 	); err != nil {
 		return fmt.Errorf("applying metadata automation in usage-only archive: %w", err)
 	}
@@ -206,16 +202,11 @@ func auditFlaggedBatch(ctx context.Context, w *WriteHandle, patterns automationP
 	}
 	ph, args := InPlaceholders(ids)
 	filter := " AND id IN " + ph
-	if w.owner.UsageOnlyStorage() {
-		err = applyMetadataRules(ctx, w, filter, args...)
-	} else {
-		var setIDs, clearIDs []string
-		setIDs, clearIDs, err = auditFlaggedSessions(ctx, w, patterns, " AND s.id IN "+ph, args...)
-		if err == nil {
-			err = applyAutomationChanges(ctx, w, setIDs, clearIDs)
-		}
-	}
+	setIDs, clearIDs, err := auditFlaggedSessions(ctx, w, patterns, " AND s.id IN "+ph, args...)
 	if err != nil {
+		return false, err
+	}
+	if err := applyAutomationChanges(ctx, w, setIDs, clearIDs); err != nil {
 		return false, err
 	}
 	if err := reconcileWorkerRelationships(ctx, w, filter, args...); err != nil {

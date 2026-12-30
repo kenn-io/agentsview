@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 )
 
 const sourceFreshnessIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_source_freshness
@@ -330,13 +331,6 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle)
 	return err
 }
 
-func (db *DB) runDeferredCopies(ctx context.Context) error {
-	if err := db.runDeferredBatches(ctx, backfillToolCallFilesBatchLocked); err != nil {
-		return err
-	}
-	return db.runDeferredBatches(ctx, backfillClaudeOutputBatchLocked)
-}
-
 // runDeferredBatches takes the writer once per batch.
 func (db *DB) runDeferredBatches(ctx context.Context, batch func(context.Context, *WriteHandle) (bool, error)) error {
 	for done := false; !done; {
@@ -392,7 +386,7 @@ func (db *DB) prepareDeferredAutomationAudit(ctx context.Context) (*deferredAuto
 		return nil, nil
 	}
 	patterns := snapshotAutomationPatterns()
-	hash := classifierHash(patterns.userPrefixes, patterns.userSubstrings, patterns.userExactMatches)
+	hash := ClassifierHash()
 	var audit *deferredAutomationAudit
 	err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
 		matches, err := classifierHashMatches(w.QueryRow(ctx, classifierHashSQL, ClassifierHashKey), hash)
@@ -469,7 +463,7 @@ func applyDeferredAutomationBatch(ctx context.Context, w *WriteHandle, batch []s
 	if err != nil || len(ids) == 0 {
 		return err
 	}
-	if err := batchUpdateAutomated(ctx, w, ids, val); err != nil {
+	if err := applyAutomatedBatchLocked(ctx, w, ids, val, time.Now().UTC()); err != nil {
 		return err
 	}
 	// Only our own writes could have flagged these rows under the writer lock.
@@ -495,10 +489,14 @@ func (db *DB) finishDeferredAutomationAudit(ctx context.Context, audit *deferred
 // archive rather than running a full synchronous backfill under the lock.
 func (db *DB) completeAutomationPass(ctx context.Context, audit *deferredAutomationAudit) (bool, error) {
 	patterns := snapshotAutomationPatterns()
-	hash := classifierHash(patterns.userPrefixes, patterns.userSubstrings, patterns.userExactMatches)
+	hash := ClassifierHash()
 	for {
 		var done, restart bool
 		err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) (err error) {
+			if db.UsageOnlyStorage() {
+				done = true
+				return db.BackfillIsAutomatedLocked(ctx, w)
+			}
 			if audit != nil {
 				if err := audit.publish(ctx, w); err != nil {
 					return err
@@ -506,10 +504,6 @@ func (db *DB) completeAutomationPass(ctx context.Context, audit *deferredAutomat
 				audit = nil
 			}
 			matches, err := classifierHashMatches(w.QueryRow(ctx, classifierHashSQL, ClassifierHashKey), hash)
-			if err == nil && !matches && db.UsageOnlyStorage() {
-				done = true
-				return db.BackfillIsAutomatedLocked(ctx, w)
-			}
 			if err != nil || !matches {
 				restart = true
 				return err
@@ -647,7 +641,10 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := db.runDeferredCopies(ctx); err != nil {
+	if err := db.runDeferredBatches(ctx, backfillToolCallFilesBatchLocked); err != nil {
+		return err
+	}
+	if err := db.runDeferredBatches(ctx, backfillClaudeOutputBatchLocked); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {

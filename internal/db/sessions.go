@@ -3129,6 +3129,7 @@ func updateSessionIncrementalTx(ctx context.Context,
 
 // Each Claude record repeats the output so far. Only the part above the
 // previous maximum adds tokens, even when that maximum precedes this range.
+// Limit the outer scan to the changed suffix and look up each response by ID.
 func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int) (int64, error) {
 	if err := ensureClaudeOutputTx(ctx, tx, id, from); err != nil {
 		return 0, err
@@ -3193,8 +3194,8 @@ func messageRangeTotalsTx(ctx context.Context,
 
 // replaceSessionIncrementalTx advances the file cursor after a ranged
 // replacement and adjusts the session aggregates by the difference
-// between the removed and inserted rows. Claude snapshots can refer to
-// earlier rows. Counts and output tokens are sums and adjust exactly.
+// between the removed and inserted rows, so the write reads only the
+// replaced range. Counts and output tokens are sums and adjust exactly.
 // The peak and presence flags are maxima: they adjust exactly unless the
 // removed rows held a maximum the inserted rows no longer reach, and only
 // then are they recomputed from every stored row.
