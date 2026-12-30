@@ -838,8 +838,6 @@ func TestRoleAwarePrefixesReachBuildAndSearch(t *testing.T) {
 			result, err := database.SearchContent(t.Context(), filter)
 			require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 			assert.Empty(t, result.Matches)
-			_, err = database.GetVectorSearcher().ResolveMessageUnits(t.Context(), []db.MessageRef{{SessionID: "found"}})
-			require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 			assert.Equal(t, before, capturedCount(),
 				"a stale generation must be refused before the query is encoded")
 		})

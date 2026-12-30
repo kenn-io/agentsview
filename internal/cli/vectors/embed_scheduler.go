@@ -555,28 +555,21 @@ func (a searcherAdapter) PrepareProjectConceptSearch(ctx context.Context, query 
 	return a.prepareSemanticSearch(ctx, query, true)
 }
 
-func (a searcherAdapter) checkActive(ctx context.Context) error {
+func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string, keepWindow bool) (db.VectorSearchPage, int, error) {
 	stale, err := a.ix.StaleActive(ctx, a.space, "")
 	if err != nil {
 		// StaleActive shares Search's error taxonomy (notably
 		// vector.ErrMirrorVersionMismatch from a version-mismatched
 		// read-only vectors.db), so it is translated the same way;
 		// errors outside the taxonomy pass through with this context.
-		return translateSearchError(
+		return nil, 0, translateSearchError(
 			fmt.Errorf("checking embedding index staleness: %w", err))
 	}
 	if stale {
-		return staleIndexError(ctx, a.ix, a.space, translateSearchError,
+		return nil, 0, staleIndexError(ctx, a.ix, a.space, translateSearchError,
 			"index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
 	}
 
-	return nil
-}
-
-func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string, keepWindow bool) (db.VectorSearchPage, int, error) {
-	if err := a.checkActive(ctx); err != nil {
-		return nil, 0, err
-	}
 	search, err := a.ix.PrepareSearch(ctx, a.enc, query, keepWindow)
 	if err != nil {
 		return nil, 0, translateSearchError(err)
@@ -602,14 +595,11 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 	}, a.ix.MaxSearchCandidates(), nil
 }
 
-// ResolveMessageUnits checks the index independently because hybrid search
-// groups word matches while the semantic lookup is still running.
+// ResolveMessageUnits uses the shared unit table even if the active model
+// changes while hybrid search ranks word and meaning matches in parallel.
 func (a searcherAdapter) ResolveMessageUnits(
 	ctx context.Context, refs []db.MessageRef,
 ) ([]db.UnitRef, error) {
-	if err := a.checkActive(ctx); err != nil {
-		return nil, err
-	}
 	units, err := a.ix.ResolveMessageUnits(ctx, refs)
 	if err != nil {
 		return nil, translateSearchError(err)

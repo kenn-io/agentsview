@@ -170,9 +170,6 @@ func (w *QueryWarmer) wrap(enc vectorEncoder, cfg config.VectorEmbeddingsConfig)
 		}
 		return vectors, err
 	}
-	if identity.endpoint != "" && localOllamaURL(identity.endpoint) == nil {
-		return encode
-	}
 	return w.keepLoading(current, encode)
 }
 

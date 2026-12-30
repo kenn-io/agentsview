@@ -929,6 +929,15 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 }
 
 func TestHybridSearchLetsColdEncoderFinish(t *testing.T) {
+	for _, endpoint := range []string{"http://127.0.0.1:11434/v1", "http://ollama.example.test:11434/v1"} {
+		t.Run(endpoint, func(t *testing.T) {
+			testHybridColdEncoder(t, endpoint)
+		})
+	}
+}
+
+func testHybridColdEncoder(t *testing.T, endpoint string) {
+	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -957,7 +966,6 @@ func TestHybridSearchLetsColdEncoderFinish(t *testing.T) {
 				return clitest.FakePushEncoder()(ctx, texts)
 			}
 		}
-		const endpoint = "http://127.0.0.1:11434/v1"
 		query := warmer.wrap(vectorEncoder{
 			Encode: encode, Endpoint: func(context.Context) (string, error) { return endpoint, nil },
 		}, config.VectorEmbeddingsConfig{Model: gen.Model, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
@@ -1126,8 +1134,19 @@ func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {
 	granite := kitvec.Generation{Model: embedlocal.Granite30MModel, Dimensions: 4}
 	_, err = ix.Build(ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), nomic, vector.BuildOptions{})
 	require.NoError(t, err)
+	previous := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(nomic))
+	refs := []db.MessageRef{{SessionID: "session-1", Ordinal: 2}}
+	before, err := previous.ResolveMessageUnits(ctx, refs)
+	require.NoError(t, err)
+	require.NotEmpty(t, before[0].DocKey)
+
 	_, err = ix.Build(ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), granite, vector.BuildOptions{})
 	require.NoError(t, err)
+	// A word lookup started under the old model still needs the same unit keys.
+	after, err := previous.ResolveMessageUnits(ctx, refs)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
 	adapter := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(granite))
 	search, _, err := adapter.PrepareSemanticSearch(ctx, "needle")
 	require.NoError(t, err)
