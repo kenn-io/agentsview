@@ -928,6 +928,42 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		"the error must tell the user to rebuild the index")
 }
 
+func TestHybridSearchLetsColdEncoderFinish(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("fts5 not available")
+	}
+	dbtest.SeedSessionWithMessages(t, d, "found", "project", []db.Message{dbtest.UserMsg("found", 0, "needle")}, dbtest.WithMessageCounts(3, 2))
+	ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	gen := kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 4}
+	_, err = ix.Build(t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{})
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		loaded := make(chan error, 1)
+		encode := func(ctx context.Context, texts []string) ([][]float32, error) {
+			select {
+			case <-ctx.Done():
+				loaded <- ctx.Err()
+				return nil, ctx.Err()
+			case <-time.After(15 * time.Second):
+				loaded <- nil
+				return clitest.FakePushEncoder()(ctx, texts)
+			}
+		}
+		d.SetVectorSearcher(NewSearcherAdapter(ix, encode, generationSpace(gen)))
+		start := time.Now()
+		page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "needle", Mode: "hybrid", AllowPartial: true})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+		assert.NoError(t, <-loaded)
+	})
+}
+
 func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {
 	ctx := t.Context()
 	cfg := clitest.EnabledVectorConfig(t)

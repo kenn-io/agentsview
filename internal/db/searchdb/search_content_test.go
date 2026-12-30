@@ -19,11 +19,12 @@ import (
 
 type deadlineVectorSearcher struct {
 	fakeVectorSearcher
-	hadDeadline bool
+	hadDeadline chan bool
 }
 
 func (s *deadlineVectorSearcher) PrepareSemanticSearch(ctx context.Context, pattern string) (db.VectorSearchPage, int, error) {
-	_, s.hadDeadline = ctx.Deadline()
+	_, bounded := ctx.Deadline()
+	s.hadDeadline <- bounded
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -34,7 +35,7 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)
 	coretest.SeedSearchSession(t, d.DB, "s1", "project", [][2]string{{"user", "ask opus and fable"}})
-	searcher := &deadlineVectorSearcher{}
+	searcher := &deadlineVectorSearcher{hadDeadline: make(chan bool, 1)}
 	d.SetVectorSearcher(searcher)
 	previous := contentScanTimeout
 	// A past deadline makes context.WithDeadline cancel synchronously without
@@ -62,7 +63,7 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 				KeywordOnly: tc.keywordOnly,
 			})
 			if tc.name == "hybrid" {
-				assert.False(t, searcher.hadDeadline, "semantic search must not inherit the keyword deadline")
+				assert.False(t, <-searcher.hadDeadline, "semantic search must not inherit the keyword deadline")
 			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
@@ -94,7 +95,7 @@ func TestFTSSearchReturnsCallerCancellation(t *testing.T) {
 func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)
-	searcher := &fakeVectorSearcher{}
+	searcher := &deadlineVectorSearcher{hadDeadline: make(chan bool, 1)}
 	d.SetVectorSearcher(searcher)
 	d.RawReader().SetMaxOpenConns(1)
 	conn, err := d.RawReader().Conn(t.Context())
@@ -107,7 +108,12 @@ func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	defer cancel()
 	_, err = d.SearchContent(ctx, db.ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Positive(t, searcher.calls, "semantic search runs while the FTS probe waits")
+	select {
+	case bounded := <-searcher.hadDeadline:
+		assert.True(t, bounded, "semantic search inherits the caller deadline")
+	default:
+		t.Fatal("semantic search did not start while the FTS probe waited")
+	}
 	assert.NoError(t, ctx.Err(), "the keyword deadline expired before the caller deadline")
 }
 

@@ -153,7 +153,7 @@ func (store *Searcher) SearchContent(
 			return db.ContentSearchPage{}, ctx.Err()
 		}
 		if err == nil && !f.KeywordOnly {
-			// Start the follow-up budget only once both lookups have stopped.
+			// Start the follow-up budget when the page is ready.
 			_, cancel := WithContentScanDeadline(ctx)
 			cancel()
 		}
@@ -2047,9 +2047,7 @@ func (store *Searcher) searchContentHybrid(
 	}(keyword)
 	defer func() {
 		cancel()
-		if semantic != nil {
-			<-semantic
-		}
+		// Let an in-flight encoder finish loading its model without delaying the page.
 		if keyword != nil {
 			<-keyword
 		}
