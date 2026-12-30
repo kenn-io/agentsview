@@ -83,6 +83,25 @@ func (source *pgUsageCacheSource) SummarizeUsageChanges(ctx context.Context, aft
 	return summary, err
 }
 
+// UsageRefreshFits requires at least four live sessions per changed ID so
+// a small archive still defers a full rebuild. Stop at the first row over
+// budget. Both messages and standalone events have session-leading indexes.
+func (source *pgUsageCacheSource) UsageRefreshFits(ctx context.Context, ids []string, maxRows int) (bool, error) {
+	var fits bool
+	err := source.pg.QueryRowContext(ctx, `SELECT EXISTS (
+    SELECT 1 FROM sessions WHERE deleted_at IS NULL OFFSET $3
+) AND NOT EXISTS (
+    SELECT 1 FROM messages WHERE session_id = ANY($1::text[])
+    UNION ALL
+    SELECT 1 FROM usage_events WHERE session_id = ANY($1::text[])
+    OFFSET $2
+)`, ids, maxRows, 4*len(ids)-1).Scan(&fits)
+	if isUndefinedTable(err) || isInsufficientPrivilege(err) {
+		return false, usagedb.ErrUsageSourceUnavailable
+	}
+	return fits, err
+}
+
 func usageJournalOID(ctx context.Context, q storeExecutor) (uint32, error) {
 	var oid uint32
 	err := q.QueryRowContext(ctx, `SELECT 'usage_session_changes'::regclass::oid`).Scan(&oid)

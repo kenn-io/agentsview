@@ -1790,3 +1790,81 @@ func TestPGUsageCacheIdentityPermissionUnavailable(t *testing.T) {
 	_, err = (&pgUsageCacheSource{Store: owner}).snapshot(ctx, owner.readView(tx))
 	require.ErrorIs(t, err, usagedb.ErrUsageSourceUnavailable)
 }
+
+func TestPGUsageCacheRefreshBudget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		from      string
+		count     int
+		existing  int
+		deferRead bool
+	}{
+		{"short range", "2026-01-02", 65, 200, true},
+		{"one year", "2026-01-01", 80, 240, false},
+		{"all history", "", 2048, 6144, false},
+		{"small archive", "2025-01-01", 80, 0, true},
+		{"many changes", "2025-01-01", 2049, 6150, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, _, store, _ := keptUsageFixture(t)
+			ctx := t.Context()
+			probe := attachUsageCacheProbe(t, store, t.TempDir())
+			t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
+			_, err := store.pg.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,started_at)
+SELECT 'existing-' || n,'project','test-machine','codex','2026-01-01'
+FROM generate_series(1,$1::int) n`, tc.existing)
+			require.NoError(t, err)
+			filter := usagedb.UsageFilter{Timezone: "UTC"}
+			_, err = store.usageCache.GetDailyUsage(ctx, filter)
+			require.NoError(t, err)
+			require.NoError(t, store.usageCache.LoadReadiness(ctx))
+			store.usageCache.DeferWork()
+			probe.takeExtracted()
+			release := store.usageCache.HoldWarm()
+			t.Cleanup(release)
+			_, err = store.pg.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,started_at)
+SELECT 'batch-' || n,'project','test-machine','codex','2026-12-01'
+FROM generate_series(1,$1::int) n`, tc.count)
+			require.NoError(t, err)
+			_, err = store.pg.ExecContext(ctx, `INSERT INTO usage_events(session_id,source,model,output_tokens,occurred_at,dedup_key)
+SELECT id,'provider','paid-a',10,'2026-12-01','event' FROM sessions WHERE id LIKE 'batch-%'`)
+			require.NoError(t, err)
+			if tc.from != "" {
+				filter.From, filter.To = tc.from, "2026-12-31"
+			}
+			got, err := store.usageCache.GetDailyUsage(ctx, filter)
+			if tc.deferRead {
+				require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
+				require.Empty(t, probe.takeExtracted())
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, probe.takeExtracted(), tc.count)
+			require.Equal(t, 1250+10*tc.count, got.Totals.OutputTokens)
+			requireCachedUsageMatchesDirect(t, store, filter)
+		})
+	}
+}
+
+func TestPGUsageCacheRefreshCountsMessagesAndEvents(t *testing.T) {
+	t.Parallel()
+	_, _, store, _ := keptUsageFixture(t)
+	ctx := t.Context()
+	_, err := store.pg.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,started_at)
+VALUES ('mixed','project','test-machine','codex','2026-12-01')`)
+	require.NoError(t, err)
+	_, err = store.pg.ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content)
+VALUES ('mixed',0,'assistant','')`)
+	require.NoError(t, err)
+	_, err = store.pg.ExecContext(ctx, `INSERT INTO usage_events(session_id,source,model,output_tokens,occurred_at,dedup_key)
+SELECT 'mixed','provider','paid-a',10,'2026-12-01',n::text FROM generate_series(1,3) n`)
+	require.NoError(t, err)
+	source := &pgUsageCacheSource{Store: store}
+	for limit := 2; limit <= 4; limit++ {
+		fits, err := source.UsageRefreshFits(ctx, []string{"mixed"}, limit)
+		require.NoError(t, err)
+		assert.Equal(t, limit == 4, fits)
+	}
+}

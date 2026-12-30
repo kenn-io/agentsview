@@ -1176,9 +1176,12 @@ establish global journal coverage; later covered reads replay changed sessions
 and missing installs. On SQLite, the first build and repricing can take longer
 than warm reads. Native PostgreSQL serves its direct read instead whenever the
 cache lacks current coverage for the timezone, the catalog or account generation
-changed, or more than 64 sessions changed. A background worker then reads all
-history in that timezone to rebuild the cache and claim coverage; see
-[Usage cache backfill](background-work.md#usage-cache-backfill). Cache format 24
+changed, or the refresh exceeds the limits below. A read normally refreshes up
+to 64 changed or missing sessions. For ranges without a start date or spanning
+at least one year, it can refresh up to 2,048 sessions if they represent at most
+a quarter of live sessions and contain at most 200,000 messages and usage events
+combined. A [background worker](background-work.md#usage-cache-backfill) handles
+larger updates and claims coverage for the timezone. Cache format 24
 converts SQLite caches from cache formats 21 through 23 and keeps their facts.
 Formats 21 and 22 rebuild daily rollups once; format 23 keeps them. Older
 formats and corrupt or incompatible caches rebuild. A copy failure leaves the
