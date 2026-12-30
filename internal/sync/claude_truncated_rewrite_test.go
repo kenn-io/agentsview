@@ -452,15 +452,20 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 
 func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testing.T) {
 	t.Parallel()
-	checkTruncatedClaudeToolHistory(t, config.ArchiveContentTranscripts, 0)
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentTranscripts, 0, 0)
 }
 
 func TestClaudeTruncatedRewritePreservesExpiredArchiveWithToolCalls(t *testing.T) {
 	t.Parallel()
-	checkTruncatedClaudeToolHistory(t, config.ArchiveContentFull, 30)
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentFull, 30, 30)
 }
 
-func checkTruncatedClaudeToolHistory(t *testing.T, policy config.ArchiveContent, days int) {
+func TestClaudeTruncatedRewriteAfterDisablingRetention(t *testing.T) {
+	t.Parallel()
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentFull, 30, 0)
+}
+
+func checkTruncatedClaudeToolHistory(t *testing.T, policy config.ArchiveContent, days, rewriteDays int) {
 	t.Helper()
 	env := syncenv.SetupAgent(t, parser.AgentClaude)
 	env.DB.SetArchiveContent(policy)
@@ -486,6 +491,7 @@ func checkTruncatedClaudeToolHistory(t *testing.T, policy config.ArchiveContent,
 	}
 	assert.Equal(t, "later reply kept", msgs[3].Content)
 
+	env.DB.ToolPayloadRetentionDays = rewriteDays
 	// Truncated rewrite cuts off after the tool turn; redacted stored prefix
 	// must still match the freshly parsed unredacted prefix.
 	cut := 3

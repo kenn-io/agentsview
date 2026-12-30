@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
@@ -145,7 +146,7 @@ func TestToolPayloadRetentionSuccessiveCutoffs(t *testing.T) {
 	coretest.InsertMessages(t, d.DB, db.Message{
 		SessionID: "s", Role: "assistant", Timestamp: "2021-01-01T00:00:00Z", Content: prose + "\n$ echo test", HasToolUse: true,
 		ToolCalls: []db.ToolCall{
-			{ToolName: "Read", Category: "Read", ToolUseID: "read", InputJSON: `{"file_path":"/example/file"}`},
+			{ToolName: "Read", Category: "Read", ToolUseID: "read", FilePath: "/example/file", InputJSON: `{"file_path":"/example/file"}`},
 			{ToolName: "Bash", Category: "Bash", ToolUseID: "bash", InputJSON: `{"command":"echo test"}`},
 		},
 	}, db.Message{SessionID: "s", Ordinal: 1, Role: "tool", Timestamp: "2021-02-01T00:00:00Z", Content: "later output"})
@@ -159,6 +160,14 @@ func TestToolPayloadRetentionSuccessiveCutoffs(t *testing.T) {
 		require.Len(t, messages, 2)
 		assert.Equal(t, prose, messages[0].Content)
 	}
+	rebuilt := testDB(t)
+	rebuilt.SetArchiveContent(config.ArchiveContentTranscripts)
+	_, err := rebuilt.CopyOrphanedDataFrom(ctx, d.Path())
+	require.NoError(t, err)
+	messages, err := rebuilt.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, prose, messages[0].Content)
 }
 
 func TestToolPayloadRetentionPages(t *testing.T) {

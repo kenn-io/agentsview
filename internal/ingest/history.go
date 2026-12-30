@@ -752,6 +752,12 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if usageOnly {
 		return true
 	}
+	// A longer or disabled retention window cannot restore expired inputs.
+	// Compare the same transcript projection for this matching tool turn.
+	if cur.Content != prev.Content && len(prev.ToolCalls) > 0 &&
+		!slices.ContainsFunc(prev.ToolCalls, func(c db.ToolCall) bool { return c.InputJSON != "" }) {
+		cur.Content, _ = db.RedactToolUseRenderings(cur.Content, cur.ToolCalls)
+	}
 	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
 		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
 }

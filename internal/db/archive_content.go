@@ -302,14 +302,14 @@ func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 		if len(stored[i].ToolCalls) == 0 {
 			continue
 		}
-		if redacted, changed := redactToolUseRenderings(
+		if redacted, changed := RedactToolUseRenderings(
 			stored[i].Content, stored[i].ToolCalls,
 		); changed {
 			stored[i].Content = redacted
 			stored[i].ContentLength = len(redacted)
 		}
 		if stored[i].DialogueText != nil {
-			if redacted, changed := redactToolUseRenderings(
+			if redacted, changed := RedactToolUseRenderings(
 				*stored[i].DialogueText, stored[i].ToolCalls,
 			); changed {
 				stored[i].DialogueText = &redacted
@@ -347,11 +347,11 @@ func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 	return stored
 }
 
-// redactToolUseRenderings rewrites the tool call summaries that parsers
+// RedactToolUseRenderings rewrites the tool call summaries that parsers
 // inline into assistant text so they keep the tool label and target path but
 // lose every other argument. Only exact renderings are replaced; the rest of
 // the message stays as written.
-func redactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
+func RedactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 	var pairs []parser.ToolUseRenderingPair
 	for _, call := range calls {
 		full, redacted := ToolUseRenderingToReplace(content, call)
@@ -1025,7 +1025,7 @@ func redactStoredToolUseRenderingsTx(
 ) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
-		       COALESCE(tc.input_json, '')
+		       COALESCE(tc.input_json, ''), COALESCE(tc.file_path, '')
 		  FROM messages m
 		  JOIN tool_calls tc ON tc.message_id = m.id
 		 WHERE `+where+`
@@ -1050,7 +1050,7 @@ func redactStoredToolUseRenderingsTx(
 		var dialogue sql.NullString
 		var call ToolCall
 		if err := rows.Scan(
-			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON,
+			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.FilePath,
 		); err != nil {
 			rows.Close()
 			return fmt.Errorf("scanning copied tool rendering: %w", err)
@@ -1068,11 +1068,11 @@ func redactStoredToolUseRenderingsTx(
 	rows.Close()
 	for _, entry := range entries {
 		content := redactCopiedUnrecoverableToolRenderings(entry.content, entry.calls)
-		redacted, _ := redactToolUseRenderings(content, entry.calls)
+		redacted, _ := RedactToolUseRenderings(content, entry.calls)
 		dialogue := entry.dialogue
 		if dialogue.Valid {
 			dialogue.String = redactCopiedUnrecoverableToolRenderings(dialogue.String, entry.calls)
-			dialogue.String, _ = redactToolUseRenderings(dialogue.String, entry.calls)
+			dialogue.String, _ = RedactToolUseRenderings(dialogue.String, entry.calls)
 		}
 		if redacted == entry.content && dialogue == entry.dialogue {
 			continue
@@ -1109,6 +1109,12 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 	for _, call := range calls {
 		if call.Category == "Read" {
 			known = append(known, knownRendering{full: "[Read: ]", complete: true})
+		}
+		// Expiry removes the input but keeps the path. Only an exact match
+		// establishes where the projected header ends and prose resumes.
+		if call.InputJSON == "" && call.FilePath != "" {
+			header := "[" + call.Category + ": " + call.FilePath + "]"
+			known = append(known, knownRendering{full: header, complete: true})
 		}
 		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full != "" {
