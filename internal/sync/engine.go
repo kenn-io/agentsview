@@ -6298,6 +6298,11 @@ func (e *Engine) syncAllLocked(
 	defer func() { stats.recordS3ListingErrors(listings()) }()
 	e.refreshSourceIdentities(ctx)
 
+	startup := ctx.Value(startupReconciliationKey{}) == true
+	var lastStarted time.Time
+	if startup && writeMode != sessionwrite.ModeBulk {
+		lastStarted = e.LastSyncStartedAt(ctx)
+	}
 	if recordSyncState {
 		e.recordSyncStarted(ctx)
 	}
@@ -6504,7 +6509,6 @@ func (e *Engine) syncAllLocked(
 	// Batched writes bypass the pass gate. Keep the daemon's startup pass
 	// interruptible so live watcher changes can take the lock between files.
 	fullPass := since.IsZero() && scope == nil
-	startup := ctx.Value(startupReconciliationKey{}) == true
 	if writeMode == sessionwrite.ModeDefault &&
 		((pendingUpgrade && (!startup || e.workerRetryHandoff)) || (fullPass && (e.soleArchiveWriter.Load() || e.files.ForceFullParse))) {
 		writeMode = sessionwrite.ModeBatched
@@ -6521,6 +6525,17 @@ func (e *Engine) syncAllLocked(
 	} else if pendingUpgrade {
 		options.afterWrite = func() { e.emit("sessions") }
 		options.flushOnNoWrite = true
+	} else if !lastStarted.IsZero() {
+		SortDiscoveredFilesByMtime(ctx, all)
+		for _, file := range all {
+			if discoveredFileOrderingMtime(ctx, file) < lastStarted.UnixNano() {
+				break
+			}
+			if options.recent == nil {
+				options.recent = make(map[firstImportSource]struct{})
+			}
+			options.recent[firstImportSource{file.Agent, file.Path}] = struct{}{}
+		}
 	}
 	ctx = e.withPassGate(ctx, writeMode)
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
@@ -8144,6 +8159,7 @@ func (e *Engine) pendingBatchLimit(ctx context.Context) int {
 }
 
 type collectAndBatchOptions struct {
+	recent              map[firstImportSource]struct{}
 	observeResult       func(FileResult)
 	afterWrite          func()
 	flushOnNoWrite      bool
@@ -8736,6 +8752,19 @@ func (e *Engine) collectAndBatchWithOptions(
 			r.ReleaseAll()
 			DrainFileResults(results, total-i-1)
 			goto flush
+		}
+		// Workers finish out of order. The result after the last recent
+		// file is the first point where all recent writes can be flushed.
+		if options.recent != nil {
+			if len(options.recent) == 0 {
+				flushPending()
+				if stats.hasSessionChanges() {
+					e.emit("startup")
+				}
+				options.recent = nil
+			} else {
+				delete(options.recent, firstImportSource{r.agent, r.Path})
+			}
 		}
 		// Publish the first partial batch promptly, then limit refreshes while scanning unchanged sources.
 		if options.flushOnNoWrite && len(pending) > 0 && (scannedSinceFlush >= firstImportWaveSize || (stats.Synced == 0 && (r.Err != nil || r.Skip || (len(r.Results) == 0 && r.Incremental == nil)))) {
