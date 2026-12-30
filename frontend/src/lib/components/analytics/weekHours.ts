@@ -30,6 +30,27 @@ export function weekHourBlock(a: GridPoint, b: GridPoint): Set<number> {
   return block;
 }
 
+/** Whether a non-empty selection holds only whole days. */
+export function isWholeDays(selected: ReadonlySet<number>): boolean {
+  return (
+    selected.size > 0 &&
+    [...selected].every((hour) => {
+      const day = Math.floor(hour / 24) * 24;
+      return Array.from({ length: 24 }, (_, h) => day + h).every((h) => selected.has(h));
+    })
+  );
+}
+
+/** Whether a non-empty selection holds only hours selected on every day. */
+export function isWholeHours(selected: ReadonlySet<number>): boolean {
+  return (
+    selected.size > 0 &&
+    [...selected].every((hour) =>
+      WEEK_ROWS.every(({ dow }) => selected.has(dow * 24 + (hour % 24))),
+    )
+  );
+}
+
 /** Inclusive runs of consecutive numbers in an ascending list. */
 function runs(values: number[]): [number, number][] {
   const out: [number, number][] = [];

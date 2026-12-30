@@ -96,7 +96,8 @@ part of WCAG, so review new controls with a keyboard and a screen reader too.
 - **Analytics, Usage, Activity, Quality:** rows that filter or open something
   are buttons. Charts expose their numbers as accessible names or a
   screen-reader table, the hour-of-week heatmap is a roving-tabindex grid where
-  Shift with the arrow keys selects a block, and selection controls have
+  Shift with the arrow keys selects a block, and its 24px day and hour labels
+  together pick one hour where cells are narrower, and selection controls have
   keyboard equivalents.
 - **Settings, Data, Recent edits, Pinned, Trash, Recall, Friction:** standard
   forms and tables, named by their headings.

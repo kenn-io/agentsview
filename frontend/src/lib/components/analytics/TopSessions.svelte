@@ -186,14 +186,6 @@
     flex-direction: column;
   }
 
-  /* Room for ten sessions, so a selection with fewer does not shrink the row
-     this panel shares with the activity charts. */
-  @media (min-width: 761px) {
-    .top-sessions-container {
-      min-height: 440px;
-    }
-  }
-
   .top-header {
     display: flex;
     align-items: center;

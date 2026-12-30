@@ -3,8 +3,8 @@
     | { kind: "bars" }
     | { kind: "rows" }
     | { kind: "tiles" }
-    /** A seven-row grid. `left` and `top` leave room for its labels. */
-    | { kind: "cells"; columns: number; left: number; top: number; width?: number };
+    /** A seven-row grid. `left`, `top`, and `bottom` leave room for its labels. */
+    | { kind: "cells"; columns: number; left: number; top: number; bottom?: number; width?: number };
 </script>
 
 <script lang="ts">
@@ -31,7 +31,7 @@
     <div
       class="cell-grid"
       style:width={shape.width ? `${shape.width}px` : undefined}
-      style:padding="{shape.top}px 4px 4px {shape.left}px"
+      style:padding="{shape.top}px 4px {shape.bottom ?? 4}px {shape.left}px"
       style:grid-template-columns="repeat({shape.columns}, 1fr)"
     >
       {#each { length: shape.columns * 7 } as _, i (i)}<span class="block"></span>{/each}

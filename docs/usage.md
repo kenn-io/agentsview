@@ -203,7 +203,8 @@ This 7x24 grid shows when you use agents most. Rows represent days of the week,
 columns represent hours, and color intensity reflects message volume.
 
 Drag across cells to filter the dashboard to those hours. Drag across day or
-hour labels to select whole days or hours. Hold `Ctrl` or `Cmd` while you select
+hour labels to select whole days or hours. Select a day label and then an hour
+label, in either order, to pick the hour where they cross. Hold `Ctrl` or `Cmd` while you select
 to add or remove a block. Select the same block again to clear the filter. From
 the keyboard, hold `Shift` with the arrow keys to select a block and press `Esc`
 to clear it.

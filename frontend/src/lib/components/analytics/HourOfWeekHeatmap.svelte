@@ -2,7 +2,15 @@
   import { formatCount } from "../../utils/format.js";
   import { Chart, Layer, Rect, Text } from "layerchart";
   import { analytics } from "../../stores/analytics.svelte.js";
-  import { WEEK_ROWS, weekHour, weekHourBlock, weekHoursLabel, type GridPoint } from "./weekHours.js";
+  import {
+    isWholeDays,
+    isWholeHours,
+    WEEK_ROWS,
+    weekHour,
+    weekHourBlock,
+    weekHoursLabel,
+    type GridPoint,
+  } from "./weekHours.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { m } from "../../i18n/index.js";
   import {
@@ -12,10 +20,11 @@
   } from "./heatmapRamp.js";
 
   const CELL_GAP = 2;
-  const CELL_HEIGHT = 17;
+  // Rows and label strips are 24px, the smallest pointer target we allow.
+  const CELL_HEIGHT = 22;
   const ROW_STEP = CELL_HEIGHT + CELL_GAP;
   const ROW_LABEL_WIDTH = 29;
-  const COL_LABEL_HEIGHT = 18;
+  const COL_LABEL_HEIGHT = 24;
   const FALLBACK_WIDTH = 480;
 
   let chartEl = $state<HTMLDivElement>();
@@ -36,9 +45,18 @@
   const draftBlock = $derived.by(() => {
     if (!draft) return null;
     const { zone, from, to } = draft;
-    if (zone === "day") return weekHourBlock({ row: from.row, hour: 0 }, { row: to.row, hour: 23 });
-    if (zone === "hour") return weekHourBlock({ row: 0, hour: from.hour }, { row: 6, hour: to.hour });
-    return weekHourBlock(from, to);
+    if (zone === "cell") return weekHourBlock(from, to);
+    const block =
+      zone === "day"
+        ? weekHourBlock({ row: from.row, hour: 0 }, { row: to.row, hour: 23 })
+        : weekHourBlock({ row: 0, hour: from.hour }, { row: 6, hour: to.hour });
+    // A day label then an hour label, in either order, picks where they cross.
+    // It is the full-size way to pick one hour: cells can be narrower than 24px.
+    const current = analytics.selectedWeekHours;
+    const crosses = zone === "day" ? isWholeHours(current) : isWholeDays(current);
+    return crosses && !draft.add
+      ? new Set([...block].filter((hour) => current.has(hour)))
+      : block;
   });
 
   const selection = $derived.by<ReadonlySet<number>>(() => {
@@ -107,7 +125,7 @@
     Math.max((chartWidth - ROW_LABEL_WIDTH - 4) / 24, 1),
   );
   const cellWidth = $derived(Math.max(cellStep - CELL_GAP, 1));
-  const svgHeight = COL_LABEL_HEIGHT + 7 * ROW_STEP + 4;
+  const svgHeight = COL_LABEL_HEIGHT + 7 * ROW_STEP + COL_LABEL_HEIGHT;
 
   function showCellTooltip(
     target: EventTarget | null,
@@ -148,6 +166,15 @@
     commitDraft();
   }
 
+  // Even hours are labeled above the grid and odd hours below it, so each label
+  // is two columns wide. A press picks the nearest label. Once a drag leaves
+  // that label, it follows the columns.
+  function labelHour(column: number, below: boolean): number {
+    const first = below ? 1 : 0;
+    const nearest = Math.round((column - 0.5 - first) / 2) * 2 + first;
+    return Math.min(22 + first, Math.max(first, nearest));
+  }
+
   function locate(event: PointerEvent): { zone: Zone | null; point: GridPoint } {
     const rect = chartEl!.getBoundingClientRect();
     // The app's zoom setting scales the rendered size but not chart units.
@@ -155,10 +182,16 @@
     const x = (event.clientX - rect.left) / scale - ROW_LABEL_WIDTH;
     const y = (event.clientY - rect.top) / scale - COL_LABEL_HEIGHT;
     const clamp = (value: number, max: number) => Math.min(max, Math.max(0, Math.floor(value)));
-    return {
-      zone: x >= 0 && y >= 0 ? "cell" : y >= 0 ? "day" : x >= 0 ? "hour" : null,
-      point: { row: clamp(y / ROW_STEP, 6), hour: clamp(x / cellStep, 23) },
-    };
+    const inRows = y >= 0 && y < 7 * ROW_STEP;
+    const zone = x >= 0 ? (inRows ? "cell" : "hour") : inRows ? "day" : null;
+    const point = { row: clamp(y / ROW_STEP, 6), hour: clamp(x / cellStep, 23) };
+    const pressed = draft?.zone === "hour" ? draft.from.hour : null;
+    if (pressed !== null) {
+      if (Math.abs(x / cellStep - 0.5 - pressed) <= 1) point.hour = pressed;
+    } else if (zone === "hour" && !draft) {
+      point.hour = labelHour(x / cellStep, y >= 0);
+    }
+    return { zone, point };
   }
 
   function handlePointerDown(event: PointerEvent) {
@@ -286,7 +319,7 @@
     pending={analytics.querying.hourOfWeek}
     error={analytics.errors.hourOfWeek}
     onRetry={() => analytics.fetchHourOfWeek()}
-    skeleton={{ kind: "cells", columns: 24, left: ROW_LABEL_WIDTH, top: COL_LABEL_HEIGHT }}
+    skeleton={{ kind: "cells", columns: 24, left: ROW_LABEL_WIDTH, top: COL_LABEL_HEIGHT, bottom: COL_LABEL_HEIGHT }}
     height={svgHeight}
   />
   {#if grid}
@@ -309,11 +342,11 @@
         padding={0}
       >
         <Layer class="how-svg">
-          {#each [0, 3, 6, 9, 12, 15, 18, 21] as hour}
+          {#each { length: 24 } as _, hour}
             <Text
               value={hour}
               x={hour * cellStep + ROW_LABEL_WIDTH + cellWidth / 2}
-              y={COL_LABEL_HEIGHT - 4}
+              y={hour % 2 === 0 ? COL_LABEL_HEIGHT - 7 : svgHeight - 8}
               class={`hour-label${WEEK_ROWS.every((_, row) => selection.has(weekHour(row, hour))) ? " active-label" : ""}`}
               textAnchor="middle"
               aria-hidden="true"
@@ -324,7 +357,7 @@
             <Text
               value={row.day}
               x={ROW_LABEL_WIDTH - 4}
-              y={rowIdx * ROW_STEP + COL_LABEL_HEIGHT + CELL_HEIGHT - 2}
+              y={rowIdx * ROW_STEP + COL_LABEL_HEIGHT + CELL_HEIGHT - 7}
               class={`day-label${row.hours.every((cell) => selection.has(weekHour(rowIdx, cell.hour))) ? " active-label" : ""}`}
               textAnchor="end"
               aria-hidden="true"

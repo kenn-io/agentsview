@@ -141,11 +141,11 @@ describe("HourOfWeekHeatmap", () => {
     unmount(component);
   });
 
-  // At the 480px fallback width: 29px of row labels, then 24 columns; an 18px
-  // header, then 19px rows.
+  // At the 480px fallback width: 29px of row labels, then 24 columns; 24px of
+  // even hour labels, seven 24px rows, then 24px of odd hour labels.
   const at = (row: number, hour: number) => ({
     clientX: hour < 0 ? 10 : 29 + (hour + 0.5) * ((480 - 29 - 4) / 24),
-    clientY: row < 0 ? 5 : 18 + (row + 0.5) * 19,
+    clientY: 24 + (row + 0.5) * 24,
   });
 
   async function drag(
@@ -204,8 +204,29 @@ describe("HourOfWeekHeatmap", () => {
     await drag([0, 0], [0, 23], { add: true });
     expect(selected()).toEqual(Array.from({ length: 24 }, (_, i) => 120 + i));
 
-    await drag([-1, 9], [-1, 10]);
-    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24 + 9, d * 24 + 10]));
+    analytics.selectedWeekHours = new Set();
+    await drag([7, 9], [7, 12]);
+    expect(selected()).toEqual(
+      [0, 1, 2, 3, 4, 5, 6].flatMap((d) => [9, 10, 11, 12].map((h) => d * 24 + h)),
+    );
+    unmount(component);
+  });
+
+  it("picks one hour from a day label and an hour label, in either order", async () => {
+    const component = mountWithData();
+    await tick();
+    stubFetches();
+
+    // Tuesday, then the odd label nearest to column 8.6.
+    await drag([2, -1], [2, -1]);
+    await drag([7, 8.6], [7, 8.6]);
+    expect(selected()).toEqual([24 + 9]);
+
+    // An hour label replaces a single hour; a day label then crosses it.
+    await drag([-1, 10.9], [-1, 10.9]);
+    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => d * 24 + 10));
+    await drag([2, -1], [2, -1]);
+    expect(selected()).toEqual([24 + 10]);
     unmount(component);
   });
 
