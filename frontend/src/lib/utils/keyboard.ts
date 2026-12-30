@@ -61,7 +61,14 @@ function handleEscape(): void {
     inSessionSearch.close();
     return;
   }
-  if (sessions.activeSessionId && !isInputFocused()) {
+  if (isInputFocused()) return;
+  // Same as Cancel in the session list's batch toolbar, which only the
+  // sessions page shows.
+  if (sessions.selectMode && router.route === "sessions") {
+    sessions.toggleSelectMode();
+    return;
+  }
+  if (sessions.activeSessionId) {
     sessions.deselectSession();
   }
 }
@@ -301,6 +308,8 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
   // preventDefault; that layer, not the session, is what this press closes.
   function escapeHandler(e: KeyboardEvent) {
     if (e.key !== "Escape" || ignoreShortcut(e)) return;
+    // A held key's repeats belong to the press that closed the first layer.
+    if (e.repeat) return;
     handleEscape();
   }
 
