@@ -1458,7 +1458,7 @@ const SearchRebuildReason = "AgentsView is rebuilding its search index, which ca
 
 // ErrSearchRebuilding means search will work again once the pending index
 // rebuild finishes.
-var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes")
+var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Search will work again when it finishes")
 
 // FTSUnavailableError returns the rebuild reason when a pending repair blocks search.
 func (store *Searcher) FTSUnavailableError(fallback error) error {
