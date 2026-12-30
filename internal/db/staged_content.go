@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -141,30 +140,6 @@ func writeStagedDigestInt(h interface{ Write([]byte) (int, error) }, value int64
 	var encoded [8]byte
 	binary.LittleEndian.PutUint64(encoded[:], uint64(value))
 	_, _ = h.Write(encoded[:])
-}
-
-// stagedSessionHasStoredMessagesTx reports whether sessionID already has any
-// stored message rows. tool_calls and tool_result_events are always inserted
-// alongside the message they belong to, so a session with no message rows
-// can never have any content stagedSessionContentDigestTx would find either.
-// A cold staged import can use this to skip both full-table digest scans
-// entirely instead of proving byte-for-byte equality against nothing.
-func stagedSessionHasStoredMessagesTx(ctx context.Context,
-	tx *sql.Tx, sessionID string,
-) (bool, error) {
-	var exists int
-	err := tx.QueryRowContext(ctx,
-		`SELECT 1 FROM messages WHERE session_id = ? LIMIT 1`, sessionID,
-	).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf(
-			"checking existing staged content for %s: %w", sessionID, err,
-		)
-	}
-	return true, nil
 }
 
 // stagedSessionContentDigestTx hashes every parser-owned transcript field while
@@ -474,17 +449,17 @@ func (db *DB) replaceSessionContentStaged(
 	if err != nil {
 		return err
 	}
-	hadStoredContent, err := stagedSessionHasStoredMessagesTx(ctx, tx, sessionID)
-	if err != nil {
-		return err
+	var storedCount int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, sessionID).Scan(&storedCount); err != nil {
+		return fmt.Errorf("counting stored messages for %s: %w", sessionID, err)
 	}
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	// Cold imports have nothing to compare. For a retry, use the same
-	// inserts without firing archive triggers or rebuilding indexes.
+	// A different message count proves the transcript changed without
+	// reading either copy of its tool output.
 	contentUnchanged := false
-	if hadStoredContent {
+	if storedCount > 0 && storedCount == len(msgs) {
 		before, err := stagedSessionContentDigestTx(ctx, tx, sessionID)
 		if err != nil {
 			return fmt.Errorf("fingerprinting stored staged content: %w", err)
@@ -523,7 +498,7 @@ func (db *DB) replaceSessionContentStaged(
 	if err != nil {
 		return err
 	}
-	if hadStoredContent && active {
+	if storedCount > 0 && active {
 		if stored, err = sessionMessageRowsTx(ctx, tx, sessionID); err != nil {
 			return err
 		}

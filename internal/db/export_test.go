@@ -74,7 +74,6 @@ var (
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
 	SqliteMemoryUsedForTest                             = sqliteMemoryUsed
 	StagedSessionContentDigestTxForTest                 = stagedSessionContentDigestTx
-	StagedSessionHasStoredMessagesTxForTest             = stagedSessionHasStoredMessagesTx
 	SubstringBuildSchemaForTest                         = substringBuildSchema
 	TermsTrigramSafeForTest                             = termsTrigramSafe
 	TranscriptMessagesGainSourceIDsForTest              = transcriptMessagesGainSourceIDs
