@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db/searchdb"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -499,7 +500,9 @@ func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
 		var requests []string
 		client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
 			body, err := io.ReadAll(r.Body)
-			require.NoError(t, err)
+			if !assert.NoError(t, err) {
+				return
+			}
 			requests = append(requests, string(body))
 			if battery {
 				time.Sleep(2 * time.Second)
