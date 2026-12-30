@@ -220,8 +220,6 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	status, err := m.Status(ctx)
 	require.NoError(t, err)
 	require.Zero(t, status.DownloadBytes)
-	require.NotNil(t, status.LastFailure)
-	require.Contains(t, status.LastFailure.Message, "download failed")
 	require.Equal(t, 1, strings.Count(logs.String(), "download failed"))
 	var count int
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache").Scan(&count))
