@@ -1184,7 +1184,7 @@ func TestGenerateExportMarkdown_RendersCodeInToolResult(t *testing.T) {
 			return
 		}
 	}
-	t.Fatalf("Markdown hid the tool result's code block: %s", out)
+	require.Fail(t, "Markdown hid the tool result's code block", "%s", out)
 }
 
 func TestGenerateExportMarkdown_FenceInToolResult(t *testing.T) {
