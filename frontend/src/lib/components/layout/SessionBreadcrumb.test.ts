@@ -441,11 +441,12 @@ describe("SessionBreadcrumb", () => {
     expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
   });
 
-  it("keeps a rejected rename for retry", async () => {
+  it("keeps a rejected rename for retry and returns focus once it is saved", async () => {
+    let finishSave = () => {};
     const rename = vi
       .spyOn(sessions, "renameSession")
       .mockRejectedValueOnce(new Error("retry shortly"))
-      .mockResolvedValueOnce(undefined);
+      .mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
     onTestFinished(() => rename.mockRestore());
     mount(SessionBreadcrumb, {
       target: document.body,
@@ -462,9 +463,13 @@ describe("SessionBreadcrumb", () => {
       .querySelector<HTMLInputElement>(".kit-inline-rename input")!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
-    await tick();
     expect(rename).toHaveBeenLastCalledWith("run:123456789abcdef", "My new name");
-    await vi.waitFor(() => expect(document.querySelector(".kit-inline-rename input")).toBeNull());
+    expect(document.querySelector(".kit-inline-rename input")).not.toBeNull();
+    finishSave();
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector(".actions-btn")),
+    );
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
   });
   it("does not save the prefilled title when Rename loses focus unchanged", async () => {
     const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);

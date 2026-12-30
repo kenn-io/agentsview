@@ -438,11 +438,12 @@ describe("SessionItem identity", () => {
     expect(document.querySelector(popup)).toBe(open);
   });
 
-  it("keeps a rejected rename for retry", async () => {
+  it("keeps a rejected rename for retry and returns focus once it is saved", async () => {
+    let finishSave = () => {};
     const rename = vi
       .spyOn(sessions, "renameSession")
       .mockRejectedValueOnce(new Error("retry shortly"))
-      .mockResolvedValueOnce(undefined);
+      .mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
     onTestFinished(() => rename.mockRestore());
     mountSession();
     document
@@ -464,9 +465,13 @@ describe("SessionItem identity", () => {
       .querySelector<HTMLInputElement>(".kit-inline-rename input")!
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
-    await tick();
     expect(rename).toHaveBeenLastCalledWith("session", "My new name");
-    await vi.waitFor(() => expect(document.querySelector(".kit-inline-rename input")).toBeNull());
+    expect(document.querySelector(".kit-inline-rename input")).not.toBeNull();
+    finishSave();
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector(".session-info-link")),
+    );
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
   });
   it("uses the singular for one message", () => {
     mountSession({ id: "count-one", user_message_count: 1 });
