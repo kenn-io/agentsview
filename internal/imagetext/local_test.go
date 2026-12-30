@@ -47,12 +47,12 @@ func testReader(t *testing.T, url, model string) *LocalReader {
 	r.install = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		dir, err := embedlocal.DefaultDir()
 		require.NoError(t, err)
-		require.Equal(t, filepath.Join(dir, "ocr"), opts.DataDir)
+		require.Equal(t, filepath.Join(dir, "ocr-v2"), opts.DataDir)
 		require.Equal(t, model, opts.Model)
 		ok, err := opts.Confirm(ctx, 1_400_000_000)
 		require.NoError(t, err)
 		require.True(t, ok)
-		return embedlocal.Installation{DataDir: t.TempDir(), Executable: "reader"}, nil
+		return embedlocal.Installation{DataDir: opts.DataDir, Executable: "reader"}, nil
 	}
 	r.endpoint = func(ctx context.Context, opts embedlocal.Options) (string, error) {
 		require.Equal(t, model, opts.Model)

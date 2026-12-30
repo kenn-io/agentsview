@@ -77,13 +77,14 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 		return ocr.Result{}, &ocr.ProviderError{Kind: ocr.ErrorInvalidInput, Cause: embedmodel.ErrUnsupportedContent}
 	}
 	// Give OCR its own server so long reads don't block meaning search.
+	// The old "ocr" directory can still host a GLM-only server after an upgrade.
 	if r.installed == nil {
 		dir, err := embedlocal.DefaultDir()
 		if err != nil {
 			return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "install", err)
 		}
 		installed, err := r.install(ctx, embedlocal.InstallOptions{
-			DataDir: filepath.Join(dir, "ocr"), Model: r.model,
+			DataDir: filepath.Join(dir, "ocr-v2"), Model: r.model,
 			Confirm: func(_ context.Context, size int64) (bool, error) {
 				message := fmt.Sprintf("image text: downloading about %d MB for local OCR", size/1_000_000)
 				if !r.logged[message] {
