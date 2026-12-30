@@ -610,7 +610,6 @@ func TestSettleUnaffectedSource(t *testing.T) {
 		{"affected", v - 2, v - 2, v - 2, false},
 		{"retry", v - 2, v - 1, v - 1, false},
 		{"earlier failure", v - 2, v - 3, v - 3, false},
-		{"one version behind", v - 1, v - 1, v - 1, false},
 		{"provider wide", v - 3, v - 3, v - 3, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

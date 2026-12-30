@@ -206,7 +206,6 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	290: {}, // Reserved for the retry marker. No parser shipped at 290.
 	291: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	292: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
-	293: {}, // Reserve 292 for retries so upgrades from 291 can check Codex transcripts selectively.
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -598,13 +597,17 @@ func AdvanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 				return fmt.Errorf("recording pending scoped upgrade: %w", err)
 			}
 		}
-		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly); err != nil {
+		// One version back, unchecked rows would be indistinguishable from retries.
+		deferChecks := conditioned && current < target-1
+		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly, deferChecks); err != nil {
 			return err
 		}
-		if conditioned {
+		if deferChecks {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO stats(key, value) VALUES (?, ?)", scopedUpgradeFromKey, current); err != nil {
 				return err
 			}
+		}
+		if conditioned {
 			if err := invalidateStaleSkippedFiles(ctx, tx, target); err != nil {
 				return err
 			}
@@ -646,9 +649,9 @@ func invalidateStaleSkippedFiles(ctx context.Context, tx *sql.Tx, target int) er
 }
 
 // affectedSessions returns a WHERE predicate for rows that still need a parse.
-// At open, defer conditions for individual files until sync visits their path.
+// When deferring checks, leave individual files for sync.
 // Shared databases have only member rows, so settle those at open.
-func affectedSessions(current, target int, usageOnly, atOpen bool) (string, []any) {
+func affectedSessions(current, target int, usageOnly, deferChecks bool) (string, []any) {
 	var args []any
 	var affected []string
 	for version := current + 1; version <= target; version++ {
@@ -665,7 +668,7 @@ func affectedSessions(current, target int, usageOnly, atOpen bool) (string, []an
 		args = append(args, values...)
 		clause := "agent IN " + ph
 		if condition, ok := DataVersionSessionScopes[version]; ok {
-			if atOpen {
+			if deferChecks {
 				condition = "CASE WHEN instr(file_path, '#') > 0 AND agentsview_virtual_member(agent, file_path) THEN (" + condition + ") ELSE 1 END"
 			}
 			clause += " AND COALESCE((" + condition + "), 0)"
@@ -678,8 +681,8 @@ func affectedSessions(current, target int, usageOnly, atOpen bool) (string, []an
 	return strings.Join(affected, " OR "), args
 }
 
-func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int, usageOnly bool) error {
-	affected, args := affectedSessions(current, target, usageOnly, true)
+func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int, usageOnly, deferChecks bool) error {
+	affected, args := affectedSessions(current, target, usageOnly, deferChecks)
 	query := `UPDATE sessions SET data_version = ? WHERE data_version >= ? AND data_version < ? AND NOT (` + affected + ")"
 	if _, err := tx.ExecContext(ctx, query, append([]any{target, current, target}, args...)...); err != nil {
 		return fmt.Errorf("advancing unaffected parser versions: %w", err)
@@ -693,7 +696,7 @@ const uncheckedVersionBounds = "data_version >= ? AND data_version < ?"
 // Rows below the original version and at DataVersion-1 are retries, not candidates.
 func (db *DB) SettleUnaffectedSource(ctx context.Context, provider parser.AgentType, path string) (bool, error) {
 	from := int(db.scopedUpgradeFrom.Load())
-	if from == 0 || from >= DataVersion-1 {
+	if from == 0 {
 		return false, nil
 	}
 	usageOnly := db.UsageOnlyStorage()
