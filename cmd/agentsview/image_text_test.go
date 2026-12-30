@@ -57,18 +57,15 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 			d.SetArchiveContent(tc.databaseContent)
 			cfg := config.Config{ArchiveContent: tc.configContent, ImageText: config.ImageTextConfig{Enabled: tc.name != "disabled"}}
 			logs.Take()
-			cfg.ImageText.Paused = true
-			runtime, err := newImageTextRuntime(cfg, d)
+			manager, err := setupImageText(ctx, cfg, d)
 			require.NoError(t, err)
-			require.NotNil(t, runtime)
-			require.NoError(t, runtime.job(nil).Run(ctx))
 			if tc.wantEnabled {
-				require.NotNil(t, runtime.manager)
+				require.NotNil(t, manager)
 			} else if cfg.ImageText.Enabled {
-				require.Nil(t, runtime.manager)
+				require.Nil(t, manager)
 				require.Contains(t, logs.String(), "image_text: disabled because archive_content is usage")
 			} else {
-				require.Nil(t, runtime.manager)
+				require.Nil(t, manager)
 				require.Empty(t, logs.String())
 			}
 			var count int
@@ -246,11 +243,9 @@ func TestImageTextSavedReader(t *testing.T) {
 	const endpoint = "http://127.0.0.1:1234/glmocr/parse"
 	for _, tc := range []struct {
 		name, initial, saved string
-		unsupported          bool
 	}{
-		{"removed", endpoint, "", false},
-		{"added without local support", "", endpoint, true},
-		{"removed without local support", endpoint, "", true},
+		{"removed", endpoint, ""},
+		{"added", "", endpoint},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -261,21 +256,10 @@ func TestImageTextSavedReader(t *testing.T) {
 			cfg := config.Config{DataDir: dir, ImageText: config.ImageTextConfig{Endpoint: tc.initial}}
 			r, err := newImageTextRuntime(cfg, d)
 			require.NoError(t, err)
-			if tc.unsupported {
-				r.localSupported = false
-			}
 			path := filepath.Join(dir, "config.toml")
 			data := fmt.Appendf(nil, "[image_text]\nendpoint = %q\n", tc.saved)
 			require.NoError(t, os.WriteFile(path, data, 0o600))
 			status, err := r.Status(ctx)
-			if !r.localSupported && tc.saved == "" {
-				require.ErrorIs(t, err, server.ErrImageTextUnavailable)
-				require.ErrorIs(t, r.SetPaused(false), server.ErrImageTextUnavailable)
-				after, err := os.ReadFile(path)
-				require.NoError(t, err)
-				require.Equal(t, data, after)
-				return
-			}
 			require.NoError(t, err)
 			require.Equal(t, tc.saved != "", status.Configured)
 			require.NoError(t, r.SetPaused(false))
@@ -287,54 +271,6 @@ func TestImageTextSavedReader(t *testing.T) {
 			saved, err := config.LoadReadOnlyAt(dir)
 			require.NoError(t, err)
 			require.Equal(t, config.ImageTextConfig{Enabled: true, Local: tc.saved == "", Endpoint: tc.saved}, saved.ImageText)
-		})
-	}
-}
-
-func TestImageTextStartupCleanup(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name            string
-		enabled, turnOn bool
-	}{
-		{"off", false, false},
-		{"turn on before cleanup", false, true},
-		{"paused", true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			dir := t.TempDir()
-			d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(dir, "archive.db")))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, d.Close()) })
-			cfg := config.Config{DataDir: dir, ImageText: config.ImageTextConfig{Enabled: tc.enabled, Paused: true}}
-			r, err := newImageTextRuntime(cfg, d)
-			require.NoError(t, err)
-			job := r.job(nil)
-			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
-			content := "![image](data:image/png;base64,iVBORw0KGgppbWFnZQ==)\nquestion"
-			require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Role: "user", Content: content}}))
-			if tc.enabled {
-				require.NoError(t, job.Run(ctx))
-				has, err := d.HasImageTextData(ctx)
-				require.NoError(t, err)
-				require.False(t, has)
-				return
-			}
-			require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-			identity, err := ocr.NewIdentity("test", "model", "revision")
-			require.NoError(t, err)
-			require.NoError(t, d.SaveImageText(ctx, db.MarkdownAssetImages(content)[0].SHA256, identity, "old", false))
-			if tc.turnOn {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[image_text]\nendpoint = 'http://127.0.0.1:1234/glmocr/parse'\n"), 0o600))
-				require.NoError(t, r.SetPaused(false))
-				require.NoError(t, r.SetPaused(true))
-			}
-			require.NoError(t, job.Run(ctx))
-			has, err := d.HasImageTextData(ctx)
-			require.NoError(t, err)
-			require.False(t, has)
 		})
 	}
 }

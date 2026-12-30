@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +30,6 @@ type Manager struct {
 	mu          sync.Mutex
 	first, last time.Time
 	timed       int64
-	result      error
 }
 
 // passBudget bounds when a pass starts requests; the reader's timeout bounds the one in flight.
@@ -40,16 +38,14 @@ var passBudget = 2 * time.Minute
 const pageSize = 20
 
 type ImageTextStatus struct {
-	Enabled         bool   `json:"enabled"`
-	Paused          bool   `json:"paused"`
-	Configured      bool   `json:"configured"`
-	Tiny            bool   `json:"tiny"`
-	DownloadBytes   int64  `json:"download_bytes"`
-	Scanning        bool   `json:"scanning"`
-	Left            int    `json:"left"`
-	WaitingForPower bool   `json:"waiting_for_power"`
-	ETAMilliseconds int64  `json:"eta_milliseconds"`
-	Error           string `json:"error"`
+	Enabled         bool  `json:"enabled"`
+	Paused          bool  `json:"paused"`
+	Configured      bool  `json:"configured"`
+	Tiny            bool  `json:"tiny"`
+	DownloadBytes   int64 `json:"download_bytes"`
+	Scanning        bool  `json:"scanning"`
+	Left            int   `json:"left"`
+	ETAMilliseconds int64 `json:"eta_milliseconds"`
 }
 
 func (m *Manager) reader(ctx context.Context) (ocr.Identity, bool, error) {
@@ -79,55 +75,21 @@ func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
 	s.Left, s.Scanning, err = m.DB.CountPendingImageText(ctx, identity.Fingerprint, tiny)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if (s.Left > 0 || s.Scanning) && m.result != nil {
-		if errors.Is(m.result, errBattery) {
-			s.WaitingForPower = true
-		} else {
-			s.Error = m.readErrorMessage()
-		}
-	}
 	if m.timed >= 5 {
 		s.ETAMilliseconds = m.last.Sub(m.first).Milliseconds() * int64(s.Left) / m.timed
 	}
 	return s, err
 }
 
-func (m *Manager) readErrorMessage() string {
-	_, configured := m.Client.(*glmocr.Client)
-	_, requestFailed := errors.AsType[*url.Error](m.result)
-	if errors.Is(m.result, errReaderLost) || (configured && requestFailed) {
-		return "Couldn't reach the model server."
-	}
-	return m.result.Error()
-}
-
-var (
-	errBattery    = errors.New("waiting for power")
-	errPassBudget = errors.New("image text pass budget exhausted")
-)
-
 func (m *Manager) Run(ctx context.Context) error {
-	err := m.pass(ctx)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if ctx.Err() != nil {
-		m.result = nil
-	} else if err != nil {
-		m.result = err
-	}
-	if errors.Is(err, errPassBudget) && ctx.Err() == nil {
-		// Include the gap between budget-limited passes in the estimate.
-		m.result = nil
-		return nil
-	}
-	m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
-	if errors.Is(err, errBattery) || errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
-		return nil
-	}
-	return err
-}
-
-func (m *Manager) pass(ctx context.Context) error {
+	keepTiming := false
+	defer func() {
+		if !keepTiming {
+			m.mu.Lock()
+			m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
+			m.mu.Unlock()
+		}
+	}()
 	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
 		return err
 	}
@@ -144,12 +106,16 @@ func (m *Manager) pass(ctx context.Context) error {
 		}
 		for i, hash := range pending {
 			if time.Since(newest[i]) > 24*time.Hour && m.OnBattery != nil && m.OnBattery() {
-				return errBattery
+				return nil
 			}
 			if !time.Now().Before(deadline) {
-				return errPassBudget
+				keepTiming = true
+				return nil
 			}
 			if err := m.processImage(ctx, identity, hash); err != nil {
+				if errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
+					return nil
+				}
 				return err
 			}
 		}
@@ -210,7 +176,6 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			return err
 		}
 		m.mu.Lock()
-		m.result = nil
 		m.last = time.Now()
 		if m.first.IsZero() {
 			m.first = m.last

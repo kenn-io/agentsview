@@ -55,9 +55,6 @@ func (c *Config) SaveImageText(turnOn, paused bool) (ImageTextConfig, error) {
 			next.Enabled, next.Local = true, next.Endpoint == ""
 		}
 		next.Paused = paused
-		if err := next.Validate(); err != nil {
-			return err
-		}
 		return c.editConfig(func(doc map[string]any) error {
 			table, err := configTable(doc, "image_text")
 			if err != nil {

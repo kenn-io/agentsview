@@ -6367,8 +6367,6 @@ components:
           type: integer
         enabled:
           type: boolean
-        error:
-          type: string
         eta_milliseconds:
           format: int64
           type: integer
@@ -6381,8 +6379,6 @@ components:
           type: boolean
         tiny:
           type: boolean
-        waiting_for_power:
-          type: boolean
       required:
         - enabled
         - paused
@@ -6391,9 +6387,7 @@ components:
         - download_bytes
         - scanning
         - left
-        - waiting_for_power
         - eta_milliseconds
-        - error
       type: object
     ImportPathRequest:
       additionalProperties: false

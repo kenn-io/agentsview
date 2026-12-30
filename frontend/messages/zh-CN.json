@@ -3451,7 +3451,6 @@
   "settings_screenshots_download_tiny": "最多下载 {size}。没有 NVIDIA 显卡或 Apple 芯片时，会使用更快的读取器。它可能漏掉小字和 ID。",
   "settings_screenshots_downloaded_tiny": "已在此计算机上。没有 NVIDIA 显卡或 Apple 芯片时，会使用更快的读取器。它可能漏掉小字和 ID。",
   "settings_screenshots_downloading": "正在下载，约 {size}",
-  "settings_screenshots_waiting_for_power": "等待接通电源",
   "settings_screenshots_scanning": "正在查找截图",
   "settings_screenshots_left": [
     {

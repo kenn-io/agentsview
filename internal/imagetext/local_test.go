@@ -220,7 +220,6 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	status, err := m.Status(ctx)
 	require.NoError(t, err)
 	require.Zero(t, status.DownloadBytes)
-	require.Contains(t, status.Error, "download failed")
 	require.Equal(t, 1, strings.Count(logs.String(), "download failed"))
 	var count int
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache").Scan(&count))
@@ -322,32 +321,5 @@ func TestImageTextOffer(t *testing.T) {
 			}
 			require.Equal(t, want, bytes)
 		}
-	}
-}
-
-func TestImageTextDeletedWhileWaiting(t *testing.T) {
-	t.Parallel()
-	for _, battery := range []bool{false, true} {
-		ctx := t.Context()
-		d := localArchive(t, pngHeader+"one")
-		r := testReader(t, "", embedlocal.OCRModel)
-		r.install = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			return embedlocal.Installation{}, errors.New("offline")
-		}
-		m := Manager{DB: d, Client: r, OnBattery: func() bool { return battery }}
-		require.NoError(t, m.Run(ctx))
-		status, err := m.Status(ctx)
-		require.NoError(t, err)
-		if battery {
-			require.True(t, status.WaitingForPower)
-		} else {
-			require.Contains(t, status.Error, "offline")
-		}
-		require.NoError(t, d.DeleteSession(ctx, "session0"))
-		status, err = m.Status(ctx)
-		require.NoError(t, err)
-		require.Zero(t, status.Left)
-		require.False(t, status.WaitingForPower)
-		require.Empty(t, status.Error)
 	}
 }

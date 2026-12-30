@@ -6,11 +6,9 @@ export interface ImagetextImageTextStatus {
   configured: boolean;
   download_bytes: number;
   enabled: boolean;
-  error: string;
   eta_milliseconds: number;
   left: number;
   paused: boolean;
   scanning: boolean;
   tiny: boolean;
-  waiting_for_power: boolean;
 }

@@ -952,7 +952,12 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		prLinksDone := startDeferredArchiveTaskAfter(ctx, startupSyncDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 		defer func() { requestRestart(nil); <-prLinksDone }()
 		if clearImageText {
-			go imageText.trigger()
+			imageTextClearDone := make(chan struct{})
+			go func() {
+				defer close(imageTextClearDone)
+				runDeferredArchiveTask(ctx, idleTracker, "image text cleanup", database.ClearImageText)
+			}()
+			defer func() { requestRestart(nil); <-imageTextClearDone }()
 		}
 	}
 	if onServePostListenScheduled != nil {

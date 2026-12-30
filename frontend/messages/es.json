@@ -3557,7 +3557,6 @@
   "settings_screenshots_download_tiny": "Descarga hasta {size}. Sin una tarjeta NVIDIA ni Apple silicon, se usa un lector más rápido. Puede pasar por alto texto pequeño e identificadores.",
   "settings_screenshots_downloaded_tiny": "Ya está en este equipo. Sin una tarjeta NVIDIA ni Apple silicon, se usa un lector más rápido. Puede pasar por alto texto pequeño e identificadores.",
   "settings_screenshots_downloading": "Descargando, unos {size}",
-  "settings_screenshots_waiting_for_power": "Esperando a que se conecte a la corriente",
   "settings_screenshots_scanning": "Buscando capturas de pantalla",
   "settings_screenshots_left": [
     {

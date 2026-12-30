@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/power"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/docbank/document/glmocr"
-	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 func setupImageText(ctx context.Context, cfg config.Config, database *archivedb.DB) (*imagetext.Manager, error) {
@@ -66,15 +65,14 @@ func setupDaemonImageText(cfg config.Config, database *archivedb.DB, reader *ima
 }
 
 type imageTextRuntime struct {
-	mu                   sync.Mutex
-	cfg                  config.Config
-	database             *archivedb.DB
-	manager              *imagetext.Manager
-	offer                *imagetext.LocalReader
-	scheduler            *poller.Scheduler
-	paused, clearPending bool
-	cancel               context.CancelFunc
-	localSupported       bool
+	mu        sync.Mutex
+	cfg       config.Config
+	database  *archivedb.DB
+	manager   *imagetext.Manager
+	offer     *imagetext.LocalReader
+	scheduler *poller.Scheduler
+	paused    bool
+	cancel    context.CancelFunc
 }
 
 func newImageTextRuntime(cfg config.Config, database *archivedb.DB) (*imageTextRuntime, error) {
@@ -86,22 +84,7 @@ func newImageTextRuntime(cfg config.Config, database *archivedb.DB) (*imageTextR
 	if err != nil {
 		return nil, err
 	}
-	_, bundleErr := embedassets.CurrentBundle()
-	return &imageTextRuntime{cfg: cfg, database: database, manager: manager, offer: reader, paused: cfg.ImageText.Paused, clearPending: manager == nil, localSupported: bundleErr == nil}, nil
-}
-
-func (r *imageTextRuntime) configured() (bool, error) {
-	saved, err := config.From(r.cfg.Env()).LoadReadOnlyAt(r.cfg.DataDir)
-	if err != nil {
-		return false, err
-	}
-	if saved.ImageText.Endpoint != "" {
-		return true, nil
-	}
-	if !r.localSupported {
-		return false, server.ErrImageTextUnavailable
-	}
-	return false, nil
+	return &imageTextRuntime{cfg: cfg, database: database, manager: manager, offer: reader, paused: cfg.ImageText.Paused}, nil
 }
 
 func (r *imageTextRuntime) Status(ctx context.Context) (imagetext.ImageTextStatus, error) {
@@ -109,9 +92,12 @@ func (r *imageTextRuntime) Status(ctx context.Context) (imagetext.ImageTextStatu
 	manager, paused := r.manager, r.paused
 	r.mu.Unlock()
 	if manager == nil {
-		configured, err := r.configured()
-		if err != nil || configured {
-			return imagetext.ImageTextStatus{Configured: configured}, err
+		saved, err := config.From(r.cfg.Env()).LoadReadOnlyAt(r.cfg.DataDir)
+		if err != nil {
+			return imagetext.ImageTextStatus{}, err
+		}
+		if saved.ImageText.Endpoint != "" {
+			return imagetext.ImageTextStatus{Configured: true}, nil
 		}
 		tiny, size, err := r.offer.Offer(ctx)
 		return imagetext.ImageTextStatus{Tiny: tiny, DownloadBytes: size}, err
@@ -119,8 +105,6 @@ func (r *imageTextRuntime) Status(ctx context.Context) (imagetext.ImageTextStatu
 	s, err := manager.Status(ctx)
 	if paused {
 		s.Paused = true
-		s.Error = ""
-		s.WaitingForPower = false
 		s.ETAMilliseconds = 0
 	}
 	return s, err
@@ -130,13 +114,8 @@ func (r *imageTextRuntime) SetPaused(paused bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	turnOn := r.manager == nil
-	if turnOn {
-		if paused {
-			return nil
-		}
-		if _, err := r.configured(); err != nil {
-			return err
-		}
+	if turnOn && paused {
+		return nil
 	}
 	saved, err := r.cfg.SaveImageText(turnOn, paused)
 	if err != nil {
@@ -157,44 +136,14 @@ func (r *imageTextRuntime) SetPaused(paused bool) error {
 		}
 	} else if r.scheduler != nil {
 		// TriggerNow waits for the pass, which belongs to the daemon scheduler.
-		go r.trigger()
+		go func() { _ = r.scheduler.TriggerNow("image-text") }()
 	}
 	return nil
 }
 
-func (r *imageTextRuntime) trigger() {
-	_ = r.scheduler.TriggerNow("image-text")
-}
-
 func (r *imageTextRuntime) job(idle *server.IdleTracker) poller.Job {
-	return poller.Job{Name: "image-text", Interval: time.Minute, RunAtStart: r.manager != nil, Run: func(ctx context.Context) error {
+	return poller.Job{Name: "image-text", Interval: time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
 		r.mu.Lock()
-		needsCleanup := r.manager == nil || r.clearPending
-		read := r.manager != nil && !r.paused
-		r.mu.Unlock()
-		// The scheduler serializes cleanup with reading, even if Turn on wins the startup race.
-		if needsCleanup {
-			has, err := r.database.HasImageTextData(ctx)
-			if err != nil {
-				return err
-			}
-			needsCleanup = has
-		}
-		if !needsCleanup && !read {
-			return nil
-		}
-		done, ok := idle.BeginWork()
-		if !ok {
-			return nil
-		}
-		defer done()
-		if needsCleanup {
-			if err := r.database.ClearImageText(ctx); err != nil {
-				return err
-			}
-		}
-		r.mu.Lock()
-		r.clearPending = false
 		manager := r.manager
 		if manager == nil || r.paused {
 			r.mu.Unlock()
@@ -203,12 +152,12 @@ func (r *imageTextRuntime) job(idle *server.IdleTracker) poller.Job {
 		pass, cancel := context.WithCancel(ctx)
 		r.cancel = cancel
 		r.mu.Unlock()
-		defer func() {
-			cancel()
-			r.mu.Lock()
-			r.cancel = nil
-			r.mu.Unlock()
-		}()
+		defer cancel()
+		done, ok := idle.BeginWork()
+		if !ok {
+			return nil
+		}
+		defer done()
 		err := manager.Run(pass)
 		if pass.Err() != nil && ctx.Err() == nil {
 			return nil

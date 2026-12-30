@@ -71,7 +71,6 @@
       countLabel: formatFullCount(s.left),
     });
     if (s.paused) return left;
-    if (s.waiting_for_power) return `${left} · ${m.settings_screenshots_waiting_for_power()}`;
     if (s.eta_milliseconds <= 0) return left;
     return `${left} · ${formatTimeLeft(s.eta_milliseconds)}`;
   }
@@ -190,8 +189,8 @@
         onusebuiltin={() => void setPaused(true)}
       />
     </fieldset>
-    {#if saveError || loadError || status.error}
-      <p class="error" role="alert">{saveError || loadError || status.error}</p>
+    {#if saveError || loadError}
+      <p class="error" role="alert">{saveError || loadError}</p>
     {/if}
   {:else if loadError !== null}
     <LoadError message={loadError} onRetry={() => void refresh()} />
@@ -223,12 +222,5 @@
     font-size: var(--font-size-xs);
     color: var(--accent-red, #ef4444);
     overflow-wrap: anywhere;
-  }
-
-  /* Phones drop the button above the error; this keeps it from reading as the button's. */
-  @media (max-width: 640px) {
-    .error {
-      margin-top: var(--space-3);
-    }
   }
 </style>

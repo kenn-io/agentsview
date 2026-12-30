@@ -26,13 +26,11 @@ function status(over: Partial<ImagetextImageTextStatus> = {}): ImagetextImageTex
     configured: false,
     download_bytes: 0,
     enabled: false,
-    error: "",
     eta_milliseconds: 0,
     left: 0,
     paused: false,
     scanning: false,
     tiny: false,
-    waiting_for_power: false,
     ...over,
   };
 }
@@ -103,11 +101,6 @@ describe("ScreenshotSearchSettings", () => {
       want: ["On", "Looking for screenshots", "Pause"],
     },
     {
-      name: "older screenshots on battery",
-      value: status({ ...on, waiting_for_power: true }),
-      want: ["On", "1,240 screenshots left · Waiting for power", "Pause"],
-    },
-    {
       name: "reading with a time",
       value: status({ ...on, eta_milliseconds: 5_580_000 }),
       want: ["On", "1,240 screenshots left · about 1 hour 30 minutes", "Pause"],
@@ -136,13 +129,6 @@ describe("ScreenshotSearchSettings", () => {
     expect(buttons()).toEqual(wantButton ? [wantButton] : []);
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("shows the last read error under the row", async () => {
-    await show(status({ ...on, error: "download failed: offline" }));
-
-    expect(line()).toBe("1,240 screenshots left");
-    expect(screen.getByRole("alert").textContent).toBe("download failed: offline");
   });
 
   it("shows only the server's reason when unavailable, and stops asking", async () => {

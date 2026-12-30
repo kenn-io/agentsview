@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -521,10 +520,6 @@ func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
 		require.Len(t, requests, 2)
 		require.Contains(t, requests[0], today)
 		require.Contains(t, requests[1], firstOld)
-		status, err := manager.Status(ctx)
-		require.NoError(t, err)
-		require.True(t, status.WaitingForPower)
-
 		// The next read takes the preceding screenshot past the 24-hour mark.
 		aging := add(3, now.Add(-24*time.Hour+time.Second))
 		next := add(4, now)
@@ -573,52 +568,5 @@ func TestImageTextProgress(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 2, status.Left)
 		require.Zero(t, status.ETAMilliseconds)
-	})
-}
-
-func TestImageTextFirstScanError(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := imageTextTestDB(t)
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
-	require.NoError(t, d.InsertMessages(ctx, []db.Message{{
-		SessionID: "one", Role: "user", Content: "![image](data:image/png;base64,iVBORw0KGgppbWFnZQ==)\nquestion",
-	}}))
-	_, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER fail_image_backfill BEFORE INSERT ON image_text_occurrences
-		BEGIN SELECT RAISE(ABORT, 'scan interrupted'); END`)
-	require.NoError(t, err)
-
-	m := Manager{DB: d, Client: localOCRClient(t, func(http.ResponseWriter, *http.Request) {
-		assert.Fail(t, "unexpected read during first scan")
-	})}
-	require.ErrorContains(t, m.Run(ctx), "scan interrupted")
-	status, err := m.Status(ctx)
-	require.NoError(t, err)
-	require.True(t, status.Scanning)
-	require.Zero(t, status.Left)
-	require.Contains(t, status.Error, "scan interrupted")
-}
-
-func TestImageTextServerUnreachable(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		policy, err := (config.ImageTextConfig{Enabled: true}).Policy()
-		require.NoError(t, err)
-		transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return nil, syscall.ECONNREFUSED
-		})
-		client, err := glmocr.NewClient(policy, glmocr.ClientConfig{HTTPClient: &http.Client{Transport: transport}})
-		require.NoError(t, err)
-		m := Manager{DB: localArchive(t, pngHeader+"one"), Client: client}
-		require.ErrorIs(t, m.Run(ctx), syscall.ECONNREFUSED)
-		status, err := m.Status(ctx)
-		require.NoError(t, err)
-		require.Equal(t, "Couldn't reach the model server.", status.Error)
-
-		require.NoError(t, m.Run(ctx)) // The retry isn't due yet.
-		status, err = m.Status(ctx)
-		require.NoError(t, err)
-		require.Equal(t, "Couldn't reach the model server.", status.Error)
 	})
 }

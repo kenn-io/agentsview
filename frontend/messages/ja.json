@@ -3502,7 +3502,6 @@
   "settings_screenshots_download_tiny": "最大 {size} をダウンロードします。NVIDIA カードや Apple シリコンがない場合は、より高速なリーダーを使用します。小さな文字や ID を読み落とすことがあります。",
   "settings_screenshots_downloaded_tiny": "このコンピューターに保存済み。NVIDIA カードや Apple シリコンがない場合は、より高速なリーダーを使用します。小さな文字や ID を読み落とすことがあります。",
   "settings_screenshots_downloading": "ダウンロード中（約 {size}）",
-  "settings_screenshots_waiting_for_power": "電源への接続を待っています",
   "settings_screenshots_scanning": "スクリーンショットを探しています",
   "settings_screenshots_left": [
     {
