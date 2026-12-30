@@ -212,7 +212,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		cli.Fatal("invalid serve config: %v", err)
 	}
 	if !hosted && !cfg.NoSync {
-		err := checkDeploymentSessionAccess(ctx, cfg)
+		err := checkDeploymentSessionAccess(ctx, cfg, os.Stderr)
 		if ctx.Err() != nil {
 			return nil
 		}

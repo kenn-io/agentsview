@@ -945,7 +945,7 @@ func (b *localArchiveWriteBackend) startWatchEngine(
 	if err := b.database.RequireSourceSync(ctx); err != nil {
 		return nil, err
 	}
-	if err := checkDeploymentSessionAccess(ctx, b.appCfg); err != nil {
+	if err := checkDeploymentSessionAccess(ctx, b.appCfg, os.Stderr); err != nil {
 		return nil, err
 	}
 	for _, def := range parser.Registry {

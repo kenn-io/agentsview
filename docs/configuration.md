@@ -559,8 +559,9 @@ the file.
 
 The image runs as UID and GID 1000, the first user account on most Linux hosts.
 That user must be able to read every mounted session directory and write `/data`.
-AgentsView stops with an error if it cannot use `/data`, or if it can read none
-of the sessions in a session directory.
+AgentsView stops with an error if it cannot use `/data` or cannot open a session
+directory. If it cannot read sessions inside a directory, it starts and prints a
+warning in the container log.
 
 **Upgrade from an image that ran as root.** The image ran as root through
 version 0.52.0, so root owns the files in an existing data volume. Stop the

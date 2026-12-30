@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
-	"slices"
-	"strings"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -19,49 +18,53 @@ import (
 // errSessionReadable stops session discovery at the first readable session.
 var errSessionReadable = errors.New("session is readable")
 
-type streamingProvider interface {
-	parser.Provider
-	parser.StreamingDiscoverer
-}
-
-// checkDeploymentSessionAccess rejects a session directory whose sessions this
-// process may not read. A container user that does not own the mounted sessions
-// would otherwise start and show an empty archive. One readable session is
-// enough to pass; sync reports the others by itself. It checks nothing unless
-// AGENTSVIEW_MODE is set.
-func checkDeploymentSessionAccess(ctx context.Context, cfg config.Config) error {
+// checkDeploymentSessionAccess rejects a session directory that this process
+// may not open. A container user that does not own the mounted sessions would
+// otherwise start and show an empty archive. Denied sessions inside a directory
+// only write a warning to w: discovery can miss a readable session or meet an
+// unrelated locked folder, and that must not stop the other agents. It checks
+// nothing unless AGENTSVIEW_MODE is set.
+func checkDeploymentSessionAccess(ctx context.Context, cfg config.Config, w io.Writer) error {
 	if _, set, err := config.DeploymentMode(); err != nil || !set {
 		return err
 	}
 	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		agent := factory.Definition().Type
 		for _, dir := range cfg.ResolveDirs(agent) {
-			if strings.HasPrefix(dir, "s3://") {
+			if isRemoteSourceRoot(dir) {
 				continue
 			}
-			provider, ok := factory.NewProvider(parser.ProviderConfig{Roots: []string{dir}}).(streamingProvider)
-			if !ok {
-				continue // only agents without session files, such as chat imports
+			root, err := os.Open(dir)
+			if errors.Is(err, fs.ErrPermission) {
+				return fmt.Errorf("cannot open the %s session directory: %w", agent, err)
 			}
-			err := checkReadableSession(ctx, provider, dir, cfg.IsUserConfigured(agent))
+			if err != nil {
+				continue // sync reports a missing directory
+			}
+			_ = root.Close()
+			denied := deniedSession(ctx, factory.NewProvider(parser.ProviderConfig{Roots: []string{dir}}))
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err != nil {
-				return fmt.Errorf("cannot read any %s sessions in %s: %w", agent, dir, err)
+			if denied != nil {
+				hint := cli.DeploymentPermissionHint(&fs.PathError{Op: "read", Path: dir, Err: fs.ErrPermission})
+				fmt.Fprintf(w, "warning: cannot read some %s sessions in %s: %v\nhint: %s\n", agent, dir, denied, hint)
 			}
 		}
 	}
 	return nil
 }
 
-// checkReadableSession returns a permission error that the provider met in dir
-// unless one of its sessions opens. Discovery decides what counts as a session,
-// so unrelated files neither pass nor fail the check. Other errors, such as a
-// missing dir, are left to sync.
-func checkReadableSession(ctx context.Context, provider streamingProvider, dir string, configured bool) error {
+// deniedSession returns a permission error that provider met before it found a
+// session that opens. Sync reports the denied sessions of a partly readable
+// directory by itself.
+func deniedSession(ctx context.Context, provider parser.Provider) error {
+	streamer, ok := provider.(parser.StreamingDiscoverer)
+	if !ok {
+		return nil // an agent without session files, such as a chat import
+	}
 	var denied error
-	check := func(source parser.SourceRef) error {
+	err := streamer.DiscoverEach(ctx, func(source parser.SourceRef) error {
 		file, err := os.Open(sourcefile.ProviderDiscoveredPath(source))
 		if err == nil {
 			_ = file.Close()
@@ -75,49 +78,17 @@ func checkReadableSession(ctx context.Context, provider streamingProvider, dir s
 			denied = err
 		}
 		return nil
-	}
-	err := provider.DiscoverEach(ctx, check)
+	})
 	if errors.Is(err, errSessionReadable) {
 		return nil
-	}
-	if err != nil {
-		// Some providers stop streaming at the first error, while Discover
-		// skips what it cannot read. The first error is reported below.
-		sources, _ := provider.Discover(ctx)
-		if slices.ContainsFunc(sources, func(source parser.SourceRef) bool { return check(source) != nil }) {
-			return nil
-		}
 	}
 	if denied != nil {
 		return denied
 	}
-	if _, permErr, _ := parser.SplitDiscoveryPermissionErrors(err); permErr != nil {
-		if errors.Is(permErr, fs.ErrPermission) {
-			return permErr
-		}
-		// SQLite reports a denied open without a path error.
-		return fmt.Errorf("%w (%w)", &fs.PathError{Op: "read", Path: dir, Err: fs.ErrPermission}, permErr)
+	_, permErr, _ := parser.SplitDiscoveryPermissionErrors(err)
+	// Discovery joins an error for each denied directory. One is enough.
+	if pathErr, ok := errors.AsType[*fs.PathError](permErr); ok {
+		return pathErr
 	}
-	return lockedDirectory(ctx, dir, configured)
-}
-
-// lockedDirectory returns the permission error of a directory at root that
-// this process cannot list, because some providers report no sessions there
-// and no error. It looks below root only if the user chose root for the agent.
-// A default root can hold unrelated directories: Docker sets HOME=/ for a user
-// without a passwd entry, which makes /agents, the parent of the image's
-// mounts, one agent's default.
-func lockedDirectory(ctx context.Context, root string, configured bool) error {
-	return filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, fs.ErrPermission) {
-			return err
-		}
-		if path != root && !configured {
-			return fs.SkipAll
-		}
-		return nil
-	})
+	return permErr
 }

@@ -1020,7 +1020,7 @@ func coordinateLocalSync(
 	work func(forceFull, rebuilt bool) error,
 ) (didResync bool, stats sync.SyncStats, err error) {
 	didResync = full || database.NeedsResync()
-	if err := checkDeploymentSessionAccess(ctx, appCfg); err != nil {
+	if err := checkDeploymentSessionAccess(ctx, appCfg, os.Stderr); err != nil {
 		return didResync, stats, err
 	}
 	for _, def := range parser.Registry {
