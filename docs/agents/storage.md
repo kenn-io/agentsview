@@ -160,7 +160,9 @@ entries for sources holding stale sessions and retries failed sources. Skipped
 files with no stored session remain skipped; use a provider-wide scope when a
 parser change can create a session from one. Rows already below the archive
 version are retry markers and also stay stale. Unchecked sessions whose sources
-are gone keep their old parser version. Session conditions apply to local
+are gone keep their old parser version, except that full sync corrects Claude
+output totals below version 290 from saved messages and marks sessions that
+still need other parser changes for retry. Session conditions apply to local
 sources; attached archive targets and remote mirror imports continue to reparse
 affected providers in full.
 

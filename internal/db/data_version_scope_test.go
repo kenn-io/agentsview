@@ -432,13 +432,24 @@ func TestSplitResponseUpgradeScope(t *testing.T) {
 	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(291))
 	d := coretest.Open(t)
 	ctx := t.Context()
-	path := "/source.jsonl"
-	for _, id := range []string{"split", "distinct"} {
-		coretest.InsertSession(t, d, id, "project", func(s *db.Session) { s.Agent = "claude"; s.FilePath = &path })
-		require.NoError(t, d.SetSessionDataVersion(ctx, id, 289))
-		for ordinal, messageID := range []string{"split", id} {
+	const path = "/source.jsonl"
+	for _, tc := range []struct {
+		id, agent, path, second string
+		version                 int
+	}{
+		{"split", "claude", path, "m", 289},
+		{"distinct", "claude", path, "other", 289},
+		{"gone", "icodemate", "/saved#gone.jsonl", "m", 289},
+		{"older", "claude", "/older.jsonl", "m", 288},
+	} {
+		coretest.InsertSession(t, d, tc.id, "project", func(s *db.Session) {
+			s.Agent, s.FilePath = tc.agent, &tc.path
+			s.TotalOutputTokens, s.HasTotalOutputTokens = 20, true
+		})
+		require.NoError(t, d.SetSessionDataVersion(ctx, tc.id, tc.version))
+		for ordinal, messageID := range []string{"m", tc.second} {
 			coretest.InsertMessages(t, d, db.Message{
-				SessionID: id, Ordinal: ordinal, Role: "assistant", ClaudeMessageID: messageID,
+				SessionID: tc.id, Ordinal: ordinal, Role: "assistant", ClaudeMessageID: messageID,
 				OutputTokens: 10, HasOutputTokens: true,
 			})
 		}
@@ -449,11 +460,37 @@ func TestSplitResponseUpgradeScope(t *testing.T) {
 	require.NoError(t, d.SetDataVersion(ctx))
 	assert.Equal(t, 289, d.GetSessionDataVersion(ctx, "split"))
 	assert.Equal(t, 289, d.GetSessionDataVersion(ctx, "distinct"))
+
+	// A label edit advances only the mirror cursor, not the content timestamp.
+	_, err := d.Writer().Exec(ctx, "UPDATE sessions SET created_at = '2000-01-01', local_modified_at = '2000-01-01' WHERE id = 'distinct'")
+	require.NoError(t, err)
+	_, err = d.SetSessionLabels(ctx, "distinct", []string{"pending"})
+	require.NoError(t, err)
+	var marker string
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT sync_marker FROM sessions WHERE id = 'distinct'").Scan(&marker))
 	changed, err := d.SettleUnaffectedSource(ctx, parser.AgentClaude, path)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	assert.Equal(t, 289, d.GetSessionDataVersion(ctx, "split"))
-	assert.Equal(t, db.DataVersion, d.GetSessionDataVersion(ctx, "distinct"))
+	check := func(id string, total, version int) {
+		t.Helper()
+		session, err := d.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, total, session.TotalOutputTokens, id)
+		assert.Equal(t, version, d.GetSessionDataVersion(ctx, id), id)
+	}
+	check("split", 10, db.DataVersion)
+	check("distinct", 20, db.DataVersion)
+	var queued bool
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT sync_marker >= ? FROM sessions WHERE id = 'distinct'", marker).Scan(&queued))
+	assert.True(t, queued, "the label edit must still be eligible for the next push")
+	for _, want := range []int{2, 0} {
+		corrected, err := d.CorrectClaudeOutputTotals(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, want, corrected)
+		check("gone", 10, db.DataVersion)
+		check("older", 10, db.DataVersion-1)
+	}
 }
 
 func TestScopedUpgradePending(t *testing.T) {
