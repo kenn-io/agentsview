@@ -75,6 +75,24 @@ func TestRedactMasksBothHalvesOfACredentialPair(t *testing.T) {
 	}
 }
 
+// A password made of words can look like a variable name. It must stay masked
+// when another value follows it.
+func TestRedactMasksAPasswordThatReadsLikeAName(t *testing.T) {
+	t.Parallel()
+	second := fakeSecret(313, 40, testAlnum)
+	for _, tc := range []struct{ name, before, password string }{
+		{"set with an equals sign", "PASSWORD=", "harbor-orchid-velvet-otter"},
+		{"after a label", "password: ", "harbor-orchid-velvet-otter"},
+		{"with a credential word", "PASSWORD=", "harbor-orchid-password-lamp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := Redact(tc.before + tc.password + ": " + second)
+			assert.Equal(t, tc.before+"…"+tc.password[len(tc.password)-4:]+": …"+second[36:], got)
+		})
+	}
+}
+
 func TestRedactMasksSecretNamedInJSON(t *testing.T) {
 	t.Parallel()
 	key := fakeSecret(304, 40, testBase64)
