@@ -269,10 +269,17 @@ func renderMarkdownMessage(
 		return
 	}
 	b.WriteString("\n")
-	for _, seg := range segments {
+	for i := 0; i < len(segments); i++ {
+		seg := segments[i]
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			b.WriteString(markdownMessageText(sanitizeXMLText(seg.Content)))
+			// Hidden blocks can leave adjacent prose. Add blank lines only around the whole run.
+			prose := []string{seg.Content}
+			for i+1 < len(segments) && (segments[i+1].Type == markdownSegmentText || segments[i+1].Type == markdownSegmentFold) {
+				i++
+				prose = append(prose, segments[i].Content)
+			}
+			b.WriteString(markdownMessageText(sanitizeXMLText(strings.Join(prose, "\n"))))
 			b.WriteString("\n\n") // End quotes, lists, and tables before the next tag.
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
