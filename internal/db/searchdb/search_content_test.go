@@ -17,13 +17,13 @@ import (
 	"go.kenn.io/agentsview/internal/searchtext"
 )
 
-type deadlineVectorSearcher struct {
+type probeVectorSearcher struct {
 	fakeVectorSearcher
-	hadDeadline bool
+	started chan struct{}
 }
 
-func (s *deadlineVectorSearcher) PrepareSemanticSearch(ctx context.Context, pattern string) (db.VectorSearchPage, int, error) {
-	_, s.hadDeadline = ctx.Deadline()
+func (s *probeVectorSearcher) PrepareSemanticSearch(ctx context.Context, pattern string) (db.VectorSearchPage, int, error) {
+	close(s.started)
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -34,8 +34,7 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)
 	coretest.SeedSearchSession(t, d.DB, "s1", "project", [][2]string{{"user", "ask opus and fable"}})
-	searcher := &deadlineVectorSearcher{}
-	d.SetVectorSearcher(searcher)
+	d.SetVectorSearcher(&fakeVectorSearcher{})
 	previous := contentScanTimeout
 	// A past deadline makes context.WithDeadline cancel synchronously without
 	// waiting for an OS timer tick (about 15.6ms on Windows).
@@ -61,10 +60,6 @@ func TestContentScanStopsAtDeadline(t *testing.T) {
 				SessionID:   tc.sessionID,
 				KeywordOnly: tc.keywordOnly,
 			})
-			if tc.name == "hybrid" {
-				assert.False(t, searcher.hadDeadline, "semantic search ran before the keyword deadline")
-				assert.Positive(t, searcher.calls, "semantic search ran before the keyword scan")
-			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
 	}
@@ -95,7 +90,7 @@ func TestFTSSearchReturnsCallerCancellation(t *testing.T) {
 func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	d := testDB(t)
 	coretest.RequireFTS(t, d.DB)
-	searcher := &fakeVectorSearcher{}
+	searcher := &probeVectorSearcher{started: make(chan struct{})}
 	d.SetVectorSearcher(searcher)
 	d.RawReader().SetMaxOpenConns(1)
 	conn, err := d.RawReader().Conn(t.Context())
@@ -108,7 +103,11 @@ func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	defer cancel()
 	_, err = d.SearchContent(ctx, db.ContentSearchFilter{Mode: "hybrid", Pattern: "needle"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Positive(t, searcher.calls, "semantic search runs before the FTS probe")
+	select {
+	case <-searcher.started:
+	default:
+		require.FailNow(t, "semantic search did not start while the FTS probe waited")
+	}
 	assert.NoError(t, ctx.Err(), "the keyword deadline expired before the caller deadline")
 }
 

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-13
+last_edited: 2026-12-30
 title: PostgreSQL Sync
 description: Share sessions across machines with PostgreSQL push sync, an auto-push service, and a read-only server
 ---
@@ -200,12 +200,22 @@ schema-owner connection after pushing or provisioning a hosted tenant:
 agentsview replica pg index-tool-search
 ```
 
-Add a target name to select a non-default connection. The command builds three
-indexes without blocking writes. It can take several minutes and use hundreds
-of MiB on a large archive. If it is interrupted, run it again. Push, serve, and
-hosted provisioning do not build these indexes. Very short searches can still
-scan. Very common terms can be slower after indexing, especially when paging
-through many matches that PostgreSQL must recheck.
+To select a non-default connection, add a target name to the command. The first
+installation is optional, and the command builds three indexes without blocking
+writes. On a large archive, it can take several minutes and use hundreds of MiB;
+if it is interrupted, run it again. Very short searches can still scan, and very
+common terms can be slower after indexing, especially when paging through many
+matches that PostgreSQL must recheck.
+
+When you start `pg serve` as the schema owner, background maintenance upgrades
+the message indexes and any previously installed tool search indexes
+concurrently. Searches can scan while the indexes rebuild. If you serve with
+a read-only role, run maintenance as the schema owner to upgrade the indexes.
+
+Trigram searches skip inline image data URLs with at least 200 base64
+characters in messages, reasoning, tool inputs, result summaries, and result
+events. Text around each image stays searchable. The transcript keeps the
+original image.
 
 To keep PostgreSQL current automatically, run the foreground watcher:
 
@@ -359,12 +369,14 @@ interval push catches up.
 When the watcher owns the local archive, it also pulls each configured remote
 host with a positive `interval` before the first push and on that interval.
 Hosts with an omitted or zero interval remain manual, and their stored sessions
-survive a full rebuild. An offline host keeps its stored sessions; other host
-failures are logged and retried. A failed rebuild holds pushes until it succeeds.
-Each scheduled host attempt is bounded by a 1-hour timeout once it starts.
-Do not run another archive-writing sync beside the owning watcher.
+survive a full rebuild. An offline host keeps its stored sessions, while other
+host failures are logged and retried. Once a scheduled host attempt starts, it
+has a 1-hour timeout, and a failed rebuild holds pushes until the rebuild
+succeeds. Do not run another archive-writing sync beside the owning watcher.
+
 When a daemon owns the archive, its own host loop collects on the configured
-interval; the first push can precede that collection by one interval.
+interval. The first push can precede that collection by one interval because the
+daemon's host loop waits one interval before its first collection.
 
 Operational details:
 
@@ -984,6 +996,17 @@ ______________________________________________________________________
 
 ### Checking a session's replica revision
 
-Request `GET /api/v1/sessions/{id}/source-revision` from the local server and the PostgreSQL replica. Check that all four fields match: `transcript_revision`, `source_archive_id`, `source_database_generation`, and `created_at`. Deleting and reimporting a session can restart its revision at 1. The creation time distinguishes the new import from the old replica copy. Read the local server first, and check again after a local edit. A missing or deleted session returns 404; an unavailable revision returns 501. Revision zero is unavailable; older replica rows can have that default without having received a revision. Hosted PostgreSQL and other replica backends do not support this query.
+To compare a session's revision between your local server and a PostgreSQL
+replica, request `GET /api/v1/sessions/{id}/source-revision` from the local
+server first and then from the replica, and check that all four fields match:
+`transcript_revision`, `source_archive_id`, `source_database_generation`, and
+`created_at`. Check again after a local edit. Because deleting and reimporting a
+session can restart its revision at 1, the creation time distinguishes the new
+import from the old replica copy.
+
+A missing or deleted session returns 404, and an unavailable revision returns
+501. Revision zero is unavailable; older replica rows can have that default
+without having received a revision. Hosted PostgreSQL and other replica backends
+do not support this query.
 
 Copies of the same archive can diverge and reach the same revision number with different transcripts, including when a backup is restored and then modified. In that case these fields cannot distinguish the copies.

@@ -13,7 +13,9 @@ import (
 
 // The same corpus version invalidates ordinary FTS and the CJK fingerprint.
 const (
-	SearchCorpusVersion         = "3"
+	// Version 3 introduced folded text. Version 4 omits inline images from
+	// the dialogue column while keeping rendered transcript search intact.
+	SearchCorpusVersion         = "4"
 	SearchCorpusVersionStatsKey = "message_search_corpus_version"
 )
 

@@ -9,10 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"runtime"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 
@@ -906,68 +904,33 @@ func exportSessionsFilter(cfg ExportSessionsConfig) db.SessionFilter {
 	return filter
 }
 
+// buildExportSessionsMeta describes a whole export. Every page comes from one
+// snapshot, and the first page carries the pricing and projects of all of them.
 func buildExportSessionsMeta(
 	pages []exportdb.SessionExportResult,
 ) exportSessionsMetaOutput {
-	if len(pages) == 1 {
-		page := pages[0]
-		schemaVersion := export.SessionSummarySchemaVersion
-		if page.SchemaVersion != 0 {
-			schemaVersion = page.SchemaVersion
-		}
-		var pricing any = map[string]any{}
-		if page.Pricing != nil {
-			pricing = page.Pricing
-		}
-		projects := page.Projects
-		if projects == nil {
-			projects = map[string]export.ProjectMapEntry{}
-		}
-		return exportSessionsMetaOutput{
-			Type:          "meta",
-			SchemaVersion: schemaVersion,
-			ArchiveID:     page.ArchiveID,
-			DatabaseID:    page.DatabaseID,
-			Cursor:        exportSessionsOutputCursor{Next: page.NextCursor},
-			Pricing:       pricing,
-			Projects:      projects,
-		}
+	first := pages[0]
+	schemaVersion := export.SessionSummarySchemaVersion
+	if first.SchemaVersion != 0 {
+		schemaVersion = first.SchemaVersion
 	}
-	var pricing *export.PricingBlock
-	meta := exportSessionsMetaOutput{
+	var pricing any = map[string]any{}
+	if first.Pricing != nil {
+		pricing = first.Pricing
+	}
+	projects := first.Projects
+	if projects == nil {
+		projects = map[string]export.ProjectMapEntry{}
+	}
+	return exportSessionsMetaOutput{
 		Type:          "meta",
-		SchemaVersion: export.SessionSummarySchemaVersion,
-		Cursor:        exportSessionsOutputCursor{},
-		Pricing:       map[string]any{},
-		Projects:      map[string]export.ProjectMapEntry{},
+		SchemaVersion: schemaVersion,
+		ArchiveID:     first.ArchiveID,
+		DatabaseID:    first.DatabaseID,
+		Cursor:        exportSessionsOutputCursor{Next: pages[len(pages)-1].NextCursor},
+		Pricing:       pricing,
+		Projects:      projects,
 	}
-	for _, page := range pages {
-		meta.ArchiveID = page.ArchiveID
-		meta.DatabaseID = page.DatabaseID
-		if meta.SchemaVersion == export.SessionSummarySchemaVersion &&
-			page.SchemaVersion != 0 {
-			meta.SchemaVersion = page.SchemaVersion
-		}
-		meta.Cursor.Next = page.NextCursor
-		if page.Pricing != nil {
-			pricing = mergeExportSessionsPricingInPlace(pricing, page.Pricing)
-		}
-		if page.Projects != nil {
-			for key, next := range page.Projects {
-				if existing, ok := meta.Projects[key]; ok {
-					meta.Projects[key] = exportdb.MergeSessionProjectCatalogEntry(
-						existing, next,
-					)
-					continue
-				}
-				meta.Projects[key] = next
-			}
-		}
-	}
-	if pricing != nil {
-		meta.Pricing = pricing
-	}
-	return meta
 }
 
 func buildExportSessionsOutput(
@@ -999,246 +962,6 @@ func buildExportSessionsOutput(
 		Projects:      meta.Projects,
 		Sessions:      sessions,
 	}
-}
-
-// mergeExportSessionsPricingInPlace merges next into dst without deep-cloning
-// dst on every page, avoiding quadratic work across multi-page --all exports.
-func mergeExportSessionsPricingInPlace(
-	dst, next *export.PricingBlock,
-) *export.PricingBlock {
-	if next == nil {
-		return dst
-	}
-	if dst == nil {
-		return cloneExportSessionsPricing(next)
-	}
-	baseSource := exportSessionsPricingMergeCostSource(dst)
-	if dst.Models == nil {
-		dst.Models = map[string]export.ModelPricingProvenance{}
-	}
-	for model, provenance := range next.Models {
-		if existing, ok := dst.Models[model]; ok {
-			provenance = mergeExportSessionsModelProvenanceInPlace(
-				existing, provenance)
-		} else {
-			provenance = cloneExportSessionsModelProvenance(provenance)
-		}
-		dst.Models[model] = provenance
-	}
-	dst.Fallback.Models = mergeExportSessionsStringSets(
-		dst.Fallback.Models, next.Fallback.Models)
-	dst.Fallback.Used = len(dst.Fallback.Models) > 0
-	dst.CostSource = mergeExportSessionsMergedCostSource(
-		baseSource,
-		exportSessionsPricingMergeCostSource(next))
-	return dst
-}
-
-func exportSessionsPricingMergeCostSource(
-	block *export.PricingBlock,
-) export.CostSource {
-	if block == nil ||
-		(len(block.Models) == 0 && block.CostSource == export.CostSourceComputed) {
-		return ""
-	}
-	return block.CostSource
-}
-
-func mergeExportSessionsMergedCostSource(
-	a, b export.CostSource,
-) export.CostSource {
-	source := mergeExportSessionsCostSource(a, b)
-	if source == "" {
-		return export.CostSourceComputed
-	}
-	return source
-}
-
-func cloneExportSessionsPricing(
-	block *export.PricingBlock,
-) *export.PricingBlock {
-	if block == nil {
-		return nil
-	}
-	clone := *block
-	clone.Fallback.Models = append([]string{}, block.Fallback.Models...)
-	clone.Fallback.Used = len(clone.Fallback.Models) > 0
-	clone.Models = make(map[string]export.ModelPricingProvenance,
-		len(block.Models))
-	for model, provenance := range block.Models {
-		clone.Models[model] = cloneExportSessionsModelProvenance(provenance)
-	}
-	return &clone
-}
-
-func cloneExportSessionsModelProvenance(
-	provenance export.ModelPricingProvenance,
-) export.ModelPricingProvenance {
-	clone := provenance
-	clone.Resolutions = make([]export.EffectiveModelRate,
-		len(provenance.Resolutions))
-	for i, rate := range provenance.Resolutions {
-		clone.Resolutions[i] = cloneExportSessionsModelRate(rate)
-	}
-	return clone
-}
-
-func cloneExportSessionsModelRate(
-	rate export.EffectiveModelRate,
-) export.EffectiveModelRate {
-	if rate.MatchedPattern != nil {
-		pattern := *rate.MatchedPattern
-		rate.MatchedPattern = &pattern
-	}
-	rate.Bands = append([]export.PricingBand(nil), rate.Bands...)
-	rate.Application.Bands = append(
-		[]export.AppliedPricingBand(nil),
-		rate.Application.Bands...,
-	)
-	return rate
-}
-
-type exportSessionsModelResolutionKey struct {
-	pricedModel          string
-	matchedPattern       string
-	hasMatchedPattern    bool
-	standardRateEstimate bool
-}
-
-func mergeExportSessionsModelProvenanceInPlace(
-	merged, next export.ModelPricingProvenance,
-) export.ModelPricingProvenance {
-	merged.CostSource = mergeExportSessionsCostSource(
-		merged.CostSource, next.CostSource)
-	positions := make(map[exportSessionsModelResolutionKey]int,
-		len(merged.Resolutions))
-	for i, rate := range merged.Resolutions {
-		positions[exportSessionsModelRateKey(rate)] = i
-	}
-	added := false
-	for _, rate := range next.Resolutions {
-		key := exportSessionsModelRateKey(rate)
-		if i, ok := positions[key]; ok {
-			merged.Resolutions[i] = mergeExportSessionsModelRateInPlace(
-				merged.Resolutions[i], rate)
-			continue
-		}
-		positions[key] = len(merged.Resolutions)
-		merged.Resolutions = append(merged.Resolutions,
-			cloneExportSessionsModelRate(rate))
-		added = true
-	}
-	if added {
-		sort.Slice(merged.Resolutions, func(i, j int) bool {
-			left := exportSessionsModelRateKey(merged.Resolutions[i])
-			right := exportSessionsModelRateKey(merged.Resolutions[j])
-			if left.pricedModel != right.pricedModel {
-				return left.pricedModel < right.pricedModel
-			}
-			if left.hasMatchedPattern != right.hasMatchedPattern {
-				return !left.hasMatchedPattern
-			}
-			if left.matchedPattern != right.matchedPattern {
-				return left.matchedPattern < right.matchedPattern
-			}
-			return !left.standardRateEstimate && right.standardRateEstimate
-		})
-	}
-	return merged
-}
-
-func mergeExportSessionsModelRateInPlace(
-	merged, next export.EffectiveModelRate,
-) export.EffectiveModelRate {
-	if merged.MatchedPattern == nil && next.MatchedPattern != nil {
-		pattern := *next.MatchedPattern
-		merged.MatchedPattern = &pattern
-	}
-	if len(merged.Bands) == 0 && len(next.Bands) > 0 {
-		merged.Bands = append([]export.PricingBand(nil), next.Bands...)
-	}
-	merged.Application = mergeExportSessionsPricingApplication(
-		merged.Application,
-		next.Application,
-	)
-	merged.CostSource = mergeExportSessionsCostSource(
-		merged.CostSource, next.CostSource)
-	return merged
-}
-
-func exportSessionsModelRateKey(
-	rate export.EffectiveModelRate,
-) exportSessionsModelResolutionKey {
-	key := exportSessionsModelResolutionKey{
-		pricedModel:          rate.PricedModel,
-		standardRateEstimate: rate.StandardRateEstimate,
-	}
-	if rate.MatchedPattern != nil {
-		key.matchedPattern = *rate.MatchedPattern
-		key.hasMatchedPattern = true
-	}
-	return key
-}
-
-func mergeExportSessionsPricingApplication(
-	base, next export.PricingApplication,
-) export.PricingApplication {
-	merged := export.PricingApplication{
-		BaseRequestCount:  base.BaseRequestCount + next.BaseRequestCount,
-		AggregateRowCount: base.AggregateRowCount + next.AggregateRowCount,
-	}
-	counts := make(map[int]int, len(base.Bands)+len(next.Bands))
-	for _, band := range base.Bands {
-		counts[band.AboveInputTokens] += band.RequestCount
-	}
-	for _, band := range next.Bands {
-		counts[band.AboveInputTokens] += band.RequestCount
-	}
-	thresholds := make([]int, 0, len(counts))
-	for threshold := range counts {
-		thresholds = append(thresholds, threshold)
-	}
-	sort.Ints(thresholds)
-	for _, threshold := range thresholds {
-		merged.Bands = append(merged.Bands, export.AppliedPricingBand{
-			AboveInputTokens: threshold,
-			RequestCount:     counts[threshold],
-		})
-	}
-	return merged
-}
-
-func mergeExportSessionsCostSource(
-	a, b export.CostSource,
-) export.CostSource {
-	switch {
-	case a == "":
-		return b
-	case b == "":
-		return a
-	case a == b:
-		return a
-	default:
-		return export.CostSourceMixed
-	}
-}
-
-func mergeExportSessionsStringSets(a, b []string) []string {
-	set := make(map[string]struct{}, len(a)+len(b))
-	for _, value := range a {
-		if value != "" {
-			set[value] = struct{}{}
-		}
-	}
-	for _, value := range b {
-		if value != "" {
-			set[value] = struct{}{}
-		}
-	}
-	if len(set) == 0 {
-		return []string{}
-	}
-	return slices.Sorted(maps.Keys(set))
 }
 
 func isExportSessionsCursorReset(err error) bool {

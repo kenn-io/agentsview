@@ -5,6 +5,7 @@ package filewatch
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -27,10 +28,10 @@ func TestWatchRecursive_ExcludesDirectoryNames(t *testing.T) {
 		require.NoError(t, os.MkdirAll(p, 0o755), "MkdirAll(%s)", p)
 	}
 
-	watched, unwatched, err := w.WatchRecursive(root)
-	require.NoError(t, err, "WatchRecursive")
-	assert.Equal(t, 3, watched, "only root, project, and src should be watched")
-	assert.Zero(t, unwatched)
+	result := w.backend.AddRecursive(root, math.MaxInt)
+	require.NoError(t, result.Err)
+	assert.Equal(t, 3, result.Watched, "only root, project, and src should be watched")
+	assert.Zero(t, result.Unwatched)
 }
 
 func TestWatchRecursiveBudget_DegradesWhenBudgetExhausted(t *testing.T) {
@@ -42,7 +43,7 @@ func TestWatchRecursiveBudget_DegradesWhenBudgetExhausted(t *testing.T) {
 
 	w := newFSNotifyTestWatcher(t, nil)
 
-	result := w.WatchRecursiveBudgeted(root, 3)
+	result := w.backend.AddRecursive(root, 3)
 	assert.Equal(t, 3, result.Watched)
 	assert.True(t, result.BudgetExhausted, "BudgetExhausted = false, want true")
 }
@@ -63,10 +64,10 @@ func TestWatchRecursive_RootUnderExcludedAncestorStillWatchesDescendants(t *test
 	included := filepath.Join(root, "src")
 	require.NoError(t, os.MkdirAll(included, 0o755), "MkdirAll(%s)", included)
 
-	watched, unwatched, err := w.WatchRecursive(root)
-	require.NoError(t, err, "WatchRecursive")
-	assert.Equal(t, 2, watched, "root and descendant should both be watched")
-	assert.Zero(t, unwatched)
+	result := w.backend.AddRecursive(root, math.MaxInt)
+	require.NoError(t, result.Err)
+	assert.Equal(t, 2, result.Watched, "root and descendant should both be watched")
+	assert.Zero(t, result.Unwatched)
 }
 
 func TestWatchRecursive_ExcludesSlashPatternRelativeToRoot(t *testing.T) {
@@ -80,10 +81,10 @@ func TestWatchRecursive_ExcludesSlashPatternRelativeToRoot(t *testing.T) {
 		require.NoError(t, os.MkdirAll(p, 0o755), "MkdirAll(%s)", p)
 	}
 
-	watched, unwatched, err := w.WatchRecursive(root)
-	require.NoError(t, err, "WatchRecursive")
-	assert.Equal(t, 3, watched, "root, foo, and foo/baz should be watched")
-	assert.Zero(t, unwatched)
+	result := w.backend.AddRecursive(root, math.MaxInt)
+	require.NoError(t, result.Err)
+	assert.Equal(t, 3, result.Watched, "root, foo, and foo/baz should be watched")
+	assert.Zero(t, result.Unwatched)
 }
 
 func TestWatchRecursive_OverlappingRoots_UsesMostSpecificRoot(t *testing.T) {
@@ -98,17 +99,17 @@ func TestWatchRecursive_OverlappingRoots_UsesMostSpecificRoot(t *testing.T) {
 		require.NoError(t, os.MkdirAll(p, 0o755), "MkdirAll(%s)", p)
 	}
 
-	parentWatched, parentUnwatched, err := w.WatchRecursive(parentRoot)
-	require.NoError(t, err, "WatchRecursive(parent)")
-	assert.Equal(t, 1, parentWatched,
+	parent := w.backend.AddRecursive(parentRoot, math.MaxInt)
+	require.NoError(t, parent.Err)
+	assert.Equal(t, 1, parent.Watched,
 		"the excluded venv subtree should be skipped from the parent root")
-	assert.Zero(t, parentUnwatched)
+	assert.Zero(t, parent.Unwatched)
 
-	nestedWatched, nestedUnwatched, err := w.WatchRecursive(nestedRoot)
-	require.NoError(t, err, "WatchRecursive(nested)")
-	assert.Equal(t, 2, nestedWatched,
+	nested := w.backend.AddRecursive(nestedRoot, math.MaxInt)
+	require.NoError(t, nested.Err)
+	assert.Equal(t, 2, nested.Watched,
 		"the nested root and descendant should use the nested exclusion scope")
-	assert.Zero(t, nestedUnwatched)
+	assert.Zero(t, nested.Unwatched)
 }
 
 func newFSNotifyTestWatcher(t *testing.T, excludes []string) *Watcher {

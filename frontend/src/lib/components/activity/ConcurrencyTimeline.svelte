@@ -643,7 +643,15 @@
       return bucketBoundaryTicks((ms) => localWeekday(ms) === "Mon");
     }
     if (report.bucket_unit === "week") {
-      return bucketBoundaryTicks((ms) => localDayOfMonth(ms) === 1);
+      // Weeks start on Mondays, so each month's label goes on its first week.
+      // The first bucket can start mid-week; the week after it gets no second label.
+      let previousDay = 31;
+      return bucketBoundaryTicks((ms) => {
+        const day = localDayOfMonth(ms);
+        const startsMonth = day <= 7 && day < previousDay;
+        previousDay = day;
+        return startsMonth;
+      });
     }
     return minuteUnitTicks();
   });

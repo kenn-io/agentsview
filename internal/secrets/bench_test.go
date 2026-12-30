@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -39,5 +40,32 @@ func BenchmarkScanDefinite(b *testing.B) {
 	b.ReportAllocs()
 	for range b.N {
 		_ = ScanDefinite(benchCorpus)
+	}
+}
+
+// BenchmarkChainedAssignments reads text where every value is followed
+// by ":", so each search for the high-entropy-assignment rule starts inside
+// the value before it. Throughput must not fall as the text grows.
+func BenchmarkChainedAssignments(b *testing.B) {
+	for _, tc := range []struct{ name, unit string }{
+		{"names", "MY_SERVICE_API_TOKEN: "},
+		{"pairs", "Xa9Kd03Lm5Qp7Rt2Vw8Zb4Nc6:"},
+		{"path", "Xa9Kd03/Lm5Qp7-Rt2Vw8/"},
+	} {
+		for _, size := range []int{16 << 10, 64 << 10, 256 << 10} {
+			text := "error: " + strings.Repeat(tc.unit, size/len(tc.unit))
+			b.Run(fmt.Sprintf("Redact/%s/%dKiB", tc.name, size>>10), func(b *testing.B) {
+				b.SetBytes(int64(len(text)))
+				for b.Loop() {
+					_ = Redact(text)
+				}
+			})
+			b.Run(fmt.Sprintf("Scan/%s/%dKiB", tc.name, size>>10), func(b *testing.B) {
+				b.SetBytes(int64(len(text)))
+				for b.Loop() {
+					_ = Scan(text)
+				}
+			})
+		}
 	}
 }

@@ -753,12 +753,6 @@
   "analytics_activity_empty": "無活動資料",
   "analytics_activity_title": "活動",
   "analytics_heatmap_showing_recent_year": "顯示最近一年",
-  "analytics_hour_of_week_day_label": "星期",
-  "analytics_hour_of_week_all_days": "所有星期",
-  "analytics_hour_of_week_hour_label": "小時",
-  "analytics_hour_of_week_all_hours": "所有小時",
-  "analytics_hour_of_week_no_matching_days": "無符合的星期",
-  "analytics_hour_of_week_no_matching_hours": "無符合的小時",
   "analytics_hour_of_week_tooltip": [
     {
       "declarations": [

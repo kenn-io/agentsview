@@ -12,8 +12,7 @@ import (
 const (
 	ArtifactLocalInstallationStateKeyForTest          = artifactLocalInstallationStateKey
 	AttachToolCallBatchSizeForTest                    = attachToolCallBatchSize
-	AuditAutomatedMatchingHashSQLForTest              = auditAutomatedMatchingHashSQL
-	AutomationAuditPrefixBytesForTest                 = automationAuditPrefixBytes
+	FlaggedAutomationIDsSQLForTest                    = flaggedAutomationIDsSQL
 	BackfillSyncMarkerSQLForTest                      = backfillSyncMarkerSQL
 	ClearAutomationAuditSQLForTest                    = clearAutomationAuditSQL
 	DeferredMaintenanceStatsKeyForTest                = deferredMaintenanceStatsKey
@@ -41,6 +40,7 @@ const (
 
 var (
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
+	AuditAutomatedBatchLockedForTest                    = (*DB).auditAutomatedBatchLocked
 	ApplyToolCallResultUpdateTxForTest                  = applyToolCallResultUpdateTx
 	BackfillPRLinksBatchForTest                         = (*DB).backfillPRLinksBatch
 	BackfillSessionTokenCoverageLockedForTest           = (*DB).backfillSessionTokenCoverageLocked
@@ -175,6 +175,10 @@ func (db *DB) LoadSessionMirrorSnapshotForTest(ctx context.Context, id string, a
 }
 
 func (db *DB) LogOpenReadsForTest() { db.reads.logOpenReads() }
+
+func SetToolSubstringSmallBatchBytesForTest(n int64) (restore func()) {
+	return swapForTest(&toolSubstringSmallBatchBytes, n)
+}
 
 func SetToolSubstringLargeBatchBytesForTest(n int64) (restore func()) {
 	return swapForTest(&toolSubstringLargeBatchBytes, n)

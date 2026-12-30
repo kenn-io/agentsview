@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { fireEvent, screen } from "@testing-library/svelte";
 import ActiveFilters from "./ActiveFilters.svelte";
+import SelectionChips from "./SelectionChips.svelte";
 import { analytics } from "../../stores/analytics.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { MetadataService } from "../../api/generated/index.js";
@@ -18,13 +19,14 @@ afterEach(() => {
   analytics.minUserMessages = 0;
   sessions.filters.hideUnknownProject = false;
   analytics.selectedActivityRange = null;
+  analytics.selectedWeekHours = new Set();
   sessions.filters.machine = "";
   vi.restoreAllMocks();
 });
 
 it("keeps both endpoints in a single-day activity range chip", async () => {
   analytics.selectedActivityRange = { from: "2026-11-03", to: "2026-11-03" };
-  component = mount(ActiveFilters, { target: document.body });
+  component = mount(SelectionChips, { target: document.body });
   await tick();
   expect(screen.getByRole("button", { name: "Nov 3, 2026 – Nov 3, 2026" })).toBeTruthy();
 });
@@ -108,4 +110,15 @@ it("omits the hidden unknown chip while the unknown project is selected", async 
 
   expect(analytics.hideUnknownProject).toBe(false);
   expect(sessions.filters.hideUnknownProject).toBe(false);
+});
+
+it("offers Clear all for one filter plus hours, and no bar for hours alone", async () => {
+  analytics.selectedWeekHours = new Set([9]);
+  component = mount(ActiveFilters, { target: document.body });
+  await tick();
+  expect(document.body.textContent?.trim()).toBe("");
+
+  analytics.minUserMessages = 5;
+  await tick();
+  expect(screen.getByRole("button", { name: "Clear all" })).toBeTruthy();
 });

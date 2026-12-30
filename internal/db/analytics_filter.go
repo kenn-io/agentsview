@@ -63,14 +63,15 @@ type AnalyticsFilter struct {
 	ExcludeProject string
 	// GitBranch is a BranchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
-	Agent            string // optional agent filter
-	Model            string // optional model filter
-	Timezone         string // IANA timezone for day bucketing
-	DayOfWeek        *int   // nil = all, 0=Mon, 6=Sun (ISO)
-	Hour             *int   // nil = all, 0-23
-	MinUserMessages  int    // user_message_count >= N
-	ExcludeOneShot   bool   // exclude sessions with user_message_count <= 1
-	ExcludeAutomated bool   // exclude automated (roborev) sessions
+	Agent            string    // optional agent filter
+	Model            string    // optional model filter
+	Timezone         string    // IANA timezone for day bucketing
+	DayOfWeek        *int      // nil = all, 0=Mon, 6=Sun (ISO)
+	Hour             *int      // nil = all, 0-23
+	WeekHours        WeekHours // empty = all
+	MinUserMessages  int       // user_message_count >= N
+	ExcludeOneShot   bool      // exclude sessions with user_message_count <= 1
+	ExcludeAutomated bool      // exclude automated (roborev) sessions
 	// ExcludeInteractive is the mirror of ExcludeAutomated: it keeps only
 	// automated sessions. The two are never set together (that would match
 	// nothing); the activity report uses them for its automation filter.
@@ -94,7 +95,7 @@ type AnalyticsFilter struct {
 // TrendsSessionFilter keeps session-level filters for Trends candidate selection.
 func (f AnalyticsFilter) TrendsSessionFilter() AnalyticsFilter {
 	f.From, f.To, f.Model = "", "", ""
-	f.DayOfWeek, f.Hour = nil, nil
+	f.DayOfWeek, f.Hour, f.WeekHours = nil, nil, WeekHours{}
 	return f
 }
 
@@ -310,10 +311,10 @@ func NormalizeAutomatedScope(scope string, excludeAutomated bool) string {
 	return "all"
 }
 
-// HasTimeFilter returns true when hour-of-day or day-of-week
-// filtering is active.
+// HasTimeFilter returns true when hour-of-day, day-of-week, or
+// hour-of-week filtering is active.
 func (f AnalyticsFilter) HasTimeFilter() bool {
-	return f.DayOfWeek != nil || f.Hour != nil
+	return f.DayOfWeek != nil || f.Hour != nil || f.WeekHours.Active()
 }
 
 // MatchesTimeFilter checks whether a local time matches the
@@ -332,7 +333,7 @@ func (f AnalyticsFilter) MatchesTimeFilter(
 			return false
 		}
 	}
-	return true
+	return !f.WeekHours.Active() || f.WeekHours.Contains(t)
 }
 
 func (f AnalyticsFilter) CanUseSQLiteTimeSQL() bool {
@@ -484,5 +485,6 @@ func (f AnalyticsFilter) MessageScopeFilter() ScopeFilter {
 		Models:    models,
 		DayOfWeek: f.DayOfWeek,
 		Hour:      f.Hour,
+		WeekHours: f.WeekHours,
 	}
 }

@@ -1080,6 +1080,9 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 	for _, consumer := range []string{"daily", "matching", "pass"} {
 		t.Run(consumer, func(t *testing.T) {
 			database := testDB(t)
+			// Filling the sibling removes the original's rows and queues their
+			// rebuild. On a slow machine, it finishes before the test looks.
+			database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
 			seedUsageSnapshotSession(t, database, "original", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
 			require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "original", []db.UsageEvent{{Source: "session", Model: "unique-model", InputTokens: 100}}))
 			filter := UsageFilter{From: "2026-08-11", To: "2026-08-11", Timezone: "UTC", SkipSessionCounts: true}
@@ -1111,7 +1114,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 				done := make(chan error, 1)
 				t.Cleanup(func() { unblock(); <-done })
 				go func() {
-					done <- database.runUsageCacheBackfillWithCoverage(t.Context(), time.Now(), delayed, zone.installSeq, locations, zones, false)
+					done <- database.runUsageCacheBackfillWithCoverage(t.Context(), time.Now(), delayed, zone.installSeq, locations, zones)
 					close(done)
 				}()
 				<-held

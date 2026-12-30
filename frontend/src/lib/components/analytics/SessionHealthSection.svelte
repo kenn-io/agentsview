@@ -49,6 +49,7 @@
 
 {#snippet status()}
   <PanelStatus
+    skeleton={null}
     hasData
     pending={analytics.querying.signals}
     error={analytics.errors.signals}

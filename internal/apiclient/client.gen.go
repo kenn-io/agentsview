@@ -27174,6 +27174,9 @@ type GetAPIV1AnalyticsSignalSessionsQuery struct {
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
 
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
+
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
 
@@ -27290,6 +27293,9 @@ type GetAPIV1AnalyticsSignalsQuery struct {
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
 
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
+
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
 
@@ -27386,6 +27392,9 @@ type GetAPIV1AnalyticsSkillsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
@@ -27493,6 +27502,9 @@ type GetAPIV1AnalyticsToolsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
@@ -27814,7 +27826,7 @@ type GetAPIV1SearchContentQuery struct {
 	// Mode Search mode
 	Mode *GetAPIV1SearchContentQueryMode `json:"mode,omitempty"`
 
-	// AllowKeywordFallback Return hybrid keyword matches when semantic search is unavailable
+	// AllowKeywordFallback Return hybrid keyword matches when semantic search is unavailable, or available matches when either local hybrid lookup takes more than 10 seconds
 	AllowKeywordFallback *bool `json:"allow_keyword_fallback,omitempty"`
 
 	// Scope Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)
@@ -28400,6 +28412,9 @@ type GetAPIV1TrendsTermsQuery struct {
 
 	// Hour Hour of day, 0 through 23
 	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// WeekHours Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+	WeekHours *string `json:"week_hours,omitempty"`
 
 	// MinUserMessages Minimum user message count
 	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`

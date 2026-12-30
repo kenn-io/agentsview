@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -53,4 +54,13 @@ func TestMarkUsesStoredText(t *testing.T) {
 		}, Span, 100, "[", "]")
 		assert.Equal(t, tc.want, got, "%+q", tc.body)
 	}
+}
+
+func TestWithoutInlineImages(t *testing.T) {
+	t.Parallel()
+	short := "data:image/png;base64," + strings.Repeat("A", 199)
+	other := "data:text/plain;base64," + strings.Repeat("B", 200)
+	image := "DATA:IMAGE/svg+xml;BASE64," + strings.Repeat("C", 200)
+	assert.Equal(t, short+" ( ) "+other+" [ ] tail",
+		WithoutInlineImages(short+" ("+image+") "+other+" ["+image+"] tail"))
 }

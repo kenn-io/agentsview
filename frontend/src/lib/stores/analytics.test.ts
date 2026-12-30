@@ -101,8 +101,7 @@ function resetStore() {
   }
   analytics.selectedDate = null;
   analytics.selectedActivityRange = null;
-  analytics.selectedDow = null;
-  analytics.selectedHour = null;
+  analytics.selectedWeekHours = new Set();
   analytics.project = "";
   analytics.machine = "";
   analytics.branch = "";
@@ -252,7 +251,7 @@ describe("AnalyticsStore heatmap date in the session list", () => {
 
     analytics.selectDate("2024-01-15");
 
-    expect(sessions.listDay).toBe("2024-01-15");
+    expect(sessions.listDays).toEqual({ from: "2024-01-15", to: "2024-01-15" });
     expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual(dates);
     expect(loadSessions).toHaveBeenCalledOnce();
     loadSessions.mockClear();
@@ -260,7 +259,7 @@ describe("AnalyticsStore heatmap date in the session list", () => {
     clear();
 
     expect(analytics.selectedDate).toBeNull();
-    expect(sessions.listDay).toBeNull();
+    expect(sessions.listDays).toBeNull();
     expect(loadSessions).toHaveBeenCalledTimes(loads);
   });
 
@@ -275,7 +274,7 @@ describe("AnalyticsStore heatmap date in the session list", () => {
     apply();
 
     expect(analytics.selectedDate).toBe("2024-01-15");
-    expect(sessions.listDay).toBe("2024-01-15");
+    expect(sessions.listDays).toEqual({ from: "2024-01-15", to: "2024-01-15" });
   });
 });
 
@@ -651,8 +650,7 @@ describe("AnalyticsStore activity range selection", () => {
 
     expect(analytics.from).toBe("2024-01-01");
     expect(analytics.to).toBe("2024-01-31");
-    expect(sessions.filters.dateFrom).toBe("2024-01-10");
-    expect(sessions.filters.dateTo).toBe("2024-01-12");
+    expect(sessions.listDays).toEqual({ from: "2024-01-10", to: "2024-01-12" });
     expect(loadSessions).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsSummary.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({ from: "2024-01-10", to: "2024-01-12" }),
@@ -661,8 +659,9 @@ describe("AnalyticsStore activity range selection", () => {
     expect(analyticsService.getApiV1AnalyticsHeatmap).not.toHaveBeenCalled();
   });
 
-  it("clears the selection and restores the Sessions parent window", () => {
+  it("clears the selection without having changed the Sessions dates", () => {
     vi.spyOn(sessions, "load").mockResolvedValue();
+    const dates = [sessions.filters.dateFrom, sessions.filters.dateTo];
     analytics.setActivitySelection("2024-01-10", "2024-01-12");
     vi.clearAllMocks();
     mockAllAPIs();
@@ -670,8 +669,8 @@ describe("AnalyticsStore activity range selection", () => {
     analytics.clearActivitySelection();
 
     expect(analytics.selectedActivityRange).toBeNull();
-    expect(sessions.filters.dateFrom).toBe("2024-01-01");
-    expect(sessions.filters.dateTo).toBe("2024-01-31");
+    expect(sessions.listDays).toBeNull();
+    expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual(dates);
     expect(analyticsService.getApiV1AnalyticsSummary.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({ from: "2024-01-01", to: "2024-01-31" }),
     );
@@ -705,9 +704,7 @@ describe("AnalyticsStore activity range selection", () => {
 
     expect(analytics.selectedActivityRange).toBeNull();
     expect(analytics.selectedDate).toBe("2024-01-15");
-    expect(sessions.filters.dateFrom).toBe("2024-01-01");
-    expect(sessions.filters.dateTo).toBe("2024-01-31");
-    expect(sessions.listDay).toBe("2024-01-15");
+    expect(sessions.listDays).toEqual({ from: "2024-01-15", to: "2024-01-15" });
     expect(loadSessions).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek.mock.lastCall?.[0]).toEqual(
@@ -1070,7 +1067,7 @@ describe("AnalyticsStore model filter", () => {
   it("drops stale drill-down-scoped signals when entering Quality without a model", async () => {
     // Analytics loaded signals under a heatmap drill-down (hour) and no model,
     // so the cache scope differs from Quality only by the drill-down filter.
-    analytics.selectedHour = 9;
+    analytics.selectedWeekHours = new Set([9]);
     await analytics.fetchSignals();
     expect(analytics.signals).not.toBeNull();
 
@@ -1386,14 +1383,12 @@ describe("AnalyticsStore rolling default date range", () => {
   it("setRollingWindow clears any active drill-down (selectedDate/Dow/Hour)", async () => {
     const { analytics } = await loadAnalyticsStore();
     analytics.selectedDate = "2026-04-20";
-    analytics.selectedDow = 3;
-    analytics.selectedHour = 14;
+    analytics.selectedWeekHours = new Set([86, 87]);
 
     analytics.setRollingWindow(7);
 
     expect(analytics.selectedDate).toBeNull();
-    expect(analytics.selectedDow).toBeNull();
-    expect(analytics.selectedHour).toBeNull();
+    expect(analytics.selectedWeekHours.size).toBe(0);
   });
 
   it("fetchSignalsForQuality clears hidden drill-down filters", async () => {
@@ -1406,15 +1401,13 @@ describe("AnalyticsStore rolling default date range", () => {
       from: "2026-04-08",
       to: "2026-04-14",
     };
-    analytics.selectedDow = 2;
-    analytics.selectedHour = 16;
+    analytics.selectedWeekHours = new Set([86, 87]);
 
     await analytics.fetchSignalsForQuality();
 
     expect(analytics.selectedDate).toBeNull();
     expect(analytics.selectedActivityRange).toBeNull();
-    expect(analytics.selectedDow).toBeNull();
-    expect(analytics.selectedHour).toBeNull();
+    expect(analytics.selectedWeekHours.size).toBe(0);
     expect(analyticsService.getApiV1AnalyticsSignals.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({
         from: "2026-04-01",
@@ -1423,7 +1416,7 @@ describe("AnalyticsStore rolling default date range", () => {
     );
     expect(analyticsService.getApiV1AnalyticsSignals.mock.lastCall?.[0]).toEqual(
       expect.not.objectContaining({
-        dow: expect.anything(),
+        week_hours: expect.anything(),
         hour: expect.anything(),
       }),
     );
@@ -1487,14 +1480,14 @@ describe("AnalyticsStore panel scopes", () => {
     await retry;
   });
 
-  it("passes the selected hour to activity and heatmap requests", async () => {
+  it("passes the selected week hours to activity and heatmap requests", async () => {
     await analytics.fetchAll();
-    analytics.selectHourOfWeek(1, 9);
+    analytics.selectWeekHours(new Set([33, 9]));
     for (const read of [
       analyticsService.getApiV1AnalyticsActivity,
       analyticsService.getApiV1AnalyticsHeatmap,
     ]) {
-      expect(read.mock.lastCall?.[0]).toMatchObject({ dow: 1, hour: 9 });
+      expect(read.mock.lastCall?.[0]).toMatchObject({ week_hours: "9,33" });
     }
     await vi.waitFor(() =>
       expect(analytics.querying.activity || analytics.querying.heatmap).toBe(false),

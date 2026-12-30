@@ -1551,16 +1551,16 @@ take time. `usage statusline` always reads the local archive even when a
 
 ## Source freshness
 
-`usage daily` reads committed archive data. When it starts a daemon, routine
-source ingestion runs after the daemon is ready. If your report must include
-new source changes, run `agentsview source sync` first. Full parser rebuilds
-continue serving the retained archive with a stale warning. Scoped upgrades
-serve saved rows while affected agents reparse. Schema repairs finish before
-the daemon serves requests.
+`usage daily` reads committed archive data, and when it starts a daemon,
+routine source ingestion runs after the daemon is ready. If your report must
+include new source changes, run `agentsview source sync` first. Schema repairs
+finish before the daemon serves requests. During a scoped upgrade, the daemon
+serves saved rows while affected agents reparse; during a full parser rebuild,
+it continues serving the retained archive with a stale warning.
 
 `usage statusline` reads saved archive totals without waiting for startup
-ingestion, both during routine startup and during a full parser rebuild.
-Sessions imported later can appear on a later refresh. During a full parser
+ingestion, both during routine startup and during a full parser rebuild, so
+sessions imported later can appear on a later refresh. During a full parser
 rebuild, statusline reads the retained archive with a stale warning. The
 daemon's file watcher handles later source changes.
 

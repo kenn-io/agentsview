@@ -327,7 +327,7 @@ test.describe("phone top bar", () => {
 
   // The two ends of the phone layout.
   for (const width of [360, 640]) {
-    test(`a session keeps one top row and two header rows at ${width}px`, async ({ page }) => {
+    test(`a session stacks its title, details, and actions at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(SESSION);
       await takesOwnTaps([...barButtons(page), ...sessionControls(page)]);
@@ -361,7 +361,9 @@ test.describe("phone top bar", () => {
       // The second row starts under the back link.
       const details = await boxOf(header.locator(".meta-groups"));
       expect(details.x).toBeCloseTo(back.x, 0);
-      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(title.y + title.height);
+      // The strip's scroll track overlaps what follows, so measure its wrapper.
+      const meta = await boxOf(header.locator(".breadcrumb-meta"));
+      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(meta.y + meta.height);
     });
   }
 
@@ -417,18 +419,50 @@ test.describe("phone top bar", () => {
     await expectNothingPastScreenEdges(page);
   });
 
-  test("the session details fit beside the title at 320px", async ({ page }) => {
+  test("the session details fit under the title at 320px", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(SESSION);
     const details = page.locator(".session-breadcrumb .meta-groups");
+    const model = details.locator(".model-badge__model");
+    await expect(model).toHaveText("claude-opus-4-20250514");
     const grade = details.locator(".grade-badge");
     await expect(grade).toBeVisible();
     await expect(details.locator(".meta-stats")).toBeVisible();
+    expect(await model.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     // The grade chip's clear side border reaches 1px past its group.
     expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    const box = (await grade.boundingBox())!;
+    const box = await boxOf(grade);
     expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
+    // The details sit closer to the title above than to the actions below.
+    const title = await boxOf(page.locator(".session-breadcrumb .breadcrumb-current"));
+    const name = await boxOf(model);
+    const icon = await boxOf(page.locator(".session-breadcrumb .find-btn svg"));
+    expect(icon.y - (name.y + name.height)).toBeGreaterThan(name.y - (title.y + title.height));
   });
+
+  for (const width of [320, 390]) {
+    test(`the header actions stay put while the session loads at ${width}px`, async ({ page }) => {
+      const gate = Promise.withResolvers<void>();
+      for (const url of ["**/api/v1/sessions/*/messages*", "**/api/v1/sessions/*/usage**"]) {
+        await page.route(url, async (route) => {
+          await gate.promise;
+          await route.continue();
+        });
+      }
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/sessions/test-session-duration-showcase");
+      const find = page.locator(".session-breadcrumb .find-btn");
+      await expect(find).toBeVisible();
+      await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
+      const model = page.locator(".session-breadcrumb .model-badge");
+      await expect(model).toBeHidden();
+      const before = (await boxOf(find)).y;
+      gate.resolve();
+      await expect(model).toBeVisible();
+      await expect(page.locator(".session-breadcrumb .cost-badge")).toBeVisible();
+      expect((await boxOf(find)).y).toBe(before);
+    });
+  }
 
   test("keyboard focus stays in the top bar across the phone breakpoint", async ({ page }) => {
     const bar = page.locator(".kit-top-bar");
@@ -570,6 +604,33 @@ test.describe("Project picker", () => {
     const rows = await measureRows(options);
     return { field, rows };
   }
+
+  test("the picker returns to its closed width however it closes", async ({ page }) => {
+    const long = "an-unusually-long-project-name-from-a-deeply-nested-monorepo";
+    const { field } = await openWith(page, [
+      { name: "api", session_count: 3 },
+      { name: long, session_count: 12 },
+    ]);
+    expect(field.width).toBe(340);
+    const picker = page.locator(".project-picker .kit-typeahead");
+    const trigger = picker.locator(".kit-typeahead__trigger");
+    const options = page.locator(".kit-typeahead__option");
+    const expectClosed = async (label: string) => {
+      await expect(options).toHaveCount(0);
+      // The trigger also holds hidden sizers with every option's name.
+      await expect(trigger.locator(".kit-typeahead__value-label")).toHaveText(label);
+      expect((await picker.boundingBox())!.width).toBe(128);
+      expect((await trigger.boundingBox())!.width).toBe(128);
+    };
+    for (const pick of ["api", long, "All Projects"]) {
+      await options.filter({ hasText: pick }).click();
+      await expectClosed(pick);
+      await trigger.click();
+      await expect(options).toHaveCount(3);
+    }
+    await page.keyboard.press("Escape");
+    await expectClosed("All Projects");
+  });
 
   test("the open field fits short project names", async ({ page }) => {
     const { field, rows } = await openWith(page, [

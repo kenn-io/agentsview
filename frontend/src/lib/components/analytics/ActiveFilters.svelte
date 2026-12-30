@@ -1,8 +1,8 @@
 <script lang="ts">
+  import SelectionChips from "./SelectionChips.svelte";
   import { analytics } from "../../stores/analytics.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import {
-    CalendarIcon,
     ClockIcon,
     CodeIcon,
     FolderIcon,
@@ -11,7 +11,7 @@
     XIcon,
   } from "../../icons.js";
   import { agentColor, agentLabel } from "../../utils/agents.js";
-  import { formatDayRange, m } from "../../i18n/index.js";
+  import { m } from "../../i18n/index.js";
   import { branchTokenLabel, BRANCH_LIST_SEP } from "../../branchFilters.js";
   import {
     parseTerminationStatuses,
@@ -58,43 +58,16 @@
 
   const selectedStatuses = $derived(parseTerminationStatuses(analytics.termination));
 
-  const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-  const dateLabel = $derived.by(() => {
-    if (!analytics.selectedDate) return "";
-    const d = new Date(analytics.selectedDate + "T00:00:00");
-    return d.toLocaleDateString("en", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  });
-
-  const timeLabel = $derived.by(() => {
-    const dow = analytics.selectedDow;
-    const hour = analytics.selectedHour;
-    if (dow !== null && hour !== null) {
-      return `${DAY_LABELS[dow]} ${String(hour).padStart(2, "0")}:00`;
-    }
-    if (dow !== null) return DAY_LABELS[dow]!;
-    if (hour !== null) {
-      return `${String(hour).padStart(2, "0")}:00`;
-    }
-    return "";
-  });
-
-  const activityRangeLabel = $derived.by(() => {
-    const range = analytics.selectedActivityRange;
-    if (!range) return "";
-    return formatDayRange(range.from, range.to, false);
-  });
-
-  const hasTime = $derived(analytics.selectedDow !== null || analytics.selectedHour !== null);
-
-  const filterCount = $derived(
+  // The dashboard shows these chips in its toolbar, where they move nothing.
+  // They still count toward Clear all there.
+  const selectionCount = $derived(
     (analytics.selectedDate !== null ? 1 : 0) +
       (analytics.selectedActivityRange !== null ? 1 : 0) +
-      (project !== "" ? 1 : 0) +
+      (analytics.selectedWeekHours.size > 0 ? 1 : 0),
+  );
+
+  const filterCount = $derived(
+    (project !== "" ? 1 : 0) +
       (analytics.excludeUnknownProject ? 1 : 0) +
       selectedMachines.length +
       selectedBranches.length +
@@ -104,45 +77,16 @@
       (analytics.minUserMessages > 0 ? 1 : 0) +
       (!analytics.includeOneShot ? 1 : 0) +
       (automatedScope !== "human" ? 1 : 0) +
-      (analytics.recentlyActive ? 1 : 0) +
-      (hasTime ? 1 : 0),
+      (analytics.recentlyActive ? 1 : 0),
   );
 </script>
 
-{#if filterCount > 0}
+{#if filterCount > 0 || (!showPageFilters && selectionCount > 0)}
   <div class="active-filters">
     <span class="filters-label">{m.shared_active_filters_label()}</span>
 
-    {#if analytics.selectedDate}
-      <button
-        class="filter-chip"
-        onclick={() => analytics.clearDate()}
-        title={m.analytics_filters_clear_date()}
-      >
-        <span class="chip-icon">
-          <CalendarIcon size="10" strokeWidth="1.8" aria-hidden="true" />
-        </span>
-        {dateLabel}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
-    {/if}
-
-    {#if analytics.selectedActivityRange}
-      <button
-        class="filter-chip"
-        onclick={() => analytics.clearActivitySelection()}
-        title={m.sidebar_clear_selection()}
-      >
-        <span class="chip-icon">
-          <CalendarIcon size="10" strokeWidth="1.8" aria-hidden="true" />
-        </span>
-        {activityRangeLabel}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+    {#if !showPageFilters}
+      <SelectionChips />
     {/if}
 
     {#if project}
@@ -304,23 +248,7 @@
       </button>
     {/if}
 
-    {#if hasTime}
-      <button
-        class="filter-chip"
-        onclick={() => analytics.clearTimeFilter()}
-        title={m.analytics_filters_clear_time()}
-      >
-        <span class="chip-icon">
-          <ClockIcon size="10" strokeWidth="1.8" aria-hidden="true" />
-        </span>
-        {timeLabel}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
-    {/if}
-
-    {#if filterCount > 1}
+    {#if filterCount + selectionCount > 1}
       <button
         class="clear-all"
         onclick={() => analytics.clearAllFilters(showPageFilters)}

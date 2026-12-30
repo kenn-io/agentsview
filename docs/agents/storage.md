@@ -53,8 +53,8 @@ and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.
 
-`DB.Search` and archive-wide content searches in FTS or hybrid mode share an FTS
-lane capped at three concurrent searches. Archive-wide substring, terms, and
+`DB.Search`, archive-wide FTS content searches, and the word lookup in
+archive-wide hybrid searches share three FTS slots. Archive-wide substring, terms, and
 regex content scans share a separate lane capped at three concurrent scans. The
 three FTS slots, three content-scan slots, and three bulk-read slots leave two
 of the eleven reader connections available for quick reads.
@@ -160,7 +160,9 @@ entries for sources holding stale sessions and retries failed sources. Skipped
 files with no stored session remain skipped; use a provider-wide scope when a
 parser change can create a session from one. Rows already below the archive
 version are retry markers and also stay stale. Unchecked sessions whose sources
-are gone keep their old parser version. Session conditions apply to local
+are gone keep their old parser version, except that full sync corrects Claude
+output totals below version 290 from saved messages and marks sessions that
+still need other parser changes for retry. Session conditions apply to local
 sources; attached archive targets and remote mirror imports continue to reparse
 affected providers in full.
 
@@ -1176,9 +1178,12 @@ establish global journal coverage; later covered reads replay changed sessions
 and missing installs. On SQLite, the first build and repricing can take longer
 than warm reads. Native PostgreSQL serves its direct read instead whenever the
 cache lacks current coverage for the timezone, the catalog or account generation
-changed, or more than 64 sessions changed. A background worker then reads all
-history in that timezone to rebuild the cache and claim coverage; see
-[Usage cache backfill](background-work.md#usage-cache-backfill). Cache format 24
+changed, or the refresh exceeds the limits below. A read normally refreshes up
+to 64 changed or missing sessions. For ranges without a start date or spanning
+at least one year, it can refresh up to 2,048 sessions if they represent at most
+a quarter of live sessions and contain at most 200,000 messages and usage events
+combined. A [background worker](background-work.md#usage-cache-backfill) handles
+larger updates and claims coverage for the timezone. Cache format 24
 converts SQLite caches from cache formats 21 through 23 and keeps their facts.
 Formats 21 and 22 rebuild daily rollups once; format 23 keeps them. Older
 formats and corrupt or incompatible caches rebuild. A copy failure leaves the

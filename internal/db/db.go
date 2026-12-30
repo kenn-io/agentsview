@@ -136,7 +136,7 @@ var schemaSQL string
 const messagesADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
 END;
 `
 
@@ -145,8 +145,8 @@ CREATE TRIGGER IF NOT EXISTS messages_au
 AFTER UPDATE OF role, content, dialogue_text ON messages
 WHEN old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 `
 
@@ -161,7 +161,7 @@ CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ad
 AFTER DELETE ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
 END;
 `
 
@@ -169,7 +169,7 @@ END;
 const schemaMessageSearchView = `
 CREATE VIEW IF NOT EXISTS message_search_content AS
 SELECT id, session_id, CASE WHEN role = 'user' THEN COALESCE(dialogue_text, content) ELSE content END AS rendered,
-    COALESCE(dialogue_text, content) AS content FROM messages
+    agentsview_search_text(COALESCE(dialogue_text, content)) AS content FROM messages
 UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
 `
 
@@ -182,7 +182,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 );
 
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 ` + messagesADTriggerDDL + messagesAUTriggerDDL + `
 CREATE TRIGGER IF NOT EXISTS image_text_ai AFTER INSERT ON image_text_cache BEGIN
@@ -223,7 +223,7 @@ END;
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ai
 AFTER INSERT ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 ` + messagesCJKADTriggerDDL + `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_au
@@ -231,8 +231,8 @@ AFTER UPDATE OF role, content, dialogue_text ON main.messages
 WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
  AND ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 
 -- The persistent BEFORE triggers mark a session pending without consulting
@@ -2984,7 +2984,7 @@ const ToolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_
 
 const toolCallFilesCursorKey = "tool_call_files_cursor"
 
-var toolCallFilesBatchSize = 5000
+var toolCallFilesBatchSize = 500
 
 func nextToolCallBatch(ctx context.Context, w *WriteHandle, cursor int64) (maxID int64, done bool, err error) {
 	var count int
@@ -4442,97 +4442,93 @@ func tableHasRowsLocked(ctx context.Context, w *WriteHandle, table string) (bool
 
 const clearAutomationAuditSQL = `UPDATE sessions SET automation_audit = 0 WHERE automation_audit = 1`
 
-// BackfillIsAutomatedLocked audits stale sessions, or all sessions when the
-// classifier changes. The writer is exclusively owned during the audit, and
-// interrupted audits leave stale rows for retry.
+const flaggedAutomationIDsSQL = `SELECT id FROM sessions WHERE automation_audit = 1 LIMIT ?`
+
+// BackfillIsAutomatedLocked completes the audit while the caller owns the writer.
 func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) error {
+	for {
+		done, err := db.auditAutomatedBatchLocked(ctx, w)
+		if done || err != nil {
+			return err
+		}
+	}
+}
+
+func (db *DB) auditAutomatedBatchLocked(ctx context.Context, w *WriteHandle) (bool, error) {
+	const size = 100
 	current := ClassifierHash()
 	var stored string
-	err := w.QueryRow(ctx,
-		`SELECT value FROM stats WHERE key = ?`,
-		ClassifierHashKey,
-	).Scan(&stored)
+	err := w.QueryRow(ctx, `SELECT value FROM stats WHERE key = ?`, ClassifierHashKey).Scan(&stored)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf(
-			"probing classifier hash: %w", err,
-		)
-	}
-	matchingHash := stored == current
-	if db.UsageOnlyStorage() {
-		if err := applyUsageOnlyMetadataAutomation(ctx, w, matchingHash); err != nil {
-			return err
-		}
-		if err := reconcileParentlessWorkers(ctx, w, matchingHash); err != nil {
-			return err
-		}
-		if _, err := w.Exec(ctx, clearAutomationAuditSQL); err != nil {
-			return fmt.Errorf("marking automation audit rows fresh: %w", err)
-		}
-		// Usage-only archives deliberately discard the text this migration
-		// audits. Session writes classify while raw parser/importer data is
-		// still available, so the stored flag is the durable authority here.
-		_, err := w.Exec(ctx,
-			`INSERT INTO stats (key, value) VALUES (?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			ClassifierHashKey, current,
-		)
-		if err != nil {
-			return fmt.Errorf("storing classifier hash: %w", err)
-		}
-		return nil
+		return false, fmt.Errorf("probing classifier hash: %w", err)
 	}
 
-	patterns := snapshotAutomationPatterns()
-	var setIDs, clearIDs []string
-	if matchingHash {
-		setIDs, clearIDs, err = auditAutomatedMatchingHash(ctx, w, patterns)
-	} else {
-		setIDs, clearIDs, err = auditAutomatedFull(ctx, w, patterns)
+	// A partial pass must never look complete, even if the previous rules return.
+	var rows *sql.Rows
+	switch {
+	case stored == current:
+		rows, err = w.Query(ctx, flaggedAutomationIDsSQL, size)
+	case strings.HasPrefix(stored, current+":"):
+		rows, err = w.Query(ctx, `SELECT id FROM sessions WHERE id > ? ORDER BY id LIMIT ?`, strings.TrimPrefix(stored, current+":"), size)
+	default:
+		rows, err = w.Query(ctx, `SELECT id FROM sessions ORDER BY id LIMIT ?`, size)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-
-	if err := batchUpdateAutomated(ctx,
-		w, setIDs, 1,
-	); err != nil {
-		return err
+	ids, err := ScanStrings(rows)
+	if err != nil {
+		return false, err
 	}
-	if err := batchUpdateAutomated(ctx,
-		w, clearIDs, 0,
-	); err != nil {
-		return err
+	ph, args := InPlaceholders(ids)
+	filter := " AND id IN " + ph
+	if len(ids) != 0 {
+		var set, cleared int64
+		if db.UsageOnlyStorage() {
+			set, err = applyUsageOnlyMetadataAutomation(ctx, w, filter, args...)
+			if err != nil {
+				return false, err
+			}
+		} else {
+			setIDs, clearIDs, err := auditAutomatedMatchingHash(ctx, w, snapshotAutomationPatterns(), ph, args...)
+			if err != nil {
+				return false, err
+			}
+			if err := batchUpdateAutomated(ctx, w, setIDs, 1); err != nil {
+				return false, err
+			}
+			if err := batchUpdateAutomated(ctx, w, clearIDs, 0); err != nil {
+				return false, err
+			}
+			set, cleared = int64(len(setIDs)), int64(len(clearIDs))
+		}
+		if set+cleared > 0 {
+			log.Printf("migration: recomputed is_automated (set %d, cleared %d)", set, cleared)
+		}
+		if err := reconcileParentlessWorkers(ctx, w, filter, args...); err != nil {
+			return false, err
+		}
 	}
-	if err := reconcileParentlessWorkers(ctx, w, matchingHash); err != nil {
-		return err
+	if stored != current {
+		progress := current
+		if len(ids) == size {
+			progress += ":" + ids[len(ids)-1]
+		}
+		if _, err := w.Exec(ctx, `INSERT INTO stats (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, ClassifierHashKey, progress); err != nil {
+			return false, fmt.Errorf("storing classifier hash: %w", err)
+		}
 	}
-	if _, err := w.Exec(ctx,
-		clearAutomationAuditSQL,
-	); err != nil {
-		return fmt.Errorf("marking automation audit rows fresh: %w", err)
+	if len(ids) != 0 {
+		if _, err := w.Exec(ctx, clearAutomationAuditSQL+filter, args...); err != nil {
+			return false, fmt.Errorf("marking automation audit rows fresh: %w", err)
+		}
 	}
-
-	if len(setIDs) > 0 || len(clearIDs) > 0 {
-		log.Printf(
-			"migration: recomputed is_automated"+
-				" (set %d, cleared %d)",
-			len(setIDs), len(clearIDs),
-		)
+	// Catch edits behind the cursor before finishing a full pass.
+	if stored == current && len(ids) < size {
+		return true, promoteParentlessWorkers(ctx, w, "")
 	}
-
-	// stats.value is INTEGER affinity; SQLite stores hex text
-	// here verbatim. Switching to STRICT tables would require
-	// moving this row to a TEXT-typed table.
-	if _, err := w.Exec(ctx,
-		`INSERT INTO stats (key, value) VALUES (?, ?)
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		ClassifierHashKey, current,
-	); err != nil {
-		return fmt.Errorf(
-			"storing classifier hash: %w", err,
-		)
-	}
-	return nil
+	return false, nil
 }
 
 // The original field backfill covered only edits and writes. Recover reads
@@ -4932,8 +4928,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+ToolCallFilesReady+`
-		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output')
-		OR NOT `+ReportingHourIndexesPresent,
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output') OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,
 		conversationWithdrawnRepairedKey).Scan(&needed); err != nil {

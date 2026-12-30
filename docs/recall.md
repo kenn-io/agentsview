@@ -9,11 +9,11 @@ support it. You can browse entries, search them, or pack them into a task brief.
 
 !!! warning "Active research"
 
-    Recall's schema, scoring, trust policy, and workflows may change. Treat its
-    entries and measurement rows as a rebuildable research corpus. Until Recall
-    stabilizes, upgrades may require rebuilding its new tables instead of migrating
-    them. The session archive remains authoritative and must not be deleted,
-    truncated, or recreated to reset Recall.
+    Treat Recall's entries and measurement rows as a rebuildable research corpus.
+    Recall's schema, scoring, trust policy, and workflows may change, and until
+    Recall stabilizes, upgrades may require rebuilding its new tables instead of
+    migrating them. The session archive remains authoritative: do not delete,
+    truncate, or recreate it to reset Recall.
 
 While [Semantic search](/docs/semantic-search/) finds passages in transcripts,
 Recall searches these extracted entries. You can match words (`lexical`, the

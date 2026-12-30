@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"hash"
@@ -676,9 +677,9 @@ func readUsageRollupInstalls(
 	// Scope the read to the sessions this snapshot can consult, so a batched
 	// backfill pass stays linear in archive size instead of re-reading every
 	// installed row per batch. Sessions and Versions carry the same IDs in the
-	// same order from capture through ordering and batch slicing. Archive-scale
-	// snapshots exceed the bind limit and read unscoped, which returns a
-	// superset of the same rows.
+	// same order from capture through ordering and batch slicing. A remote
+	// fill batch exceeds the bind limit. Pass it as one JSON array so every
+	// batch can still seek its own installs by timezone and session.
 	scope := make([]string, 1, len(snapshot.Versions)+1)
 	scope[0] = usageRollupCursorSessionID
 	for _, version := range snapshot.Versions {
@@ -688,6 +689,13 @@ func readUsageRollupInstalls(
 		placeholders, scopeArgs := db.InPlaceholders(scope)
 		query += ` AND i.session_id IN ` + placeholders
 		args = append(args, scopeArgs...)
+	} else if len(snapshot.Versions) <= usageLongRefreshLimit {
+		// Bind the NUL-prefixed account ID separately. If a local session ID
+		// is invalid UTF-8, keep the unscoped lookup used for large snapshots.
+		if encoded, err := json.Marshal(scope[1:]); err == nil {
+			query += ` AND i.session_id IN (SELECT ? UNION ALL SELECT value FROM json_each(?))`
+			args = append(args, usageRollupCursorSessionID, string(encoded))
+		}
 	}
 	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {

@@ -357,8 +357,8 @@ func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Contex
 	}
 }
 
-// runDeferredToolCallBackfill takes the writer once per batch.
-func (db *DB) runDeferredToolCallBackfill(ctx context.Context, batch func(context.Context, *WriteHandle) (bool, error)) error {
+// runDeferredBatches takes the writer once per batch.
+func (db *DB) runDeferredBatches(ctx context.Context, batch func(context.Context, *WriteHandle) (bool, error)) error {
 	for done := false; !done; {
 		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) (err error) {
 			done, err = batch(ctx, w)
@@ -372,9 +372,7 @@ func (db *DB) runDeferredToolCallBackfill(ctx context.Context, batch func(contex
 
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return db.BackfillIsAutomatedLocked(ctx, w)
-	}); err != nil {
+	if err := db.runDeferredBatches(ctx, db.auditAutomatedBatchLocked); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
@@ -471,22 +469,20 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 3. O(N) backfills and metadata repairs.
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return db.BackfillIsAutomatedLocked(ctx, w)
-	}); err != nil {
+	if err := db.runDeferredBatches(ctx, db.auditAutomatedBatchLocked); err != nil {
 		return err
 	}
 	for _, batch := range []func(context.Context, *WriteHandle, *int64) (bool, error){
 		db.backfillToolCallFieldsBatchLocked, backfillToolCallReadFilePathsBatchLocked,
 	} {
 		var cursor int64
-		if err := db.runDeferredToolCallBackfill(ctx, func(ctx context.Context, w *WriteHandle) (bool, error) {
+		if err := db.runDeferredBatches(ctx, func(ctx context.Context, w *WriteHandle) (bool, error) {
 			return batch(ctx, w, &cursor)
 		}); err != nil {
 			return err
 		}
 	}
-	if err := db.runDeferredToolCallBackfill(ctx, backfillToolCallFilesBatchLocked); err != nil {
+	if err := db.runDeferredBatches(ctx, backfillToolCallFilesBatchLocked); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {

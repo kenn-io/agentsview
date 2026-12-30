@@ -82,6 +82,7 @@
 
 <!-- The placeholder cards stand in for the loading message. -->
 <PanelStatus
+  skeleton={null}
   hasData
   pending={analytics.querying.summary}
   error={analytics.errors.summary}

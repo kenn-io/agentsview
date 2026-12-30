@@ -97,11 +97,11 @@ type UsageChangeSummary struct {
 	Sessions int // sessions with changed usage or metadata
 }
 
-// UsageChangeSummarizer is an optional UsageCacheSource capability. It lets
-// a deferring read decide from one cheap query whether the cache is close
-// enough to current to refresh during the read.
+// UsageChangeSummarizer lets a deferring read bound work first by journal
+// size and then, for larger refreshes, by the rows it would need to read.
 type UsageChangeSummarizer interface {
 	SummarizeUsageChanges(ctx context.Context, afterRevision int64) (UsageChangeSummary, error)
+	UsageRefreshFits(ctx context.Context, ids []string, maxRows int) (bool, error)
 }
 
 const (

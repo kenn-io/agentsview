@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-06
+last_edited: 2026-12-30
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
 ---
@@ -456,9 +456,10 @@ as the CLI binary. To compare one laptop at a time, pass
 `--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
 optionally `--provider <agent>`. Unscoped runs treat Piebald, Hermes, and
 Antigravity CLI sessions and host-prefixed legacy IDs (`host~id`) as unmatchable
-or legacy-only; pass `--machine` and `--device` together to pair them. To verify an adopted schema
-that holds both retained legacy rows and new raw projections in one schema, pass
-the same hosted target name to `--legacy` and as the hosted target.
+or legacy-only; pass `--machine` and `--device` together to pair them. To verify
+an adopted schema that holds both retained legacy rows and new raw projections
+in one schema, pass the same hosted target name to `--legacy` and as the hosted
+target.
 
 Each target runs inside a `REPEATABLE READ READ ONLY` transaction, and a
 least-privilege role with `SELECT` on the session content, exclusion, and raw
@@ -582,15 +583,18 @@ the same time.
 
 ### Hermes homes and profiles
 
-Hermes supports native raw backfill and watch. Upgrade the hosted parse worker
-before uploading Hermes raw captures, or run `replica pg raw-reparse --repair`
-if an older worker already failed a Hermes job. Select Hermes with
-`--provider hermes` during backfill. Each home or profile uploads as one source:
-an online backup of `state.db`, when present, plus its JSONL and legacy
-`session_*.json` transcripts. Committed WAL content is included in the backup;
-SQLite coordination files are not uploaded separately. Homes containing only
-legacy transcripts are also supported. Augure Desktop remains separate and does
-not support raw capture.
+Hermes supports native raw backfill and watch; pass `--provider hermes` to
+select it during backfill. Upgrade the hosted parse worker before you upload
+Hermes raw captures. If an older worker already failed a Hermes job, upgrade the
+worker and run `replica pg raw-reparse --run-id <new-run-id>`;
+`raw-reparse --repair` does not pick up jobs that an older worker failed.
+
+Each home or profile uploads as one source: an online backup of `state.db`, when
+present, plus its JSONL and legacy `session_*.json` transcripts. The backup
+includes committed WAL content, and AgentsView does not upload SQLite
+coordination files separately. AgentsView also supports homes containing only
+legacy transcripts. Augure Desktop remains separate and does not support raw
+capture.
 
 Every selected home or profile container must exist. A default configuration
 selects `~/.hermes/sessions`, `~/AppData/Local/hermes/sessions` and
@@ -800,14 +804,18 @@ To read hosted status without starting the watcher, run:
 agentsview source raw server-status
 ```
 
-`server-status` uploads nothing and changes no custody or parse state. When a run
-gets a short-lived `status` token, the server updates the device's `last_seen_at`, so
-that field can't tell a preflight from a sync. A clean preflight doesn't mean a
-particular file uploaded or parsed.
+`server-status` uploads nothing and changes no custody or parse state. When a
+run gets a short-lived `status` token, the server updates the device's
+`last_seen_at`, so that field can't tell a preflight from a sync. A clean
+preflight doesn't mean a particular file uploaded or parsed.
 
-Check custody and parsing separately in the output. Custody is in `devices`, `source_heads`, and `uploads`. Parsing is in `parse_jobs` and each head's `last_parse_completed_at`.
+Check custody and parsing separately in the output: `devices`, `source_heads`,
+and `uploads` report custody, while `parse_jobs` and each head's
+`last_parse_completed_at` report parsing.
 
-`server-status` doesn't check parse health or show its token. To check health, request your own token with the `status` scope and call the health route, as [HTTP control plane](#http-control-plane) describes. These commands need `jq`:
+`server-status` doesn't check parse health or show its token. To check health,
+request your own token with the `status` scope and call the health route, as
+[HTTP control plane](#http-control-plane) describes. These commands need `jq`:
 
 ```bash
 TOKEN=$(curl -fsS -X POST "$AGENTSVIEW_RAW_SYNC_URL/api/v1/raw-sync/tokens" \
@@ -987,7 +995,8 @@ change any raw-sync state.
 
 The status response also includes `derivation_enabled`, which is `true` or
 `false` to match the `raw_derivation` setting and is missing when the server
-doesn't report it. It says nothing about worker health or whether a file has parsed.
+doesn't report it. It says nothing about worker health or whether a file has
+parsed.
 
 `agentsview source raw server-status` adds `pipeline_depth`, which is the sum of
 `ready`, `leased`, and `retrying` parse jobs, including jobs from historical
@@ -1142,31 +1151,35 @@ Key files, the policy file, and the replay database must be private regular
 files:
 
 - Linux and macOS: key and policy files have mode `0600` or `0400`, with no
-  group or other access, and no folder on their path may be writable by others.
-  The replay database must be your own, with mode `0600`.
+  group or other access, and no folder on their path may be writable by
+  others. The replay database must be your own, with mode `0600`.
+
 - macOS: the files must have no access control list.
+
 - Linux: files with any access control list are refused, as are network and FUSE
   filesystems.
+
 - Windows: the file's permissions must not be inherited from its folder, and may
   grant access only to you, SYSTEM, and Administrators. The two commands above
   do this. For a policy or key file you wrote by hand, run both commands; the
   first removes access granted to other users:
 
-  ```bat
-  icacls policy.json /reset
-  icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
-  ```
+    ```bat
+    icacls policy.json /reset
+    icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
+    ```
 
 When upgrading an existing deployment, run `chmod go-w` on any folder that holds
-a key or policy file, and on any parent of it, that group or others can write to.
-Also check:
+a key or policy file, and on any parent of it, that group or others can write
+to. Also check:
 
 - Key and policy files must be owned by the service user or root, and the replay
   database by the service user. Folders and symlinks on the way to a key or
   policy file must be owned by one of the two.
 - On Linux, remove access control lists from these files with `setfacl -b FILE`.
-- On Windows, a key or policy file cannot be a symlink. Run the `icacls` commands
-  above on copied key files, `policy.json`, and a copied replay database.
+- On Windows, a key or policy file cannot be a symlink. Run the `icacls`
+  commands above on copied key files, `policy.json`, and a copied replay
+  database.
 
 Do not pass secret values as command arguments or place them in ordinary
 AgentsView configuration.

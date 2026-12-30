@@ -53,6 +53,8 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
 	b := db.NewQueryBuilder(db.SQLiteQueryDialect(), 0)
 	where, owner := usageOrdinaryWindowWhere(b, timezoneID, snapshot, filter, true, true)
 	where = `NOT (` + owner + `) AND ` + where
+	// Keep the small owner list outside the indexed session lookup. With an
+	// ordinary join SQLite can parse the JSON once per installed session.
 	contributions := `WITH sessions AS MATERIALIZED (
         SELECT s.session_id, s.project, s.machine, s.group_key, s.group_label, s.agent, s.baked_started_at AS started_at,
         r.input_tokens AS input, r.output_tokens AS output, r.cache_creation_tokens AS cache_write, r.cache_read_tokens AS cache_read, r.estimated_cost_microdollars AS cost,
@@ -62,7 +64,7 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
         WHERE ` + where + `
         UNION ALL SELECT o.value->>'$.id', s.project, s.machine, s.group_key, s.group_label, s.baked_agent, s.baked_started_at,
         o.value->>'$.Input', o.value->>'$.Output', o.value->>'$.CacheWrite', o.value->>'$.CacheRead', o.value->>'$.Cost', o.value->>'$.Unpriced'
-        FROM json_each(` + b.Add(string(raw)) + `) o JOIN usage_rollup_installs s ON s.timezone_id=` + b.Add(timezoneID) + ` AND s.session_id=o.value->>'$.id'
+        FROM json_each(` + b.Add(string(raw)) + `) o CROSS JOIN usage_rollup_installs s ON s.timezone_id=` + b.Add(timezoneID) + ` AND s.session_id=o.value->>'$.id'
     )`
 	ranked := `cost`
 	if strings.EqualFold(filter.TopSessionsSort, TopSessionsSortTokens) {

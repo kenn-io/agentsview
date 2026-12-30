@@ -192,7 +192,7 @@ func TestCodexLabeledRunResyncAndExplicitWorktreeMappingWins(t *testing.T) {
 
 func TestCodexLabeledCopyWinsSync(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"quick sync", "ordinary event after labeled copy", "ordinary first in batch", "missed event", "id refresh"} {
+	for _, mode := range []string{"quick sync", "ordinary event after labeled copy", "ordinary first in batch", "missed event", "id refresh", "startup refresh"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			database := dbtest.OpenTestDB(t)
@@ -208,7 +208,7 @@ func TestCodexLabeledCopyWinsSync(t *testing.T) {
 				require.NoError(t, os.Chtimes(path, mtime, mtime))
 			}
 			write(0, paths[0])
-			if mode != "id refresh" && mode != "missed event" {
+			if mode != "id refresh" && mode != "startup refresh" && mode != "missed event" {
 				write(1, paths[1])
 				write(2, paths[2])
 			}
@@ -226,11 +226,15 @@ func TestCodexLabeledCopyWinsSync(t *testing.T) {
 				require.NoError(t, os.Chtimes(paths[1], now.Add(-2*time.Hour), now.Add(-2*time.Hour)))
 				require.NoError(t, os.Chtimes(paths[2], now.Add(-time.Hour), now.Add(-time.Hour)))
 				require.Zero(t, engine.SyncAllSince(t.Context(), now.Add(-30*time.Minute), nil).Failed)
-			case "id refresh":
+			case "id refresh", "startup refresh":
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[0]}))
 				write(1, paths[1])
 				write(2, paths[2])
-				require.NoError(t, engine.RefreshSessionByIDContext(t.Context(), "codex:"+id))
+				if mode == "startup refresh" {
+					require.NoError(t, engine.RefreshSessionWithSubagentsContext(t.Context(), "codex:"+id))
+				} else {
+					require.NoError(t, engine.RefreshSessionByIDContext(t.Context(), "codex:"+id))
+				}
 			case "missed event":
 				write(1, paths[1])
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[1]}))

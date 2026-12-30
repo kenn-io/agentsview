@@ -350,6 +350,20 @@ func sqliteAnalyticsWhereSQL(
 				"CAST("+hourExpr+" AS INTEGER) = ?")
 			args = append(args, *f.Hour)
 		}
+		if f.WeekHours.Active() {
+			dowExpr, hourExpr := "strftime('%w', m.timestamp)", "strftime('%H', m.timestamp)"
+			if modifier != "" {
+				dowExpr = "strftime('%w', m.timestamp, '" + modifier + "')"
+				hourExpr = "strftime('%H', m.timestamp, '" + modifier + "')"
+			}
+			indexes := f.WeekHours.Indexes()
+			preds = append(preds,
+				"((CAST("+dowExpr+" AS INTEGER) + 6) % 7) * 24 + CAST("+hourExpr+
+					" AS INTEGER) IN (?"+strings.Repeat(",?", len(indexes)-1)+")")
+			for _, index := range indexes {
+				args = append(args, index)
+			}
+		}
 		where += " AND EXISTS (SELECT 1 FROM messages m WHERE " +
 			strings.Join(preds, " AND ") + ")"
 	}
@@ -1690,6 +1704,7 @@ func (store *Analytics) getAnalyticsHourOfWeekFilteredByModel(
 	scopeFilter := f
 	scopeFilter.DayOfWeek = nil
 	scopeFilter.Hour = nil
+	scopeFilter.WeekHours = db.WeekHours{}
 	scope, err := store.resolveAnalyticsMessageScope(
 		ctx, sessionIDs, scopeFilter, false,
 	)
@@ -2777,13 +2792,13 @@ func (store *Analytics) GetAnalyticsSkills(
 
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.BuildWhereWithoutDate()
-	skillRows, err := DirectSkillAnalytics(ctx, store.Reader(), f, "SELECT id, "+dateCol+" AS ts, agent, project FROM sessions WHERE "+where, args)
+	// Each skill call already checks its own message timestamp below.
+	// Probing every session for any in-range message scans old transcripts
+	// in full when the requested window is short.
+	sessionQuery := "SELECT id, " + dateCol + " AS ts, agent, project FROM sessions WHERE " + where
+	skillRows, err := DirectSkillAnalytics(ctx, store.Reader(), f, sessionQuery, args)
 	if err != nil {
 		return SkillsAnalyticsResponse{}, err
-	}
-	if pred, windowArgs := f.ToolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
-		where += " AND " + pred
-		args = append(args, windowArgs...)
 	}
 	named := f.Project != "" || f.GitBranch != "" || f.Machine != "" || f.Agent != ""
 	narrow := false
@@ -2797,7 +2812,7 @@ func (store *Analytics) GetAnalyticsSkills(
 		}
 		narrow = count <= narrowSessionLimit
 	}
-	sessions := `(SELECT id, ` + dateCol + ` AS ts, agent, project FROM sessions WHERE ` + where + `) s`
+	sessions := "(" + sessionQuery + ") s"
 	from := sessions + ` JOIN tool_calls tc ON tc.session_id = s.id`
 	if narrow {
 		from = sessions + ` CROSS JOIN tool_calls tc ON tc.session_id = s.id`

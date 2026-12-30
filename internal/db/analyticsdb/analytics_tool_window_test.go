@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-// Tool and skill analytics keep a session when it started in the window or
+// The Tools panel keeps a session when it started in the window or
 // holds a message that is in the window or has no readable timestamp.
 func TestToolSessionWindowMatchesMessageTimestamps(t *testing.T) {
 	t.Parallel()
