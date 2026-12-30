@@ -211,7 +211,7 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 			d = New(reopened)
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			assert.Equal(t, state == "current", d.HasFTS(t.Context()))
-			const retiredSQL = `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='messages_fts_retired')`
+			const retiredSQL = `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='messages_fts_retired_data')`
 			var retired bool
 			require.NoError(t, d.Reader().QueryRow(t.Context(), retiredSQL).Scan(&retired))
 			assert.Equal(t, state == "stale", retired)
@@ -256,7 +256,7 @@ func TestRepairMessageFTSResumesRetiredIndexCleanup(t *testing.T) {
 	d.MessageFTSRepairPending.Store(true)
 	// Pad the retired index past one batch without building a large archive.
 	_, err := d.Writer().Exec(t.Context(), `WITH RECURSIVE pages(id) AS (
- SELECT 11 UNION ALL SELECT id+1 FROM pages WHERE id < 2011
+ SELECT 1000000000000 UNION ALL SELECT id+1 FROM pages WHERE id < 1000000002000
 ) INSERT INTO messages_fts_retired_data(id, block) SELECT id, zeroblob(1) FROM pages`)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -264,7 +264,7 @@ func TestRepairMessageFTSResumesRetiredIndexCleanup(t *testing.T) {
 	d.SetRepairBatchHookForTest(cancel)
 	require.ErrorIs(t, d.RepairMessageFTS(ctx), context.Canceled)
 	var remaining int
-	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM messages_fts_retired_data WHERE id > 10").Scan(&remaining))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM messages_fts_retired_data").Scan(&remaining))
 	require.Positive(t, remaining)
 	require.Less(t, remaining, 2001)
 	require.NoError(t, d.Close())
@@ -273,9 +273,10 @@ func TestRepairMessageFTSResumesRetiredIndexCleanup(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	require.True(t, reopened.MessageFTSRepairPending.Load())
-	var headers int
-	require.NoError(t, reopened.Reader().QueryRow(t.Context(), "SELECT count(*) FROM messages_fts_retired_data WHERE id IN (1, 10)").Scan(&headers))
-	require.Equal(t, 2, headers)
+	// Compaction checks the copied archive even when cleanup is incomplete.
+	var check string
+	require.NoError(t, reopened.Reader().QueryRow(t.Context(), "PRAGMA quick_check").Scan(&check))
+	require.Equal(t, "ok", check)
 	require.NoError(t, reopened.RepairMessageFTS(t.Context()))
 	page, err := New(reopened).Search(t.Context(), db.SearchFilter{Query: "needle"})
 	require.NoError(t, err)

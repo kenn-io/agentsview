@@ -77,7 +77,7 @@ var messageFTSTriggerDrops = []string{
 	"DROP TRIGGER IF EXISTS image_text_ai", "DROP TRIGGER IF EXISTS image_text_ad", "DROP TRIGGER IF EXISTS image_text_au",
 }
 
-const dropRetiredMessageFTS = "DROP TABLE IF EXISTS messages_fts_retired"
+const dropRetiredMessageFTS = "DROP TABLE IF EXISTS messages_fts_retired_data"
 
 var messageFTSDrops = slices.Concat(messageFTSTriggerDrops, []string{"DROP TABLE IF EXISTS messages_fts", dropRetiredMessageFTS})
 
@@ -101,7 +101,8 @@ func PrepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 		if _, err := tx.ExecContext(ctx, dropRetiredMessageFTS+"; PRAGMA legacy_alter_table=ON"); err != nil {
 			return err
 		}
-		_, renameErr := tx.ExecContext(ctx, "ALTER TABLE messages_fts RENAME TO messages_fts_retired")
+		// Detach the large data table so quick_check never sees a partially deleted FTS index.
+		_, renameErr := tx.ExecContext(ctx, "ALTER TABLE messages_fts_data RENAME TO messages_fts_retired_data; DROP TABLE messages_fts")
 		_, resetErr := tx.ExecContext(context.WithoutCancel(ctx), "PRAGMA legacy_alter_table=OFF")
 		if err := errors.Join(renameErr, resetErr); err != nil {
 			return fmt.Errorf("retiring message FTS: %w", err)
@@ -111,9 +112,8 @@ func PrepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 }
 
 func deleteRetiredMessageFTSBatch(ctx context.Context, w *WriteHandle) error {
-	// FTS5 needs the header rows (1 and 10) to reopen and drop the table.
 	result, err := w.ExecContext(ctx, `DELETE FROM messages_fts_retired_data WHERE id IN (
- SELECT id FROM messages_fts_retired_data WHERE id > 10 ORDER BY id LIMIT 2000)`)
+ SELECT id FROM messages_fts_retired_data ORDER BY id LIMIT 2000)`)
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				var exists, retired bool
 				if err := w.QueryRowContext(ctx, `SELECT
  EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts'),
- EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts_retired')`).Scan(&exists, &retired); err != nil {
+ EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts_retired_data')`).Scan(&exists, &retired); err != nil {
 					return false, err
 				}
 				if retired {
