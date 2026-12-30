@@ -55,10 +55,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Increment DataVersion for parser changes; declare safe scopes in data_version_scope.go.
 const (
 	codexUsageClassificationDataVersion = 204
-	// Reserve 290 for corrected sessions marked stale (DataVersion - 1).
+	// Version 290 was the first retry marker for corrected sessions.
 	// Older totals still need their repeated snapshots removed on read.
 	ClaudeSplitResponseDataVersion = 290
-	DataVersion                    = 292
+	DataVersion                    = 293
 )
 
 const ArchiveOnlyVersionBase = 1 << 20

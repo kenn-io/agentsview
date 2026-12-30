@@ -2945,18 +2945,10 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 }
 
 func TestTranscriptScopedUpgrade(t *testing.T) {
-	version := db.CurrentDataVersion()
-	condition := db.DataVersionSessionScopes[292]
-	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {}, version: db.DataVersionScopes[292]}))
-	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{version: condition}))
-	t.Run("check during sync", func(t *testing.T) { testTranscriptScopedUpgrade(t, version-2, 2) })
-	t.Run("retry version", func(t *testing.T) { testTranscriptScopedUpgrade(t, version-1, 4) })
-}
-
-func testTranscriptScopedUpgrade(t *testing.T, from, wantSynced int) {
-	t.Helper()
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(293))
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
+	const from = 291
 	root := filepath.Join(t.TempDir(), "project#2")
 	var ids []string
 	for i := range 5 {
@@ -3007,8 +2999,8 @@ func testTranscriptScopedUpgrade(t *testing.T, from, wantSynced int) {
 	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	assert.Equal(t, wantSynced, stats.Synced)
-	assert.Equal(t, len(ids)-wantSynced, stats.Skipped)
+	assert.Equal(t, 2, stats.Synced)
+	assert.Equal(t, 3, stats.Skipped)
 	fresh := dbtest.OpenTestDB(t)
 	freshEngine := sync.NewEngine(ctx, fresh, cfg)
 	require.Equal(t, 5, freshEngine.SyncAll(ctx, nil).Synced)

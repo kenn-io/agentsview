@@ -146,9 +146,8 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
 
 A writable open stamps sessions from unaffected agents and checks members of
 shared databases. Sync checks individual transcripts as it reaches them and
-stamps unaffected sessions without reparsing them. If the archive is only one
-version behind, its version also marks failed writes for retry. Sync reparses
-all transcripts from the affected providers in the background in that case.
+stamps unaffected sessions without reparsing them. The version immediately
+below the current one marks failed writes for retry.
 
 Keep `scoped_upgrade_from` in `stats` after a full sync and across restarts.
 When a disabled provider returns, sync can still check its sessions without
