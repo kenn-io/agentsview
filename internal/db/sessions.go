@@ -3138,10 +3138,10 @@ func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int
 				ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
 			) AS prior_output
 			FROM messages
-			WHERE session_id = ? AND claude_message_id != '' AND has_output_tokens != 0
+			WHERE session_id = ?1 AND claude_message_id != '' AND has_output_tokens != 0
+			  AND (claude_message_id, claude_request_id) IN (SELECT claude_message_id, claude_request_id FROM messages WHERE session_id = ?1 AND ordinal >= ?2)
 		)
-		SELECT COALESCE(SUM(MIN(output_tokens, COALESCE(prior_output, 0))), 0)
-		FROM snapshots WHERE ordinal >= ?`, id, from).Scan(&repeated)
+		SELECT COALESCE(SUM(MIN(output_tokens, COALESCE(prior_output, 0))), 0) FROM snapshots WHERE ordinal >= ?2`, id, from).Scan(&repeated)
 	return repeated, err
 }
 
