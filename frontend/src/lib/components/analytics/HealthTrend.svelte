@@ -18,9 +18,10 @@
     trend.map((bucket) => ({
       ...bucket,
       value: bucket.avg_health_score ?? 50,
-      color: bucket.avg_health_score != null
-        ? getGradeStyle(scoreToGrade(bucket.avg_health_score)).bg
-        : getGradeStyle(null).bg,
+      color:
+        bucket.avg_health_score != null
+          ? getGradeStyle(scoreToGrade(bucket.avg_health_score)).bg
+          : getGradeStyle(null).bg,
     })),
   );
 
@@ -38,12 +39,12 @@
 
   function barTitle(bucket: SignalsTrendBucket): string {
     const score = bucket.avg_health_score;
-    return `${bucket.date}: ${score != null
-      ? Math.round(score)
-      : m.analytics_health_trend_no_scored_sessions()} (${m.analytics_session_shape_session_count({
-        count: bucket.session_count,
-        countLabel: formatCount(bucket.session_count),
-      })})`;
+    return `${bucket.date}: ${
+      score != null ? Math.round(score) : m.analytics_health_trend_no_scored_sessions()
+    } (${m.analytics_session_shape_session_count({
+      count: bucket.session_count,
+      countLabel: formatCount(bucket.session_count),
+    })})`;
   }
 
   function showTooltip(event: PointerEvent, bucket: SignalsTrendBucket) {
@@ -94,7 +95,9 @@
     </Chart>
     <div id="health-trend-data" class="kit-sr-only">
       <Table bare unsorted>
-        <caption>{m.analytics_health_trend_title()}</caption>
+        <caption>
+          {m.analytics_health_trend_title()}
+        </caption>
         <thead>
           <tr>
             <th scope="col">{m.analytics_skill_trend_date()}</th>
@@ -118,10 +121,7 @@
       </Table>
     </div>
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}

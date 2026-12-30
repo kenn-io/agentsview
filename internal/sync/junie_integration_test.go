@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestReconcileJunieRefreshesMetadataWithoutChangedPathEvent(t *testing.T) {
@@ -192,7 +194,7 @@ func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
 	archived, err := database.GetSessionFull(t.Context(), "junie:session-one")
 	require.NoError(t, err)
 	require.NotNil(t, archived)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	messages, err = database.GetMessages(t.Context(), "junie:session-one", 0, 100, true)
 	require.NoError(t, err)
 	assert.Empty(t, messages)
@@ -341,7 +343,7 @@ func TestSyncJuniePartialAndTitleOnlyRewrites(t *testing.T) {
 
 func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 	t.Parallel()
-	for _, sessionCount := range []int{2, 128} {
+	for _, sessionCount := range []int{2, PageSizeForTest + 1} {
 		t.Run(fmt.Sprintf("sessions-%d", sessionCount), func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -410,7 +412,7 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, plan.Files, 1, "one index-row change must select one session regardless of archive size")
 			assert.Empty(t, plan.FallbackProviders)
-			engine.writeBatchOverride = func(batch []pendingWrite, _ syncWriteMode, _ bool) (int, int, int, int) {
+			engine.writeBatchOverride = func(batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool) (int, int, int, int) {
 				return 0, 0, len(batch), 0
 			}
 			failed, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
@@ -453,7 +455,7 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 			))
 			sess, err = database.GetSessionFull(t.Context(), "junie:session-000")
 			require.NoError(t, err)
-			assertSourceMissingState(t, sess)
+			syncfixture.AssertSourceMissingState(t, sess)
 			unchanged, err := database.GetSessionFull(t.Context(), "junie:session-001")
 			require.NoError(t, err)
 			require.NotNil(t, unchanged)

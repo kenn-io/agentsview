@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { fireEvent, screen } from "@testing-library/svelte";
 import { mount, tick, unmount } from "svelte";
@@ -245,6 +246,19 @@ describe("ProjectWorkspace", () => {
       project_label: "wrong-project",
       project_key: "pl1:sha256:wrong",
     });
+  });
+
+  it("stays open when Escape dismisses a composing word", async () => {
+    const onClose = vi.fn();
+    render({ onClose });
+    await flush();
+    const section = document.querySelector("section.workspace")!;
+
+    for (const event of composingKeydowns("Escape")) section.dispatchEvent(event);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(section, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("requests non-automated sessions before loading the selected transcript", async () => {

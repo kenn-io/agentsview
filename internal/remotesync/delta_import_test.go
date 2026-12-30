@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -129,7 +130,7 @@ func TestPruneRemoteSkipCacheHostWideAndDisarmed(t *testing.T) {
 }
 
 func TestPruneRemoteSkipCacheExactAndFallbackFamilies(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	root := t.TempDir()
@@ -217,7 +218,7 @@ func TestDeferredDeltaRetainsJournalAndRequiredDataVersion(t *testing.T) {
 }
 
 func TestPreparedDeltaImportPoisonProjectionDisarmsAndRearms(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	root := t.TempDir()
@@ -296,7 +297,7 @@ func TestPreparedDeltaImportPoisonProjectionDisarmsAndRearms(t *testing.T) {
 }
 
 func TestPreparedDeltaImportPrepareDoesNotProcess(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	root := t.TempDir()
@@ -436,7 +437,7 @@ func TestPreparePendingPreservesCacheBoundariesAcrossParserUpgrades(t *testing.T
 }
 
 func TestPreparePendingPersistenceFailureAbortsBeforeProcessing(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(),
@@ -534,7 +535,7 @@ func TestPreparePendingCancellationAfterPrunePersistenceDoesNotReturnFlip(t *tes
 }
 
 func TestPreparedDeltaImportFinalCacheFailureRetainsJournal(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	sentinel := errors.New("final cache sentinel")
@@ -543,7 +544,7 @@ func TestPreparedDeltaImportFinalCacheFailureRetainsJournal(t *testing.T) {
 		Targets: TargetSet{Dirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {"/srv/agent/sessions"},
 		}},
-		saveSkipCache: func(*db.DB, *syncpkg.Engine, remotePathMap) error {
+		saveSkipCache: func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error {
 			return sentinel
 		},
 	}).PreparePending(t.Context(), DeltaImportRequest{

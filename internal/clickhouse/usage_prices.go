@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -183,7 +183,7 @@ func chBuildPricingCatalog(
 	if err != nil {
 		return chPricingCatalog{}, err
 	}
-	shared := append(db.MirrorPricingRows(pricing), genAI)
+	shared := append(usagedb.MirrorPricingRows(pricing), genAI)
 	digest, err := chUsagePricingDigest(export.NewPricingResolver(shared), models)
 	if err != nil {
 		return chPricingCatalog{}, err
@@ -193,7 +193,7 @@ func chBuildPricingCatalog(
 	}
 	chApplyCustomPricing(pricing, customPricing)
 	return chPricingCatalog{
-		rows:   append(db.MirrorPricingRows(pricing), genAI),
+		rows:   append(usagedb.MirrorPricingRows(pricing), genAI),
 		digest: digest,
 		models: models,
 	}, nil
@@ -480,7 +480,7 @@ func chPriceUsageInput(
 ) (chUsagePriceRecord, error) {
 	ts := chUsagePricingTimestamp(in.pricingTS)
 	rec := chUsagePriceRecord{
-		requestScoped: db.UsageSourceIsRequestScoped(in.source) || in.hasOrdinal,
+		requestScoped: usagedb.UsageSourceIsRequestScoped(in.source) || in.hasOrdinal,
 		bandAbove:     -1,
 	}
 	addContext := func(pricedModel string, lookup export.PricingLookup) (string, error) {

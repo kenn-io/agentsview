@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -20,6 +21,26 @@ import (
 	syncer "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/docbank/docbank"
 )
+
+func TestAttachedDirectoryWithoutVault(t *testing.T) {
+	directory := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "sessions.db"), nil, 0o600))
+	source := config.ArchiveSource{Name: "history", Directory: directory}
+	receiver := dbtest.OpenTestDB(t)
+	cfg := config.Config{DataDir: filepath.Dir(receiver.Path()), ArchiveSources: []config.ArchiveSource{source}, ArchiveContent: config.ArchiveContentFull}
+	engine := syncer.NewEngine(t.Context(), receiver, syncer.EngineConfig{Ephemeral: true})
+	defer engine.Close()
+	manager, err := NewManager(t.Context(), cfg, receiver, engine, nil)
+	require.NoError(t, err)
+	defer manager.Close()
+	err = drainError(manager, t.Context(), nil)
+	require.ErrorContains(t, err, "original session files, which are required")
+	require.ErrorContains(t, err, "agentsview archive capture <capture directory> --root claude=<Claude projects folder> --root codex=<Codex sessions folder>")
+	require.ErrorContains(t, err, "AGENTSVIEW_DATA_DIR=<new directory> agentsview archive import --seed --spec <capture directory>/capture.json")
+	assert.NotContains(t, err.Error(), "retry")
+	_, err = RebuildContributors(t.Context(), cfg)
+	require.NoError(t, err)
+}
 
 func TestAttachedRestoredDirectory(t *testing.T) {
 	for _, layout := range []string{"agentsview", "docbank"} {
@@ -127,7 +148,7 @@ func TestAttachedDirectorySidecarSourceStillDiscovered(t *testing.T) {
 	_, inputs := archiveFixture(t)
 	directory := filepath.Join(inputs, "seed")
 	saved := filepath.Join(directory, "sessions.db")
-	writer, err := db.OpenIsolatedContext(t.Context(), saved)
+	writer, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), saved))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = writer.Close() })
 	before, err := os.ReadFile(saved)
@@ -189,7 +210,7 @@ func TestAttachedDirectoryPendingCompactionRefused(t *testing.T) {
 func TestAttachedDirectoryMachineNameRequiresOneMachine(t *testing.T) {
 	_, inputs := archiveFixture(t)
 	directory := filepath.Join(inputs, "seed")
-	saved, err := db.OpenIsolatedContext(t.Context(), filepath.Join(directory, "sessions.db"))
+	saved, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(directory, "sessions.db")))
 	require.NoError(t, err)
 	const otherDevice = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	require.NoError(t, saved.RegisterRawArchiveDevice(t.Context(), otherDevice, "other-desktop", nil))

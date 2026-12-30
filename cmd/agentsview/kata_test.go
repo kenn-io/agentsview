@@ -19,6 +19,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kata"
@@ -115,9 +119,9 @@ func TestKataStatusCommandLocalProbeDoesNotStartDaemon(t *testing.T) {
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "0")
 	t.Setenv("AGENTSVIEW_PG_URL", "")
 	started := false
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		context.Context, *config.Config, time.Duration, bool,
-	) (*DaemonRuntime, error) {
+	) (*runtimestate.DaemonRuntime, error) {
 		started = true
 		return nil, errors.New("unexpected daemon start")
 	})
@@ -137,13 +141,13 @@ func TestKataStatusCommandUnreachableOwnerDoesNotProbeLocally(t *testing.T) {
 			dataDir := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(
 				"[kata]\nenabled = true\nendpoint = \""+fake.Endpoint()+"\"\n"), 0o600))
-			writeUnreachableDaemonRuntime(t, dataDir, readOnly)
+			runtimetest.WriteUnreachableDaemonRuntime(t, dataDir, readOnly)
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 			t.Setenv("AGENTSVIEW_PG_URL", "")
 
 			out, err := runKataCommand(t, "kata", "status")
-			require.ErrorIs(t, err, errLocalDaemonUnreachable)
+			require.ErrorIs(t, err, cli.ErrLocalDaemonUnreachable)
 			assert.Empty(t, out)
 			assert.Empty(t, fake.Requests(), "local config must not replace the owning daemon's status")
 		})
@@ -163,22 +167,22 @@ func TestKataStatusCommandIncompatibleOwnerReportsVersionsWithoutLocalProbe(t *t
 			name: "older daemon API",
 			writeRuntime: func(t *testing.T, dir, host string, port int) {
 				t.Helper()
-				writeIncompatibleDaemonRuntime(t, dir, host, port, "old", false)
+				runtimetest.WriteIncompatibleDaemonRuntime(t, dir, host, port, "old", false)
 			},
-			wantReason: fmt.Sprintf("daemon API version 0 is incompatible with client API version %d", daemonAPIVersion),
+			wantReason: fmt.Sprintf("daemon API version 0 is incompatible with client API version %d", runtimestate.DaemonAPIVersion),
 			wantHint:   "CLI: run `agentsview daemon restart`",
 		},
 		{
 			name: "older read-only pg serve API",
 			writeRuntime: func(t *testing.T, dir, host string, port int) {
 				t.Helper()
-				rec := incompatibleRuntimeRecord(host, port, "old", false)
-				rec.Metadata[runtimeReadOnly] = "true"
-				_, err := writeRuntimeRecordForTest(dir, rec)
+				rec := runtimetest.IncompatibleRuntimeRecord(host, port, "old", false)
+				rec.Metadata[runtimestate.RuntimeReadOnly] = "true"
+				_, err := runtimetest.WriteRuntimeRecord(dir, rec)
 				require.NoError(t, err)
-				t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+				t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dir) })
 			},
-			wantReason: fmt.Sprintf("daemon API version 0 is incompatible with client API version %d", daemonAPIVersion),
+			wantReason: fmt.Sprintf("daemon API version 0 is incompatible with client API version %d", runtimestate.DaemonAPIVersion),
 			wantHint:   "restart that server process",
 			notHint:    "agentsview daemon restart",
 		},
@@ -186,7 +190,7 @@ func TestKataStatusCommandIncompatibleOwnerReportsVersionsWithoutLocalProbe(t *t
 			name: "newer daemon data",
 			writeRuntime: func(t *testing.T, dir, host string, port int) {
 				t.Helper()
-				writeNewerDataVersionDaemonRuntime(t, dir, host, port, "new")
+				runtimetest.WriteNewerDataVersionDaemonRuntime(t, dir, host, port, "new")
 			},
 			wantReason: fmt.Sprintf("daemon data version %d is incompatible with client data version %d", db.CurrentDataVersion()+1, db.CurrentDataVersion()),
 			wantHint:   "Upgrade this agentsview install",
@@ -198,7 +202,7 @@ func TestKataStatusCommandIncompatibleOwnerReportsVersionsWithoutLocalProbe(t *t
 			dataDir := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(
 				"[kata]\nenabled = true\nendpoint = \""+fake.Endpoint()+"\"\n"), 0o600))
-			host, port := testPingServer(t)
+			host, port := runtimetest.PingServer(t)
 			tt.writeRuntime(t, dataDir, host, port)
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
@@ -330,8 +334,8 @@ func TestKataStatusCommandDaemonRequestTimeout(t *testing.T) {
 			if tt.config != "" {
 				dataDir := t.TempDir()
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(tt.config), 0o600))
-				host, port := testPingServer(t)
-				writeDaemonRuntimeForTest(t, dataDir, host, port, "test", false)
+				host, port := runtimetest.PingServer(t)
+				runtimetest.WriteDaemonRuntime(t, dataDir, host, port, "test", false)
 				t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 				args = []string{"kata", "status"}
 			}
@@ -371,8 +375,8 @@ func TestKataStatusCommandUsesDeploymentTokenForTheOwningDaemon(t *testing.T) {
 		}),
 	}
 	t.Cleanup(func() { kataDaemonHTTPClient = originalClient })
-	host, port := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dataDir, host, port, "test", false)
+	host, port := runtimetest.PingServer(t)
+	runtimetest.WriteDaemonRuntime(t, dataDir, host, port, "test", false)
 
 	out, err := runKataCommand(t, "kata", "status")
 	require.NoError(t, err)
@@ -493,7 +497,7 @@ func TestKataStatusCommandServerErrorsDoNotEchoURL(t *testing.T) {
 func TestKataStatusCommandHumanOutputSanitizesDaemonFields(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"state":"ready","project":"ag\u0007entsview","instance_uid":"id\u0085","api_schema_version":"0.21.\u001b0","message":"a\u000db"}`))
+		_, _ = w.Write([]byte(`{"state":"ready","project":"ag\u0007entsview","instance_uid":"id\u0085","api_schema_version":"0.21.\u001b[0m0","message":"a\u000db"}`))
 	}))
 	t.Cleanup(ts.Close)
 

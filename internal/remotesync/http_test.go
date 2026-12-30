@@ -28,11 +28,15 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/warp"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -133,14 +137,14 @@ func TestHTTPSyncRejectsRemoteWithoutProtocolHandshake(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 
-	_, err := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
+	_, err := RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
 
 	require.ErrorContains(t, err, "remote sync protocol")
 	assert.False(t, archiveRequested)
 }
 
 func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
-	for _, version := range []string{"1", strconv.Itoa(ProtocolVersion + 1)} {
+	for _, version := range []string{"1", "2", strconv.Itoa(ProtocolVersion + 1)} {
 		t.Run(version, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set(ProtocolHeader, version)
@@ -149,7 +153,7 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 			}))
 			t.Cleanup(ts.Close)
 
-			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			_, err = PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{
@@ -178,7 +182,7 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 		{name: "canceled context", canceled: true, prepareErr: errors.New("signal: killed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var database *db.DB
+			var database *archivedb.DB
 			var hs RemoteSync
 			if tc.cleanup {
 				remote := newMirrorTestRemote(t)
@@ -192,7 +196,7 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
 			} else {
 				var err error
-				database, err = db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+				database, err = archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, database.Close()) })
 				hs = RemoteSync{Host: "host-a", DB: database}
@@ -263,7 +267,7 @@ func TestHTTPSyncDownloadsArchiveAndImports(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -301,7 +305,7 @@ func TestHTTPSyncReportsDownloadAndImportProgress(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	var progress []syncpkg.Progress
@@ -350,6 +354,7 @@ func TestHTTPSyncReportsCompressedTransferThenExtraction(t *testing.T) {
 
 	var progress []syncpkg.Progress
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -397,6 +402,7 @@ func TestHTTPSyncZstdArchivePreservesContentAndWireProgress(t *testing.T) {
 			t.Cleanup(ts.Close)
 			var progress []syncpkg.Progress
 			hs := RemoteSync{
+				DB:     dbtest.OpenTestDB(t),
 				Host:   "host-a",
 				Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 				Progress: func(p syncpkg.Progress) {
@@ -437,7 +443,7 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 	t.Cleanup(ts.Close)
 	mirrorRoot := filepath.Join(t.TempDir(), "mirrors", "devbox")
 
-	err = (RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
+	err = (RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
 		t.Context(), TargetSet{}, []string{wanted}, true, mirrorRoot,
 	)
 	require.NoError(t, err)
@@ -448,6 +454,22 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 	assert.FileExists(t, wantedLocal)
 	assert.NoFileExists(t, extraLocal,
 		"a full transfer must not mutate paths absent from the manifest delta")
+}
+
+func TestRemoteSyncReportsUnsupportedAgents(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.targets.UnsupportedAgents = []string{"Goose", "Trae"}
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	var skipped []string
+	hs.Progress = func(p syncpkg.Progress) {
+		if strings.HasPrefix(p.Detail, "Skipped ") {
+			skipped = append(skipped, p.Detail)
+		}
+	}
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prepared.Close())
+	assert.Equal(t, []string{"Skipped Goose, Trae on devbox: not supported by remote sync"}, skipped)
 }
 
 func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
@@ -495,6 +517,7 @@ func TestHTTPSyncLegacyCompressedTransferPreservesWireProgress(t *testing.T) {
 
 	var progress []syncpkg.Progress
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -570,7 +593,7 @@ func TestHTTPSyncRemovesSpooledArchive(t *testing.T) {
 			parent := filepath.Join(t.TempDir(), "remote-mirrors")
 			mirrorRoot := filepath.Join(parent, "devbox")
 
-			err := (RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
+			err := (RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}}).downloadIntoMirror(
 				t.Context(), TargetSet{}, []string{"session.jsonl"},
 				false, mirrorRoot,
 			)
@@ -607,7 +630,7 @@ func TestHTTPSyncMirrorRetainsPostExtractionSpoolCleanup(t *testing.T) {
 	t.Cleanup(ts.Close)
 	removeErr := errors.New("spool removal failed")
 	removeCalls := 0
-	hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
+	hs := RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
 		removeCalls++
 		if removeCalls == 1 {
 			return removeErr
@@ -642,7 +665,7 @@ func TestHTTPSyncLegacyRetainsCleanupWithoutLeakingExtractedRoot(t *testing.T) {
 	setPortableTempDir(t, tempParent)
 	removeErr := errors.New("spool removal failed")
 	removeCalls := 0
-	hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
+	hs := RemoteSync{DB: dbtest.OpenTestDB(t), Host: "devbox", Source: HTTPSource{URL: ts.URL, Client: ts.Client()}, removeArchiveSpool: func(path string) error {
 		removeCalls++
 		if removeCalls == 1 {
 			return removeErr
@@ -682,6 +705,7 @@ func TestHTTPSyncLegacyRetainsSpoolWhenExtractionRootCreationFails(t *testing.T)
 	removeErr := errors.New("spool cleanup failed")
 	removeCalls := 0
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -928,6 +952,7 @@ func TestHTTPSyncLegacyCancellationCleansOwnedRoots(t *testing.T) {
 	setPortableTempDir(t, tempParent)
 	ctx, cancel := context.WithCancel(t.Context())
 	hs := RemoteSync{
+		DB:     dbtest.OpenTestDB(t),
 		Host:   "devbox",
 		Source: HTTPSource{URL: ts.URL, Client: ts.Client()},
 		Progress: func(p syncpkg.Progress) {
@@ -1207,7 +1232,7 @@ func (r *mirrorTestRemote) addWindsurfFileScopedAgent(t *testing.T) string {
 		filepath.Join(workspaceDir, "workspace.json"),
 		[]byte(`{"folder":"file:///work/replay"}`), 0o600,
 	))
-	stateDB := filepath.Join(workspaceDir, parser.WindsurfStateDBName)
+	stateDB := filepath.Join(workspaceDir, windsurf.WindsurfStateDBName)
 	conn, err := sql.Open("sqlite3", stateDB)
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
@@ -1257,9 +1282,9 @@ func (r *mirrorTestRemote) writeSession(
 	return path
 }
 
-func newMirrorSync(t *testing.T, remote *mirrorTestRemote, dataDir string) (*db.DB, RemoteSync) {
+func newMirrorSync(t *testing.T, remote *mirrorTestRemote, dataDir string) (*archivedb.DB, RemoteSync) {
 	t.Helper()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	return database, RemoteSync{
@@ -1421,7 +1446,10 @@ func TestHTTPUnchangedMirrorBackfillsAntigravityTitles(t *testing.T) {
 				info, err := os.Stat(mirrorStore)
 				require.NoError(t, err)
 				// Keep manifest markers so the import reads the damaged mirror without fetching a replacement.
-				require.NoError(t, os.WriteFile(mirrorStore, bytes.Repeat([]byte("x"), len(savedStore)), 0o600))
+				damaged := bytes.Clone(savedStore)
+				// Corrupt the first B-tree page after SQLite's 100-byte database header.
+				clear(damaged[100:])
+				require.NoError(t, os.WriteFile(mirrorStore, damaged, 0o600))
 				require.NoError(t, os.Chtimes(mirrorStore, info.ModTime(), info.ModTime()))
 				require.NoError(t, os.Remove(sidecar))
 				unreadable, err := hs.Run(t.Context())
@@ -1611,9 +1639,9 @@ func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 			require.NoError(t, os.MkdirAll(home, 0o755))
 		}
 		dbtest.SetAntigravityTitle(t, home, "Saved title")
-		roots = append(roots, root)
+		roots = append(roots, home)
 	}
-	dbtest.WriteAntigravityTitleTranscript(t, filepath.Join(roots[0], "home"), "hello")
+	dbtest.WriteAntigravityTitleTranscript(t, roots[0], "hello")
 	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravity: roots, parser.AgentClaude: {remote.dir}}
 	database, hs := newMirrorSync(t, remote, t.TempDir())
 	_, err := hs.Run(t.Context())
@@ -1645,9 +1673,7 @@ func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 	remote.writeSession(t, "unrelated.jsonl", time.Now(), "unrelated provider")
 	var titleReads, archiveTitleReads atomic.Int64
 	ctx := parser.WithSharedContainerScanObserver(t.Context(), func() { titleReads.Add(1) })
-	reader := database.Reader().(interface {
-		Conn(context.Context) (*sql.Conn, error)
-	})
+	reader := database.Reader()
 	var conns []*sql.Conn
 	// Cover every archive reader so the import cannot bypass the query spy.
 	for range 4 {
@@ -1736,7 +1762,7 @@ func TestHTTPUnchangedMirrorImportsIntoNewDatabaseGeneration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, first.SessionsSynced)
 
-	replacement, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "replacement.db"))
+	replacement, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "replacement.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, replacement.Close()) })
 	require.NoError(t, replacement.CopySyncStateFrom(t.Context(), database.Path()))
@@ -1874,7 +1900,7 @@ func TestHTTPMirrorJournalCancellationAfterExecuteIsObservable(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
 	ctx := newCancelAfterNextErrContext(t.Context())
 	prepared.mirrorImport.pending.save = func(
-		*db.DB, *syncpkg.Engine, remotePathMap,
+		*archivedb.DB, *syncpkg.Engine, remotePathMap,
 	) error {
 		ctx.arm()
 		return nil
@@ -1997,7 +2023,7 @@ func TestHTTPExplicitFullReparsesEarlierRowsOfAppendedClaudeSession(t *testing.T
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
 
-	raw, err := sql.Open("sqlite3", database.Path())
+	raw, err := sql.Open("agentsview_archive_sqlite3", database.Path())
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		UPDATE messages
@@ -2024,11 +2050,32 @@ func TestHTTPExplicitFullReparsesEarlierRowsOfAppendedClaudeSession(t *testing.T
 		"explicit full must replace earlier rows, not append onto stale data")
 }
 
+// Warp is a local streaming provider. Feed its synthetic payload directly to
+// the importer tests without giving the remote exporter access to Warp homes.
+func (r *mirrorTestRemote) serveWarpFixture(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, warp.WarpDBFilename)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	r.targets = TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentWarp: {dir}}}
+	r.serveManifest = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.MarshalWrite(w, Manifest{Files: []ManifestEntry{
+			{Path: path, Size: info.Size(), MtimeNS: info.ModTime().UnixNano()},
+		}}))
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	require.NoError(t, writeArchiveFile(tw, path, info))
+	require.NoError(t, tw.Close())
+	r.archiveBody = buf.Bytes()
+}
+
 func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")
 	require.NoError(t, os.MkdirAll(warpDir, 0o755))
-	warpDB, err := sql.Open("sqlite3", filepath.Join(warpDir, parser.WarpDBFilename))
+	warpDB, err := sql.Open("sqlite3", filepath.Join(warpDir, warp.WarpDBFilename))
 	require.NoError(t, err)
 	_, err = warpDB.ExecContext(t.Context(), `
 		CREATE TABLE agent_conversations (
@@ -2061,9 +2108,7 @@ func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	`)
 	require.NoError(t, err)
 	require.NoError(t, warpDB.Close())
-	remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{
-		parser.AgentWarp: {warpDir},
-	}}
+	remote.serveWarpFixture(t, warpDir)
 
 	dataDir := t.TempDir()
 	_, hs := newMirrorSync(t, remote, dataDir)
@@ -2172,13 +2217,11 @@ func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")
 	require.NoError(t, os.MkdirAll(warpDir, 0o755))
-	brokenPath := filepath.Join(warpDir, parser.WarpDBFilename)
+	brokenPath := filepath.Join(warpDir, warp.WarpDBFilename)
 	require.NoError(t, os.WriteFile(brokenPath, []byte("not sqlite"), 0o644))
 	mtime := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(brokenPath, mtime, mtime))
-	remote.targets = TargetSet{Dirs: map[parser.AgentType][]string{
-		parser.AgentWarp: {warpDir},
-	}}
+	remote.serveWarpFixture(t, warpDir)
 
 	dataDir := t.TempDir()
 	database, hs := newMirrorSync(t, remote, dataDir)
@@ -2332,7 +2375,7 @@ func TestHTTPSyncFailedRebuildDoesNotCacheDiscardedParserExclusion(t *testing.T)
 	failedCache, err := database.LoadRemoteSkippedFiles(t.Context(), hs.Host)
 	require.NoError(t, err)
 	for key := range failedCache {
-		path, _ := syncpkg.SplitProviderSkipCachePath(key)
+		path, _ := sourcefile.SplitProviderSkipCachePath(key)
 		assert.NotEqual(t, stalePath, path,
 			"a parser exclusion committed only to the discarded database is not retry-safe")
 	}
@@ -2700,32 +2743,32 @@ func TestHTTPSyncMirrorRemovesSidecarThatVanishesDuringDeltaArchive(t *testing.T
 	remote.writeSession(t, "a.jsonl", base, "session a")
 	remote.writeSession(t, "b.jsonl", base, "session b")
 	remote.writeSession(t, "c.jsonl", base, "session c")
-	wal := filepath.Join(filepath.Dir(remote.dir), "state.db-wal")
-	require.NoError(t, os.WriteFile(wal, []byte("first wal"), 0o644))
-	require.NoError(t, os.Chtimes(wal, base, base))
-	remote.targets.ExtraFiles = []string{wal}
+	index := filepath.Join(filepath.Dir(remote.dir), "session_index.jsonl")
+	require.NoError(t, os.WriteFile(index, []byte("first index"), 0o644))
+	require.NoError(t, os.Chtimes(index, base, base))
+	remote.targets.ExtraFiles = []string{index}
 	dataDir := t.TempDir()
 	_, hs := newMirrorSync(t, remote, dataDir)
 
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, prepared.Close())
-	localWAL, err := safeRemappedRemotePath(MirrorDir(dataDir, "devbox"), wal)
+	localIndex, err := safeRemappedRemotePath(MirrorDir(dataDir, "devbox"), index)
 	require.NoError(t, err)
-	require.FileExists(t, localWAL)
+	require.FileExists(t, localIndex)
 
-	require.NoError(t, os.WriteFile(wal, []byte("second wal"), 0o644))
-	require.NoError(t, os.Chtimes(wal, base.Add(time.Second), base.Add(time.Second)))
+	require.NoError(t, os.WriteFile(index, []byte("second index"), 0o644))
+	require.NoError(t, os.Chtimes(index, base.Add(time.Second), base.Add(time.Second)))
 	remote.onArchive = func(req ArchiveRequest) {
-		if assert.Equal(t, []string{wal}, req.DeltaFiles) {
-			assert.NoError(t, os.Remove(wal))
+		if assert.Equal(t, []string{index}, req.DeltaFiles) {
+			assert.NoError(t, os.Remove(index))
 		}
 	}
 
 	prepared, err = hs.Prepare(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, prepared.Close())
-	assert.NoFileExists(t, localWAL)
+	assert.NoFileExists(t, localIndex)
 }
 
 func TestHTTPSyncMirrorRefreshesStateDBWhenWALVanishesDuringDeltaArchive(t *testing.T) {
@@ -2738,8 +2781,8 @@ func TestHTTPSyncMirrorRefreshesStateDBWhenWALVanishesDuringDeltaArchive(t *test
 	writeHermesImportStateDB(t, stateDB)
 	for i := range 3 {
 		require.NoError(t, os.WriteFile(
-			filepath.Join(sessionsDir, fmt.Sprintf("padding-%d.txt", i)),
-			[]byte("manifest padding\n"),
+			filepath.Join(sessionsDir, fmt.Sprintf("padding-%d.jsonl", i)),
+			[]byte("{}\n"),
 			0o644,
 		))
 	}
@@ -2747,7 +2790,7 @@ func TestHTTPSyncMirrorRefreshesStateDBWhenWALVanishesDuringDeltaArchive(t *test
 		Dirs: map[parser.AgentType][]string{
 			parser.AgentHermes: {sessionsDir},
 		},
-		ExtraFiles: []string{stateDB, stateWAL},
+		ExtraFiles: []string{stateDB},
 	}
 
 	writer, err := sql.Open("sqlite3", stateDB)
@@ -2862,7 +2905,7 @@ func TestHTTPLegacyExplicitFullReplacesAppendedSession(t *testing.T) {
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
 
-	raw, err := sql.Open("sqlite3", database.Path())
+	raw, err := sql.Open("agentsview_archive_sqlite3", database.Path())
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		UPDATE messages
@@ -3073,7 +3116,7 @@ func TestHTTPSyncMirrorRecoversFromDirAtFilePath(t *testing.T) {
 // sessionSummaries returns a sorted, comparable projection of every
 // session: identity plus message count, which changes when a session
 // file's new content is parsed.
-func sessionSummaries(t *testing.T, database *db.DB) []string {
+func sessionSummaries(t *testing.T, database *archivedb.DB) []string {
 	t.Helper()
 
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 100})
@@ -4096,10 +4139,10 @@ func TestPrepareHTTPSyncRecordsLockPathFailure(t *testing.T) {
 func TestPrepareAvailableHTTPSyncsOmitsOfflineHost(t *testing.T) {
 	var progress []string
 	syncs := []RemoteSync{
-		{Host: "reachable", Progress: func(p syncpkg.Progress) {
+		{Host: "reachable", DB: dbtest.OpenTestDB(t), Progress: func(p syncpkg.Progress) {
 			progress = append(progress, p.Detail)
 		}},
-		{Host: "offline", Progress: func(p syncpkg.Progress) {
+		{Host: "offline", DB: dbtest.OpenTestDB(t), Progress: func(p syncpkg.Progress) {
 			progress = append(progress, p.Detail)
 		}},
 	}
@@ -4142,9 +4185,11 @@ func TestPrepareHTTPSyncsLegacySourcesDoNotCreateWorkingDirectoryLocks(t *testin
 	setPortableTempDir(t, t.TempDir())
 
 	syncA := RemoteSync{
+		DB:   dbtest.OpenTestDB(t),
 		Host: "host-a", Source: HTTPSource{URL: remoteA.ts.URL, Client: remoteA.ts.Client()},
 	}
 	syncB := RemoteSync{
+		DB:   dbtest.OpenTestDB(t),
 		Host: "host-b", Source: HTTPSource{URL: remoteB.ts.URL, Client: remoteB.ts.Client()},
 	}
 	syncs := []RemoteSync{syncB, syncA}
@@ -4461,7 +4506,7 @@ func TestPreparedHTTPSyncsHoldAllLocksUntilClose(t *testing.T) {
 
 func TestPreparedHTTPSyncsBorrowAndCloseAreRaceSafe(t *testing.T) {
 	prepared := &PreparedRemoteSyncs{sources: []*PreparedRemote{{
-		sync:        RemoteSync{Host: "race-host"},
+		sync:        RemoteSync{DB: dbtest.OpenTestDB(t), Host: "race-host"},
 		lock:        &MirrorLockHandle{},
 		releaseLock: func(*MirrorLockHandle) error { return nil },
 	}}}
@@ -4814,7 +4859,7 @@ func TestPrepareHTTPSyncsCacheInvalidationFailureRetainsArmedJournal(t *testing.
 	requestsBefore := len(remote.archiveRequests)
 	remote.writeSession(t, "a.jsonl", base.Add(time.Second),
 		"replacement with a different size")
-	readonly, err := db.OpenReadOnly(t.Context(), database.Path())
+	readonly, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), database.Path()))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 	hs.DB = readonly

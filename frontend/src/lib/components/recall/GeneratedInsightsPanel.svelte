@@ -2,21 +2,10 @@
   import { formatCount } from "../../utils/format.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy, onMount } from "svelte";
-  import {
-    Button,
-    Card,
-    CopyButton,
-    EmptyState,
-    IconButton,
-    Typeahead,
-  } from "@kenn-io/kit-ui";
+  import { Button, Card, CopyButton, EmptyState, IconButton, Typeahead } from "@kenn-io/kit-ui";
   import { downloadInsightExport } from "../../api/client.js";
   import { AGENT_NAMES, parseToolEffectivenessReport } from "../../api/types/insights.js";
-  import type {
-    AgentName,
-    AutomatedScope,
-    CannedInsightKind,
-  } from "../../api/types.js";
+  import type { AgentName, AutomatedScope, CannedInsightKind } from "../../api/types.js";
   import { m } from "../../i18n/index.js";
   import { router, getBasePath } from "../../stores/router.svelte.js";
   import { insights } from "../../stores/insights.svelte.js";
@@ -46,15 +35,10 @@
   );
   const earliestSession = $derived(sync.stats?.earliest_session ?? null);
   const rangeSelection = $derived(
-    selectionFromRange(
-      insights.dateFrom,
-      insights.dateTo,
-      earliestSession,
-    ),
+    selectionFromRange(insights.dateFrom, insights.dateTo, earliestSession),
   );
   const insightGenerationAvailable = $derived(
-    sync.serverVersion?.insight_generation_available ??
-      (sync.serverVersion?.read_only !== true),
+    sync.serverVersion?.insight_generation_available ?? sync.serverVersion?.read_only !== true,
   );
   const generationUnavailable = $derived(
     sync.serverVersion === null || !insightGenerationAvailable,
@@ -135,38 +119,45 @@
 
   function handleGenerate() {
     if (generationUnavailable) return;
+    // A linked report not on screen yet must not replace the run's result.
+    if (selectedInsightFromRoute() !== insights.selectedId) setRouteInsight(null);
     insights.setType("llm_canned");
     insights.generate(sessions.filters.includeOneShot);
   }
 
-  function generatedParams(
-    extra: Record<string, string> = {},
-  ): Record<string, string> {
+  function generatedParams(extra: Record<string, string> = {}): Record<string, string> {
     return { ...router.params, tab: "generated", ...extra };
+  }
+
+  function setRouteInsight(id: number | null) {
+    const params = generatedParams();
+    if (id === null) delete params.insight;
+    else params.insight = String(id);
+    router.replaceParams(params);
   }
 
   function selectGeneratedInsight(id: number) {
     insights.select(id);
-    router.replaceParams(generatedParams({ insight: String(id) }));
+    setRouteInsight(id);
   }
 
   function selectGeneratedTask(clientId: string) {
     insights.selectTask(clientId);
-    const params = generatedParams();
-    delete params.insight;
-    router.replaceParams(params);
+    setRouteInsight(null);
   }
 
   function insightLinkPath(id: number): string {
-    const params = new URLSearchParams(generatedParams({
-      insight: String(id),
-    }));
+    const params = new URLSearchParams(
+      generatedParams({
+        insight: String(id),
+      }),
+    );
     return `${getBasePath()}/recall?${params.toString()}`;
   }
 
   async function handleCopyInsightLink(id: number) {
     const url = new URL(insightLinkPath(id), window.location.origin).toString();
-    if (!await copyToClipboard(url)) return;
+    if (!(await copyToClipboard(url))) return;
     copiedInsightLinkId = id;
     clearTimeout(copiedInsightLinkTimer);
     copiedInsightLinkTimer = setTimeout(() => {
@@ -196,9 +187,7 @@
   function deleteSelectedInsight() {
     if (!insights.selectedItem) return;
     void insights.deleteItem(insights.selectedItem.id);
-    const params = generatedParams();
-    delete params.insight;
-    router.replaceParams(params);
+    setRouteInsight(null);
   }
 
   function selectedInsightFromRoute(): number | null {
@@ -231,9 +220,7 @@
     });
   }
 
-  function cannedKindLabel(
-    kind: string | undefined,
-  ): string {
+  function cannedKindLabel(kind: string | undefined): string {
     switch (kind) {
       case "prompt_maturity_review":
         return m.insights_page_template_prompt_maturity();
@@ -254,10 +241,7 @@
     }
   }
 
-  function insightTypeLabel(
-    type: string,
-    kind: string | undefined,
-  ): string {
+  function insightTypeLabel(type: string, kind: string | undefined): string {
     if (type === "llm_canned") return cannedKindLabel(kind);
     if (type === "agent_analysis") return m.insights_page_agent_analysis();
     if (type === "tool_effectiveness") return m.insights_page_tool_effectiveness();
@@ -270,22 +254,38 @@
     return "";
   }
 
+  let dateRefreshTimer: ReturnType<typeof setInterval> | undefined;
+
   onMount(() => {
+    insights.refreshDefaultDates();
+    // Polled because a midnight timeout runs late after sleep or a clock change.
+    dateRefreshTimer = setInterval(() => insights.refreshDefaultDates(), 1000);
     sessions.refreshFilterOptions();
     void insights.load();
   });
 
   onDestroy(() => {
     insights.cancelInFlightReads();
+    clearInterval(dateRefreshTimer);
     clearTimeout(copiedInsightLinkTimer);
   });
 
+  let routeInsightId: number | null = null;
+
+  // The URL picks a report when it changes. When the selection moves off that
+  // report by itself (a finished or failed generation), the URL follows it.
   $effect(() => {
     const id = selectedInsightFromRoute();
-    if (id === null || insights.selectedId === id) return;
-    if (insights.items.some((item) => item.id === id)) insights.select(id);
+    if (id !== null && id === routeInsightId) {
+      if (insights.selectedId !== id) setRouteInsight(insights.selectedId);
+      return;
+    }
+    if (id !== null && insights.selectedId !== id) {
+      if (!insights.items.some((item) => item.id === id)) return;
+      insights.select(id);
+    }
+    routeInsightId = id;
   });
-
 </script>
 
 <section class="generated-insights-panel" aria-labelledby="generated-title">
@@ -303,12 +303,7 @@
         <div class="scope-grid sessions-grid">
           <div class="scope-field">
             <span>{m.recall_generated_date_range()}</span>
-            <RangePicker
-              selection={rangeSelection}
-              onSelect={applyRange}
-              {earliestSession}
-              block
-            />
+            <RangePicker selection={rangeSelection} onSelect={applyRange} {earliestSession} block />
           </div>
           <div class="scope-field">
             <span>{m.recall_generated_project()}</span>
@@ -323,9 +318,11 @@
             <Typeahead
               options={sessionAgentOptions}
               value={insights.sessionAgent}
-              fallbackLabel={insights.sessionAgent
-                ? agentLabel(insights.sessionAgent)
-                : m.insights_page_all_agents()}
+              fallbackLabel={
+                insights.sessionAgent
+                  ? agentLabel(insights.sessionAgent)
+                  : m.insights_page_all_agents()
+              }
               placeholder={m.insights_page_filter_agents()}
               title={m.recall_generated_select_session_agent()}
               emptyLabel={m.insights_page_no_matching_agents()}
@@ -341,8 +338,7 @@
               placeholder={m.insights_page_filter_scopes()}
               title={m.insights_page_filter_by_scope()}
               emptyLabel={m.insights_page_no_matching_scopes()}
-              onselect={(value) =>
-                insights.setAutomatedScope(value as AutomatedScope)}
+              onselect={(value) => insights.setAutomatedScope(value as AutomatedScope)}
             />
           </div>
         </div>
@@ -360,8 +356,7 @@
               placeholder={m.insights_page_filter_templates()}
               title={m.insights_page_select_template()}
               emptyLabel={m.insights_page_no_matching_templates()}
-              onselect={(value) =>
-                insights.setCannedKind(value as CannedInsightKind)}
+              onselect={(value) => insights.setCannedKind(value as CannedInsightKind)}
             />
           </div>
           <div class="scope-field">
@@ -444,9 +439,9 @@
             class:selected={insights.selectedTaskId === task.clientId}
             onclick={() => selectGeneratedTask(task.clientId)}
           >
-            <span>{task.status === "error"
-              ? m.insights_page_error()
-              : m.insights_page_running()}</span>
+            <span>
+              {task.status === "error" ? m.insights_page_error() : m.insights_page_running()}
+            </span>
             <strong>{task.project || m.insights_page_global()}</strong>
             <em>{task.kind ? cannedKindLabel(task.kind) : task.phase}</em>
           </button>
@@ -473,33 +468,33 @@
                   : m.insights_page_generating()}
               </span>
               {#if insights.selectedTask.status === "error"}
-                <div class="generated-actions" {@attach errorTelemetry("insight", insights.selectedTaskId)}>
+                <div
+                  class="generated-actions"
+                  {@attach errorTelemetry("insight", insights.selectedTaskId)}
+                >
                   <Button
                     size="sm"
                     label={m.insights_page_retry()}
-                    onclick={() =>
-                      insights.retryTask(insights.selectedTask!.clientId)}
+                    onclick={() => insights.retryTask(insights.selectedTask!.clientId)}
                   />
                   <IconButton
                     size="sm"
                     tone="danger"
                     title={m.insights_page_dismiss_failed()}
                     ariaLabel={m.insights_page_dismiss_failed()}
-                    onclick={() =>
-                      insights.dismissTask(insights.selectedTask!.clientId)}
-                  >×</IconButton>
+                    onclick={() => insights.dismissTask(insights.selectedTask!.clientId)}
+                  >
+                    ×
+                  </IconButton>
                 </div>
               {/if}
             </div>
-            <p>{insights.selectedTask.error || insights.selectedTask.phase}</p>
+            <p class="task-message">{insights.selectedTask.error || insights.selectedTask.phase}</p>
           {:else if insights.selectedItem}
             <div class="generated-detail-head">
               <div class="generated-meta">
                 <span class="generated-badge">
-                  {insightTypeLabel(
-                    insights.selectedItem.type,
-                    insights.selectedItem.kind,
-                  )}
+                  {insightTypeLabel(insights.selectedItem.type, insights.selectedItem.kind)}
                 </span>
                 {#if selectedToolReport}
                   <span class="generated-meta-chip">
@@ -517,12 +512,16 @@
                   {/if}
                   {#if insights.selectedItem.template_version}
                     <span class="generated-meta-chip">
-                      {m.insights_page_template_version({ version: insights.selectedItem.template_version })}
+                      {m.insights_page_template_version({
+                        version: insights.selectedItem.template_version,
+                      })}
                     </span>
                   {/if}
                   {#if insights.selectedItem.aggregate_hash}
                     <span class="generated-meta-chip">
-                      {m.insights_page_aggregate_hash({ hash: insights.selectedItem.aggregate_hash.slice(0, 12) })}
+                      {m.insights_page_aggregate_hash({
+                        hash: insights.selectedItem.aggregate_hash.slice(0, 12),
+                      })}
                     </span>
                   {/if}
                 {/if}
@@ -550,8 +549,7 @@
                   copiedAriaLabel={m.insights_page_copied_link()}
                   title={m.insights_page_copy_link_title()}
                   copiedTitle={m.insights_page_copied_link_short()}
-                  onclick={() =>
-                    handleCopyInsightLink(insights.selectedItem!.id)}
+                  onclick={() => handleCopyInsightLink(insights.selectedItem!.id)}
                 />
                 <IconButton
                   size="sm"
@@ -559,7 +557,9 @@
                   title={m.insights_page_delete_insight()}
                   ariaLabel={m.insights_page_delete_insight()}
                   onclick={deleteSelectedInsight}
-                >×</IconButton>
+                >
+                  ×
+                </IconButton>
               </div>
             </div>
             {#if insights.selectedItem.type === "tool_effectiveness"}
@@ -800,6 +800,11 @@
   :global(.generated-detail) article {
     min-height: 100%;
     padding: 1rem 1.15rem;
+  }
+
+  .task-message {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .generated-detail-head {

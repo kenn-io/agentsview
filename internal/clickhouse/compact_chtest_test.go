@@ -50,7 +50,7 @@ func TestPushCompactsAfterLargeRewrite(t *testing.T) {
 	_, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	for i := range 12 {
-		appendMessage(t, local, fixtureAlphaID, fmt.Sprintf("alpha reply %d", i),
+		editAndAppendMessage(t, local, fixtureAlphaID, fmt.Sprintf("alpha reply %d", i),
 			fmt.Sprintf("2026-01-10T00:%02d:00.000Z", 10+i))
 	}
 	before := len(compactions(t, conn))
@@ -66,7 +66,7 @@ func TestPushCompactsAfterLargeRewrite(t *testing.T) {
 	assert.Equal(t, uint64(16), stored, "compaction leaves one stored row per live message")
 
 	// Rewriting the child session's 2 messages out of 17 stays below the share.
-	appendMessage(t, local, fixtureChildID, "child reply", "2026-01-10T00:30:00.000Z")
+	editAndAppendMessage(t, local, fixtureChildID, "child reply", "2026-01-10T00:30:00.000Z")
 	before = len(compactions(t, conn))
 	result, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
@@ -180,10 +180,10 @@ func TestResumedChangedOnlyFullPushCountsEarlierWrites(t *testing.T) {
 	require.NoError(t, err)
 	// Alpha, the newest session, grows to 14 messages; beta to 2.
 	for i := range 12 {
-		appendMessage(t, local, fixtureAlphaID, fmt.Sprintf("alpha reply %d", i),
+		editAndAppendMessage(t, local, fixtureAlphaID, fmt.Sprintf("alpha reply %d", i),
 			fmt.Sprintf("2026-03-01T00:%02d:00.000Z", i))
 	}
-	appendMessage(t, local, fixtureBetaID, "beta reply", "2026-02-01T00:00:00.000Z")
+	editAndAppendMessage(t, local, fixtureBetaID, "beta reply", "2026-02-01T00:00:00.000Z")
 
 	// The interrupted attempt writes alpha and stops before beta.
 	interrupted := newTestSync(t, local, target, storage.PusherOptions{})

@@ -8,8 +8,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
@@ -28,7 +31,7 @@ import (
 //     request is attributed to snap-first, while snap-second holds the
 //     largest snapshot (5 input, 10 output), whose counters survive.
 //   - cursor: sessionless Cursor usage charged $0.05 on 2026-03-01
-func seedBranchUsageFixture(t *testing.T) (*db.DB, Target) {
+func seedBranchUsageFixture(t *testing.T) (*archivedb.DB, Target) {
 	t.Helper()
 	local := dbtest.OpenTestDB(t)
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
@@ -82,7 +85,7 @@ type branchCost struct {
 
 // branchCosts flattens a day's breakdowns. The project keys are checked
 // separately against the day's project breakdowns.
-func branchCosts(breakdowns []db.BranchBreakdown) []branchCost {
+func branchCosts(breakdowns []usagedb.BranchBreakdown) []branchCost {
 	out := make([]branchCost, 0, len(breakdowns))
 	for _, b := range breakdowns {
 		out = append(out, branchCost{
@@ -104,7 +107,7 @@ func TestSearchBranchNamesScopesProjects(t *testing.T) {
 	require.Zero(t, result.Errors)
 	store := newTestStore(t, syncer.conn, syncer.target)
 
-	names := func(q db.BranchQuery) []string {
+	names := func(q listingdb.BranchQuery) []string {
 		got, err := store.SearchBranchNames(ctx, q)
 		require.NoError(t, err)
 		out := make([]string, 0, len(got.Branches))
@@ -113,12 +116,12 @@ func TestSearchBranchNamesScopesProjects(t *testing.T) {
 		}
 		return out
 	}
-	assert.Equal(t, []string{"main"}, names(db.BranchQuery{ExcludeProjects: []string{"proj"}}),
+	assert.Equal(t, []string{"main"}, names(listingdb.BranchQuery{ExcludeProjects: []string{"proj"}}),
 		"names used only in an excluded project are not offered")
-	assert.Equal(t, []string{"main"}, names(db.BranchQuery{Projects: []string{"other"}}))
+	assert.Equal(t, []string{"main"}, names(listingdb.BranchQuery{Projects: []string{"other"}}))
 	assert.ElementsMatch(t, []string{"snap-first", "snap-second"},
-		names(db.BranchQuery{Search: "SNAP"}))
-	assert.Empty(t, names(db.BranchQuery{ExcludeProjects: []string{"proj"}, Search: "snap"}))
+		names(listingdb.BranchQuery{Search: "SNAP"}))
+	assert.Empty(t, names(listingdb.BranchQuery{ExcludeProjects: []string{"proj"}, Search: "snap"}))
 }
 
 func TestDailyUsageBranchBreakdowns(t *testing.T) {
@@ -159,7 +162,7 @@ func TestDailyUsageBranchBreakdowns(t *testing.T) {
 
 	check := func(name string) {
 		t.Helper()
-		daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+		daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 			Timezone: "UTC", Breakdowns: true, BranchBreakdowns: true,
 		})
 		require.NoError(t, err, name)

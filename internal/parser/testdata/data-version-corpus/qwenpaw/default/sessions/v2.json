@@ -1,0 +1,27 @@
+{
+  "agent": {
+    "state": {
+      "context": [
+        {
+          "id": "question",
+          "name": "user",
+          "role": "user",
+          "created_at": "2026-05-04T10:00:00.123456",
+          "content": [{"type": "text", "text": "Read the note."}]
+        },
+        {
+          "id": "answer",
+          "name": "assistant",
+          "role": "assistant",
+          "created_at": "2026-05-04T10:00:01.654321",
+          "content": [
+            {"type": "thinking", "thinking": "Check the file."},
+            {"type": "tool_call", "id": "read-1", "name": "read_file", "input": "{\"path\":\"note.txt\"}"},
+            {"type": "tool_result", "id": "read-1", "output": [{"type": "text", "text": "Hello"}]},
+            {"type": "text", "text": "It says Hello."}
+          ]
+        }
+      ]
+    }
+  }
+}

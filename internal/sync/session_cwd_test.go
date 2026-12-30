@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -36,7 +38,7 @@ func testSessionCwd(t *testing.T, agent parser.AgentType) {
 		var path, body string
 		switch agent {
 		case parser.AgentAider:
-			path = filepath.Join(cwd, parser.AiderHistoryFileName())
+			path = filepath.Join(cwd, aider.AiderHistoryFileName())
 			body = "# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"
 		case parser.AgentCopilot:
 			path = filepath.Join(root, "session-state", name+".jsonl")
@@ -62,7 +64,7 @@ func testSessionCwd(t *testing.T, agent parser.AgentType) {
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", IncludeCwdPrefixes: []string{allowed}}
 	var id, source string
 	func() {
-		database, err := db.OpenIsolated(t.Context(), archivePath)
+		database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, database.Close()) }()
 		engine := sync.NewEngine(t.Context(), database, cfg)
@@ -93,7 +95,7 @@ func testSessionCwd(t *testing.T, agent parser.AgentType) {
 	_, err = archive.ExecContext(ctx, `PRAGMA user_version = 266`)
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
-	reopened, err := db.OpenIsolated(ctx, archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 	engine := sync.NewEngine(ctx, reopened, cfg)

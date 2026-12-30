@@ -1,6 +1,7 @@
 package friction
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,16 @@ func TestSkippedDigestSessions(t *testing.T) {
 	summary := string(RenderSummaryJSON(snap))
 	assert.Contains(t, summary, `"sessions_scanned": 1`)
 	assert.Contains(t, summary, `"sessions_skipped": 2`)
+}
+
+func TestRenderMarkdownMasksSecrets(t *testing.T) {
+	// The detector needs the line breaks that rendering removes.
+	key := "-----BEGIN " + "PRIVATE KEY-----\n" + strings.Repeat("QUJDREVGR0hJSktM", 5) + "\n"
+	md := string(RenderMarkdown(DigestSnapshot{Signals: []Signal{
+		{Kind: KindError, SubjectID: "s-1", ToolName: "Bash", Text: "cat failed:\n" + key},
+	}}))
+	assert.Contains(t, md, "cat failed:")
+	assert.NotContains(t, md, "QUJDREVGR0hJSktM")
 }
 
 func TestCode(t *testing.T) {

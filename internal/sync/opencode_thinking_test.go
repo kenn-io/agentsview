@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -124,7 +125,7 @@ func TestOpenCodeThinkingUpgradeReparsesUnchangedSources(t *testing.T) {
 	missingDBPath := writeOpenCodeV1ThinkingDB(t, missingRoot, missingID)
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	cfg := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -160,7 +161,7 @@ func TestOpenCodeThinkingUpgradeReparsesUnchangedSources(t *testing.T) {
 	// thinking_text was empty, inline [Thinking] markers and has_thinking were
 	// already stored, and one session's source has since disappeared.
 	require.NoError(t, os.Remove(missingDBPath))
-	conn, err := sql.Open("sqlite3", archivePath)
+	conn, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `UPDATE messages SET thinking_text = ''`)
 	require.NoError(t, err)
@@ -174,7 +175,7 @@ func TestOpenCodeThinkingUpgradeReparsesUnchangedSources(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "version 217 must reparse OpenCode-family sources in place")
 
-	reopened, err := db.OpenIsolated(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 	upgraded := sync.NewEngine(t.Context(), reopened, cfg)

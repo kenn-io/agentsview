@@ -1,7 +1,7 @@
 package server
 
 import (
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
@@ -18,6 +18,7 @@ type Comparison struct {
 
 // ProjectTotal holds range-wide token and cost totals per project.
 type ProjectTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	InputTokens         int         `json:"inputTokens"`
@@ -42,6 +43,7 @@ type ModelTotal struct {
 
 // AgentTotal holds range-wide token and cost totals per agent.
 type AgentTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Agent               string      `json:"agent"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -52,6 +54,7 @@ type AgentTotal struct {
 
 // BranchTotal holds range-wide token and cost totals per (project, branch).
 type BranchTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	Branch              string      `json:"branch"`
@@ -78,14 +81,14 @@ type UnsupportedUsage struct {
 
 // UsageHourlyResponse is the public OpenAPI schema for GET /api/v1/usage/hourly.
 type UsageHourlyResponse struct {
-	SchemaVersion int                   `json:"schema_version,omitempty,omitzero"`
-	Pricing       *export.PricingBlock  `json:"pricing,omitempty"`
-	From          string                `json:"from"`
-	To            string                `json:"to"`
-	Timezone      string                `json:"timezone"`
-	Totals        db.UsageTotals        `json:"totals"`
-	Hourly        []db.HourlyUsageEntry `json:"hourly"`
-	AgentTotals   []AgentTotal          `json:"agentTotals"`
+	SchemaVersion int                        `json:"schema_version,omitempty,omitzero"`
+	Pricing       *export.PricingBlock       `json:"pricing,omitempty"`
+	From          string                     `json:"from"`
+	To            string                     `json:"to"`
+	Timezone      string                     `json:"timezone"`
+	Totals        usagedb.UsageTotals        `json:"totals"`
+	Hourly        []usagedb.HourlyUsageEntry `json:"hourly"`
+	AgentTotals   []AgentTotal               `json:"agentTotals"`
 }
 
 func usageHourlyResponseFromService(
@@ -113,17 +116,18 @@ type UsageSummaryResponse struct {
 	Projects         map[string]export.ProjectMapEntry `json:"projects"`
 	From             string                            `json:"from"`
 	To               string                            `json:"to"`
-	Totals           db.UsageTotals                    `json:"totals"`
-	Daily            []db.DailyUsageEntry              `json:"daily"`
+	Totals           usagedb.UsageTotals               `json:"totals"`
+	Daily            []usagedb.DailyUsageEntry         `json:"daily"`
 	ProjectTotals    []ProjectTotal                    `json:"projectTotals"`
 	ModelTotals      []ModelTotal                      `json:"modelTotals"`
 	AgentTotals      []AgentTotal                      `json:"agentTotals"`
 	BranchTotals     []BranchTotal                     `json:"branchTotals"`
-	SessionCounts    db.UsageSessionCounts             `json:"sessionCounts"`
+	SessionCounts    usagedb.UsageSessionCounts        `json:"sessionCounts"`
 	CacheStats       CacheStats                        `json:"cacheStats"`
 	UnsupportedUsage *UnsupportedUsage                 `json:"unsupportedUsage,omitempty"`
 	Comparison       *Comparison                       `json:"comparison,omitempty"`
 	ModelAliases     map[string]string                 `json:"model_aliases,omitempty"`
+	UnpricedModels   []string                          `json:"unpricedModels,omitempty"`
 	// PlanOnlySessions counts matching sessions billed as plan usage, which
 	// the token and cost figures leave out.
 	PlanOnlySessions int `json:"planOnlySessions,omitempty"`
@@ -152,6 +156,7 @@ func usageSummaryResponseFromService(
 		SessionCounts:          res.SessionCounts,
 		CacheStats:             cacheStatsFromService(res.CacheStats),
 		UnsupportedUsage:       unsupportedUsageFromService(res.UnsupportedUsage),
+		UnpricedModels:         res.UnpricedModels,
 		PlanOnlySessions:       res.PlanOnlySessions,
 		PartlyCapturedSessions: res.PartlyCapturedSessions,
 	}
@@ -170,6 +175,7 @@ func projectTotalsFromService(in []service.ProjectTotal) []ProjectTotal {
 	out := make([]ProjectTotal, 0, len(in))
 	for _, total := range in {
 		out = append(out, ProjectTotal{
+			Unpriced:            total.Unpriced,
 			ProjectKey:          total.ProjectKey,
 			Project:             total.Project,
 			InputTokens:         total.InputTokens,
@@ -202,6 +208,7 @@ func agentTotalsFromService(in []service.AgentTotal) []AgentTotal {
 	out := make([]AgentTotal, 0, len(in))
 	for _, total := range in {
 		out = append(out, AgentTotal{
+			Unpriced:            total.Unpriced,
 			Agent:               total.Agent,
 			InputTokens:         total.InputTokens,
 			OutputTokens:        total.OutputTokens,
@@ -217,6 +224,7 @@ func branchTotalsFromService(in []service.BranchTotal) []BranchTotal {
 	out := make([]BranchTotal, 0, len(in))
 	for _, total := range in {
 		out = append(out, BranchTotal{
+			Unpriced:            total.Unpriced,
 			ProjectKey:          total.ProjectKey,
 			Project:             total.Project,
 			Branch:              total.Branch,

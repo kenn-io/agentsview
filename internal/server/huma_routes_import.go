@@ -1,10 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -13,13 +12,16 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func (s *Server) registerImportRoutes() {
@@ -83,6 +85,16 @@ func (s *Server) registerImportRoutes() {
 			return &struct{}{}, nil
 		}, maxBodyBytes(2*importer.BrowserResponseLimit+64<<10))
 
+	localPath := func(ctx huma.Context, next func(huma.Context)) {
+		r, _ := humago.Unwrap(ctx)
+		if !isLocalConnection(r, true) {
+			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, "Importing by path only works from the computer running AgentsView")
+			return
+		}
+		next(ctx)
+	}
+	s.stream(group, http.MethodPost, "/path", "Import a chat export from a local path", s.humaImportPath,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localPath) })
 	s.stream(group, http.MethodPost, "/claude-ai",
 		"Import Claude.ai archive", closeArchiveUpload(s.humaImportClaudeAI),
 		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,
@@ -131,7 +143,7 @@ func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatus
 	if s.db.ReadOnly() {
 		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
 	}
-	if _, ok := s.db.(*db.DB); !ok {
+	if _, ok := s.db.(*archivedb.DB); !ok {
 		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
 	out := &chromeStatusOutput{}
@@ -193,16 +205,10 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 	if !chrome && !platform.ClientRelay {
 		return nil, apiError(http.StatusBadRequest, platform.Label+" Sync requires browser=chrome")
 	}
-	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
-	}
-	if err := s.rejectWriterClosedWrite(); err != nil {
+	if err := s.rejectImport(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.requireSourceSync(ctx); err != nil {
-		return nil, err
-	}
-	store, ok := s.db.(*db.DB)
+	store, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
@@ -295,6 +301,17 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 	}}, nil
 }
 
+// rejectImport reports why this server cannot write an import, if it cannot.
+func (s *Server) rejectImport(ctx context.Context) error {
+	if s.db.ReadOnly() {
+		return apiError(http.StatusNotImplemented, "import not available in read-only mode")
+	}
+	if err := s.rejectWriterClosedWrite(); err != nil {
+		return err
+	}
+	return s.requireSourceSync(ctx)
+}
+
 type importArchiveInput struct {
 	Accept  string   `header:"Accept" doc:"Use text/event-stream to stream progress"`
 	Replace []string `query:"replace,explode" doc:"Session IDs whose archived messages this import may replace when the default import refuses the export; the previous version moves to the trash. Repeatable"`
@@ -309,14 +326,7 @@ func (s *Server) humaImportClaudeAI(
 	ctx context.Context,
 	in *importArchiveInput,
 ) (*huma.StreamResponse, error) {
-	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusNotImplemented,
-			"import not available in read-only mode")
-	}
-	if err := s.rejectWriterClosedWrite(); err != nil {
-		return nil, err
-	}
-	if err := s.requireSourceSync(ctx); err != nil {
+	if err := s.rejectImport(ctx); err != nil {
 		return nil, err
 	}
 	file := in.RawBody.Data().File
@@ -330,7 +340,7 @@ func (s *Server) humaImportClaudeAI(
 		if err != nil {
 			return nil, err
 		}
-		return jsonStreamResponse(stats), nil
+		return jsonStreamResponse(stats)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -462,14 +472,7 @@ func (s *Server) humaImportChatGPT(
 	ctx context.Context,
 	in *importArchiveInput,
 ) (*huma.StreamResponse, error) {
-	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusNotImplemented,
-			"import not available in read-only mode")
-	}
-	if err := s.rejectWriterClosedWrite(); err != nil {
-		return nil, err
-	}
-	if err := s.requireSourceSync(ctx); err != nil {
+	if err := s.rejectImport(ctx); err != nil {
 		return nil, err
 	}
 	file := in.RawBody.Data().File
@@ -486,7 +489,7 @@ func (s *Server) humaImportChatGPT(
 		if err != nil {
 			return nil, err
 		}
-		return jsonStreamResponse(stats), nil
+		return jsonStreamResponse(stats)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -554,9 +557,72 @@ func (s *Server) importChatGPTFromFile(
 	return stats, nil
 }
 
-func jsonStreamResponse(value any) *huma.StreamResponse {
+func jsonStreamResponse(value any) (*huma.StreamResponse, error) {
+	var body bytes.Buffer
+	if err := sjson(&body, value); err != nil {
+		return nil, internalError("encode response error", err)
+	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		hctx.SetHeader("Content-Type", "application/json")
-		_ = json.MarshalEncode(jsontext.NewEncoder(hctx.BodyWriter()), value)
-	}}
+		_, _ = hctx.BodyWriter().Write(body.Bytes()) // The client may have gone away.
+	}}, nil
+}
+
+type importPathRequest struct {
+	Type    string   `json:"type"`
+	Path    string   `json:"path" minLength:"1"`
+	Replace []string `json:"replace,omitempty"`
+	// TimeZone is the caller's IANA zone; empty means the server's own.
+	TimeZone string `json:"time_zone,omitempty"`
+}
+
+// checkImportPathRequest returns the time zone for imported timestamps.
+func checkImportPathRequest(body importPathRequest) (*time.Location, error) {
+	if body.TimeZone == "" {
+		return timeutil.LocalLocation(), nil
+	}
+	zone, err := time.LoadLocation(body.TimeZone)
+	if err != nil {
+		return nil, apiError(http.StatusBadRequest, "Unknown time zone: "+body.TimeZone)
+	}
+	return zone, nil
+}
+
+func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPathRequest }) (*huma.StreamResponse, error) {
+	if err := s.rejectImport(ctx); err != nil {
+		return nil, err
+	}
+	store, ok := s.db.(*archivedb.DB)
+	if !ok {
+		return nil, apiError(http.StatusNotImplemented, "import requires a local archive")
+	}
+	zone, err := checkImportPathRequest(in.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		stream, ok := newHumaSSEStream(hctx)
+		if !ok {
+			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
+			return
+		}
+		ctx := s.importContext(hctx.Context())
+		var stats importer.ImportStats
+		err := s.SerializeArchiveWrite(ctx, func() error {
+			var err error
+			stats, err = importer.ImportPath(ctx, store, in.Body.Type, in.Body.Path, filepath.Join(s.cfg.DataDir, "assets"), s.cfg.InstallationID, zone, &importer.ImportCallbacks{
+				OnProgress: func(p importer.ImportStats) { stream.SendJSON("progress", p) },
+				OnIndexing: func() { stream.SendJSON("indexing", struct{}{}) },
+			}, in.Body.Replace...)
+			return err
+		})
+		s.announceArchiveImport(stats, true)
+		if err != nil {
+			stream.SendJSON("progress", stats)
+			stream.SendJSON("error", map[string]string{"error": err.Error()})
+			return
+		}
+		stream.SendJSON("done", stats)
+	}}, nil
 }

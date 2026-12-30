@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/evener"
 )
 
 // RooCode and legacy Kilo mark context-management events as boundaries.
@@ -204,8 +205,12 @@ type compactionLabels struct {
 }
 
 // Match the MCP SDK's HTML and JavaScript escaping, which also bounds CLI JSON.
+// A value that does not encode counts as too large, so it is never sent.
 func compactionJSONSize(v any) int {
-	data, _ := json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true))
+	data, err := json.Marshal(v, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return 1 << 30
+	}
 	return len(data)
 }
 
@@ -288,10 +293,10 @@ func appendCompactionSummary(out *CompactionSummariesResult, session db.Session,
 		return
 	}
 	if session.Agent == string(parser.AgentEvener) {
-		if m.SourceType == parser.EvenerEmptyCompactionSourceType {
+		if m.SourceType == evener.EvenerEmptyCompactionSourceType {
 			return
 		}
-		if (m.SourceSubtype == "SUMMARY" || m.SourceSubtype == "CHECKPOINT") && m.Content == "["+m.SourceSubtype+"]" && m.SourceType != parser.EvenerLiteralCompactionSourceType {
+		if (m.SourceSubtype == "SUMMARY" || m.SourceSubtype == "CHECKPOINT") && m.Content == "["+m.SourceSubtype+"]" && m.SourceType != evener.EvenerLiteralCompactionSourceType {
 			out.Ambiguous = append(out.Ambiguous, CompactionAmbiguity{SessionID: session.ID, Ordinal: m.Ordinal})
 			return
 		}

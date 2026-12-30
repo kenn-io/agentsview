@@ -7,19 +7,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
 )
 
-func seedServiceDigest(t *testing.T, d *db.DB, date string) {
+func seedServiceDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{\n  \"schema_version\": 1\n}\n"),
 		Markdown: []byte("# Friction Log — " + date + "\n"), MarkdownSHA256: "s", RunID: "r",
-	}, nil, []db.FrictionPatternUpdate{
+	}, nil, []frictiondb.FrictionPatternUpdate{
 		{Fingerprint: "fl1:" + date, Kind: "error", Title: "t", Date: date, SubjectID: "claude:s1", Ordinal: new(2), Occurrences: 1},
 	}))
 }
@@ -86,6 +89,49 @@ func TestDirectFrictionService(t *testing.T) {
 			assert.Len(t, page.Patterns, tt.want)
 		})
 	}
+}
+
+func TestDirectFrictionReadsMaskSecrets(t *testing.T) {
+	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "s1", "proj-a")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "s1", Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{SessionID: "s1", ToolName: "Bash", Category: "Bash"}},
+	}}))
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "s1", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+		RulesVersion: friction.RulesVersion, Hash: "h", Findings: []db.FrictionFinding{{
+			SessionID: "s1", Kind: "error", Detector: "error", ToolName: "Bash", Fingerprint: "fl1:a", RulesVersion: friction.RulesVersion,
+			MessageOrdinal: new(0), CallIndex: new(0),
+			Text: "text " + key, Evidence: "evidence " + key, Title: "denied for " + key,
+		}},
+	}}))
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+		Date: "2026-09-13", Timezone: "UTC", RulesVersion: "friction-v1", Revision: 1,
+		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"),
+		Markdown: []byte("- `denied for " + key + "`\n"), MarkdownSHA256: "s", RunID: "r",
+	}, nil, []frictiondb.FrictionPatternUpdate{
+		{Fingerprint: "fl1:a", Kind: "error", Title: "denied for " + key, Date: "2026-09-13", SubjectID: "s1", Occurrences: 1},
+	}))
+	fs := service.NewDirectBackend(d, nil).(service.FrictionService)
+
+	digest, err := fs.FrictionDigest(t.Context(), "")
+	require.NoError(t, err)
+	assert.Equal(t, "- `denied for AKIA…PLJM`\n", digest.Markdown)
+	findings, err := fs.FrictionFindings(t.Context(), service.FrictionFindingFilter{})
+	require.NoError(t, err)
+	require.Len(t, findings.Findings, 1)
+	assert.Equal(t, "text AKIA…PLJM", findings.Findings[0].Text)
+	assert.Equal(t, "evidence AKIA…PLJM", findings.Findings[0].Evidence)
+	assert.Equal(t, "denied for AKIA…PLJM", findings.Findings[0].Title)
+	groups, err := fs.FrictionErrorGroups(t.Context(), "", 10)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	assert.Equal(t, "denied for AKIA…PLJM", groups[0].Title)
+	patterns, err := fs.FrictionPatterns(t.Context(), service.FrictionPatternFilter{})
+	require.NoError(t, err)
+	require.Len(t, patterns.Patterns, 1)
+	assert.Equal(t, "denied for AKIA…PLJM", patterns.Patterns[0].Title)
 }
 
 func TestDirectFrictionReadsRejectMalformedFilters(t *testing.T) {

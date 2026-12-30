@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/launch"
 )
 
 func (s *Server) registerOpenersRoutes() {
@@ -14,16 +15,16 @@ func (s *Server) registerOpenersRoutes() {
 }
 
 type openersResponse struct {
-	Openers []Opener `json:"openers"`
+	Openers []launch.Opener `json:"openers"`
 }
 
 func (s *Server) humaListOpeners(
 	_ context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[openersResponse], error) {
-	openers := detectOpeners()
+	openers := s.detectOpeners()
 	if openers == nil {
-		openers = []Opener{}
+		openers = []launch.Opener{}
 	}
 	return &jsonOutput[openersResponse]{Body: openersResponse{Openers: openers}}, nil
 }

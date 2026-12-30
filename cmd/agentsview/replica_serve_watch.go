@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -58,7 +59,7 @@ func attachReplicaServeWatch(startup *replicaServeStartup, stop context.CancelFu
 		if store.HasSemantic() {
 			return
 		}
-		if err := wireReplicaVectorSearch(ctx, startup.cfg, backend, store, "pg serve", startup.warmer); err != nil {
+		if err := vectors.WireReplicaVectorSearch(ctx, startup.cfg, backend, store, "pg serve", startup.warmer); err != nil {
 			log.Printf("pg serve: refreshing semantic search after push: %v", err)
 		}
 	}

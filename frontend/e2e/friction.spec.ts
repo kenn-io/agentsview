@@ -1,4 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import {
+  expectControlsBelow,
+  expectReadableError,
+  failGenerationOnPhone,
+} from "./helpers/insight-error";
 import { clickNavTab, expectActiveNavTab } from "./helpers/nav";
 
 const DATE = "2026-09-21";
@@ -283,6 +288,50 @@ test.describe("Friction Log", () => {
     await page.goto("/friction");
     await page.getByRole("button", { name: "Show Markdown" }).click();
     await expect(page.locator("pre.markdown-source")).toContainText(`# Friction Log — ${DATE}`);
+  });
+
+  test("keeps the Markdown actions inside the page at phone width", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/friction");
+    const panel = page.locator(".friction-markdown");
+    const download = panel.getByRole("button", { name: "Download Markdown" });
+    const overhang = async () => {
+      const outer = (await panel.boundingBox())!;
+      const inner = (await download.boundingBox())!;
+      return inner.x + inner.width - (outer.x + outer.width);
+    };
+
+    await expect(download).toBeVisible();
+    expect(await overhang()).toBeLessThanOrEqual(0.5);
+
+    await panel.getByRole("button", { name: "Show Markdown" }).click();
+    await expect(panel.locator("pre.markdown-source")).toBeVisible();
+    expect(await overhang()).toBeLessThanOrEqual(0.5);
+  });
+
+  test("shows a long summary error above its controls", async ({ page }) => {
+    await failGenerationOnPhone(page);
+    await page.route("**/api/v1/version", (route) =>
+      route.fulfill({
+        json: {
+          insight_generation_available: true,
+          friction_available: true,
+          friction_readable: true,
+          version: "dev",
+          read_only: false,
+        },
+      }),
+    );
+    await page.route("**/api/v1/insights?*", (route) => route.fulfill({ json: { insights: [] } }));
+    await page.goto("/friction");
+    await page.getByRole("button", { name: "Generate summary" }).click();
+
+    await expectReadableError(page.locator(".state.error > span"));
+    const retry = page.locator(".state.error").getByRole("button", { name: "Retry" });
+    await retry.scrollIntoViewIfNeeded();
+    const box = (await retry.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await expectControlsBelow(page, page.locator(".state.error > span"));
   });
 
   test("files a recurring pattern to Kata and shows the issue", async ({ page }) => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import type { DbProjectInventory, DbProjectInventoryRow } from "../../api/generated/index";
@@ -256,6 +257,31 @@ describe("DataPage", () => {
       "true",
     );
     expect(screen.getByRole("heading", { name: "second" })).toBeTruthy();
+  });
+
+  it("keeps the batch panel open when Escape dismisses a composing word", async () => {
+    api.getApiV1DataProjects.mockResolvedValue(
+      makeInventory([
+        makeRow({ project_key: "k1", label: "first" }),
+        makeRow({ project_key: "k2", label: "second" }),
+      ]),
+    );
+    component = mount(DataPage, { target: document.body });
+    await flush();
+    await fireEvent.click(document.querySelector('[data-project-key="k1"]') as Element);
+    await fireEvent.click(document.querySelector('[data-project-key="k2"]') as Element, {
+      shiftKey: true,
+    });
+    await flush();
+    const panel = screen.getByRole("region", { name: m.data_batch_workspace_label() });
+
+    for (const event of composingKeydowns("Escape")) panel.dispatchEvent(event);
+    await flush();
+    expect(panel.isConnected).toBe(true);
+
+    await fireEvent.keyDown(panel, { key: "Escape" });
+    await flush();
+    expect(panel.isConnected).toBe(false);
   });
 
   it("keeps the automated preview filter when switching projects and correction modes", async () => {

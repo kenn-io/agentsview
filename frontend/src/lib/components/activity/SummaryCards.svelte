@@ -25,7 +25,10 @@
       );
     } else if (t.automated_sessions > 0) {
       parts.push(
-        m.activity_interactive_automated_split({ interactive: formatCount(t.interactive_sessions), automated: formatCount(t.automated_sessions) }),
+        m.activity_interactive_automated_split({
+          interactive: formatCount(t.interactive_sessions),
+          automated: formatCount(t.automated_sessions),
+        }),
       );
     }
     if (t.untimed_sessions > 0) {

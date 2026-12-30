@@ -4,8 +4,9 @@ import (
 	"os"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
 )
 
 // PageSizeForTest is the reconciliation page size while this package's tests
@@ -15,7 +16,8 @@ const PageSizeForTest = 16
 func TestMain(m *testing.M) {
 	reconciliationPageSize = PageSizeForTest
 	pollScanPageSize = PageSizeForTest
-	parser.SetOmnigentChangePageSizeForTest(PageSizeForTest / 2)
-	db.WatchReconcileSourcePageSize = PageSizeForTest
+	omnigent.SetOmnigentChangePageSizeForTest(PageSizeForTest / 2)
+	sourcedb.WatchReconcileSourcePageSize = PageSizeForTest
+	frictiondb.FrictionMaxBytes = 4 << 20
 	os.Exit(m.Run())
 }

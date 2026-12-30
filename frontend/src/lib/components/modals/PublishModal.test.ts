@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { ui } from "../../stores/ui.svelte.js";
@@ -156,11 +157,14 @@ describe("PublishModal", () => {
       [m.publish_view_url(), `${baseUrl}/view`],
       [m.publish_gist_url(), baseUrl],
     ] as const) {
-      const copy = document.querySelector<HTMLElement>(
-        `[role="button"][aria-label="${m.publish_copy_url({ label, url })}"]`,
-      );
-      expect(copy).not.toBeNull();
-      copy!.click();
+      const copy = await vi.waitFor(() => {
+        const button = document.querySelector<HTMLElement>(
+          `[role="button"][aria-label="${m.publish_copy_url({ label, url })}"]`,
+        );
+        expect(button).not.toBeNull();
+        return button!;
+      });
+      copy.click();
       await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
     }
   });
@@ -184,6 +188,19 @@ describe("PublishModal", () => {
 
     expect(services.postApiV1InsightsByIdPublish).not.toHaveBeenCalled();
     expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
+  });
+
+  it("waits for the word before saving a typed token", async () => {
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    services.resolveConfig({ configured: false });
+    await flushAsync();
+    const input = document.querySelector<HTMLInputElement>(".token-input")!;
+    input.value = "example-token";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const event of composingKeydowns("Enter")) input.dispatchEvent(event);
+    await flushAsync();
+    expect(services.postApiV1ConfigGithub).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(
@@ -210,4 +227,108 @@ describe("PublishModal", () => {
       expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
     },
   );
+
+  describe("while a publish request runs", () => {
+    const pressEscape = () =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    const closeButton = () =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${m.publish_close()}"]`);
+    function pressBackdrop() {
+      const overlay = document.querySelector(".kit-modal-overlay")!;
+      for (const type of ["pointerdown", "pointerup", "click"]) {
+        overlay.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+      }
+    }
+
+    async function startPublish() {
+      let settle!: { resolve: (value: unknown) => void; reject: (reason: Error) => void };
+      services.postApiV1SessionsByIdPublish.mockReturnValueOnce(
+        new Promise((resolve, reject) => (settle = { resolve, reject })),
+      );
+      ui.activeModal = "publish";
+      component = mount(PublishModal, { target: document.body });
+      services.resolveConfig({ configured: true });
+      await flushAsync();
+      clickButton(m.publish_confirm_btn());
+      await flushAsync();
+      return settle;
+    }
+
+    it("stays open until the link arrives, then closes", async () => {
+      const request = await startPublish();
+      expect(closeButton()).toBeNull();
+      expect(ui.publishPending).toBe(true);
+      pressEscape();
+      pressBackdrop();
+      expect(ui.activeModal).toBe("publish");
+
+      request.resolve({ gist_url: "https://example.com/gist", view_url: "https://example.com/v" });
+      await flushAsync();
+      expect(document.body.textContent).toContain("https://example.com/gist");
+      expect(ui.publishPending).toBe(false);
+      pressEscape();
+      expect(ui.activeModal).toBeNull();
+    });
+
+    it("keeps the next publish open when an abandoned one answers", async () => {
+      const abandoned = await startPublish();
+      await unmount(component!);
+      expect(ui.publishPending).toBe(false);
+      services.deferConfig();
+      await startPublish();
+      abandoned.reject(new Error("Publish failed"));
+      await flushAsync();
+      expect(ui.publishPending).toBe(true);
+    });
+
+    it("shows a failure and lets it be dismissed", async () => {
+      const request = await startPublish();
+      pressEscape();
+      expect(ui.activeModal).toBe("publish");
+      request.reject(new Error("Publish failed"));
+      await flushAsync();
+      expect(document.querySelector(".modal-error-text")?.textContent).toBe("Publish failed");
+      pressBackdrop();
+      expect(ui.activeModal).toBeNull();
+    });
+
+    it.each([
+      ["Escape", pressEscape],
+      ["the backdrop", pressBackdrop],
+      ["the close button", () => closeButton()!.click()],
+    ])("lets %s close a request that never answers", async (_name, dismiss) => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      await startPublish();
+      await vi.advanceTimersByTimeAsync(30_000);
+      pressEscape();
+      expect(ui.activeModal).toBe("publish");
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      await tick();
+      expect(ui.activeModal).toBe("publish");
+      dismiss();
+      expect(ui.activeModal).toBeNull();
+    });
+  });
+
+  it("stays open while a typed token is being saved", async () => {
+    services.postApiV1ConfigGithub.mockReturnValueOnce(new Promise(() => {}));
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    services.resolveConfig({ configured: false });
+    await flushAsync();
+    const input = document.querySelector<HTMLInputElement>(".token-input")!;
+    input.value = "example-token";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    clickButton(m.publish_save_and_publish());
+    await flushAsync();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(ui.activeModal).toBe("publish");
+  });
 });

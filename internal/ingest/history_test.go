@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -12,31 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
-
-func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
-	prior := &ingest.PriorSession{
-		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},
-		Messages: []db.Message{{
-			SessionID: "roocode:task-1", Ordinal: 0, Role: "user",
-			Content: "keep this", ContentLength: len("keep this"),
-		}},
-	}
-	candidate := ingest.Candidate{
-		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},
-		Parsed: parser.ParseResult{Session: parser.ParsedSession{
-			ID: "task-1", Agent: parser.AgentRooCode,
-		}},
-	}
-
-	result, err := ingest.ReconcileProviderHistory(
-		t.Context(), candidate, prior, ingest.ContentOptions{},
-	)
-	require.NoError(t, err)
-	assert.Equal(t, ingest.HistoryPreserve, result.Action)
-	assert.True(t, result.PriorContributed)
-	require.Len(t, result.Candidate.Messages, 1)
-	assert.Equal(t, "keep this", result.Candidate.Messages[0].Content)
-}
 
 func TestReconcileProviderHistoryPreservesGrokAgentHostOverLegacy(t *testing.T) {
 	t.Parallel()
@@ -552,16 +528,14 @@ func TestReconcileProviderHistoryClaudeRestoresSingleOccurrence(t *testing.T) {
 			},
 		},
 		{
-			name: "image policy reapplied after restore", priorTimestamp: tsStr,
+			name: "drop keeps images restored from the archive", priorTimestamp: tsStr,
 			priorContent: withImage, priorContentLength: len(withImage),
 			options:    ingest.ContentOptions{ToolResultImages: config.ToolResultImagesDrop},
 			wantAction: ingest.HistoryMerge, wantPriorContributed: true,
 			check: func(t *testing.T, call db.ToolCall) {
 				t.Helper()
-				assert.NotContains(t, call.ResultEvents[0].Content, "input_image")
-				assert.NotContains(t, call.ResultEvents[0].Content, "aGVsbG8")
-				assert.NotContains(t, call.ResultContent, "input_image")
-				assert.NotContains(t, call.ResultContent, "aGVsbG8")
+				assert.Equal(t, withImage, call.ResultEvents[0].Content)
+				assert.Equal(t, withImage, call.ResultContent)
 			},
 		},
 	}
@@ -1277,6 +1251,177 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 				assert.Equal(t, tc.prior.Messages, got.Candidate.Messages)
 			} else {
 				assert.Equal(t, tc.candidate, got.Candidate.Messages)
+			}
+		})
+	}
+}
+
+func TestQwenPawUsageOnlySameTimestampAfterClear(t *testing.T) {
+	t.Parallel()
+	stamp := "2026-05-04T10:00:01Z"
+	prior := &ingest.PriorSession{
+		Session:  db.Session{MessageCount: 1, EndedAt: &stamp},
+		Messages: []db.Message{{SourceUUID: "before", Role: "assistant", Timestamp: stamp}},
+	}
+	candidate := ingest.Candidate{
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Session:  db.Session{MessageCount: 1, EndedAt: &stamp},
+		Messages: []db.Message{{SourceUUID: "after", Role: "assistant", Timestamp: stamp}},
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage})
+	require.NoError(t, err)
+	require.Len(t, result.Candidate.Messages, 2)
+	assert.Equal(t, 2, result.Candidate.Session.MessageCount)
+}
+
+func TestQwenPawMergesCompactedMessageText(t *testing.T) {
+	t.Parallel()
+	prior := &ingest.PriorSession{Messages: []db.Message{{
+		SourceUUID: "reply", Role: "assistant", Content: "start\nmiddle", ThinkingText: "plan\ncheck", HasThinking: true,
+		ToolCalls: []db.ToolCall{{ToolUseID: "read", ResultContent: "saved output"}},
+	}}}
+	candidate := ingest.Candidate{
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Messages: []db.Message{{SourceUUID: "reply", Role: "assistant", Content: "middle\nend", ContentLength: len("middle\nend")}},
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	require.Len(t, result.Candidate.Messages, 1)
+	msg := result.Candidate.Messages[0]
+	assert.Equal(t, "start\nmiddle\nend", msg.Content)
+	assert.Equal(t, len("start\nmiddle\nend"), msg.ContentLength)
+	assert.Equal(t, "plan\ncheck", msg.ThinkingText)
+	assert.True(t, msg.HasThinking)
+	require.Len(t, msg.ToolCalls, 1)
+	assert.Equal(t, "saved output", msg.ToolCalls[0].ResultContent)
+}
+
+func TestQwenPawReplacesGrownMessageText(t *testing.T) {
+	t.Parallel()
+	for name, fresh := range map[string]string{"grown line": "first line and more", "line added in front": "intro\nfirst line"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			message := func(content string) db.Message {
+				return db.Message{SourceUUID: "reply", Role: "assistant", Content: content}
+			}
+			prior := &ingest.PriorSession{Messages: []db.Message{message("first line")}}
+			candidate := ingest.Candidate{
+				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+				Messages: []db.Message{message(fresh)},
+			}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			require.Len(t, result.Candidate.Messages, 1)
+			assert.Equal(t, fresh, result.Candidate.Messages[0].Content)
+		})
+	}
+}
+
+func TestQwenPawUpdatesConvertedPromptPreview(t *testing.T) {
+	t.Parallel()
+	checkConvertedPromptPreview(t, "")
+	checkConvertedPromptPreview(t, "prompt")
+}
+
+func checkConvertedPromptPreview(t *testing.T, savedID string) {
+	t.Helper()
+	saved := "read\nsummarize"
+	converted := "read\nFile 'a.pdf' is available at: /a.pdf\nsummarize"
+	const timestamp = "2026-01-01T00:00:00Z"
+	prior := &ingest.PriorSession{
+		Session:  db.Session{FirstMessage: &saved},
+		Messages: []db.Message{{SourceUUID: savedID, Role: "user", Timestamp: timestamp, Content: saved}},
+	}
+	candidate := ingest.Candidate{
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Session:  db.Session{FirstMessage: &converted},
+		Messages: []db.Message{{SourceUUID: "prompt", Role: "user", Timestamp: timestamp, Content: converted}},
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	require.Len(t, result.Candidate.Messages, 1)
+	require.Equal(t, converted, result.Candidate.Messages[0].Content)
+	require.NotNil(t, result.Candidate.Session.FirstMessage)
+	assert.Equal(t, converted, *result.Candidate.Session.FirstMessage)
+}
+
+func TestQwenPawMatchesSavedLinesWithoutID(t *testing.T) {
+	t.Parallel()
+	const converted = "read\nFile 'a.pdf' is available at: /a.pdf\nsummarize"
+	for _, tc := range []struct {
+		name  string
+		saved []string
+		fresh string
+		want  []string
+	}{
+		{"same timestamp", []string{"yes", "yes please"}, "yes please", []string{"yes", "yes please"}},
+		{"inserted file", []string{"read\nsummarize"}, converted, []string{converted}},
+		{"reordered lines", []string{"summarize\nread"}, converted, []string{"summarize\nread", converted}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			message := func(content string) db.Message {
+				return db.Message{Role: "user", Timestamp: "2026-01-01T00:00:00Z", Content: content}
+			}
+			prior := &ingest.PriorSession{}
+			for _, saved := range tc.saved {
+				prior.Messages = append(prior.Messages, message(saved))
+			}
+			candidate := ingest.Candidate{
+				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+				Messages: []db.Message{message(tc.fresh)},
+			}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			var got []string
+			for _, m := range result.Candidate.Messages {
+				got = append(got, m.Content)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestAugureDesktopRollbackReplacesHistory(t *testing.T) {
+	t.Parallel()
+	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+		Agent: parser.AgentAugureDesktop, File: parser.FileInfo{Path: "/fixture/state.db#chat"},
+	}}}
+	prior := &ingest.PriorSession{Messages: []db.Message{{Content: "withdrawn"}}}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, result.Action)
+}
+
+func TestReconcileEmptiedTranscript(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		agent parser.AgentType
+		fork  *parser.CodexForkInfo
+		count int
+		want  ingest.HistoryAction
+	}{
+		{"saved", parser.AgentClaude, nil, 1, ingest.HistoryPreserve},
+		{"no saved messages", parser.AgentClaude, nil, 0, ingest.HistoryReplace},
+		{"fork", parser.AgentCodex, &parser.CodexForkInfo{}, 1, ingest.HistoryReplace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+				Agent: tc.agent, File: parser.FileInfo{Path: "session.jsonl"}, CodexFork: tc.fork,
+			}}}
+			prior := &ingest.PriorSession{Session: db.Session{MessageCount: tc.count}}
+			prior.LoadMessages = func(context.Context) ([]db.Message, error) {
+				require.Nil(t, tc.fork)
+				require.Zero(t, tc.count, "the saved count already proves the transcript was emptied")
+				return nil, nil
+			}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+			if tc.want == ingest.HistoryPreserve {
+				assert.True(t, result.PriorContributed)
 			}
 		})
 	}

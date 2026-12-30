@@ -20,9 +20,11 @@ syncing never pays that cost. If a daemon owns the archive, the build runs
 through the daemon and finishes even if the command is interrupted; the next
 `changes` call reads the index or waits for it. If the daemon stops during the
 build, the next call starts it again. Without a daemon, the build runs directly.
-If you try to read a message before that first `changes` call, the command fails
-without returning a checkpoint. Existing session and reporting exports keep
-their current formats.
+While the daemon re-reads some agents' files after an update, a first `changes`
+or `session` call or [live stream](#follow-changes-live) connection fails with a
+message to retry after it finishes. If you try to read a message before that
+first `changes` call, the command fails without returning a checkpoint. Existing
+session and reporting exports keep their current formats.
 
 Version 0.44.0 also fixes how Codex prompts are stored. Before you run read-only
 exports on an existing archive, let the normal startup resync refresh those
@@ -300,7 +302,8 @@ Record details:
   `header`.
 - Each `text` record has `message_id`, `offset`, and a UTF-8-safe chunk of at
   most `--max-bytes` bytes. The default limit is 65,536 bytes.
-- A deleted message appears as a tombstone record with no text.
+- A deleted message appears as a tombstone record with no text. So does a
+  message that you took back with a rewind.
 
 The stream contains the same session and message changes for this session that a
 full `changes` walk would list at the header's `revision`. Every session and
@@ -471,13 +474,51 @@ on each live summary, in first-touch order. The `session` command accepts the
 same flags. A subagent's work appears on its own summary, not its parent's. For
 example, a session that works in `app`, then `lib`, then `app` again lists `app`
 and `lib` once each. A session with no recorded touches lists `[]`. Claude Code
-and Codex record tool working directories and explicit file paths as evidence.
-References omit local paths and remote root keys. Match repositories by
-`identity.key`, which matches `project.identity.key` for the same repository.
-Locally recorded repository references have empty `project_key`,
-`worktree.relationship`, and `checkout.state` fields. A checkpoint made without
-`--repositories` restarts the tool journal whenever the flag is enabled again.
-Keep `--repositories` unchanged when continuing a cursor.
+and Codex record tool working directories, explicit file paths, and paths in
+shell commands as evidence. References omit local paths and remote root keys.
+Match repositories by `identity.key`, which matches `project.identity.key` for
+the same repository. Locally recorded repository references have empty
+`project_key`, `worktree.relationship`, and `checkout.state` fields. A
+checkpoint made without `--repositories` restarts the tool journal whenever the
+flag is enabled again. Keep `--repositories` unchanged when continuing a cursor.
+
+For Claude Code and Codex, a session that starts in `app` and runs
+`cd ../payments && cat main.go` or `git -C ../payments log` also lists
+`payments`:
+
+- Repositories found only in shell commands come last. They keep their
+  `identity` but have `resolution: "ambiguous"` because a command can mention
+  a path without using it, as in `echo ../payments/main.go`.
+- Check every entry when deciding whether to hold a session back. Use only
+  entries with `resolution: "resolved"` to group or assign sessions.
+- Commands that name only the session's starting repository add nothing;
+  `project` already identifies it.
+- AgentsView looks for paths in a command's text without running it or parsing
+  shell syntax, so entries from commands can be extra or missing.
+- Extra entries come from paths in quoted text, comments, here-documents, and
+  steps that never ran, as in `false && cd ../payments`. AgentsView also tries
+  each relative path from the starting directory and from the directories named
+  by `cd`, `pushd`, and `-C`. For example, `cd ../tools/bin && cat ../lib/x` can
+  list both `tools/lib` and `lib` if both are repositories.
+- Entries can be missing when the part of a path that names the repository
+  contains a variable other than `$HOME`, command output, a wildcard, braces, or
+  a space, as in `$DIR/x`, `../pay*/x`, or `"../my lib/x"`. Later parts of the
+  path don't matter: `cat ../payments/*.go` still lists `payments`. So does
+  `DIR=../payments; cat $DIR/x`, because the command also contains the full path.
+- AgentsView also misses bare names such as `ls payments`, paths joined to a
+  short option such as `-I../payments`, files a script opens itself, network
+  shares such as `//server/share` or `\\server\share`, and relative paths that
+  depend on a `cd` in an earlier tool call. It tries at most eight directories
+  per command, so it can miss relative paths that follow more than three `cd`s.
+- AgentsView doesn't read text typed into a running shell, such as Codex
+  `write_stdin` input, or commands you enter with `!`.
+- Upgrading adds these entries to existing sessions only if their transcript
+  files still exist.
+- Sessions imported through artifact folder sync omit repositories found only in
+  shell commands. Export those sessions on the computer where they ran.
+
+An empty or short list therefore does not prove that a session stayed out of a
+repository.
 
 The replay can carry the same summary revision a consumer already saved,
 including one read with the `session` command. When revisions match, apply the

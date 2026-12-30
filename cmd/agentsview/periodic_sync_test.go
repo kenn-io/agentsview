@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestScheduledReconcileTargetsSelectsOnlyOptedInProviders(t *testing.T) {
@@ -244,7 +245,7 @@ func TestRunScheduledSyncPassLogsLifecycle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := captureLogOutput(t)
+			logs := testutil.CaptureLog(t)
 			engine := &fakeScheduledEngine{err: tc.err}
 			runScheduledSyncPass(t.Context(), engine,
 				[]scheduledReconcileTarget{{

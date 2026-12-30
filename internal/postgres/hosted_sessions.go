@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func (h *HostedStore) GetSession(ctx context.Context, id string) (*db.Session, error) {
@@ -40,14 +43,14 @@ func (h *HostedStore) getSession(ctx context.Context, id string, full bool) (*db
 	})
 }
 
-func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error) {
-	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (db.SessionPage, error) {
+func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (listingdb.SessionPage, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (listingdb.SessionPage, error) {
 		q := f
 		var err error
 		if f.IDs != nil {
 			q.IDs, err = h.resolveBatch(ctx, f.IDs, false, false)
 			if err != nil {
-				return db.SessionPage{}, err
+				return listingdb.SessionPage{}, err
 			}
 			if q.IDs == nil {
 				q.IDs = []string{}
@@ -56,7 +59,7 @@ func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.
 		}
 		q.Cursor, err = h.openCursor(f.Cursor, rev)
 		if err != nil {
-			return db.SessionPage{}, err
+			return listingdb.SessionPage{}, err
 		}
 		p, err := h.physical.ListSessions(ctx, q)
 		if err != nil {
@@ -75,13 +78,13 @@ func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.
 	})
 }
 
-func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
-	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (db.SidebarSessionIndex, error) {
+func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (listingdb.SidebarSessionIndex, error) {
 		q := f
 		var err error
 		q.Cursor, err = h.openCursor(f.Cursor, rev)
 		if err != nil {
-			return db.SidebarSessionIndex{}, err
+			return listingdb.SidebarSessionIndex{}, err
 		}
 		p, err := h.physical.GetSidebarSessionIndex(ctx, q)
 		if err != nil {
@@ -141,12 +144,12 @@ func (h *HostedStore) GetChildSessions(ctx context.Context, id string) ([]db.Ses
 
 func (h *HostedStore) GetChildSessionsForUsage(
 	ctx context.Context, parentIDs []string,
-) (map[string][]db.UsageDescendant, error) {
-	unique := db.UniqueNonEmptyStrings(parentIDs)
+) (map[string][]listingdb.UsageDescendant, error) {
+	unique := listingdb.UniqueNonEmptyStrings(parentIDs)
 	if len(unique) == 0 {
-		return map[string][]db.UsageDescendant{}, ctx.Err()
+		return map[string][]listingdb.UsageDescendant{}, ctx.Err()
 	}
-	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (map[string][]db.UsageDescendant, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (map[string][]listingdb.UsageDescendant, error) {
 		type parentBinding struct {
 			requested string
 			publicID  string
@@ -175,7 +178,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 				rawBindings[target.SessionID] = append(rawBindings[target.SessionID], binding)
 			}
 		}
-		out := make(map[string][]db.UsageDescendant, len(unique))
+		out := make(map[string][]listingdb.UsageDescendant, len(unique))
 		if len(legacyIDs) > 0 {
 			byPhysical, err := h.physical.GetChildSessionsForUsage(ctx, legacyIDs)
 			if err != nil {
@@ -197,6 +200,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 					`SELECT DISTINCT target.session_id, own_session.id, own_session.relationship_type, own_session.agent,
 						own_session.user_message_count, own_session.total_output_tokens, own_session.peak_context_tokens,
 						own_session.has_total_output_tokens, own_session.has_peak_context_tokens,
+						own_session.data_version,
 						COALESCE(own_session.started_at, own_session.created_at) AS sort_at
 					`+hostedLinkFromSQL+`
 					  AND e.kind = 'parent'
@@ -210,7 +214,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 				for rows.Next() {
 					var physicalParent string
 					var sortAt any
-					var child db.UsageDescendant
+					var child listingdb.UsageDescendant
 					if err := rows.Scan(
 						&physicalParent,
 						&child.ID,
@@ -221,6 +225,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 						&child.PeakContextTokens,
 						&child.HasTotalOutputTokens,
 						&child.HasPeakContextTokens,
+						&child.DataVersion,
 						&sortAt,
 					); err != nil {
 						return err
@@ -361,8 +366,8 @@ func (h *HostedStore) GetResumeModelCounts(ctx context.Context, id string) ([]db
 	})
 }
 
-func (h *HostedStore) GetSessionActivity(ctx context.Context, id string) (*db.SessionActivityResponse, error) {
-	return hostedDetail(ctx, h, id, func(h *HostedStore, p string) (*db.SessionActivityResponse, error) {
+func (h *HostedStore) GetSessionActivity(ctx context.Context, id string) (*analyticsdb.SessionActivityResponse, error) {
+	return hostedDetail(ctx, h, id, func(h *HostedStore, p string) (*analyticsdb.SessionActivityResponse, error) {
 		return h.physical.GetSessionActivity(ctx, p)
 	})
 }
@@ -387,12 +392,12 @@ func (h *HostedStore) GetProviderResumeID(ctx context.Context, id string) (strin
 		if session == nil {
 			return "", &db.SessionIdentityError{State: "gone"}
 		}
-		if session.SourceSessionID != "" {
+		if session.SourceSessionID != "" && !isClaudeChild(session) {
 			return session.SourceSessionID, nil
 		}
-		memberID := target.SessionID
+		_, memberID := parser.StripHostPrefix(target.SessionID) // SSH sync adds the host
 		if !target.Legacy {
-			// Without a source ID, groups are scoped to the original parser member.
+			// Without a usable source ID, groups are scoped to the parser member.
 			// Public aliases and projected row IDs are not provider resume IDs.
 			err = h.physical.pg.QueryRowContext(ctx, `SELECT member_id FROM raw_session_branches
 				WHERE group_id=$1 AND session_id=$2 AND active ORDER BY branch_id LIMIT 1`, target.GroupID, target.SessionID).Scan(&memberID)
@@ -402,6 +407,12 @@ func (h *HostedStore) GetProviderResumeID(ctx context.Context, id string) (strin
 		}
 		return strings.TrimPrefix(memberID, session.Agent+":"), nil
 	})
+}
+
+// A Claude subagent or fork records its conversation's ID as its source ID,
+// which would hide what it is from the resume route.
+func isClaudeChild(s *db.Session) bool {
+	return s.Agent == "claude" && (s.RelationshipType == "subagent" || s.RelationshipType == "fork")
 }
 
 // GetSessionTreeMarker reads hosted identity and content in one snapshot.

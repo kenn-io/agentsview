@@ -21,7 +21,12 @@ type FTSExpr struct {
 // It returns nil when the query has no non-blank operand, and a
 // SearchInputError when the quotes or Boolean expression are malformed.
 func ParseFTSExpression(pattern string) (*FTSExpr, error) {
-	tokens, err := ftsTokens(pattern)
+	return ParsePreparedFTS(PrepareFTSQuery(pattern))
+}
+
+// ParsePreparedFTS is ParseFTSExpression for a query SQLite already accepted.
+func ParsePreparedFTS(query string) (*FTSExpr, error) {
+	tokens, err := FTSTokens(query)
 	if err != nil {
 		return nil, err
 	}
@@ -36,8 +41,7 @@ func ParseFTSExpression(pattern string) (*FTSExpr, error) {
 	return expr, nil
 }
 
-func ftsTokens(pattern string) ([]ftsToken, error) {
-	input := PrepareFTSQuery(pattern)
+func FTSTokens(input string) ([]ftsToken, error) {
 	var tokens []ftsToken
 	for i := 0; i < len(input); {
 		if strings.ContainsRune(" \t\n\r", rune(input[i])) {
@@ -45,7 +49,7 @@ func ftsTokens(pattern string) ([]ftsToken, error) {
 			continue
 		}
 		if input[i] == '(' || input[i] == ')' {
-			tokens = append(tokens, ftsToken{kind: string(input[i])})
+			tokens = append(tokens, ftsToken{Kind: string(input[i])})
 			i++
 			continue
 		}
@@ -56,9 +60,9 @@ func ftsTokens(pattern string) ([]ftsToken, error) {
 			}
 			word := input[start:i]
 			if word != "AND" && word != "OR" && word != "NOT" {
-				tokens = append(tokens, ftsToken{kind: "term", text: word, raw: word})
+				tokens = append(tokens, ftsToken{Kind: "term", Text: word, Raw: word})
 			} else {
-				tokens = append(tokens, ftsToken{kind: word})
+				tokens = append(tokens, ftsToken{Kind: word})
 			}
 			continue
 		}
@@ -89,13 +93,13 @@ func ftsTokens(pattern string) ([]ftsToken, error) {
 			i++
 		}
 		if strings.TrimSpace(term.String()) != "" {
-			tokens = append(tokens, ftsToken{kind: "term", text: term.String(), raw: input[start:i]})
+			tokens = append(tokens, ftsToken{Kind: "term", Text: term.String(), Raw: input[start:i]})
 		}
 	}
 	return tokens, nil
 }
 
-type ftsToken struct{ kind, text, raw string }
+type ftsToken struct{ Kind, Text, Raw string }
 
 type ftsParser struct {
 	tokens []ftsToken
@@ -108,12 +112,12 @@ func (p *ftsParser) atom() (*FTSExpr, error) {
 	}
 	tok := p.tokens[p.pos]
 	p.pos++
-	switch tok.kind {
+	switch tok.Kind {
 	case "term":
-		return &FTSExpr{Op: "term", Term: tok.text, Raw: tok.raw}, nil
+		return &FTSExpr{Op: "term", Term: tok.Text, Raw: tok.Raw}, nil
 	case "(":
 		expr, err := p.expression(1)
-		if err != nil || p.pos >= len(p.tokens) || p.tokens[p.pos].kind != ")" {
+		if err != nil || p.pos >= len(p.tokens) || p.tokens[p.pos].Kind != ")" {
 			return nil, errors.New("unclosed group")
 		}
 		p.pos++
@@ -129,7 +133,7 @@ func (p *ftsParser) expression(minPrec int) (*FTSExpr, error) {
 		return nil, err
 	}
 	for p.pos < len(p.tokens) {
-		op := p.tokens[p.pos].kind
+		op := p.tokens[p.pos].Kind
 		prec, implicit := 0, false
 		switch op {
 		case "OR":
@@ -189,41 +193,41 @@ func (e *FTSExpr) matchedTerms(holds func(*FTSExpr) bool) []*FTSExpr {
 	return append(left, right...)
 }
 
-// positiveTerms returns e's terms in query order, omitting the negated side
+// PositiveTerms returns e's terms in query order, omitting the negated side
 // of every NOT.
-func (e *FTSExpr) positiveTerms() []*FTSExpr {
+func (e *FTSExpr) PositiveTerms() []*FTSExpr {
 	switch e.Op {
 	case "term":
 		return []*FTSExpr{e}
 	case "NOT":
-		return e.Left.positiveTerms()
+		return e.Left.PositiveTerms()
 	}
-	return append(e.Left.positiveTerms(), e.Right.positiveTerms()...)
+	return append(e.Left.PositiveTerms(), e.Right.PositiveTerms()...)
 }
 
-// terms returns every term of e in query order, including negated ones.
-func (e *FTSExpr) terms() []*FTSExpr {
+// Terms returns every term of e in query order, including negated ones.
+func (e *FTSExpr) Terms() []*FTSExpr {
 	if e.Op == "term" {
 		return []*FTSExpr{e}
 	}
-	return append(e.Left.terms(), e.Right.terms()...)
+	return append(e.Left.Terms(), e.Right.Terms()...)
 }
 
-// hasOrNot reports whether e uses OR or NOT, the operators that let a row
+// HasOrNot reports whether e uses OR or NOT, the operators that let a row
 // match without every term.
-func (e *FTSExpr) hasOrNot() bool {
+func (e *FTSExpr) HasOrNot() bool {
 	if e.Op == "term" {
 		return false
 	}
-	return e.Op == "OR" || e.Op == "NOT" || e.Left.hasOrNot() || e.Right.hasOrNot()
+	return e.Op == "OR" || e.Op == "NOT" || e.Left.HasOrNot() || e.Right.HasOrNot()
 }
 
-// sqliteProbeable reports whether SQLite can match each term of e on its own
+// SQLiteProbeable reports whether SQLite can match each term of e on its own
 // by its source text. That holds for quoted phrases and plain FTS5 barewords,
 // each with an optional prefix marker. Other syntax, such as column filters,
 // '+' phrase joins, and '^' anchors, is not modeled by this parser.
-func (e *FTSExpr) sqliteProbeable() bool {
-	for _, t := range e.terms() {
+func (e *FTSExpr) SQLiteProbeable() bool {
+	for _, t := range e.Terms() {
 		if strings.HasPrefix(t.Raw, `"`) {
 			continue
 		}

@@ -15,10 +15,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/server"
@@ -42,7 +49,7 @@ func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	})
 	port := second.Listener.Addr().(*net.TCPAddr).Port
-	writeDaemonRuntimeForTest(t, cfg.DataDir, "127.0.0.1", port, version, false)
+	runtimetest.WriteDaemonRuntime(t, cfg.DataDir, "127.0.0.1", port, buildinfo.Version, false)
 
 	disconnected := make(chan struct{})
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +62,7 @@ func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
 		}
 	}))
 	t.Cleanup(first.Close)
-	backend := daemonArchiveWriteBackend{appCfg: cfg, tr: transport{Mode: transportHTTP, URL: first.URL}}
+	backend := daemonArchiveWriteBackend{appCfg: cfg, tr: daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: first.URL}}
 	changed := make(chan struct{}, 4)
 	stop, open := backend.startArchiveNotifications(t.Context(), func() { changed <- struct{}{} })
 	t.Cleanup(stop)
@@ -85,7 +92,7 @@ func TestDaemonLifecyclePushIngestsSourceChanges(t *testing.T) {
 
 func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	t.Helper()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.AuthToken = "test-token"
 	cfg.NoSync = lifecycle
@@ -94,7 +101,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	wake := make(chan struct{})
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	broadcaster := server.NewBroadcaster(0)
-	engineConfig := localSyncEngineConfig(cfg)
+	engineConfig := syncutil.EngineConfig(cfg)
 	engineConfig.Emitter = broadcaster
 	engine := syncpkg.NewEngine(t.Context(), database, engineConfig)
 	t.Cleanup(engine.Close)
@@ -107,7 +114,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 		sequence++
 		dbtest.WriteTestFile(t, path, []byte(transcript.String()))
 	}
-	read := func(ctx context.Context, database *db.DB) archiveNotificationSnapshot {
+	read := func(ctx context.Context, database *archivedb.DB) archiveNotificationSnapshot {
 		session, sessionErr := database.GetSessionFull(ctx, "daemon-owned")
 		messages, messageErr := database.GetAllMessages(ctx, "daemon-owned")
 		return archiveNotificationSnapshot{session: session, messages: messages, err: errors.Join(sessionErr, messageErr)}
@@ -119,7 +126,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	t.Cleanup(unblock)
 	probe := &archiveSourcePushProbe{
 		seen: make(chan []db.Message, 8),
-		inspect: func(ctx context.Context, archive *db.DB) {
+		inspect: func(ctx context.Context, archive *archivedb.DB) {
 			snapshot := read(ctx, archive)
 			copies <- snapshot
 			if len(snapshot.messages) == 2 {
@@ -141,7 +148,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	daemon.Config.Handler = srv.Handler()
 	daemon.Start()
 	t.Cleanup(daemon.Close)
-	writeDaemonRuntimeForTest(t, cfg.DataDir, cfg.Host, cfg.Port, version, false)
+	runtimetest.WriteDaemonRuntime(t, cfg.DataDir, cfg.Host, cfg.Port, buildinfo.Version, false)
 
 	clientCfg := cfg
 	clientCfg.RequireDaemon = true
@@ -151,12 +158,12 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	fire := make(chan time.Time, 4)
 	backend := daemonArchiveWriteBackend{
 		appCfg: clientCfg,
-		tr:     transport{Mode: transportHTTP, URL: daemon.URL},
+		tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: daemon.URL},
 		watchHooks: &archivePushWatchHooks{
-			newLoop: func(label string, _, _ time.Duration, push func(context.Context, pushReason, *syncpkg.WatchBatch) error) (*pushLoop, func()) {
+			newLoop: func(label string, _, _ time.Duration, push func(context.Context, pushReason, *filewatch.WatchBatch) error) (*pushLoop, func()) {
 				return &pushLoop{label: label, debounce: time.Hour, dirty: make(chan struct{}, 1), after: func(time.Duration) <-chan time.Time { return fire }, push: push}, func() {}
 			},
-			startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
+			startWatcher: func(config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions) (func(), func(), []string) {
 				assert.Fail(t, "daemon-backed publication started a client filesystem watcher")
 				return func() {}, func() {}, nil
 			},
@@ -245,7 +252,7 @@ func TestDaemonPushWatchFollowsArchiveWithoutClientSourceRoots(t *testing.T) {
 			hooks := h.hooks()
 			hooks.startArchiveNotifications = nil
 			hooks.startWatcher = func(
-				config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions,
+				config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions,
 			) (func(), func(), []string) {
 				assert.Fail(t, "daemon-backed publication started a client filesystem watcher")
 				return func() {}, func() { h.opened <- struct{}{} }, nil
@@ -257,7 +264,7 @@ func TestDaemonPushWatchFollowsArchiveWithoutClientSourceRoots(t *testing.T) {
 						parser.AgentClaude: {filepath.Join(t.TempDir(), "client-only", "unavailable")},
 					},
 				},
-				tr:         transport{Mode: transportHTTP, URL: daemon.URL},
+				tr:         daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: daemon.URL},
 				watchHooks: hooks,
 			}
 			ctx, cancel := context.WithCancel(t.Context())

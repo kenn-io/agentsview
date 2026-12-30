@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 )
 
 func TestAntigravityTitleRootsReportsExpansionError(t *testing.T) {
@@ -21,7 +22,7 @@ func TestAntigravityTitleRootsReportsExpansionError(t *testing.T) {
 	require.NoError(t, os.Mkdir(blocked, 0o700))
 	require.NoError(t, os.Chmod(blocked, 0))
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
-	_, err := parser.ExpandAntigravityRoot(root)
+	_, err := antigravity.ExpandAntigravityRoot(root)
 	if err == nil {
 		t.Skip("filesystem does not enforce directory permissions")
 	}

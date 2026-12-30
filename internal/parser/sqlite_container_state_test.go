@@ -3,19 +3,13 @@ package parser
 import (
 	"encoding/binary"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
-
-// walWithFramesFixture is placeholder WAL content larger than the 32-byte
-// WAL header. Composite-mtime fingerprints ignore WAL siblings at or under
-// header size (readers create those empty), so tests that expect a WAL write
-// to count need content past the header.
-var walWithFramesFixture = strings.Repeat("w", 4096)
 
 // TestSQLiteContainerStateIgnoresSubSecondMtimeChanges pins the state's
 // timestamp contract: mtime participates at whole-second granularity only,
@@ -26,7 +20,7 @@ var walWithFramesFixture = strings.Repeat("w", 4096)
 // any timestamp.
 func TestSQLiteContainerStateIgnoresSubSecondMtimeChanges(t *testing.T) {
 	t.Parallel()
-	dbPath, _, db := newTestDB(t)
+	dbPath, _, db := opencodefixture.NewDB(t)
 	require.NoError(t, db.Close())
 
 	base := time.Unix(1700000000, 100*int64(time.Millisecond))
@@ -70,7 +64,7 @@ func TestSQLiteContainerStateRejectsNonSQLiteFiles(t *testing.T) {
 // size and change counter would be indistinguishable from the original.
 func TestSQLiteContainerStateDetectsFileReplacement(t *testing.T) {
 	t.Parallel()
-	dbPath, _, db := newTestDB(t)
+	dbPath, _, db := opencodefixture.NewDB(t)
 	require.NoError(t, db.Close())
 
 	before, ok := StatSQLiteContainerState(dbPath)
@@ -118,7 +112,7 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 	}
 
 	t.Run("documented header is read", func(t *testing.T) {
-		dbPath, _, db := newTestDB(t)
+		dbPath, _, db := opencodefixture.NewDB(t)
 		require.NoError(t, db.Close())
 		writeWAL(t, dbPath, 0x377f0683, 3007000)
 		state, ok := StatSQLiteContainerState(dbPath)
@@ -129,7 +123,7 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 	})
 
 	t.Run("wrong magic fails closed", func(t *testing.T) {
-		dbPath, _, db := newTestDB(t)
+		dbPath, _, db := opencodefixture.NewDB(t)
 		require.NoError(t, db.Close())
 		writeWAL(t, dbPath, 0xdeadbeef, 3007000)
 		_, ok := StatSQLiteContainerState(dbPath)
@@ -138,51 +132,11 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 	})
 
 	t.Run("unknown version fails closed", func(t *testing.T) {
-		dbPath, _, db := newTestDB(t)
+		dbPath, _, db := opencodefixture.NewDB(t)
 		require.NoError(t, db.Close())
 		writeWAL(t, dbPath, 0x377f0682, 3008000)
 		_, ok := StatSQLiteContainerState(dbPath)
 		assert.False(t, ok,
 			"an unknown WAL format version must never be trusted")
 	})
-}
-
-// TestOpenCodeProjectsCacheReusesUntilContainerChanges pins the
-// project-table cache used by SQLite session parsing: while the container
-// state is unchanged the previous load is served back, and any committed
-// write invalidates it. Without the cache every parsed session re-queried
-// the full project table, which dominated re-parse CPU on large archives.
-func TestOpenCodeProjectsCacheReusesUntilContainerChanges(t *testing.T) {
-	dbPath, seeder, db := newTestDB(t)
-	defer db.Close()
-	seeder.AddProject("prj_1", "/home/user/code/app-one")
-
-	first, err := loadOpenCodeProjectsCached(t.Context(), db, dbPath)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"prj_1": "/home/user/code/app-one"}, first)
-
-	// Poison the cached copy to make hits observable: an unchanged
-	// container must serve the poisoned entry back, and a changed one must
-	// reload the real values from the DB.
-	openCodeProjectsCacheMu.Lock()
-	entry := openCodeProjectsCache[dbPath]
-	entry.projects = map[string]string{"prj_1": "cached-marker"}
-	openCodeProjectsCache[dbPath] = entry
-	openCodeProjectsCacheMu.Unlock()
-
-	second, err := loadOpenCodeProjectsCached(t.Context(), db, dbPath)
-	require.NoError(t, err)
-	assert.Equal(t, "cached-marker", second["prj_1"],
-		"an unchanged container must be served from the cache")
-
-	_, err = db.ExecContext(t.Context(),
-		"UPDATE project SET worktree = ? WHERE id = ?",
-		"/home/user/code/renamed", "prj_1",
-	)
-	require.NoError(t, err)
-
-	third, err := loadOpenCodeProjectsCached(t.Context(), db, dbPath)
-	require.NoError(t, err)
-	assert.Equal(t, "/home/user/code/renamed", third["prj_1"],
-		"a committed write must invalidate the cached projects")
 }

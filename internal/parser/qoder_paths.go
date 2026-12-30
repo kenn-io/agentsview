@@ -1,8 +1,8 @@
 package parser
 
 const (
-	qoderDotDir   = ".qoder"
-	qoderCNDotDir = ".qoder-cn"
+	QoderDotDir   = ".qoder"
+	QoderCNDotDir = ".qoder-cn"
 )
 
 // qoderDefaultDirs returns platform-specific default directories that
@@ -26,10 +26,10 @@ const (
 func qoderDefaultDirs() []string {
 	return []string{
 		// Legacy export paths (kept for users who enable the in-IDE export).
-		qoderDotDir + "/projects",
+		QoderDotDir + "/projects",
 		".qoderwork/projects",
 		// Qoder CLI CN
-		qoderCNDotDir + "/projects",
+		QoderCNDotDir + "/projects",
 		// macOS
 		"Library/Application Support/Qoder/SharedClientCache/cli/projects",
 		// Linux

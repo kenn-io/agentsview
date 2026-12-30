@@ -1,8 +1,10 @@
 package remotesync
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestHTTPAntigravityCLIShmChangesDoNotReimport(t *testing.T) {
+func TestHTTPAntigravityCLISnapshotIncludesWALChanges(t *testing.T) {
 	const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	remote := newMirrorTestRemote(t)
 	root := remote.dir
@@ -64,6 +66,13 @@ func TestHTTPAntigravityCLIShmChangesDoNotReimport(t *testing.T) {
 	require.Zero(t, initial.Failed)
 	require.Equal(t, 2, initial.SessionsSynced)
 	sessionID := "devbox~antigravity-cli:" + id
+	session, err := database.GetSessionFull(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	var schema string
+	require.NoError(t, writer.QueryRowContext(t.Context(), "SELECT sql FROM sqlite_schema WHERE name='steps'").Scan(&schema))
+	digest := sha256.Sum256([]byte(schema + "\n0\n"))
+	assert.Equal(t, fmt.Sprintf("agy-schema:%x", digest[:6]), session.SourceVersion)
 	messages, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
@@ -72,11 +81,13 @@ func TestHTTPAntigravityCLIShmChangesDoNotReimport(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, gemini)
 
-	mirrorSHM := remappedRemotePath(MirrorDir(hs.DataDir, hs.Host), path+"-shm")
+	mirrorDB := remappedRemotePath(MirrorDir(hs.DataDir, hs.Host), path)
+	assert.NoFileExists(t, mirrorDB+"-wal")
+	assert.NoFileExists(t, mirrorDB+"-shm")
 	for i := range 3 {
-		// SQLite readers can rewrite only the collector's WAL index.
+		// Local changes to the source WAL index do not change the snapshot.
 		mtime := time.Now().Add(time.Duration(i+1) * time.Hour)
-		require.NoError(t, os.Chtimes(mirrorSHM, mtime, mtime))
+		require.NoError(t, os.Chtimes(path+"-shm", mtime, mtime))
 		idle, err := hs.Run(t.Context())
 		require.NoError(t, err)
 		assert.Zero(t, idle.Failed)

@@ -31,7 +31,11 @@
   {#if pending}
     <LoadingState label={m.settings_loading()} align="center" />
   {:else}
-    <LoadError label={m.app_remote_restore_failed()} message={m.app_remote_restore_help()} onRetry={retry} />
+    <LoadError
+      label={m.app_remote_restore_failed()}
+      message={m.app_remote_restore_help()}
+      onRetry={retry}
+    />
     <Button label={m.app_remote_use_local_once()} surface="outline" onclick={useLocal} />
   {/if}
 </main>

@@ -5,7 +5,8 @@ import (
 	"log"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -17,7 +18,7 @@ const (
 	pricingRefreshJitter   = 5 * time.Minute
 )
 
-func pricingRefreshJob(database *db.DB, engine *agentsync.Engine) poller.Job {
+func pricingRefreshJob(database *archivedb.DB, engine *agentsync.Engine) poller.Job {
 	return poller.Job{
 		Name:       pricingRefreshJobName,
 		Interval:   pricingRefreshInterval,
@@ -27,7 +28,7 @@ func pricingRefreshJob(database *db.DB, engine *agentsync.Engine) poller.Job {
 		Run: func(ctx context.Context) error {
 			return runPricingRefresh(ctx, func(ctx context.Context) error {
 				return pricingrefresh.RefreshCurrent(ctx, database, func(ctx context.Context, work func() error) error {
-					return runPricingExclusive(ctx, engine, work)
+					return query.RunPricingExclusive(ctx, engine, work)
 				})
 			}, database)
 		},
@@ -61,15 +62,4 @@ func runPricingRefresh(
 		}
 	}
 	return refreshErr
-}
-
-func runPricingExclusive(
-	ctx context.Context,
-	engine *agentsync.Engine,
-	work func() error,
-) error {
-	if engine == nil {
-		return work()
-	}
-	return engine.RunExclusiveCtx(ctx, work)
 }

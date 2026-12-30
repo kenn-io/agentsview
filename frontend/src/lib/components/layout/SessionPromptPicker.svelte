@@ -3,7 +3,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
-  import { IconButton, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { foldText, IconButton, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { SessionsService, type DbMessage as Message } from "../../api/generated/index";
   import { ApiError, isAbortError } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
@@ -11,6 +11,7 @@
   import { messages } from "../../stores/messages.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { hasVisibleSegments } from "../../utils/content-parser.js";
+  import { foldDeliveries } from "../../utils/deliveries.js";
   import { formatNumber, formatTimestamp } from "../../utils/format.js";
   import { isPromptMessage, previewMessage } from "../../utils/messages.js";
   import { setPromptPickerTrigger } from "./prompt-picker.js";
@@ -66,7 +67,7 @@
               label: text.split("\n", 1)[0] || m.session_toc_empty_prompt(),
               meta: `#${formatNumber(index + 1)} · ${formatTimestamp(row.timestamp)}`,
             },
-            search: text.replace(/\s+/g, " ").toLowerCase(),
+            search: foldText(text.replace(/\s+/g, " ")),
           };
         })
         .reverse();
@@ -90,7 +91,7 @@
       const rows: Message[] = [];
       let revision: string | undefined;
       try {
-        for (let from = 0; ; ) {
+        for (let from = 0; ;) {
           const page = await SessionsService.getApiV1SessionsByIdMessages(
             { id },
             {
@@ -104,9 +105,11 @@
           );
           // The same value MessagesStore records as its loadedRevision.
           revision ??= page.transcript_revision ?? "";
-          rows.push(...page.messages.filter(isPromptMessage));
+          rows.push(...page.messages);
           const last = page.messages.at(-1);
-          if (page.messages.length < PAGE_SIZE || !last) return { rows, revision };
+          if (page.messages.length < PAGE_SIZE || !last) {
+            return { rows: foldDeliveries(rows, true).filter(isPromptMessage), revision };
+          }
           from = last.ordinal + 1;
         }
       } catch (err) {
@@ -140,7 +143,7 @@
   });
 
   let matches = $derived.by(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = foldText(query).split(/\s+/).filter(Boolean);
     return words.length === 0
       ? shown
       : shown.filter((p) => words.every((word) => p.search.includes(word)));

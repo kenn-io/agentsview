@@ -18,7 +18,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -29,8 +35,8 @@ import (
 
 func TestNewSyncCommandHandsTargetToRunner(t *testing.T) {
 	t.Parallel()
-	var got SyncConfig
-	cmd := newSyncCommandWithRunner(func(_ context.Context, cfg SyncConfig) {
+	var got syncutil.Config
+	cmd := newSyncCommandWithRunner(func(_ context.Context, cfg syncutil.Config) {
 		got = cfg
 	})
 	cmd.SetArgs([]string{"--target", "shared-artifacts", "--full"})
@@ -43,7 +49,7 @@ func TestNewSyncCommandHandsTargetToRunner(t *testing.T) {
 func TestNewSyncCommandRejectsTargetWithAdHocHost(t *testing.T) {
 	t.Parallel()
 	called := false
-	cmd := newSyncCommandWithRunner(func(context.Context, SyncConfig) {
+	cmd := newSyncCommandWithRunner(func(context.Context, syncutil.Config) {
 		called = true
 	})
 	cmd.SetArgs([]string{
@@ -73,7 +79,7 @@ func TestRunArtifactFolderSyncPassesOnlyDistinctProtectedRoots(t *testing.T) {
 			parser.AgentGemini: {dataDir},
 		},
 	}
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -81,7 +87,7 @@ func TestRunArtifactFolderSyncPassesOnlyDistinctProtectedRoots(t *testing.T) {
 	var got artifact.SyncOptions
 	runArtifactSyncCLI = func(
 		_ context.Context,
-		_ *db.DB,
+		_ *archivedb.DB,
 		opts artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		got = opts
@@ -93,7 +99,7 @@ func TestRunArtifactFolderSyncPassesOnlyDistinctProtectedRoots(t *testing.T) {
 		t.Context(),
 		appCfg,
 		database,
-		SyncConfig{Target: target, Full: true},
+		syncutil.Config{Target: target, Full: true},
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "node-a1b2c3", result.Origin)
@@ -121,12 +127,12 @@ func TestRunArtifactFolderSyncRedactsTargetFromErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := runArtifactSyncCLI
-			runArtifactSyncCLI = func(context.Context, *db.DB, artifact.SyncOptions) (artifact.SyncResult, error) {
+			runArtifactSyncCLI = func(context.Context, *archivedb.DB, artifact.SyncOptions) (artifact.SyncResult, error) {
 				return artifact.SyncResult{}, errors.Join(tc.cause, nil)
 			}
 			t.Cleanup(func() { runArtifactSyncCLI = original })
 
-			_, err := runArtifactFolderSync(t.Context(), config.Config{DataDir: t.TempDir()}, nil, SyncConfig{Target: target})
+			_, err := runArtifactFolderSync(t.Context(), config.Config{DataDir: t.TempDir()}, nil, syncutil.Config{Target: target})
 			require.EqualError(t, err, tc.want)
 			assert.ErrorIs(t, err, tc.cause)
 		})
@@ -138,6 +144,7 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 	var output bytes.Buffer
 
 	printArtifactSyncSummary(&output, artifact.SyncResult{
+		Omitted:            []artifact.SessionOmission{{SessionID: "laptop~worker", Reason: "missing message segment"}, {Reason: "peer/checkpoint: upgrade AgentsView"}},
 		ExportedSessions:   2,
 		RejectedSessions:   1,
 		ImportedSessions:   3,
@@ -152,6 +159,8 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 		"Artifacts: exported 2 sessions; imported 3 sessions and 7 messages; "+
 			"received 8 objects; published 9 objects; rejected 1 session; "+
 			"quarantined 1 object\n"+
+			"  Skipped laptop~worker: missing message segment\n"+
+			"  Skipped peer/checkpoint: upgrade AgentsView\n"+
 			"Artifact work remains; run the sync command again.\n",
 		output.String(),
 	)
@@ -160,9 +169,9 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 func TestDoSyncWithoutTargetDoesNotCreateArtifactRepository(t *testing.T) {
 	env := newSyncCLIEnv(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 
-	hadFailures := doSync(t.Context(), SyncConfig{})
+	hadFailures := doSync(t.Context(), syncutil.Config{})
 
 	assert.False(t, hadFailures)
 	assert.NoDirExists(t, filepath.Join(env.DataDir, "artifacts"))
@@ -171,7 +180,7 @@ func TestDoSyncWithoutTargetDoesNotCreateArtifactRepository(t *testing.T) {
 func TestDoSyncRunsArtifactExchangeAfterLocalSync(t *testing.T) {
 	env := newSyncCLIEnv(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	sourceRoot := filepath.Join(t.TempDir(), "claude")
 	require.NoError(t, os.MkdirAll(filepath.Join(sourceRoot, "project"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -188,7 +197,7 @@ func TestDoSyncRunsArtifactExchangeAfterLocalSync(t *testing.T) {
 	called := false
 	runArtifactSyncCLI = func(
 		ctx context.Context,
-		database *db.DB,
+		database *archivedb.DB,
 		opts artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		called = true
@@ -201,8 +210,8 @@ func TestDoSyncRunsArtifactExchangeAfterLocalSync(t *testing.T) {
 	t.Cleanup(func() { runArtifactSyncCLI = original })
 
 	var hadFailures bool
-	output := captureStdout(t, func() {
-		hadFailures = doSync(t.Context(), SyncConfig{Target: target})
+	output := clitest.CaptureStdout(t, func() {
+		hadFailures = doSync(t.Context(), syncutil.Config{Target: target})
 	})
 
 	assert.False(t, hadFailures)
@@ -214,7 +223,7 @@ func TestDoSyncRunsArtifactExchangeAfterLocalSync(t *testing.T) {
 func TestDoSyncRunsArtifactExchangeAfterConfiguredRemoteFanout(t *testing.T) {
 	env := newSyncCLIEnv(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(env.DataDir, "config.toml"),
 		[]byte("[[remote_hosts]]\nhost = \"peer\"\nurl = \"https://peer.example.test\"\ntoken = \"remote-token\"\n"),
@@ -225,7 +234,7 @@ func TestDoSyncRunsArtifactExchangeAfterConfiguredRemoteFanout(t *testing.T) {
 	runConfiguredLocalAndRemotesCLI = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		[]config.RemoteHost,
 		bool,
 		agentsync.ProgressFunc,
@@ -237,7 +246,7 @@ func TestDoSyncRunsArtifactExchangeAfterConfiguredRemoteFanout(t *testing.T) {
 	originalArtifact := runArtifactSyncCLI
 	runArtifactSyncCLI = func(
 		context.Context,
-		*db.DB,
+		*archivedb.DB,
 		artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		order = append(order, "artifact")
@@ -245,7 +254,7 @@ func TestDoSyncRunsArtifactExchangeAfterConfiguredRemoteFanout(t *testing.T) {
 	}
 	t.Cleanup(func() { runArtifactSyncCLI = originalArtifact })
 
-	hadFailures := doSync(t.Context(), SyncConfig{
+	hadFailures := doSync(t.Context(), syncutil.Config{
 		Target: filepath.Join(t.TempDir(), "target"),
 	})
 
@@ -282,7 +291,7 @@ func TestRunDaemonArtifactExchangeUsesAuthenticatedLoopbackEndpoint(
 
 	result, err := runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: ts.URL + "/viewer"},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL + "/viewer"},
 		"test-token",
 		target,
 		true,
@@ -300,7 +309,7 @@ func TestRunDaemonArtifactExchangeUsesAuthenticatedLoopbackEndpoint(
 func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	t *testing.T,
 ) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -308,8 +317,8 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	events, unsubscribe := broadcaster.Subscribe()
 	t.Cleanup(unsubscribe)
 
-	embedManager := &fakeEmbedManager{}
-	embedScheduler := newEmbedScheduler(
+	embedManager := &clitest.FakeEmbedManager{}
+	embedScheduler := vectors.NewEmbedScheduler(
 		embedManager,
 		time.Millisecond,
 		0,
@@ -322,11 +331,11 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	recallNotified := make(chan struct{}, 1)
 	cfg := config.Config{}
 	cfg.Vector.Embed.RunAfterSync = new(true)
-	owner := &liveVectorServing{cfg: cfg, serving: vectorServing{
+	owner := &vectors.LiveVectorServing{Cfg: cfg, Serving: vectors.VectorServing{
 		Scheduler:            embedScheduler,
 		RecallMutationNotify: func() { recallNotified <- struct{}{} },
 	}}
-	emitter := wrapEmbeddingSyncEmitter(broadcaster, owner.Notify)
+	emitter := vectors.WrapEmbeddingSyncEmitter(broadcaster, owner.Notify)
 	engine := agentsync.NewEngine(t.Context(),
 		database,
 		agentsync.EngineConfig{Emitter: emitter},
@@ -336,7 +345,7 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	original := runArtifactSyncCLI
 	runArtifactSyncCLI = func(
 		context.Context,
-		*db.DB,
+		*archivedb.DB,
 		artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		return artifact.SyncResult{
@@ -364,9 +373,9 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 	case <-time.After(time.Second):
 		require.Fail(t, "artifact import did not notify SSE subscribers")
 	}
-	waitForSchedulerCondition(
+	clitest.WaitForSchedulerCondition(
 		t,
-		func() bool { return embedManager.callCount() == 1 },
+		func() bool { return embedManager.CallCount() == 1 },
 		"artifact import did not notify the embedding scheduler",
 	)
 	select {
@@ -399,7 +408,7 @@ func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
 	require.NoError(t, err)
 	_, err = runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: ts.URL},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
 		"",
 		relativeTarget,
 		false,
@@ -431,7 +440,7 @@ func TestRunDaemonArtifactExchangeAcceptsLocalhostEndpoint(t *testing.T) {
 
 	_, err = runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: endpoint.String()},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: endpoint.String()},
 		"",
 		t.TempDir(),
 		false,
@@ -468,7 +477,7 @@ func TestRunDaemonArtifactExchangeConnectsToIPv6LocalhostListener(t *testing.T) 
 
 	_, err = runDaemonArtifactExchange(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: endpoint.String()},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: endpoint.String()},
 		"",
 		t.TempDir(),
 		false,
@@ -479,7 +488,7 @@ func TestRunDaemonArtifactExchangeConnectsToIPv6LocalhostListener(t *testing.T) 
 }
 
 func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	localFailure := errors.New("provider discovery failed")
@@ -487,21 +496,21 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 	coordinateLocalSyncRunner = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		bool,
 		agentsync.ProgressFunc,
 		bool,
 		func() (agentsync.RebuildOptions, agentsync.RebuildCleanup, error),
 		func(bool, bool) error,
 	) (bool, agentsync.SyncStats, error) {
-		return false, agentsync.SyncStats{}, localFailure
+		return false, agentsync.SyncStats{RebuildRefused: "no original files"}, localFailure
 	}
 	t.Cleanup(func() { coordinateLocalSyncRunner = originalCoordinator })
 	originalArtifact := runArtifactSyncCLI
 	artifactCalled := false
 	runArtifactSyncCLI = func(
 		context.Context,
-		*db.DB,
+		*archivedb.DB,
 		artifact.SyncOptions,
 	) (artifact.SyncResult, error) {
 		artifactCalled = true
@@ -516,10 +525,11 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 			DBPath:  database.Path(),
 		},
 		database,
-		SyncConfig{Target: t.TempDir()},
+		syncutil.Config{Target: t.TempDir()},
 	)
 
 	require.ErrorIs(t, err, localFailure)
+	require.ErrorContains(t, err, "full rebuild refused: no original files")
 	assert.False(t, artifactCalled)
 }
 
@@ -559,7 +569,7 @@ func TestRunDaemonArtifactExchangeRejectsUnsafeDaemonEndpoints(
 
 			_, err := runDaemonArtifactExchange(
 				t.Context(),
-				transport{Mode: transportHTTP, URL: tt.url},
+				daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: tt.url},
 				"test-token",
 				privateTarget,
 				false,
@@ -595,7 +605,7 @@ func TestRunDaemonArtifactExchangeRedactsDaemonErrors(t *testing.T) {
 				http.Error(w, tc.body, tc.status)
 			}))
 			t.Cleanup(ts.Close)
-			_, err := runDaemonArtifactExchange(t.Context(), transport{Mode: transportHTTP, URL: ts.URL}, "", privateTarget, false)
+			_, err := runDaemonArtifactExchange(t.Context(), daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL}, "", privateTarget, false)
 			require.EqualError(t, err, tc.want)
 		})
 	}
@@ -605,7 +615,7 @@ func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {
 	env := newSyncCLIEnv(t)
 	target := filepath.Join(t.TempDir(), "private-target")
 	var order []string
-	ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+	ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 		"/api/v1/sync": func(w http.ResponseWriter, _ *http.Request) {
 			order = append(order, "sync")
 			writeDoneSSE(t, w, agentsync.SyncStats{Synced: 1})
@@ -630,15 +640,45 @@ func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {
 			}
 		},
 	})
-	registerSyncRouteTestRuntime(t, env.DataDir, ts.URL)
+	runtimetest.RegisterSyncRouteTestRuntime(t, env.DataDir, ts.URL)
 
 	var hadFailures bool
-	output := captureStdout(t, func() {
-		hadFailures = doSync(t.Context(), SyncConfig{Target: target})
+	output := clitest.CaptureStdout(t, func() {
+		hadFailures = doSync(t.Context(), syncutil.Config{Target: target})
 	})
 
 	assert.False(t, hadFailures)
 	assert.Equal(t, []string{"sync", "artifact"}, order)
 	assert.Contains(t, output, "Artifacts: exported 1 session")
 	env.assertNoLocalDB(t)
+}
+
+func TestDaemonExchangeAfterS3ListingFailure(t *testing.T) {
+	for _, route := range []string{"/api/v1/sync", "/api/v1/resync", "/api/v1/sync/remotes"} {
+		t.Run(route, func(t *testing.T) {
+			env := newSyncCLIEnv(t)
+			event := "event: error\ndata: {\"code\":\"s3_listing_failed\",\"error\":\"listing failed\"}\n\n"
+			if route == "/api/v1/sync/remotes" {
+				require.NoError(t, os.WriteFile(filepath.Join(env.DataDir, "config.toml"),
+					[]byte("[[remote_hosts]]\nhost = \"peer\"\nurl = \"https://peer.example.test\"\ntoken = \"remote-token\"\n"), 0o600))
+				event = "event: done\ndata: {\"error_code\":\"s3_listing_failed\",\"error\":\"listing failed\"}\n\n"
+			}
+			var order []string
+			ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
+				route: func(w http.ResponseWriter, _ *http.Request) {
+					order = append(order, "sync")
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, event)
+				},
+				"/api/v1/artifacts/exchange": func(w http.ResponseWriter, _ *http.Request) {
+					order = append(order, "exchange")
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"origin":"node-a1b2c3","exported_sessions":1}`)
+				},
+			})
+			runtimetest.RegisterSyncRouteTestRuntime(t, env.DataDir, ts.URL)
+			assert.True(t, doSync(t.Context(), syncutil.Config{Target: t.TempDir(), Full: route == "/api/v1/resync"}))
+			assert.Equal(t, []string{"sync", "exchange"}, order)
+		})
+	}
 }

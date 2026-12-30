@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/grokfixture"
@@ -95,7 +96,7 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	require.NotNil(t, sess1.DisplayName)
 	assert.Equal(t, "Usage only Grok 2.x", *sess1.DisplayName)
 
-	day1, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	day1, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-12-01", To: "2026-12-01", Agent: "grok",
 	})
 	require.NoError(t, err)
@@ -103,7 +104,7 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	assert.Equal(t, 800, day1.Totals.CacheReadTokens)
 	assert.Equal(t, 20, day1.Totals.OutputTokens)
 
-	day2, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	day2, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-12-02", To: "2026-12-02", Agent: "grok",
 	})
 	require.NoError(t, err)
@@ -554,7 +555,7 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 	assert.Equal(t, "Restored reply 1", restoredMsgs[1].Content)
 	assert.Equal(t, "Restored turn 2", restoredMsgs[2].Content)
 	assert.Equal(t, "Restored reply 2", restoredMsgs[3].Content)
-	day, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-12-01", To: "2026-12-01", Agent: "grok"})
+	day, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-12-01", To: "2026-12-01", Agent: "grok"})
 	require.NoError(t, err)
 	assert.Equal(t, 65, day.Totals.OutputTokens)
 
@@ -922,4 +923,64 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, 5, session.UserMessageCount)
+}
+
+func TestGrokResyncUnderDropKeepsImagesMergedFromArchive(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	root := t.TempDir()
+	const sessionID = "00000000-0000-4000-8000-000000004003"
+	const fullID = "grok:" + sessionID
+	sessionDir := filepath.Join(root, sessionID)
+	sqlitePath := filepath.Join(sessionDir, "session.sqlite")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "meta.json"), []byte(`{"title":"Screenshot"}`), 0o644))
+	store := grokfixture.Open(t, sqlitePath, false)
+	store.WriteSnapshot("grok-example", 1764590400000, []string{
+		`{"role":"user","content":"<user_query>Take a screenshot</user_query>"}`,
+		`{"role":"assistant","content":[{"type":"tool-call","toolCallId":"tc-1","toolName":"Bash","args":{}}]}`,
+		`{"role":"tool","content":[{"type":"tool-result","toolCallId":"tc-1","toolName":"Bash","result":"ok"}]}`,
+	})
+	store.Close()
+
+	database := dbtest.OpenTestDB(t)
+	config1 := sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}},
+		Machine:   "local",
+	}
+	engine := sync.NewEngine(t.Context(), database, config1)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+
+	// Save images in the archived rows, then lose the transcript. meta.json
+	// stays, so the resync merges the archived messages into a reparse.
+	const prompt = `![image](data:image/png;base64,AAEC)`
+	const result = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
+	messages, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	messages[0].Content, messages[0].ContentLength = prompt, len(prompt)
+	require.Len(t, messages[1].ToolCalls, 1)
+	messages[1].ToolCalls[0].ResultContent = result
+	messages[1].ToolCalls[0].ResultContentLength = len(result)
+	messages[1].ToolCalls[0].ResultEvents = nil
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), fullID, messages))
+	require.NoError(t, os.Remove(sqlitePath))
+
+	database.SetToolResultImages(config.ToolResultImagesDrop)
+	config1.ToolResultImages = config.ToolResultImagesDrop
+	dropping := sync.NewEngine(t.Context(), database, config1)
+	t.Cleanup(dropping.Close)
+	stats := dropping.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+
+	messages, err = database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, prompt, messages[0].Content)
+	require.Len(t, messages[1].ToolCalls, 1)
+	assert.Equal(t, result, messages[1].ToolCalls[0].ResultContent)
 }

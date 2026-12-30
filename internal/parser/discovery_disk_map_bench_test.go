@@ -13,7 +13,7 @@ func BenchmarkDiscoveryDiskMap(b *testing.B) {
 		b.Run(operation, func(b *testing.B) {
 			index, err := newDiscoveryDiskMap(b.Context())
 			require.NoError(b, err)
-			b.Cleanup(func() { require.NoError(b, index.close()) })
+			b.Cleanup(func() { require.NoError(b, index.Close()) })
 			value := strings.Repeat("Synthetic metadata. ", 8)
 			_, err = index.db.ExecContext(b.Context(), `
 				WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
@@ -24,9 +24,9 @@ func BenchmarkDiscoveryDiskMap(b *testing.B) {
 			for i := range keys {
 				keys[i] = fmt.Sprintf("key-%05d", i+1)
 			}
-			_, _, err = index.get(b.Context(), keys[0])
+			_, _, err = index.Get(b.Context(), keys[0])
 			require.NoError(b, err)
-			require.NoError(b, index.put(b.Context(), keys[0], value, true))
+			require.NoError(b, index.Put(b.Context(), keys[0], value, true))
 			require.NoError(b, index.append(b.Context(), "warm-append", "span"))
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -34,12 +34,12 @@ func BenchmarkDiscoveryDiskMap(b *testing.B) {
 				key := keys[i%len(keys)]
 				switch operation {
 				case "get":
-					got, found, err := index.get(b.Context(), key)
+					got, found, err := index.Get(b.Context(), key)
 					require.NoError(b, err)
 					require.True(b, found)
 					require.Equal(b, value, got)
 				case "put":
-					require.NoError(b, index.put(b.Context(), key, value, true))
+					require.NoError(b, index.Put(b.Context(), key, value, true))
 				case "append":
 					require.NoError(b, index.append(b.Context(), key, "span"))
 				}

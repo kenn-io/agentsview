@@ -76,6 +76,8 @@ describe("SessionList filter dropdown", () => {
     sessions.machines = [];
     sessions.activeSessionId = null;
     sessions.nextCursor = null;
+    // The shared store would otherwise reread an earlier test\'s pages.
+    sessions["listedFilters"] = "";
     sessions.loading = false;
     sessions.selectedIds = new Set();
     sessions.selectMode = false;
@@ -415,6 +417,8 @@ describe("SessionList visible hydration", () => {
     sessions.details.clear();
     sessions.activeSessionId = null;
     sessions.nextCursor = null;
+    // The shared store would otherwise reread an earlier test\'s pages.
+    sessions["listedFilters"] = "";
     sessions.loading = false;
     sessions.selectedIds = new Set();
     sessions.selectMode = false;

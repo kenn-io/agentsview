@@ -5,11 +5,7 @@
   import LoadError from "../shared/LoadError.svelte";
   import LoadingState from "../shared/LoadingState.svelte";
   import { m } from "../../i18n/index.js";
-  import {
-    ExternalLinkIcon,
-    PinIcon,
-    XIcon,
-  } from "../../icons.js";
+  import { ExternalLinkIcon, PinIcon, XIcon } from "../../icons.js";
   import { pins } from "../../stores/pins.svelte.js";
   import { generatedErrorMessage } from "../../api/runtime.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -19,7 +15,12 @@
   import { loadAssetImages, renderMarkdown } from "../../utils/markdown.js";
   import { highlightCodeFences } from "../../utils/highlight-fences.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
-  import { isTypedPrompt, normalizeMessagePreview, previewMessage, splitUserImageLines } from "../../utils/messages.js";
+  import {
+    isTypedPrompt,
+    normalizeMessagePreview,
+    previewMessage,
+    splitUserImageLines,
+  } from "../../utils/messages.js";
   import { parseSkillInvocation, parseTypedPrompt } from "../../utils/content-parser.js";
   import CodeBlock from "../content/CodeBlock.svelte";
   import PromptImages from "../content/PromptImages.svelte";
@@ -87,12 +88,10 @@
         project: pin.session_project ?? "unknown",
         agent: pin.session_agent ?? "unknown",
         name:
-          pin.session_display_name
-          ?? (
-            normalizeMessagePreview(pin.session_first_message)
-            || pin.session_project
-            || pin.session_id.slice(0, 12)
-          ),
+          pin.session_display_name ??
+          (normalizeMessagePreview(pin.session_first_message) ||
+            pin.session_project ||
+            pin.session_id.slice(0, 12)),
       };
     }
     const row = sessions.byId.get(pin.session_id);
@@ -102,9 +101,7 @@
           project: s.project,
           agent: s.agent,
           // normalizeMessagePreview can return "" — use || not ?? to fall through.
-          name:
-            s.display_name
-            ?? (normalizeMessagePreview(s.first_message) || s.project),
+          name: s.display_name ?? (normalizeMessagePreview(s.first_message) || s.project),
         }
       : {
           project: "unknown",
@@ -120,11 +117,17 @@
     const ok = await copyToClipboard(content);
     if (ok) {
       copiedId = pinId;
-      setTimeout(() => { if (copiedId === pinId) copiedId = null; }, 1500);
+      setTimeout(() => {
+        if (copiedId === pinId) copiedId = null;
+      }, 1500);
     }
   }
 
-  function previewContent(content: string | null | undefined, isUser: boolean, typed: boolean): string {
+  function previewContent(
+    content: string | null | undefined,
+    isUser: boolean,
+    typed: boolean,
+  ): string {
     if (!content) return "";
     let cleaned = isUser ? previewMessage(content).text : content;
     // Thinking tags and tool use markers someone typed are their own words.
@@ -133,9 +136,7 @@
         .replace(/<antThinking>[\s\S]*?<\/antThinking>/g, "")
         .replace(/\[tool_use:.*?\]/g, "");
     }
-    cleaned = cleaned
-      .replace(/^\s*\n/, "")
-      .trimEnd();
+    cleaned = cleaned.replace(/^\s*\n/, "").trimEnd();
     return truncate(cleaned, 300);
   }
 </script>
@@ -206,8 +207,10 @@
           {#if preview || hasImages}
             <div class="pin-content-wrap">
               {#if isExpanded && typed}
-                <PromptModeControl value={formatted.has(pin.id) ? "formatted" : "raw"}
-                  onchange={(next) => setFormatted(pin.id, next === "formatted")} />
+                <PromptModeControl
+                  value={formatted.has(pin.id) ? "formatted" : "raw"}
+                  onchange={(next) => setFormatted(pin.id, next === "formatted")}
+                />
               {/if}
               {#if isExpanded && typed && !formatted.has(pin.id)}
                 <!-- The blank line after leading pictures is the archive's, not the person's. -->
@@ -256,10 +259,7 @@
             </button>
             <div class="pin-card-actions">
               {#if hasMore}
-                <button
-                  class="expand-btn"
-                  onclick={() => toggleExpand(pin.id)}
-                >
+                <button class="expand-btn" onclick={() => toggleExpand(pin.id)}>
                   {isExpanded ? m.pinned_collapse() : m.pinned_expand()}
                 </button>
               {/if}
@@ -271,11 +271,7 @@
                 copiedTitle={m.pinned_copied_message()}
                 onclick={() => handleCopy(pin.id, pin.content)}
               />
-              <button
-                class="unpin-btn"
-                title={m.pinned_unpin()}
-                onclick={() => unpin(pin)}
-              >
+              <button class="unpin-btn" title={m.pinned_unpin()} onclick={() => unpin(pin)}>
                 <XIcon size="12" strokeWidth="2.4" aria-hidden="true" />
               </button>
             </div>
@@ -299,7 +295,6 @@
     font-size: 13px;
     font-variant-numeric: tabular-nums;
   }
-
 
   .pin-list {
     display: grid;
@@ -386,7 +381,9 @@
     padding: 8px 14px;
   }
 
-  .pin-content-wrap :global(.prompt-mode) { margin-bottom: 8px; }
+  .pin-content-wrap :global(.prompt-mode) {
+    margin-bottom: 8px;
+  }
 
   .pin-prompt-text {
     white-space: pre-wrap;
@@ -484,7 +481,9 @@
     cursor: pointer;
     padding: 3px 8px;
     border-radius: var(--radius-sm);
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .pin-card-meta:hover {
@@ -526,7 +525,9 @@
     color: var(--text-muted);
     cursor: pointer;
     flex-shrink: 0;
-    transition: background 0.15s, color 0.15s;
+    transition:
+      background 0.15s,
+      color 0.15s;
   }
 
   .unpin-btn:hover {

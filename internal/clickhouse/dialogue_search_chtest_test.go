@@ -263,3 +263,27 @@ func TestClickHousePromptImageSearch(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertPromptImageSearch(t, store, "dialogue-search")
 }
+
+func TestClickHouseSearchSnippetKeepsWholeCharacters(t *testing.T) {
+	t.Parallel()
+	local, target := seedFixture(t)
+	// The 200-character window ends inside a joined emoji.
+	window := "wholecharterm" + strings.Repeat("y", 186)
+	dbtest.SeedSession(t, local, "snippet-chars", "snippet", func(s *db.Session) {
+		s.MessageCount, s.UserMessageCount = 1, 1
+	})
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), "snippet-chars", []db.Message{
+		{SessionID: "snippet-chars", Role: "user", Content: window + "\U0001f469\u200d\U0001f4bbtail"},
+	}))
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	page, err := store.Search(t.Context(), db.SearchFilter{Query: "wholecharterm", Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, window, page.Results[0].Snippet)
+}

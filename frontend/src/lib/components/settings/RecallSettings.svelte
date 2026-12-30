@@ -2,7 +2,14 @@
      then checks the chosen one. The saved server shows only masked, and a
      saved key never comes back. -->
 <script lang="ts">
-  import { Button, Spinner, TextInput, Toggle, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Spinner,
+    TextInput,
+    Toggle,
+    Typeahead,
+    type TypeaheadOption,
+  } from "@kenn-io/kit-ui";
   import { ConfigService } from "../../api/generated/index";
   import { generatedErrorMessage } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
@@ -40,7 +47,8 @@
   const keyUpdate = $derived(keyInput ? { api_key: keyInput } : removeKey ? { api_key: "" } : {});
   // While Recall is on, any edit needs Save to take effect.
   const dirty = $derived(
-    !!saved?.enabled && (!!endpoint || !!keyInput || removeKey || (!!model && model !== saved.model)),
+    !!saved?.enabled &&
+      (!!endpoint || !!keyInput || removeKey || (!!model && model !== saved.model)),
   );
   // Recall turns on, or a change saves, only once Test says the chosen model
   // works on this server and key. Turning back on with the saved setup
@@ -60,7 +68,9 @@
   );
   // Before a Test, the saved model is the only choice.
   const modelChoices = $derived(models.length > 0 ? models : saved?.model ? [saved.model] : []);
-  const modelOptions: TypeaheadOption[] = $derived(modelChoices.map((name) => ({ name, label: name })));
+  const modelOptions: TypeaheadOption[] = $derived(
+    modelChoices.map((name) => ({ name, label: name })),
+  );
   const modelPlaceholder = $derived(
     models.length > 0 ? m.settings_recall_model_choose() : m.settings_recall_model_placeholder(),
   );
@@ -254,7 +264,10 @@
           <span class="test-warn">{m.settings_recall_test_none()}</span>
         {:else if testState === "listed"}
           <span class="test-ok">
-            {m.settings_recall_test_found({ count: models.length, countLabel: formatCount(models.length) })}
+            {m.settings_recall_test_found({
+              count: models.length,
+              countLabel: formatCount(models.length),
+            })}
           </span>
         {:else if testState === "works"}
           <span class="test-ok">{m.settings_recall_test_works()}</span>

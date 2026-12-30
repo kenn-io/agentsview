@@ -41,7 +41,7 @@ func TestS3MachineFromRoot(t *testing.T) {
 		{"s3://bkt", "claude", ""},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, s3MachineFromRoot(c.root, c.provider), c.root)
+		assert.Equal(t, c.want, S3MachineForProvider(c.root, c.provider), c.root)
 	}
 }
 
@@ -99,13 +99,13 @@ func TestS3ClientAllowsExplicitUnsafeHTTPEndpoint(t *testing.T) {
 // discovery over the .../<machine>/raw/<provider> layout is general-purpose and
 // not limited to the Claude/Codex configurations.
 func TestS3PrefixScanGeneralizesByScanner(t *testing.T) {
-	oldList := listS3Objects
-	t.Cleanup(func() { listS3Objects = oldList })
+	oldList := ListS3Objects
+	t.Cleanup(func() { ListS3Objects = oldList })
 
 	root := "s3://bucket/host/raw/qwen"
 	keepURI := root + "/proj/keep.jsonl"
 	mtime := time.Unix(100, 0)
-	listS3Objects = func(got string) ([]S3Object, error) {
+	ListS3Objects = func(got string) ([]S3Object, error) {
 		require.Equal(t, root, got)
 		return []S3Object{
 			{URI: keepURI, Size: 7, LastModified: mtime, Fingerprint: "s3-meta:keep"},
@@ -113,13 +113,14 @@ func TestS3PrefixScanGeneralizesByScanner(t *testing.T) {
 		}, nil
 	}
 
-	got := s3PrefixScan(root, S3SessionScanner{
+	got, err := S3PrefixScan(root, S3SessionScanner{
 		Agent: AgentQwen,
 		Keep: func(rel string, _ []string) bool {
 			return strings.HasSuffix(rel, ".jsonl")
 		},
 		Project: func(_ string, segs []string) string { return segs[0] },
 	})
+	require.NoError(t, err)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, keepURI, got[0].Path)
@@ -145,7 +146,7 @@ func TestS3SourceRefFromDiscoveredFile(t *testing.T) {
 		SourceFingerprint: "fp-1",
 	}
 
-	ref := s3SourceRefFromDiscoveredFile(
+	ref := S3SourceRefFromDiscoveredFile(
 		"s3://bucket/laptop/raw/codex", file,
 	)
 
@@ -170,4 +171,27 @@ func TestS3SourceRefFromDiscoveredFile(t *testing.T) {
 		MtimeNS:     1718900000000000000,
 		Fingerprint: "fp-1",
 	}, opaque)
+}
+
+func TestS3ClientOmitsEndpointSecrets(t *testing.T) {
+	t.Setenv("AGENTSVIEW_ALLOW_INSECURE_S3_ENDPOINT", "false")
+	for _, endpoint := range []string{"https://user:secret@example.com", "https://example.com?X-Amz-Signature=secret", "http://user:secret@example.com", "invalid://user:secret@example.com"} {
+		t.Setenv("AWS_S3_ENDPOINT", endpoint)
+		_, err := s3Client(t.Context(), "bucket")
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "secret")
+	}
+}
+
+func TestS3ClientLimitsSilentConnections(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_S3_ENDPOINT", "")
+	cl, err := s3Client(t.Context(), "bucket")
+	require.NoError(t, err)
+
+	client, ok := cl.Options().HTTPClient.(interface{ GetReadTimeout() (time.Duration, bool) })
+	require.True(t, ok)
+	timeout, set := client.GetReadTimeout()
+	assert.True(t, set)
+	assert.Equal(t, time.Minute, timeout)
 }

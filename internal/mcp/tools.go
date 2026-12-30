@@ -20,7 +20,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -331,10 +334,10 @@ type queryRecallIn struct {
 }
 
 type queryRecallOut struct {
-	Mode        string            `json:"mode"`
-	QueryID     string            `json:"query_id,omitempty"`
-	Entries     []db.RecallResult `json:"entries"`
-	TrustedOnly bool              `json:"trusted_only"`
+	Mode        string                  `json:"mode"`
+	QueryID     string                  `json:"query_id,omitempty"`
+	Entries     []recalldb.RecallResult `json:"entries"`
+	TrustedOnly bool                    `json:"trusted_only"`
 }
 
 func (t *toolset) queryRecall(
@@ -376,9 +379,9 @@ type listRecallIn struct {
 }
 
 type listRecallOut struct {
-	Entries     []db.RecallEntry `json:"entries"`
-	TrustedOnly bool             `json:"trusted_only"`
-	NextCursor  string           `json:"next_cursor,omitempty"`
+	Entries     []recalldb.RecallEntry `json:"entries"`
+	TrustedOnly bool                   `json:"trusted_only"`
+	NextCursor  string                 `json:"next_cursor,omitempty"`
 }
 
 func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in listRecallIn) (*mcp.CallToolResult, listRecallOut, error) {
@@ -396,7 +399,7 @@ func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in lis
 	if err != nil {
 		return nil, listRecallOut{}, err
 	}
-	entries := make([]db.RecallEntry, 0, len(result.RecallEntries))
+	entries := make([]recalldb.RecallEntry, 0, len(result.RecallEntries))
 	for _, entry := range result.RecallEntries {
 		entries = append(entries, entry.RecallEntry)
 	}
@@ -434,7 +437,7 @@ type sessionRow struct {
 	Name             string      `json:"name"`
 	StartedAt        string      `json:"started_at"`
 	EndedAt          string      `json:"ended_at"`
-	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages for the session across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
+	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
 	UserMessageCount int         `json:"user_message_count" jsonschema:"Stored user-role messages, excluding those flagged as system-injected."`
 	OutputTokens     int64       `json:"output_tokens,omitempty"`
 	Outcome          string      `json:"outcome,omitempty"`
@@ -515,7 +518,7 @@ func toSessionRow(s db.Session) sessionRow {
 	if name == "" {
 		name = strval(s.FirstMessage)
 	}
-	name, _ = truncate(name, nameMaxChars)
+	name, _ = truncate(secrets.Redact(name), nameMaxChars)
 	return sessionRow{
 		SessionID:        s.ID,
 		WebURL:           s.WebURL,
@@ -611,8 +614,7 @@ func (t *toolset) sessionOverview(
 		filter.From = &next
 	}
 	for i, j := 0, len(out.LastMessages)-1; i < j; i, j = i+1, j-1 {
-		out.LastMessages[i], out.LastMessages[j] =
-			out.LastMessages[j], out.LastMessages[i]
+		out.LastMessages[i], out.LastMessages[j] = out.LastMessages[j], out.LastMessages[i]
 	}
 	exited := false
 	if n := len(out.LastMessages); n > 0 {
@@ -741,9 +743,12 @@ func messageBodyHash(text string) string {
 	return hex.EncodeToString(sum[:12])
 }
 
-func encodeMessageBodyCursor(cursor messageBodyCursor) string {
-	raw, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(raw)
+func encodeMessageBodyCursor(cursor messageBodyCursor) (string, error) {
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("encode body_cursor: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func decodeMessageBodyCursor(raw string) (messageBodyCursor, error) {
@@ -802,7 +807,7 @@ func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int
 	if !ok {
 		return messageOut{}, false
 	}
-	content, cut := truncate(text, maxChars)
+	content, cut := truncatePage(text, maxChars)
 	mo := messageOut{
 		Ordinal:    m.Ordinal,
 		Role:       m.Role,
@@ -977,7 +982,9 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	revision := out.TranscriptRevision
 	out.TranscriptRevision = bindMessageRevision(in.SessionID, revision)
 	items, baseNext, filtered := out.Messages, out.NextFrom, out.Filtered
-	attachBodyCursors(out, source, revision, in)
+	if err := attachBodyCursors(out, source, revision, in); err != nil {
+		return err
+	}
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -1011,8 +1018,8 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	}
 	n := fitPrefix(len(items), func(k int) bool {
 		cut(k)
-		attachBodyCursors(out, source, revision, in)
-		return fitsResponse(ctx, out)
+		// The same cursors encoded above, so an error cannot be new here.
+		return attachBodyCursors(out, source, revision, in) == nil && fitsResponse(ctx, out)
 	})
 	// Stored mode keeps its anchor-first fallback. Visible mode consumes an
 	// ordered scan prefix so following next_from never rereads the anchor.
@@ -1050,7 +1057,9 @@ func anchorBeyond(items []messageOut, around *int, n int) int {
 // continues from next.
 func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next *int, source, revision string, in getMessagesIn) error {
 	out.Messages, out.NextFrom = msgs, next
-	attachBodyCursors(out, source, revision, in)
+	if err := attachBodyCursors(out, source, revision, in); err != nil {
+		return err
+	}
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -1059,19 +1068,24 @@ func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next
 		roles = []string{msgs[0].Role}
 	}
 	out.Messages, out.NextFrom = msgs[:0], next
-	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{
+	progress, err := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{
 		EvidenceSource: source, SessionID: in.SessionID, Revision: revision,
 		Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles, TextMode: in.TextMode, BodyHash: msgs[0].bodyHash,
 	})
+	if err != nil {
+		return err
+	}
 	out.Messages = msgs
-	attachBodyCursors(out, source, revision, in)
+	if err := attachBodyCursors(out, source, revision, in); err != nil {
+		return err
+	}
 	if !progress || !fitsResponse(ctx, out) {
 		return errors.New("message metadata exceeds response budget")
 	}
 	return nil
 }
 
-func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, cursor messageBodyCursor) bool {
+func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, cursor messageBodyCursor) (bool, error) {
 	hadContent := item.Content != ""
 	item.Truncated = true
 	if item.FullLength == 0 {
@@ -1079,19 +1093,24 @@ func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, c
 	}
 	start := cursor.Offset
 	cursor.Offset = item.FullLength
-	item.BodyCursor = encodeMessageBodyCursor(cursor)
+	var err error
+	if item.BodyCursor, err = encodeMessageBodyCursor(cursor); err != nil {
+		return false, err
+	}
 	item.Content = fitText(item.Content, responseBudget(ctx)-responseSize(out), func(text string) any { m := *item; m.Content = text; return m })
 	cursor.Offset = start + utf8.RuneCountInString(item.Content)
-	item.BodyCursor = encodeMessageBodyCursor(cursor)
+	if item.BodyCursor, err = encodeMessageBodyCursor(cursor); err != nil {
+		return false, err
+	}
 	if cursor.EvidenceSource == "" || cursor.Revision == "" {
 		item.BodyCursor = ""
 	}
-	return !hadContent || item.Content != ""
+	return !hadContent || item.Content != "", nil
 }
 
 func attachBodyCursors(
 	out *getMessagesOut, evidenceSource, revision string, in getMessagesIn,
-) {
+) error {
 	nextFrom := out.NextFrom
 	hasBodyCursor := false
 	for i := range out.Messages {
@@ -1112,16 +1131,21 @@ func attachBodyCursors(
 		if len(in.Roles) > 0 {
 			cursorRoles = []string{out.Messages[i].Role}
 		}
-		out.Messages[i].BodyCursor = encodeMessageBodyCursor(messageBodyCursor{
+		cursor, err := encodeMessageBodyCursor(messageBodyCursor{
 			Version: 2, EvidenceSource: evidenceSource, SessionID: in.SessionID,
 			Revision: revision, Ordinal: out.Messages[i].Ordinal,
 			Offset: utf8.RuneCountInString(out.Messages[i].Content), NextFrom: nextFrom,
 			Roles: cursorRoles, TextMode: in.TextMode, BodyHash: out.Messages[i].bodyHash,
 		})
+		if err != nil {
+			return err
+		}
+		out.Messages[i].BodyCursor = cursor
 	}
 	if hasBodyCursor {
 		out.NextFrom = nil
 	}
+	return nil
 }
 
 func (t *toolset) getMessageBodyContinuation(
@@ -1179,7 +1203,7 @@ func (t *toolset) getMessageBodyContinuation(
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")
 	}
-	end := min(cursor.Offset+maxChars, len(runes))
+	end := cursor.Offset + utf8.RuneCountInString(wholePrefix(string(runes[cursor.Offset:]), maxChars))
 	mo := messageOut{
 		Ordinal: message.Ordinal, Role: message.Role, Content: string(runes[cursor.Offset:end]),
 		Timestamp: message.Timestamp, Model: message.Model, HasToolUse: message.HasToolUse,
@@ -1188,7 +1212,9 @@ func (t *toolset) getMessageBodyContinuation(
 	out := getMessagesOut{Messages: []messageOut{mo}, TranscriptRevision: bindMessageRevision(in.SessionID, res.TranscriptRevision)}
 	if end < len(runes) {
 		cursor.Offset = end
-		out.Messages[0].BodyCursor = encodeMessageBodyCursor(cursor)
+		if out.Messages[0].BodyCursor, err = encodeMessageBodyCursor(cursor); err != nil {
+			return nil, getMessagesOut{}, err
+		}
 	} else {
 		out.NextFrom = cursor.NextFrom
 	}
@@ -1197,7 +1223,10 @@ func (t *toolset) getMessageBodyContinuation(
 		cursor.Offset = end - utf8.RuneCountInString(mo.Content)
 		item := out.Messages[0]
 		out.Messages = []messageOut{}
-		progress := fitOneMessage(ctx, &out, &item, cursor)
+		progress, err := fitOneMessage(ctx, &out, &item, cursor)
+		if err != nil {
+			return nil, getMessagesOut{}, err
+		}
 		out.Messages = []messageOut{item}
 		if !progress || !fitsResponse(ctx, out) {
 			return nil, getMessagesOut{}, errors.New("message metadata exceeds response budget")
@@ -1240,10 +1269,11 @@ type searchContentIn struct {
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal  int    `json:"ordinal"`
-	Role     string `json:"role"`
-	Content  string `json:"content"`
-	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
+	Truncated bool   `json:"truncated,omitzero"`
+	Ordinal   int    `json:"ordinal"`
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	IsSystem  bool   `json:"is_system,omitzero"`
 }
 
 // toContextMessages converts a match's context window. With excludeSystem it
@@ -1255,9 +1285,9 @@ func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
 			continue
 		}
-		content, _ := truncate(m.Content, contextMessageMaxChars)
+		content, truncated := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem, Truncated: truncated,
 		})
 	}
 	if len(out) == 0 {
@@ -1437,7 +1467,7 @@ func (t *toolset) searchContent(
 		scope = "all"
 	}
 	if in.Scope != "" && !db.ContentSearchModeSupportsScope(mode) {
-		return nil, searchContentOut{}, errors.New(db.ContentSearchScopeUnsupportedMsg)
+		return nil, searchContentOut{}, errors.New(searchdb.ContentSearchScopeUnsupportedMsg)
 	}
 	if err := validateSearchDates(in.DateFrom, in.DateTo); err != nil {
 		return nil, searchContentOut{}, err

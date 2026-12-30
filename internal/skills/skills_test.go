@@ -149,7 +149,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 					assert.Contains(t, text, want)
 				}
 			} else {
-				assert.Contains(t, text, "tool results as unread evidence")
+				assert.Contains(t, text, "other tool results as unread evidence")
 				assert.NotContains(t, text, "get_tool_calls")
 				assert.NotContains(t, text, "linkage as unverified")
 			}

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"math"
 	"net/http"
@@ -22,21 +21,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // directTestEnv is a lightweight environment helper for testing
-// the directBackend. It holds the underlying *db.DB so test
+// the directBackend. It holds the underlying *archivedb.DB so test
 // cases can seed fixture rows directly.
 type directTestEnv struct {
-	db *db.DB
+	db *archivedb.DB
 }
 
 // InsertSession upserts a minimal session row and returns its ID.
@@ -504,7 +507,7 @@ func TestDirectBackend_Stats_CursorAttributionIgnoredWhenAllMixedWithNonCursorFi
 func requireCursorAttributionSource(
 	t *testing.T,
 	stats *service.SessionStats,
-) db.CodeAttributionSource {
+) analyticsdb.CodeAttributionSource {
 	t.Helper()
 	require.NotNil(t, stats.CodeAttribution)
 	require.Len(t, stats.CodeAttribution.Sources, 1)
@@ -1371,7 +1374,7 @@ func writeDirectVSCopilotTrace(
 func directVSCopilotTraceLine(
 	conversationID, spanID, start, end, prompt string,
 ) string {
-	inputMessages, _ := json.Marshal(
+	inputMessages := stringutil.QuoteJSON(
 		`[{"role":"user","parts":[{"type":"text","content":"` +
 			prompt + `"}]}]`,
 	)
@@ -1386,7 +1389,7 @@ func directVSCopilotTraceLine(
 		conversationID + `"}},` +
 		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
 		`{"key":"gen_ai.input.messages","value":{"stringValue":` +
-		string(inputMessages) + `}}` +
+		inputMessages + `}}` +
 		`]}]}]}]}`
 }
 
@@ -1416,9 +1419,9 @@ func TestDirectBackend_Messages_InvalidDirection(t *testing.T) {
 func TestReadOnlyBackend_Sync_IsReadOnly(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	// Pass the *db.DB as a db.Store; the constructor's type
+	// Pass the *archivedb.DB as a archivedb.Store; the constructor's type
 	// parameter restricts Sync capability, not read access.
-	var store db.Store = d
+	var store archivedb.Store = d
 	svc := service.NewReadOnlyBackend(store)
 
 	_, err := svc.Sync(t.Context(), service.SyncInput{
@@ -1637,14 +1640,14 @@ func TestDirectBackend_Messages_AroundOmittedBeforeAfterNoOtherFlags(t *testing.
 	assert.Equal(t, 11, list.Count)
 }
 
-// capturingWindowStore is a minimal db.Store fake that records the
+// capturingWindowStore is a minimal archivedb.Store fake that records the
 // db.MessageWindow passed to GetMessagesWindow so tests can assert on what
 // directBackend.Messages forwards to the store without needing a real
 // dataset. GetSession supplies the stable revision that revision-bound reads
-// require; every other db.Store method comes from the embedded nil interface
+// require; every other archivedb.Store method comes from the embedded nil interface
 // and would panic if a test path reached it.
 type capturingWindowStore struct {
-	db.Store
+	archivedb.Store
 	captured db.MessageWindow
 }
 
@@ -1811,7 +1814,7 @@ func TestDirectBackend_Messages_AroundClampsOversizedWindowEndToEnd(t *testing.T
 // vsCopilotChatTraceLine builds one Visual Studio Copilot trace JSONL line
 // carrying a single user-prompt chat span for the given conversation.
 func vsCopilotChatTraceLine(conversationID, spanID, prompt string) string {
-	encoded, _ := json.Marshal(
+	encoded := stringutil.QuoteJSON(
 		`[{"role":"user","parts":[{"type":"text","content":"` + prompt +
 			`"}]}]`,
 	)
@@ -1823,7 +1826,7 @@ func vsCopilotChatTraceLine(conversationID, spanID, prompt string) string {
 		conversationID + `"}},` +
 		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
 		`{"key":"gen_ai.input.messages","value":{"stringValue":` +
-		string(encoded) + `}}]}]}]}]}`
+		encoded + `}}]}]}]}]}`
 }
 
 // TestDirectBackendSyncVisualStudioCopilotByIDFollowsConversationToSibling
@@ -2040,12 +2043,57 @@ func TestDirectBackendSyncVirtualPath(t *testing.T) {
 	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}})
 	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
-	path := filepath.Join(root, parser.AiderHistoryFileName())
+	path := filepath.Join(root, aider.AiderHistoryFileName())
 	for _, prompt := range []string{"before", "after editing"} {
 		dbtest.WriteTestFile(t, path, []byte("# aider chat started at 2026-06-09 14:01:00\n#### "+prompt+"  \nanswer\n"))
-		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: parser.AiderVirtualPath(path, 0)})
+		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: aider.AiderVirtualPath(path, 0)})
 		require.NoError(t, err)
 		require.NotNil(t, detail.FirstMessage)
 		assert.Equal(t, prompt, *detail.FirstMessage)
 	}
+}
+
+func TestToolCallsOmitWithdrawnTurns(t *testing.T) {
+	t.Parallel()
+	svc, env := newDirectTestSvc(t)
+	dbtest.SeedWithdrawnTurns(t, env.db)
+	list, err := svc.ToolCalls(t.Context(), "withdrawn-turns")
+	require.NoError(t, err)
+	assert.Empty(t, list.ToolCalls)
+	assert.Zero(t, list.Count)
+}
+
+func TestDirectBackendSyncDamagedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-broken.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"messages": invalid}`))
+	d := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorContains(t, err, path)
+	assert.Contains(t, err.Error(), "invalid")
+}
+
+func TestDirectBackendSyncUnchangedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-imported.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"imported","projectHash":"project","startTime":"2026-01-01T00:00:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`))
+	d := dbtest.OpenTestDB(t)
+	emitter := &sessionEmitter{}
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Emitter: emitter, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	input := service.SyncInput{Path: path}
+	detail, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+
+	require.Equal(t, []string{"sessions"}, emitter.scopes)
+	again, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, again)
+	assert.Equal(t, []string{"sessions"}, emitter.scopes)
 }

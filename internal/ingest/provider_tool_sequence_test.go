@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -44,7 +45,7 @@ func TestProviderToolSequenceEvidence(t *testing.T) {
 				raw := fmt.Sprintf(`{"messages":[{"role":"user","ts":1789000000000,"content":[{"type":"text","text":"Read the file"}]},{"role":"assistant","ts":1789000001000,"content":[{"type":"tool_use","id":"call-1","name":"read_files","input":{"paths":["file.png"]}}]},{"role":"user","ts":1789000002000,"content":[{"type":"tool_result","tool_use_id":"call-1","content":%s}]}]}`, tt.body)
 				require.NoError(t, os.WriteFile(filepath.Join(dir, id+".messages.json"), []byte(raw), 0o600))
 			}
-			provider, ok := parser.NewProvider(tt.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+			provider, ok := providers.New(tt.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -88,4 +89,25 @@ func TestFailedPatchExcludedFromWriteHistory(t *testing.T) {
 		assert.Equal(t, 1, history.Total)
 		assert.Empty(t, history.Calls, call.FilePath)
 	}
+}
+
+func TestStagedVerdictAfterRewind(t *testing.T) {
+	t.Parallel()
+	calls := []db.ToolCall{{ToolUseID: "shared", ToolName: "read_file"}}
+	messages := []db.Message{
+		{SourceSubtype: parser.SourceSubtypeWithdrawn, ToolCalls: calls},
+		{Ordinal: 1, ToolCalls: calls},
+	}
+	rows := db.AllToolCallRows(messages)
+	ingest.PatchToolCallRowsWithContentFailures(rows, messages, map[string]db.StagedToolVerdict{
+		db.StagedToolCallKey("shared", 0): {Failure: true},
+		db.StagedToolCallKey("shared", 1): {Failure: false},
+	})
+	update, kept := ingest.ComputeSignalsFromToolRows(db.Session{}, messages, rows)
+	require.Len(t, kept, 1)
+	assert.False(t, kept[0].ContentFailure)
+	assert.Zero(t, update.ToolFailureSignalCount)
+	require.Len(t, update.ToolObservations, 2)
+	assert.Equal(t, "errored", update.ToolObservations[1].Outcome)
+	assert.Nil(t, update.ToolObservations[1].SequenceEnding)
 }

@@ -57,7 +57,10 @@
   type TreemapNode = TreemapItem & { area: number };
 
   const root = $derived.by(() => {
-    const areas = treemapAreas(items.map((item) => item.value), scale);
+    const areas = treemapAreas(
+      items.map((item) => item.value),
+      scale,
+    );
     const children: TreemapNode[] = items.map((item, i) => ({ ...item, area: areas[i] ?? 0 }));
     return hierarchy<{ children?: TreemapNode[]; area?: number }>({ children })
       .sum((node) => node.area ?? 0)
@@ -100,7 +103,9 @@
   // The name leads with the visible label, then the value and share the
   // tile draws when it has room.
   function tileName(tile: TreemapItem): string {
-    const parts = [tile.label, formatValue(tile.value), tile.meta].filter((part): part is string => !!part);
+    const parts = [tile.label, formatValue(tile.value), tile.meta].filter(
+      (part): part is string => !!part,
+    );
     return new Intl.ListFormat(getLocale(), { type: "unit", style: "short" }).format(parts);
   }
 
@@ -112,22 +117,44 @@
   }
 </script>
 
-{#snippet tileBody(tile: TreemapNode, node: { x0: number; y0: number }, tileWidth: number, tileHeight: number)}
+{#snippet tileBody(
+  tile: TreemapNode,
+  node: { x0: number; y0: number },
+  tileWidth: number,
+  tileHeight: number,
+)}
   {@const large = tileWidth > 60 && tileHeight > 40}
   {@const medium = tileWidth > 40 && tileHeight > 20}
   <Group x={node.x0} y={node.y0}>
-    <Rect
-      width={tileWidth}
-      height={tileHeight}
-      rx={3}
-      fill={seriesPaint(uid, tile.style)}
-    />
+    <Rect width={tileWidth} height={tileHeight} rx={3} fill={seriesPaint(uid, tile.style)} />
     {#if large}
       {@const fontSize = treemapLabelSize(tile.area, totalArea, tileHeight)}
-      <Text value={tile.label} x={6} y={fontSize + 5} width={tileWidth - 12} truncate class="tile-label" style={`font-size: ${fontSize}px`} />
-      <Text value={formatValue(tile.value)} x={6} y={fontSize + 19} width={tileWidth - 12} truncate class="tile-value" />
+      <Text
+        value={tile.label}
+        x={6}
+        y={fontSize + 5}
+        width={tileWidth - 12}
+        truncate
+        class="tile-label"
+        style={`font-size: ${fontSize}px`}
+      />
+      <Text
+        value={formatValue(tile.value)}
+        x={6}
+        y={fontSize + 19}
+        width={tileWidth - 12}
+        truncate
+        class="tile-value"
+      />
       {#if tile.meta}
-        <Text value={tile.meta} x={6} y={fontSize + 31} width={tileWidth - 12} truncate class="tile-meta" />
+        <Text
+          value={tile.meta}
+          x={6}
+          y={fontSize + 31}
+          width={tileWidth - 12}
+          truncate
+          class="tile-meta"
+        />
       {/if}
     {:else if medium}
       <Text value={tile.label} x={4} y={14} width={tileWidth - 8} truncate class="tile-label-sm" />
@@ -141,7 +168,9 @@
       <SeriesPatternDefs scope={uid} styles={items.map((item) => item.style)} />
       <LayerTreemap hierarchy={root} padding={2}>
         {#snippet children({ nodes })}
-          {#each nodes.filter((node) => node.depth === 1) as node, index ((node.data as TreemapNode).id)}
+          {#each
+            nodes.filter((node) => node.depth === 1) as node, index ((node.data as TreemapNode).id)
+          }
             {@const tile = node.data as TreemapNode}
             {@const tileWidth = node.x1 - node.x0}
             {@const tileHeight = node.y1 - node.y0}
@@ -166,7 +195,9 @@
                 tabindex="0"
                 role="button"
                 aria-pressed={tile.selected ?? false}
-                onclick={(event) => { if (event.detail < 2 || !open) select(tile.id); }}
+                onclick={(event) => {
+                  if (event.detail < 2 || !open) select(tile.id);
+                }}
                 ondblclick={open ? () => open(tile.id) : undefined}
                 onkeydown={(event) => handleKey(event, tile.id)}
               >

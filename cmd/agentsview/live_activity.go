@@ -9,9 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/liveactivity"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -19,10 +21,10 @@ import (
 func collectLiveActivityTargets(
 	ctx context.Context,
 	cfg config.Config,
-) ([]agentsync.LiveActivityTarget, error) {
-	var targets []agentsync.LiveActivityTarget
+) ([]liveactivity.Target, error) {
+	var targets []liveactivity.Target
 	var targetErrors []error
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		roots := cfg.ResolveDirs(factory.Definition().Type)
 		if len(roots) == 0 {
 			continue
@@ -50,7 +52,7 @@ func collectLiveActivityTargets(
 		if len(sources) == 0 {
 			continue
 		}
-		targets = append(targets, agentsync.LiveActivityTarget{
+		targets = append(targets, liveactivity.Target{
 			Provider: provider,
 			Hints:    hints,
 			Sources:  sources,
@@ -61,8 +63,8 @@ func collectLiveActivityTargets(
 
 func trackLiveActivitySync(
 	idleTracker *server.IdleTracker,
-	syncPaths agentsync.LiveActivitySync,
-) agentsync.LiveActivitySync {
+	syncPaths liveactivity.Sync,
+) liveactivity.Sync {
 	return func(ctx context.Context, paths []string) error {
 		done, ok := idleTracker.BeginWork()
 		if !ok {
@@ -103,26 +105,26 @@ type liveActivity struct {
 func startLiveActivityPoller(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *agentsync.Engine,
 	idleTracker *server.IdleTracker,
 	gap func() time.Duration,
 ) *liveActivity {
 	runCtx, cancel := context.WithCancel(ctx)
-	var running atomic.Pointer[agentsync.LiveActivityPoller]
+	var running atomic.Pointer[liveactivity.Poller]
 	stop := startLiveActivityRun(runCtx, cancel, func(ctx context.Context) {
 		targets, err := collectLiveActivityTargets(ctx, cfg)
 		if err != nil {
 			log.Printf("live activity target discovery: %v", err)
 		}
-		poller := agentsync.NewLiveActivityPoller(
+		poller := liveactivity.NewPoller(
 			targets,
-			agentsync.DBLiveActivityLookup(database),
+			liveactivity.DBLookup(database),
 			trackLiveActivitySync(idleTracker, engine.SyncPathsContext),
 			log.Printf,
 		)
 		poller.SetRecentLookup(
-			agentsync.DBRecentSessionLookup(
+			liveactivity.DBRecentSessionLookup(
 				database, cfg.LocalSessionMachine(), cfg.SourceMachines,
 			),
 		)

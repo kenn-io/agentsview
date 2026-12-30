@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-21T12:00:00Z","type":"session_meta","payload":{"id":"0198c0de-0000-7000-8000-000000004714","cwd":"/work/weather","originator":"codex_cli_rs"}}
+{"timestamp":"2026-12-21T12:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add a weekly forecast to the dashboard."}]}}
+{"timestamp":"2026-12-21T12:00:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I’ll start with the forecast API."}]}}
+{"timestamp":"2026-12-21T12:00:05Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>"}]}}
+{"timestamp":"2026-12-21T12:00:06Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"0198c0de-0000-7000-8000-000000004715","reason":"interrupted"}}

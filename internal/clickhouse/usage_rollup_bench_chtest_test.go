@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 const (
@@ -124,7 +124,7 @@ func benchUsageRollupState(stamp string, withDelta, includeDirty bool) preparedU
 // a 2.4M-row synthetic prepared_usage mirror with 180k multi-part sessions.
 func BenchmarkUsageRollupDailyQuery(b *testing.B) {
 	conn, store, stamp := seedUsageRollupBench(b)
-	filter := db.UsageFilter{From: "2026-08-03", To: "2026-09-01", Timezone: "America/New_York", Breakdowns: true}
+	filter := usagedb.UsageFilter{From: "2026-08-03", To: "2026-09-01", Timezone: "America/New_York", Breakdowns: true}
 	for _, tc := range []struct {
 		name                    string
 		withDelta, includeDirty bool
@@ -165,10 +165,18 @@ func BenchmarkUsageRollupDailyQuery(b *testing.B) {
 				v float64
 				u string
 			}{
-				{float64(b.Elapsed().Milliseconds()) / n, "wall-ms/op"}, {float64(q) / n, "queries/op"}, {float64(dur) / n, "total-server-ms/op"},
-				{float64(mDur) / n, "server-ms/op"}, {float64(mOpt) / 1e3 / n, "opt-ms/op"}, {float64(mAna) / 1e3 / n, "analysis-ms/op"},
-				{float64(cpu) / 1e3 / n, "cpu-ms/op"}, {float64(rr) / n, "total-read-rows/op"}, {float64(mRows) / n, "read-rows/op"},
-				{float64(mBytes) / (1 << 20) / n, "read-MiB/op"}, {float64(mem) / (1 << 20), "peak-mem-MiB"}, {float64(sets) / n, "sets/op"},
+				{float64(b.Elapsed().Milliseconds()) / n, "wall-ms/op"},
+				{float64(q) / n, "queries/op"},
+				{float64(dur) / n, "total-server-ms/op"},
+				{float64(mDur) / n, "server-ms/op"},
+				{float64(mOpt) / 1e3 / n, "opt-ms/op"},
+				{float64(mAna) / 1e3 / n, "analysis-ms/op"},
+				{float64(cpu) / 1e3 / n, "cpu-ms/op"},
+				{float64(rr) / n, "total-read-rows/op"},
+				{float64(mRows) / n, "read-rows/op"},
+				{float64(mBytes) / (1 << 20) / n, "read-MiB/op"},
+				{float64(mem) / (1 << 20), "peak-mem-MiB"},
+				{float64(sets) / n, "sets/op"},
 			} {
 				b.ReportMetric(m.v, m.u)
 			}

@@ -62,6 +62,7 @@
     filterParamsEqual,
     hasFilterParams,
     hasSessionDateIntent,
+    replaceSessionFilterParams,
     SESSION_ANALYTICS_WINDOW_PARAM,
     sessionDateIntentCleared,
     sessionRouteParamsForDetailExit,
@@ -69,20 +70,19 @@
   } from "./lib/stores/sessionRouteParams.js";
 
   let remoteLiveAllowed = $derived(sync.remoteLiveAllowed);
-  let title = $derived(documentTitle({
-    route: router.route,
-    needsAuth: settings.needsAuth,
-    sessionId: router.sessionId,
-  }));
+  let title = $derived(
+    documentTitle({
+      route: router.route,
+      needsAuth: settings.needsAuth,
+      sessionId: router.sessionId,
+    }),
+  );
   import {
     findUserPromptOrdinal,
     primaryOrdinal,
     type DisplayItem,
   } from "./lib/utils/display-items.js";
-  import {
-    parseMessageContent,
-    enrichSegments,
-  } from "./lib/utils/content-parser.js";
+  import { parseMessageContent, enrichSegments } from "./lib/utils/content-parser.js";
 
   let messageListRef:
     | {
@@ -106,7 +106,11 @@
     let current = true;
     untrack(() => {
       const idChanged = id !== lastMessageLoadSessionId;
-      const liveOnly = !idChanged && route === lastMessageLoadRoute && loadVersion === lastMessageLoadVersion && liveAllowed !== lastMessageLoadLiveAllowed;
+      const liveOnly =
+        !idChanged &&
+        route === lastMessageLoadRoute &&
+        loadVersion === lastMessageLoadVersion &&
+        liveAllowed !== lastMessageLoadLiveAllowed;
       lastMessageLoadSessionId = id;
       lastMessageLoadRoute = route;
       lastMessageLoadVersion = loadVersion;
@@ -144,21 +148,27 @@
         if (ui.isMobileViewport) {
           ui.closeSidebar();
         }
-        const ready = liveAllowed ? sync.watchSession(
-          id,
-          async () => {
-            const reads = [messages.reload(), sessions.refreshActiveSession(), sessions.loadChildSessions(id)];
-            if (ui.vitalsOpen) {
-              reads.push(sessionActivity.reload(id));
-            } else {
-              sessionActivity.invalidate();
-            }
-            return (await Promise.all(reads)).every(Boolean) && current;
-          },
-          (t) => {
-            sessionTiming.applyEvent(t);
-          },
-        ) : Promise.resolve(false);
+        const ready = liveAllowed
+          ? sync.watchSession(
+              id,
+              async () => {
+                const reads = [
+                  messages.reload(),
+                  sessions.refreshActiveSession(),
+                  sessions.loadChildSessions(id),
+                ];
+                if (ui.vitalsOpen) {
+                  reads.push(sessionActivity.reload(id));
+                } else {
+                  sessionActivity.invalidate();
+                }
+                return (await Promise.all(reads)).every(Boolean) && current;
+              },
+              (t) => {
+                sessionTiming.applyEvent(t);
+              },
+            )
+          : Promise.resolve(false);
         messages.loadSession(id, ready);
         void ready.then((seen) => {
           if (!seen && current) sessions.loadChildSessions(id);
@@ -183,7 +193,10 @@
     // A replacement transcript can reuse a pinned row ID for a different reply.
     if (!id) {
       pins.clearSession();
-    } else if (messages.sessionId === id && (messages.loadedRevision !== null || !messages.loading)) {
+    } else if (
+      messages.sessionId === id &&
+      (messages.loadedRevision !== null || !messages.loading)
+    ) {
       void pins.loadForSession(id);
     }
   });
@@ -207,27 +220,17 @@
       if (target !== null && target !== loadedSession) return;
       // A missing session keeps the anchor armed: recovery reloads
       // messages and re-runs this effect with them present.
-      if (
-        sessions.activeSessionNotFound && messages.messages.length === 0
-      ) {
+      if (sessions.activeSessionNotFound && messages.messages.length === 0) {
         return;
       }
 
       const items = messageListRef.getDisplayItems();
-      const normalItems =
-        messageListRef.getNormalDisplayItems();
-      const found = items.some((item) =>
-        item.ordinals.includes(ordinal),
-      );
+      const normalItems = messageListRef.getNormalDisplayItems();
+      const found = items.some((item) => item.ordinals.includes(ordinal));
 
       if (!found) {
         if (
-          shouldAutoSwitchTranscriptModeToNormal(
-            ui.transcriptMode,
-            ordinal,
-            items,
-            normalItems,
-          )
+          shouldAutoSwitchTranscriptModeToNormal(ui.transcriptMode, ordinal, items, normalItems)
         ) {
           ui.setTranscriptMode("normal");
           return; // effect re-runs with normal transcript mode
@@ -238,17 +241,10 @@
         // If it's outside the loaded window, don't change filters.
         // Auto-enable thinking filter when navigating to a message
         // that contains a thinking block.
-        const msg = messages.messages.find(
-          (m) => m.ordinal === ordinal,
-        );
+        const msg = messages.messages.find((m) => m.ordinal === ordinal);
         if (msg && !thinkingVisible) {
-          const segs = enrichSegments(
-            parseMessageContent(msg),
-            msg.tool_calls,
-          );
-          const hasThinkingSegment = segs.some(
-            (s) => s.type === "thinking",
-          );
+          const segs = enrichSegments(parseMessageContent(msg), msg.tool_calls);
+          const hasThinkingSegment = segs.some((s) => s.type === "thinking");
           if (hasThinkingSegment) {
             ui.setBlockVisible("thinking", true);
             return; // effect re-runs with thinking visible
@@ -272,9 +268,7 @@
     const items = messageListRef?.getDisplayItems();
     if (!items || items.length === 0) return;
 
-    const sorted = ui.sortNewestFirst
-      ? [...items].reverse()
-      : items;
+    const sorted = ui.sortNewestFirst ? [...items].reverse() : items;
 
     const selected = ui.selectedOrdinal;
     if (selected === null) {
@@ -283,13 +277,8 @@
       return;
     }
 
-    const curIdx = sorted.findIndex((item) =>
-      item.ordinals.includes(selected),
-    );
-    const nextIdx = Math.max(
-      0,
-      Math.min(sorted.length - 1, curIdx + delta),
-    );
+    const curIdx = sorted.findIndex((item) => item.ordinals.includes(selected));
+    const nextIdx = Math.max(0, Math.min(sorted.length - 1, curIdx + delta));
     if (nextIdx === curIdx) return;
 
     const next = sorted[nextIdx]!;
@@ -317,9 +306,7 @@
     messageListRef?.scrollToOrdinal(ordinal);
   }
 
-  function clearYokeForClearedSessionDates(
-    nextParams: Record<string, string>,
-  ): void {
+  function clearYokeForClearedSessionDates(nextParams: Record<string, string>): void {
     if (sessionDateIntentCleared(router.params, nextParams)) {
       yokedDates.clear();
     }
@@ -333,9 +320,7 @@
     const params = filtersToParams(sessions.filters);
     if (starred.filterOnly) params.starred = "true";
     if (sessions.dateFiltersWindowDays !== null) {
-      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(
-        sessions.dateFiltersWindowDays,
-      );
+      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(sessions.dateFiltersWindowDays);
     }
     return params;
   }
@@ -348,25 +333,15 @@
     if (Object.keys(dateParams).length === 0) return null;
     sessions.applyPanelDateFilters(
       dateParams,
-      state.mode === "rolling" ? state.windowDays ?? null : null,
+      state.mode === "rolling" ? (state.windowDays ?? null) : null,
     );
     const params = { ...routeParams };
-    for (const key of [
-      "date",
-      "date_from",
-      "date_to",
-      SESSION_ANALYTICS_WINDOW_PARAM,
-    ]) {
+    for (const key of ["date", "date_from", "date_to", SESSION_ANALYTICS_WINDOW_PARAM]) {
       delete params[key];
     }
     Object.assign(params, sessionFilterRouteParams());
-    if (
-      state.mode === "rolling" &&
-      state.windowDays
-    ) {
-      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(
-        state.windowDays,
-      );
+    if (state.mode === "rolling" && state.windowDays) {
+      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(state.windowDays);
     }
     return params;
   }
@@ -414,21 +389,15 @@
   $effect.pre(() => {
     const route = router.route;
     const params = router.params;
-    const hasSessionFilterParams =
-      route === "sessions" && hasFilterParams(params);
+    const hasSessionFilterParams = route === "sessions" && hasFilterParams(params);
     const rootLanding = router.isRootPath && !hasSessionFilterParams;
-    const sessionFiltersDiverged = route !== "sessions" &&
-      Object.keys(sessionFilterRouteParams()).length > 0;
+    const sessionFiltersDiverged =
+      route !== "sessions" && Object.keys(sessionFilterRouteParams()).length > 0;
     const enteringRootLanding = rootLanding && !previousRootLanding;
     const leavingRootLanding =
-      previousRootLanding &&
-      route === "sessions" &&
-      !hasSessionFilterParams &&
-      !rootLanding;
-    const enteringSessionsRoute =
-      route === "sessions" && previousDateRestoreRoute !== "sessions";
-    const leavingSessionsRoute =
-      previousDateRestoreRoute === "sessions" && route !== "sessions";
+      previousRootLanding && route === "sessions" && !hasSessionFilterParams && !rootLanding;
+    const enteringSessionsRoute = route === "sessions" && previousDateRestoreRoute !== "sessions";
+    const leavingSessionsRoute = previousDateRestoreRoute === "sessions" && route !== "sessions";
     const wasRootLanding = previousRootLanding;
     const wasSessionsRoute = previousDateRestoreRoute === "sessions";
     untrack(() => {
@@ -439,16 +408,20 @@
       const directRootToList = leavingRootLanding && sid === null;
       const enteringSessions = enteringSessionsRoute || directRootToList;
       const closingRootDetail =
-        rootDetailOpened && previousSessionId !== null && sid === null &&
-        route === "sessions";
+        rootDetailOpened && previousSessionId !== null && sid === null && route === "sessions";
       const openingRootDerivedDetail =
-        rootResetPending && sid !== null && route === "sessions" &&
+        rootResetPending &&
+        sid !== null &&
+        route === "sessions" &&
         !hasSessionFilterParams &&
-        (wasRootLanding ||
-          (wasSessionsRoute && previousSessionId === null));
+        (wasRootLanding || (wasSessionsRoute && previousSessionId === null));
       const enteringUnfilteredSessionDetail =
-        rootResetPending && !wasRootLanding && enteringSessionsRoute &&
-        route === "sessions" && sid !== null && !hasSessionFilterParams;
+        rootResetPending &&
+        !wasRootLanding &&
+        enteringSessionsRoute &&
+        route === "sessions" &&
+        sid !== null &&
+        !hasSessionFilterParams;
       if (enteringRootLanding) {
         sessions.resetFiltersForRoot();
         rootResetPending = true;
@@ -488,21 +461,13 @@
         rootDetailOpened = true;
         rootDetailDateRestoreSuppressed = true;
         rootDetailExitDateRestorePending = false;
-      } else if (
-        closingRootDetail &&
-        !rootLanding &&
-        !hasSessionFilterParams
-      ) {
+      } else if (closingRootDetail && !rootLanding && !hasSessionFilterParams) {
         rootDetailOpened = false;
         rootDetailDateRestoreSuppressed = true;
         rootDetailExitDateRestorePending = true;
       }
       previousSessionId = sid;
-      if (
-        route === "sessions" &&
-        hasFilterParams(effectiveParams) &&
-        (!sid || enteringSessions)
-      ) {
+      if (route === "sessions" && hasFilterParams(effectiveParams) && (!sid || enteringSessions)) {
         sessions.initFromParams(effectiveParams);
       }
       if (enteringSessions && !rootLanding) {
@@ -528,8 +493,7 @@
   $effect.pre(() => {
     const activeSessionId = sessions.activeSessionId;
     untrack(() => {
-      const activeSessionChanged =
-        previousActiveSessionId !== activeSessionId;
+      const activeSessionChanged = previousActiveSessionId !== activeSessionId;
       const hadActiveSession = previousActiveSessionId !== null;
       previousActiveSessionId = activeSessionId;
       if (
@@ -598,7 +562,12 @@
         return;
       }
       // Wait for the URL to name the session, so a stale selection left from another page is not counted.
-      if (session && session.id === activeId && routedId === activeId && activeId !== viewedSessionId) {
+      if (
+        session &&
+        session.id === activeId &&
+        routedId === activeId &&
+        activeId !== viewedSessionId
+      ) {
         viewedSessionId = activeId;
         reportTelemetry("session_viewed", { agent: session.agent });
       }
@@ -644,10 +613,7 @@
     const sid = router.sessionId;
     const route = router.route;
     untrack(() => {
-      if (
-        !sid && route === "sessions" &&
-        sessions.activeSessionId !== null
-      ) {
+      if (!sid && route === "sessions" && sessions.activeSessionId !== null) {
         sessions.deselectSession();
       }
     });
@@ -665,10 +631,20 @@
   $effect(() => {
     const sid = router.sessionId;
     const msgParam = linkedMsgParam;
-    const call = parseScrollCall(linkedCallParam, linkedToolUseId, linkedRevision, linkedFingerprint);
+    const call = parseScrollCall(
+      linkedCallParam,
+      linkedToolUseId,
+      linkedRevision,
+      linkedFingerprint,
+    );
     untrack(() => {
       ui.linkedMessage = null;
-      if (sid && !msgParam && ui.pendingScrollOrdinal === LAST_MESSAGE && ui.pendingScrollSession === sid) {
+      if (
+        sid &&
+        !msgParam &&
+        ui.pendingScrollOrdinal === LAST_MESSAGE &&
+        ui.pendingScrollSession === sid
+      ) {
         // The link was dropped before it resolved, so cancel the pending jump.
         ui.clearScrollState();
       }
@@ -715,10 +691,7 @@
         return;
       }
       if (activeId) {
-        const nextParams = sessionRouteParamsForFilters(
-          filterParams,
-          router.params,
-        );
+        const nextParams = sessionRouteParamsForFilters(filterParams, router.params);
         if (activeId === currentUrlSessionId) {
           if (
             lastDetailFilterParamsSignature !== null &&
@@ -726,7 +699,7 @@
             !filterParamsEqual(router.params, nextParams)
           ) {
             clearYokeForClearedSessionDates(nextParams);
-            router.replaceParams(nextParams);
+            router.replaceParams(replaceSessionFilterParams(router.params, nextParams));
           }
           lastDetailFilterParamsSignature = filterParamsSignature;
           return;
@@ -743,14 +716,8 @@
           lastDetailFilterParamsSignature !== null &&
           lastDetailFilterParamsSignature !== filterParamsSignature;
         const nextParams = filterChangedOnDetail
-          ? sessionRouteParamsForFilters(
-              filterParams,
-              router.params,
-            )
-          : sessionRouteParamsForDetailExit(
-              filterParams,
-              router.params,
-            );
+          ? sessionRouteParamsForFilters(filterParams, router.params)
+          : sessionRouteParamsForDetailExit(filterParams, router.params);
         clearYokeForClearedSessionDates(nextParams);
         router.navigateFromSession(nextParams);
         lastDetailFilterParamsSignature = null;
@@ -767,10 +734,7 @@
     const route = router.route;
     const rootLanding = router.isRootPath && !hasFilterParams(router.params);
     const sessionFilterParams = sessionFilterRouteParams();
-    const newParams = sessionRouteParamsForFilters(
-      sessionFilterParams,
-      router.params,
-    );
+    const newParams = sessionRouteParamsForFilters(sessionFilterParams, router.params);
     untrack(() => {
       if (route !== "sessions") return;
       if (router.sessionId) return;
@@ -792,6 +756,7 @@
 
   function showAbout() {
     if (ui.activeModal === "resync" && sync.syncing) return;
+    if (ui.publishPending) return;
     ui.activeModal = "about";
   }
 
@@ -830,10 +795,11 @@
       sync.unwatchSession();
     };
   });
-
 </script>
 
-<svelte:head><title>{title}</title></svelte:head>
+<svelte:head>
+  <title>{title}</title>
+</svelte:head>
 
 <FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
 
@@ -844,139 +810,142 @@
     </div>
   </div>
 {:else}
+  <AppHeader />
 
-<AppHeader />
+  {#if
+    router.route === "usage" ||
+    router.route === "token-usage" ||
+    router.route === "activity" ||
+    router.route === "recall" ||
+    router.route === "quality" ||
+    router.route === "friction" ||
+    router.route === "pinned" ||
+    router.route === "trash" ||
+    router.route === "recent-edits"
+  }
+    <div class="page-scroll-host" bind:this={pageScrollHost}>
+      {#if router.route === "usage" || router.route === "token-usage"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <UsagePage />
+        </div>
+      {:else if router.route === "activity"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <ActivityPage />
+        </div>
+      {:else if router.route === "recall"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <RecallPage />
+        </div>
+      {:else if router.route === "quality"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <QualityPage />
+        </div>
+      {:else if router.route === "friction"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <FrictionPage />
+        </div>
+      {:else if router.route === "pinned"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <PinnedPage />
+        </div>
+      {:else if router.route === "trash"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <TrashPage />
+        </div>
+      {:else if router.route === "recent-edits"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <RecentEditsPage />
+        </div>
+      {/if}
+    </div>
+  {:else if router.route === "data"}
+    <div class="fixed-page-host">
+      <DataPage />
+    </div>
+  {:else if router.route === "settings"}
+    <div class="fixed-page-host settings-page-host">
+      <SettingsPage />
+    </div>
+  {:else}
+    <ThreeColumnLayout>
+      {#snippet sidebar()}
+        <SessionList />
+      {/snippet}
 
-{#if router.route === "usage" || router.route === "token-usage" || router.route === "activity" || router.route === "recall" || router.route === "quality" || router.route === "friction" || router.route === "pinned" || router.route === "trash" || router.route === "recent-edits"}
-  <div class="page-scroll-host" bind:this={pageScrollHost}>
-    {#if router.route === "usage" || router.route === "token-usage"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <UsagePage />
-      </div>
-    {:else if router.route === "activity"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <ActivityPage />
-      </div>
-    {:else if router.route === "recall"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <RecallPage />
-      </div>
-    {:else if router.route === "quality"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <QualityPage />
-      </div>
-    {:else if router.route === "friction"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <FrictionPage />
-      </div>
-    {:else if router.route === "pinned"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <PinnedPage />
-      </div>
-    {:else if router.route === "trash"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <TrashPage />
-      </div>
-    {:else if router.route === "recent-edits"}
-      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
-        <RecentEditsPage />
-      </div>
-    {/if}
-  </div>
-{:else if router.route === "data"}
-  <div class="fixed-page-host">
-    <DataPage />
-  </div>
-{:else if router.route === "settings"}
-  <div class="fixed-page-host settings-page-host">
-    <SettingsPage />
-  </div>
-{:else}
-  <ThreeColumnLayout>
-    {#snippet sidebar()}
-      <SessionList />
-    {/snippet}
-
-    {#snippet content()}
-      {#if sessions.activeSessionId}
-        {@const session = sessions.activeSession}
-        <SessionBreadcrumb
-          session={session}
-          onBack={() => sessions.deselectSession()}
-        />
-        {#if !remoteLiveAllowed && sync.serverVersion}
-          <StateNotice
-            class="session-live-notice"
-            role="status"
-            description={m.settings_remote_live_updates_unavailable({
-              apiVersion: String(sync.serverVersion.api_version),
-              requiredVersion: String(LIVE_SESSION_API_VERSION),
-            })}
+      {#snippet content()}
+        {#if sessions.activeSessionId}
+          {@const session = sessions.activeSession}
+          <SessionBreadcrumb {session} onBack={() => sessions.deselectSession()} />
+          {#if !remoteLiveAllowed && sync.serverVersion}
+            <StateNotice
+              class="session-live-notice"
+              role="status"
+              description={m.settings_remote_live_updates_unavailable({
+                apiVersion: String(sync.serverVersion.api_version),
+                requiredVersion: String(LIVE_SESSION_API_VERSION),
+              })}
+            />
+          {/if}
+          <MessageList bind:this={messageListRef} />
+        {:else if sessions.archiveEmpty}
+          <EmptyArchivePanel />
+        {:else}
+          <AnalyticsPage
+            suppressSessionDateRestore={rootDetailDateRestoreSuppressed}
+            suppressSessionDateRefresh={rootResetPending}
+            onSessionDateRestoreSuppressed={
+              rootDetailExitDateRestorePending ? clearRootDetailDateRestoreSuppressed : undefined
+            }
           />
         {/if}
-        <MessageList bind:this={messageListRef} />
-      {:else if sessions.archiveEmpty}
-        <EmptyArchivePanel />
-      {:else}
-        <AnalyticsPage
-          suppressSessionDateRestore={rootDetailDateRestoreSuppressed}
-          suppressSessionDateRefresh={rootResetPending}
-          onSessionDateRestoreSuppressed={
-            rootDetailExitDateRestorePending
-              ? clearRootDetailDateRestoreSuppressed
-              : undefined
-          }
-        />
-      {/if}
-    {/snippet}
+      {/snippet}
 
-    {#snippet vitals()}
-      {#if sessions.activeSessionId}
-        <SessionVitals
-          sessionId={sessions.activeSessionId}
-          session={sessions.activeSession}
-          onFilterLabel={(label) => sessions.addLabelFilter(label)}
-        />
-      {/if}
-    {/snippet}
-  </ThreeColumnLayout>
-{/if}
+      {#snippet vitals()}
+        {#if sessions.activeSessionId}
+          <SessionVitals
+            sessionId={sessions.activeSessionId}
+            session={sessions.activeSession}
+            onFilterLabel={(label) => sessions.addLabelFilter(label)}
+          />
+        {/if}
+      {/snippet}
+    </ThreeColumnLayout>
+  {/if}
 
-<StatusBar />
-<PerfDebugPanel />
+  <StatusBar />
+  <PerfDebugPanel />
 
-{#if ui.activeModal === "about"}
-  <AboutModal />
-{/if}
+  {#if ui.activeModal === "about"}
+    <AboutModal />
+  {/if}
 
-{#if ui.activeModal === "commandPalette"}
-  <CommandPalette />
-{/if}
+  {#if ui.activeModal === "commandPalette"}
+    <CommandPalette />
+  {/if}
 
-{#if ui.activeModal === "goToSession"}
-  <GoToSessionModal />
-{/if}
+  {#if ui.activeModal === "goToSession"}
+    <GoToSessionModal />
+  {/if}
 
-{#if ui.activeModal === "shortcuts"}
-  <ShortcutsModal />
-{/if}
+  {#if ui.activeModal === "shortcuts"}
+    <ShortcutsModal />
+  {/if}
 
-{#if ui.activeModal === "publish"}
-  <PublishModal />
-{/if}
+  {#if ui.activeModal === "publish"}
+    <PublishModal />
+  {/if}
 
-{#if ui.activeModal === "resync"}
-  <ResyncModal />
-{/if}
+  {#if ui.activeModal === "resync"}
+    <ResyncModal />
+  {/if}
 
-{#if ui.activeModal === "update"}
-  <UpdateModal />
-{/if}
+  {#if ui.activeModal === "update"}
+    <UpdateModal />
+  {/if}
 
-{#if ui.activeModal === "confirmDelete"}
-  <ConfirmDeleteModal />
-{/if}
-
+  {#if ui.activeModal === "confirmDelete"}
+    <ConfirmDeleteModal />
+  {/if}
 {/if}
 
 {#if sessions.recentlyDeleted.length > 0}

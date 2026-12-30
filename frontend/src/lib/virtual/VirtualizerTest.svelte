@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createVirtualizer, createWindowVirtualizer } from './createVirtualizer.svelte.js';
+  import { createVirtualizer, createWindowVirtualizer } from "./createVirtualizer.svelte.js";
 
   // The options tests vary. The window virtualizer always scrolls the window,
   // so it ignores getScrollElement.
@@ -12,7 +12,7 @@
   }
 
   interface Props {
-    type: 'element' | 'window';
+    type: "element" | "window";
     options: HarnessOptions;
     onInstanceChange: (inst: unknown) => void;
   }
@@ -32,16 +32,17 @@
   // Test scaffolding: type is selected once at mount; tests that need
   // to switch type remount the component.
   // svelte-ignore state_referenced_locally
-  const virtualizer = type === 'window'
-    ? createWindowVirtualizer(() => {
-        const { getScrollElement: _elementOnly, ...windowOptions } = currentOptions;
-        return { estimateSize: () => 0, ...windowOptions };
-      })
-    : createVirtualizer(() => ({
-        getScrollElement: () => null,
-        estimateSize: () => 0,
-        ...currentOptions,
-      }));
+  const virtualizer =
+    type === "window"
+      ? createWindowVirtualizer(() => {
+          const { getScrollElement: _elementOnly, ...windowOptions } = currentOptions;
+          return { estimateSize: () => 0, ...windowOptions };
+        })
+      : createVirtualizer(() => ({
+          getScrollElement: () => null,
+          estimateSize: () => 0,
+          ...currentOptions,
+        }));
 
   $effect(() => {
     onInstanceChange(virtualizer.instance);

@@ -21,6 +21,10 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(marker, []byte("invoked"), 0o600)
 		os.Exit(0)
 	}
+	if role := os.Getenv(fakeAgentRoleEnv); role != "" {
+		runFakeAgent(role)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -218,5 +222,5 @@ func TestGenerateStreamWithOptions_EndpointUnsetUsesCLI(t *testing.T) {
 		Agents: map[string]AgentConfig{"claude": {Binary: "missing-cli-for-endpoint-unset-test"}},
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "start claude")
+	assert.Contains(t, err.Error(), "claude CLI not found")
 }

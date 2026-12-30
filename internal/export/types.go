@@ -49,6 +49,7 @@ type ModelPricingProvenance struct {
 }
 
 type EffectiveModelRate struct {
+	StandardRateEstimate  bool        `json:"standard_rate_estimate,omitempty,omitzero"`
 	PricedModel           string      `json:"priced_model"`
 	MatchedPattern        *string     `json:"matched_pattern"`
 	InputCostPerMTok      money.Money `json:"input_cost_per_mtok"`
@@ -161,6 +162,7 @@ type ProjectReference struct {
 	Worktree              WorktreeReference `json:"worktree"`
 	Checkout              CheckoutReference `json:"checkout"`
 	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
+	Shell                 bool              `json:"shell,omitzero"`
 	ReadOnly              bool              `json:"read_only,omitzero"`
 	// PathExact marks a touch whose folder key keeps the folder's exact
 	// spelling, so reports can count it under its local repository.

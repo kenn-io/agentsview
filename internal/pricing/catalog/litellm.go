@@ -174,9 +174,38 @@ func ParseLiteLLMPricing(
 	return prices, nil
 }
 
+func claudeFastMultiplier(raw jsontext.Value) (int64, bool) {
+	var entry struct {
+		Fast jsontext.Value `json:"fast"`
+	}
+	if json.Unmarshal(raw, &entry) != nil || entry.Fast.Kind() != '0' {
+		return 0, false
+	}
+	multiplier, err := money.ParseScaledDecimal(string(entry.Fast), 6)
+	return multiplier, err == nil && multiplier > 0
+}
+
 func parsePriorityPricing(model string, fields map[string]jsontext.Value, p ModelPricing) (ModelPricing, bool, error) {
 	var provider string
 	openAI := json.Unmarshal(fields["litellm_provider"], &provider) == nil && provider == "openai"
+	if provider == "anthropic" {
+		multiplier, ok := claudeFastMultiplier(fields["provider_specific_entry"])
+		if !ok {
+			return ModelPricing{}, false, nil
+		}
+		p.ModelPattern = PriorityPattern(model)
+		p.Bands = slices.Clone(p.Bands)
+		if err := money.ScaleRates(multiplier, 1_000_000, &p.InputPerMTok, &p.OutputPerMTok, &p.CacheCreationPerMTok, &p.CacheCreation1hPerMTok, &p.CacheReadPerMTok); err != nil {
+			return ModelPricing{}, false, err
+		}
+		for i := range p.Bands {
+			b := &p.Bands[i]
+			if err := money.ScaleRates(multiplier, 1_000_000, &b.InputPerMTok, &b.OutputPerMTok, &b.CacheCreationPerMTok, &b.CacheCreation1hPerMTok, &b.CacheReadPerMTok); err != nil {
+				return ModelPricing{}, false, err
+			}
+		}
+		return p, true, nil
+	}
 	if !openAI {
 		return ModelPricing{}, false, nil
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
@@ -35,7 +36,7 @@ func TestTopSessionsWinnerMetadata(t *testing.T) {
 	runPreparedUsageRefresh(t, store)
 	// Exercise COALESCE's read contract for a stored empty display name.
 	execPreparedUsage(t, store, `INSERT INTO sessions SELECT * REPLACE (toNullable('') AS display_name, push_version + 1 AS push_version) FROM sessions WHERE id = 'metadata-1'`)
-	filter := db.UsageFilter{Timezone: "UTC", Project: "metadata"}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Project: "metadata"}
 	_, before := usageQueryCounts(t, store)
 	for _, limit := range []int{1, 3, 1} {
 		got, err := store.GetTopSessionsByCost(t.Context(), filter, limit)
@@ -56,8 +57,8 @@ func TestTopSessionsWinnerMetadata(t *testing.T) {
    AND position(query, 'FROM sessions s') > 0
    AND position(query, 'FROM usage_top_sessions') > 0`).Scan(&returned))
 	assert.EqualValues(t, 5, returned, "metadata reads return only each request's winners")
-	filter.TopSessionsSort = db.TopSessionsSortTokens
-	filter.TopSessionsTokenTypes = db.UsageTokenTypeCacheRead
+	filter.TopSessionsSort = usagedb.TopSessionsSortTokens
+	filter.TopSessionsTokenTypes = usagedb.UsageTokenTypeCacheRead
 	got, err := store.GetTopSessionsByCost(t.Context(), filter, 2)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
@@ -105,7 +106,7 @@ func TestTopSessionsGroupedMetadata(t *testing.T) {
 	require.NoError(t, otherSync.EnsureSchema(t.Context()))
 	pushPreparedUsage(t, otherSync)
 	runPreparedUsageRefresh(t, store)
-	filter := db.UsageFilter{Timezone: "UTC", Agent: "hermes", Project: "group-metadata,other-group-project", TopSessionsByGroup: true}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Agent: "hermes", Project: "group-metadata,other-group-project", TopSessionsByGroup: true}
 	got, err := store.GetTopSessionsByCost(t.Context(), filter, 1)
 	require.NoError(t, err)
 	require.Len(t, got, 2)

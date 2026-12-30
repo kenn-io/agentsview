@@ -11,7 +11,12 @@ import {
 import DOMPurify from "dompurify";
 import { LRUCache } from "./cache.js";
 import { replaceFileLinks } from "./file-links.js";
-import { escapeHtml as escapeHTML } from "@kenn-io/kit-ui";
+import {
+  applyMarkdownAlerts,
+  escapeHtml as escapeHTML,
+  markdownAlertRenderer,
+} from "@kenn-io/kit-ui";
+import { m } from "../i18n/index.js";
 import { AssetsService } from "../api/generated/index.js";
 import { isNotFoundError } from "../api/runtime.js";
 import { IMAGE_UNAVAILABLE } from "./messages.js";
@@ -765,6 +770,25 @@ function unknownXmlHtmlBoundary() {
   };
 }
 
+// Getters read each title when it renders, after the saved language is set.
+const ALERT_LABELS = {
+  get note() {
+    return m.markdown_alert_note();
+  },
+  get tip() {
+    return m.markdown_alert_tip();
+  },
+  get important() {
+    return m.markdown_alert_important();
+  },
+  get warning() {
+    return m.markdown_alert_warning();
+  },
+  get caution() {
+    return m.markdown_alert_caution();
+  },
+};
+
 function createParser(renderUnknownXmlBlocksAsPreformatted: boolean): Marked {
   const instance = new Marked({
     gfm: true,
@@ -772,6 +796,7 @@ function createParser(renderUnknownXmlBlocksAsPreformatted: boolean): Marked {
   });
 
   instance.use({
+    renderer: markdownAlertRenderer(ALERT_LABELS),
     extensions: [
       ...(renderUnknownXmlBlocksAsPreformatted ? [unknownXmlBlockExtension()] : []),
       bashWrapperExtension("bashInput", "bash-input", "!", "shell"),
@@ -1024,7 +1049,10 @@ function escapeCustomXmlTags(text: string, markdownParser: Marked): MarkdownToke
 
 export interface MarkdownRenderOptions {
   renderUnknownXmlBlocksAsPreformatted?: boolean;
-  /** Show links that name files as plain code instead of links. */
+  /**
+   * Show links that name files as plain code instead of links, and GitHub alert
+   * quotes such as `> [!NOTE]` as callouts.
+   */
   fileLinksAsText?: boolean;
 }
 
@@ -1050,6 +1078,7 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const resolvedText = resolveAssetURLs(text);
   const markdownParser = renderUnknownXmlBlocksAsPreformatted ? preformattedParser : parser;
   const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
+  if (fileLinksAsText) applyMarkdownAlerts(resolved);
   const html = markdownParser.parser(resolved) as string;
   const safe = DOMPurify.sanitize(fileLinksAsText ? showFileLinksAsText(html) : html);
 

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-29
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -53,6 +53,11 @@ The latest release is
 
 **New features**
 
+- Browse and search Pi Roam sessions, including thinking and tool calls, with
+  subagent runs as child sessions and token use and cost for the agents' replies.
+  Session names and folders are not shown yet: each session appears under its
+  first message, in the `pi_roam` project. See
+  [Configuration](/docs/configuration/#session-discovery).
 - `agentsview session search --operation read|write` searches only calls
   that read or wrote files. With `--json`, each match includes its tool name,
   file path, and outcome. HTTP and MCP search take the same filter.
@@ -140,9 +145,34 @@ The latest release is
   the first 30 results via **Show more results**, `diff` code fences highlight
   removed and added lines with inline word diffs, and Friction Log digests list
   sessions skipped by the review budget (API 70+).
+- Rovo CLI sessions now appear beside your other agents, with tool calls and
+  results, compaction summaries, and per-reply token usage. AgentsView reads
+  `~/.rovo/sessions/` and the older Rovo Dev CLI folder `~/.rovodev/sessions/`,
+  and shows a session copied into both once. See
+  [Rovo CLI](/docs/configuration/#session-discovery).
 
 **Bug fixes**
 
+- The Friction Log now reviews your longest sessions. It skips a session only
+  above 100,000 message, tool-call, and result-event rows or 128 MiB of text, up
+  from 2,000 rows or 4 MiB. After the upgrade, AgentsView reviews every session
+  again once in the background, including the ones it skipped before.
+- Keep saved chats, pins, stars, and names while a transcript holds no messages.
+  New messages Claude or Codex later write to that file can replace the saved
+  ones. Factory, CodeBuddy, Grok, Junie, Tau, and the Hermes and Augure Desktop
+  databases still follow their own rules.
+- Hosted raw upload no longer recopies unchanged Goose, Crush, or other
+  SQLite-backed databases every two seconds while the agent is closed.
+- Claude fast mode requests now cost what fast mode charges, including in
+  sessions already in your archive. If a model has no fast price, the daily
+  report names it and uses its standard price.
+- `agentsview session prune` now skips and names chats whose own transcript file
+  changed since the last sync, such as one you resumed, and keeps their parent
+  and subagent sessions. With `--id`, a changed chat stops the prune with an
+  error. For chats split across several files, prune checks only the main file.
+  Run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full` before retrying
+  skipped chats or pruning chats split across files or stored in a shared file
+  or database. See [`session prune`](/docs/commands/#agentsview-prune).
 - AgentsView Desktop remembers your remote server or your choice to disconnect
   when the local server restarts on another port, preventing silent switches
   back to the local archive. It also keeps your theme, high contrast, sidebar

@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Button, Checkbox, IconButton, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Checkbox,
+    IconButton,
+    SegmentedControl,
+    TextInput,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
   import { tick } from "svelte";
   import { XIcon } from "../../icons.js";
   import { isRemoteConnection } from "../../api/runtime.js";
@@ -54,7 +61,10 @@
    */
   function normalizeCategory(value: string): string {
     const v = value.trim();
-    return CATEGORIES.find((c) => c.value.toLowerCase() === v.toLowerCase())?.value ?? v.slice(0, 1).toUpperCase() + v.slice(1).toLowerCase();
+    return (
+      CATEGORIES.find((c) => c.value.toLowerCase() === v.toLowerCase())?.value ??
+      v.slice(0, 1).toUpperCase() + v.slice(1).toLowerCase()
+    );
   }
 
   const saved: Draft = $derived({
@@ -193,142 +203,158 @@
 
 <div class="privacy-storage">
   {#if settings.archiveContent !== null}
-  <section class="subsection" aria-labelledby="privacy-stored-content">
-    <h4 class="subsection-title" id="privacy-stored-content">{m.settings_privacy_stored_title()}</h4>
-    <div class="setting-row option-row">
-      <span class="setting-label">{m.settings_privacy_content_label()}</span>
-      <div class="control-stack">
-        <SegmentedControl
-          options={CONTENT_OPTIONS}
-          value={shown.content}
-          ariaLabel={m.settings_privacy_content_label()}
-          disabled={busy}
-          onchange={(value) => {
-            if (value === "full" || value === "transcripts" || value === "usage") edit({ content: value });
-          }}
-        />
-        <p class="setting-hint">
-          {shown.content === "full"
-            ? m.settings_privacy_content_full_hint()
-            : shown.content === "transcripts"
-              ? m.settings_privacy_content_transcripts_hint()
-              : m.settings_privacy_content_usage_hint()}
-        </p>
-      </div>
-    </div>
-    <div class="setting-row">
-      <span class="setting-label" id="privacy-blocked-label">{m.settings_privacy_blocked_label()}</span>
-      <div class="control-stack">
-        <div class="category-grid" role="group" aria-labelledby="privacy-blocked-label">
-          {#each CATEGORIES as category (category.value)}
-            <Checkbox
-              class={category.value === "Tool" || category.value === "Other" ? "category-wide" : undefined}
-              label={category.label}
-              checked={shown.blocked.includes(category.value)}
-              disabled={busy || !toolResultsStored}
-              onchange={(checked) => toggleCategory(category.value, checked)}
-            />
-          {/each}
+    <section class="subsection" aria-labelledby="privacy-stored-content">
+      <h4 class="subsection-title" id="privacy-stored-content">
+        {m.settings_privacy_stored_title()}
+      </h4>
+      <div class="setting-row option-row">
+        <span class="setting-label">{m.settings_privacy_content_label()}</span>
+        <div class="control-stack">
+          <SegmentedControl
+            options={CONTENT_OPTIONS}
+            value={shown.content}
+            ariaLabel={m.settings_privacy_content_label()}
+            disabled={busy}
+            onchange={(value) => {
+              if (value === "full" || value === "transcripts" || value === "usage")
+                edit({ content: value });
+            }}
+          />
+          <p class="setting-hint">
+            {shown.content === "full"
+              ? m.settings_privacy_content_full_hint()
+              : shown.content === "transcripts"
+                ? m.settings_privacy_content_transcripts_hint()
+                : m.settings_privacy_content_usage_hint()}
+          </p>
         </div>
-        <p class="setting-hint">
-          {toolResultsStored
-            ? m.settings_privacy_blocked_full_hint()
-            : m.settings_privacy_blocked_disabled_hint()}
-        </p>
-        <p class="setting-hint">{m.settings_privacy_upload_hint()}</p>
       </div>
-    </div>
-  </section>
+      <div class="setting-row">
+        <span class="setting-label" id="privacy-blocked-label">
+          {m.settings_privacy_blocked_label()}
+        </span>
+        <div class="control-stack">
+          <div class="category-grid" role="group" aria-labelledby="privacy-blocked-label">
+            {#each CATEGORIES as category (category.value)}
+              <Checkbox
+                class={
+                  category.value === "Tool" || category.value === "Other"
+                    ? "category-wide"
+                    : undefined
+                }
+                label={category.label}
+                checked={shown.blocked.includes(category.value)}
+                disabled={busy || !toolResultsStored}
+                onchange={(checked) => toggleCategory(category.value, checked)}
+              />
+            {/each}
+          </div>
+          <p class="setting-hint">
+            {toolResultsStored
+              ? m.settings_privacy_blocked_full_hint()
+              : m.settings_privacy_blocked_disabled_hint()}
+          </p>
+          <p class="setting-hint">{m.settings_privacy_upload_hint()}</p>
+        </div>
+      </div>
+    </section>
 
-  <section class="subsection" aria-labelledby="privacy-projects">
-    <h4 class="subsection-title" id="privacy-projects">{m.settings_privacy_projects_title()}</h4>
-    <div class="setting-row option-row">
-      <span class="setting-label">{m.settings_privacy_collect_label()}</span>
-      <div class="control-stack">
-        <SegmentedControl
-          options={FOLDER_MODES}
-          value={shown.mode}
-          ariaLabel={m.settings_privacy_collect_label()}
-          disabled={busy}
-          onchange={(value) => {
-            if (value === "all" || value === "chosen") edit({ mode: value });
-          }}
-        />
-        {#if shown.mode === "chosen"}
-          {#key revision}
-            {#each shown.folders as folder, index (index)}
-              <div class="folder-row">
+    <section class="subsection" aria-labelledby="privacy-projects">
+      <h4 class="subsection-title" id="privacy-projects">{m.settings_privacy_projects_title()}</h4>
+      <div class="setting-row option-row">
+        <span class="setting-label">{m.settings_privacy_collect_label()}</span>
+        <div class="control-stack">
+          <SegmentedControl
+            options={FOLDER_MODES}
+            value={shown.mode}
+            ariaLabel={m.settings_privacy_collect_label()}
+            disabled={busy}
+            onchange={(value) => {
+              if (value === "all" || value === "chosen") edit({ mode: value });
+            }}
+          />
+          {#if shown.mode === "chosen"}
+            {#key revision}
+              {#each shown.folders as folder, index (index)}
+                <div class="folder-row">
+                  <TextInput
+                    size="md"
+                    block
+                    disabled={busy}
+                    ariaLabel={m.settings_privacy_folder_aria({ folder })}
+                    value={folder}
+                    oninput={(value) => setFolder(index, value)}
+                  />
+                  <IconButton
+                    size="sm"
+                    disabled={busy}
+                    ariaLabel={m.settings_privacy_folder_remove_aria({ folder })}
+                    onclick={() => removeFolder(index)}
+                  >
+                    <XIcon size="12" strokeWidth="2" aria-hidden="true" />
+                  </IconButton>
+                </div>
+              {/each}
+              <div class="folder-row folder-add">
                 <TextInput
                   size="md"
                   block
                   disabled={busy}
-                  ariaLabel={m.settings_privacy_folder_aria({ folder })}
-                  value={folder}
-                  oninput={(value) => setFolder(index, value)}
+                  autofocus={focusAdd}
+                  invalid={missingFolders}
+                  ariaDescribedby={missingFolders ? "privacy-folders-error" : undefined}
+                  placeholder="~/code/project"
+                  ariaLabel={m.settings_privacy_folder_new_aria()}
+                  value={shown.newFolder}
+                  oninput={(value) => edit({ newFolder: value })}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" && !isComposingKey(e)) void addFolder();
+                  }}
                 />
-                <IconButton
-                  size="sm"
-                  disabled={busy}
-                  ariaLabel={m.settings_privacy_folder_remove_aria({ folder })}
-                  onclick={() => removeFolder(index)}
-                >
-                  <XIcon size="12" strokeWidth="2" aria-hidden="true" />
-                </IconButton>
+                <Button disabled={busy || !shown.newFolder.trim()} onclick={() => void addFolder()}>
+                  {m.settings_privacy_folder_add()}
+                </Button>
               </div>
-            {/each}
-            <div class="folder-row folder-add">
-              <TextInput
-                size="md"
-                block
-                disabled={busy}
-                autofocus={focusAdd}
-                invalid={missingFolders}
-                ariaDescribedby={missingFolders ? "privacy-folders-error" : undefined}
-                placeholder="~/code/project"
-                ariaLabel={m.settings_privacy_folder_new_aria()}
-                value={shown.newFolder}
-                oninput={(value) => edit({ newFolder: value })}
-                onkeydown={(e) => {
-                  if (e.key === "Enter") void addFolder();
-                }}
-              />
-              <Button disabled={busy || !shown.newFolder.trim()} onclick={() => void addFolder()}>
-                {m.settings_privacy_folder_add()}
-              </Button>
-            </div>
-          {/key}
-          {#if missingFolders}
-            <p class="setting-error" id="privacy-folders-error">{m.settings_privacy_folders_required()}</p>
+            {/key}
+            {#if missingFolders}
+              <p class="setting-error" id="privacy-folders-error">
+                {m.settings_privacy_folders_required()}
+              </p>
+            {/if}
+            <p class="setting-hint">{m.settings_privacy_collect_hint()}</p>
           {/if}
-          <p class="setting-hint">{m.settings_privacy_collect_hint()}</p>
-        {/if}
+        </div>
       </div>
-    </div>
-  </section>
-
-  {#if draft}
-    <section class="pending" aria-labelledby="privacy-pending">
-      <h4 class="subsection-title" id="privacy-pending">{m.settings_privacy_pending_title()}</h4>
-      {#if notes.length > 0}
-        <ul class="pending-notes">
-          {#each notes as note (note)}
-            <li>{note}</li>
-          {/each}
-        </ul>
-      {/if}
-      <div class="pending-actions">
-        <Button tone="info" surface="solid" disabled={busy || missingFolders} onclick={() => void save()}>
-          {settings.saving ? m.settings_privacy_saving() : m.settings_privacy_save()}
-        </Button>
-        <Button disabled={settings.saving} onclick={discard}>
-          {m.settings_privacy_discard()}
-        </Button>
-      </div>
-      {#if error}
-        <p class="setting-error" role="alert">{error}</p>
-      {/if}
     </section>
-  {/if}
+
+    {#if draft}
+      <section class="pending" aria-labelledby="privacy-pending">
+        <h4 class="subsection-title" id="privacy-pending">{m.settings_privacy_pending_title()}</h4>
+        {#if notes.length > 0}
+          <ul class="pending-notes">
+            {#each notes as note (note)}
+              <li>{note}</li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="pending-actions">
+          <Button
+            tone="info"
+            surface="solid"
+            disabled={busy || missingFolders}
+            onclick={() => void save()}
+          >
+            {settings.saving ? m.settings_privacy_saving() : m.settings_privacy_save()}
+          </Button>
+          <Button disabled={settings.saving} onclick={discard}>
+            {m.settings_privacy_discard()}
+          </Button>
+        </div>
+        {#if error}
+          <p class="setting-error" role="alert">{error}</p>
+        {/if}
+      </section>
+    {/if}
   {/if}
 
   {#if settings.restartRequired}

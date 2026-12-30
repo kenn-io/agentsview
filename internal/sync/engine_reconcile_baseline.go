@@ -26,6 +26,15 @@ type machineSessionSource struct {
 	Source  db.SessionSourcePath
 }
 
+// addFailedPath keeps a failed or vanished file's stored baseline out of the
+// page's replacement.
+func (tracker *reconciliationBaselineTracker) addFailedPath(path string) {
+	if tracker.failedPaths == nil {
+		tracker.failedPaths = make(map[string]struct{})
+	}
+	tracker.failedPaths[path] = struct{}{}
+}
+
 func matchingBaselineOwnerships(
 	sources []machineSessionSource,
 	ownerships map[db.SessionSourceOwnership]struct{},
@@ -219,13 +228,13 @@ func (e *Engine) revokeRejectedReconciliationBaselines(
 		rejectedSources = append(rejectedSources, source.Source)
 	}
 	var sourceErr error
-	if err := e.db.RemoveSessionSourceBaselines(
+	if err := e.writer.DB.RemoveSessionSourceBaselines(
 		cleanupCtx, rejectedSources,
 	); err != nil {
 		sourceErr = fmt.Errorf("revoke rejected source baselines: %w", err)
 	}
 	var ownershipErr error
-	if err := e.db.RemoveSessionSourceOwnershipBaselines(
+	if err := e.writer.DB.RemoveSessionSourceOwnershipBaselines(
 		cleanupCtx, ownerships,
 	); err != nil {
 		ownershipErr = fmt.Errorf(
@@ -233,4 +242,22 @@ func (e *Engine) revokeRejectedReconciliationBaselines(
 		)
 	}
 	return errors.Join(sourceErr, ownershipErr)
+}
+
+func (e *Engine) cacheClaudeRowlessFreshness(
+	ctx context.Context, job FileResult,
+) bool {
+	if job.ClaudeRowlessFreshnessKey == "" || job.Mtime == 0 ||
+		job.NoCacheSkip {
+		return false
+	}
+	if !e.files.ClaudeSourceHasOnlyPreservedStaleForks(
+		ctx, e.writer.EffectiveSourcePath(job.Path),
+	) {
+		return false
+	}
+	e.writer.CacheSkip(
+		job.ClaudeRowlessFreshnessKey, job.Mtime, job.SourceFingerprint,
+	)
+	return true
 }

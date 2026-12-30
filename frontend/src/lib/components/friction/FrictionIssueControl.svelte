@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, TextInput } from "@kenn-io/kit-ui";
+  import { Button, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import type { FrictionFilingItem, FrictionIssueItem } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
   import { friction } from "../../stores/friction.svelte.js";
@@ -17,7 +17,14 @@
     autoFile?: boolean;
   }
 
-  let { fingerprint, kind, issue = null, filing = null, canFile, autoFile = false }: Props = $props();
+  let {
+    fingerprint,
+    kind,
+    issue = null,
+    filing = null,
+    canFile,
+    autoFile = false,
+  }: Props = $props();
 
   let linking = $state(false);
   let ref = $state("");
@@ -92,8 +99,12 @@
         ariaLabel={m.friction_issue_link_label()}
         autofocus
         onkeydown={(event) => {
+          if (isComposingKey(event)) return;
           if (event.key === "Enter") void link();
-          if (event.key === "Escape") cancel();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            cancel();
+          }
         }}
       />
       <Button size="sm" label={m.friction_issue_link_submit()} {busy} onclick={() => void link()} />

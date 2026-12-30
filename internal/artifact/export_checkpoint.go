@@ -10,7 +10,7 @@ import (
 	"io"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
 type artifactCheckpointSequenceDB interface {
@@ -35,7 +35,7 @@ func openStoreEntryIterator(
 func statRecordedCheckpoint(
 	ctx context.Context,
 	store ArtifactStore,
-	head db.ArtifactCheckpointHead,
+	head artifactdb.ArtifactCheckpointHead,
 ) (bool, error) {
 	ref, err := NewRef(head.Origin, KindCheckpoints,
 		fmt.Sprintf("cp-%010d.json", head.Sequence))
@@ -60,17 +60,17 @@ func latestValidCheckpointHead(
 	ctx context.Context,
 	store ArtifactStore,
 	origin string,
-) (_ db.ArtifactCheckpointHead, _ bool, retErr error) {
-	var head db.ArtifactCheckpointHead
+) (_ artifactdb.ArtifactCheckpointHead, _ bool, retErr error) {
+	var head artifactdb.ArtifactCheckpointHead
 	iterator, err := openStoreEntryIterator(ctx, store, origin, KindCheckpoints)
 	if err != nil {
-		return db.ArtifactCheckpointHead{}, false, fmt.Errorf("listing artifact checkpoints: %w", err)
+		return artifactdb.ArtifactCheckpointHead{}, false, fmt.Errorf("listing artifact checkpoints: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, iterator.Close()) }()
 	for {
 		entries, nextErr := iterator.Next(ctx, checkpointFloorPageSize)
 		if nextErr != nil && !errors.Is(nextErr, io.EOF) {
-			return db.ArtifactCheckpointHead{}, false, fmt.Errorf("listing artifact checkpoints: %w", nextErr)
+			return artifactdb.ArtifactCheckpointHead{}, false, fmt.Errorf("listing artifact checkpoints: %w", nextErr)
 		}
 		for _, entry := range entries {
 			sequence, err := checkpointSequence(entry.Ref.Name)
@@ -81,7 +81,7 @@ func latestValidCheckpointHead(
 				ctx, store, origin, entry,
 			)
 			if err != nil {
-				return db.ArtifactCheckpointHead{}, false, err
+				return artifactdb.ArtifactCheckpointHead{}, false, err
 			}
 			if valid {
 				head = candidate
@@ -99,16 +99,16 @@ func decodeCheckpointCandidate(
 	store ArtifactStore,
 	origin string,
 	entry Entry,
-) (db.ArtifactCheckpointHead, bool, error) {
+) (artifactdb.ArtifactCheckpointHead, bool, error) {
 	if entry.Identity.Size > checkpointDecodedLimit {
-		return db.ArtifactCheckpointHead{}, false, nil
+		return artifactdb.ArtifactCheckpointHead{}, false, nil
 	}
 	_, reader, err := store.Open(ctx, entry.Ref)
 	if errors.Is(err, ErrArtifactNotFound) || errors.Is(err, ErrArtifactCorrupt) {
-		return db.ArtifactCheckpointHead{}, false, nil
+		return artifactdb.ArtifactCheckpointHead{}, false, nil
 	}
 	if err != nil {
-		return db.ArtifactCheckpointHead{}, false,
+		return artifactdb.ArtifactCheckpointHead{}, false,
 			fmt.Errorf("opening artifact checkpoint: %w", err)
 	}
 	candidate, decodeErr := decodeCanonicalCheckpointHead(
@@ -119,21 +119,21 @@ func decodeCheckpointCandidate(
 	verifyErr := reader.Verify()
 	closeErr := reader.Close()
 	if closeErr != nil && !errors.Is(closeErr, ErrArtifactCorrupt) {
-		return db.ArtifactCheckpointHead{}, false,
+		return artifactdb.ArtifactCheckpointHead{}, false,
 			fmt.Errorf("closing artifact checkpoint: %w", closeErr)
 	}
 	if verifyErr != nil && !errors.Is(verifyErr, ErrArtifactCorrupt) {
-		return db.ArtifactCheckpointHead{}, false,
+		return artifactdb.ArtifactCheckpointHead{}, false,
 			fmt.Errorf("verifying artifact checkpoint: %w", verifyErr)
 	}
 	if verifyErr != nil || closeErr != nil {
-		return db.ArtifactCheckpointHead{}, false, nil //nolint:nilerr // Corrupt checkpoint metadata is ineligible; operational verification errors propagate above.
+		return artifactdb.ArtifactCheckpointHead{}, false, nil //nolint:nilerr // Corrupt checkpoint metadata is ineligible; operational verification errors propagate above.
 	}
 	if errors.Is(decodeErr, errFutureArtifactVersion) {
-		return db.ArtifactCheckpointHead{}, false, decodeErr
+		return artifactdb.ArtifactCheckpointHead{}, false, decodeErr
 	}
 	if decodeErr != nil {
-		return db.ArtifactCheckpointHead{}, false, nil //nolint:nilerr // Corrupt checkpoint metadata is ineligible; operational verification errors propagate above.
+		return artifactdb.ArtifactCheckpointHead{}, false, nil //nolint:nilerr // Corrupt checkpoint metadata is ineligible; operational verification errors propagate above.
 	}
 	return candidate, true, nil
 }
@@ -141,7 +141,7 @@ func decodeCheckpointCandidate(
 func validateRecordedCheckpointFormat(
 	ctx context.Context,
 	store ArtifactStore,
-	head db.ArtifactCheckpointHead,
+	head artifactdb.ArtifactCheckpointHead,
 ) error {
 	if head.CheckpointSize > checkpointDecodedLimit {
 		return fmt.Errorf(
@@ -169,13 +169,13 @@ func decodeCanonicalCheckpointHead(
 	origin string,
 	name string,
 	identity Identity,
-) (db.ArtifactCheckpointHead, error) {
+) (artifactdb.ArtifactCheckpointHead, error) {
 	body, err := io.ReadAll(io.LimitReader(reader, checkpointDecodedLimit+1))
 	if err != nil {
-		return db.ArtifactCheckpointHead{}, err
+		return artifactdb.ArtifactCheckpointHead{}, err
 	}
 	if int64(len(body)) > checkpointDecodedLimit {
-		return db.ArtifactCheckpointHead{}, errors.New("checkpoint exceeds the decode limit")
+		return artifactdb.ArtifactCheckpointHead{}, errors.New("checkpoint exceeds the decode limit")
 	}
 
 	var metadata struct {
@@ -184,69 +184,69 @@ func decodeCanonicalCheckpointHead(
 		Sequence int    `json:"seq"`
 	}
 	if err := json.Unmarshal(body, &metadata); err != nil {
-		return db.ArtifactCheckpointHead{}, err
+		return artifactdb.ArtifactCheckpointHead{}, err
 	}
 	if metadata.Origin == "" {
-		return db.ArtifactCheckpointHead{}, errors.New("checkpoint origin is missing")
+		return artifactdb.ArtifactCheckpointHead{}, errors.New("checkpoint origin is missing")
 	}
 	if metadata.Origin != origin {
-		return db.ArtifactCheckpointHead{}, fmt.Errorf(
+		return artifactdb.ArtifactCheckpointHead{}, fmt.Errorf(
 			"checkpoint origin mismatch for %s: got %q", origin, metadata.Origin,
 		)
 	}
 	if metadata.Sequence < 1 {
-		return db.ArtifactCheckpointHead{}, errors.New("checkpoint sequence is invalid")
+		return artifactdb.ArtifactCheckpointHead{}, errors.New("checkpoint sequence is invalid")
 	}
 	if metadata.Version < 1 {
-		return db.ArtifactCheckpointHead{}, errors.New("checkpoint version is unsupported")
+		return artifactdb.ArtifactCheckpointHead{}, errors.New("checkpoint version is unsupported")
 	}
 	if fmt.Sprintf("cp-%010d.json", metadata.Sequence) != name {
-		return db.ArtifactCheckpointHead{}, fmt.Errorf(
+		return artifactdb.ArtifactCheckpointHead{}, fmt.Errorf(
 			"checkpoint sequence identity mismatch: got %s", name,
 		)
 	}
 
 	canonical := jsontext.Value(body).Clone()
 	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
-		return db.ArtifactCheckpointHead{}, err
+		return artifactdb.ArtifactCheckpointHead{}, err
 	}
 	canonical = append(canonical, '\n')
 	if !bytes.Equal(body, canonical) {
-		return db.ArtifactCheckpointHead{}, errors.New("checkpoint is not canonically encoded")
+		return artifactdb.ArtifactCheckpointHead{}, errors.New("checkpoint is not canonically encoded")
 	}
 	if hashHex(body) != identity.SHA256 || int64(len(body)) != identity.Size {
-		return db.ArtifactCheckpointHead{}, errors.New(
+		return artifactdb.ArtifactCheckpointHead{}, errors.New(
 			"checkpoint stored identity differs from canonical encoding",
 		)
 	}
 	if metadata.Version > checkpointFormatVersion {
-		return db.ArtifactCheckpointHead{}, fmt.Errorf(
+		return artifactdb.ArtifactCheckpointHead{}, fmt.Errorf(
 			"%w: checkpoint version %d", errFutureArtifactVersion, metadata.Version,
 		)
 	}
 
 	var current checkpoint
 	if err := json.Unmarshal(body, &current, json.RejectUnknownMembers(true)); err != nil {
-		return db.ArtifactCheckpointHead{}, err
+		return artifactdb.ArtifactCheckpointHead{}, err
 	}
 	if current.Sessions == nil {
-		return db.ArtifactCheckpointHead{}, errors.New("checkpoint sessions is missing")
+		return artifactdb.ArtifactCheckpointHead{}, errors.New("checkpoint sessions is missing")
 	}
 	for gid, manifestHash := range current.Sessions {
 		if gid == "" || !strings.HasPrefix(gid, origin+"~") {
-			return db.ArtifactCheckpointHead{}, errors.New("checkpoint session identity is invalid")
+			return artifactdb.ArtifactCheckpointHead{}, errors.New("checkpoint session identity is invalid")
 		}
 		if err := validateHashHex(manifestHash); err != nil {
-			return db.ArtifactCheckpointHead{}, fmt.Errorf(
+			return artifactdb.ArtifactCheckpointHead{}, fmt.Errorf(
 				"checkpoint manifest hash is invalid: %w", err,
 			)
 		}
 	}
 	mapJSON, err := canonicalJSON(current.Sessions)
 	if err != nil {
-		return db.ArtifactCheckpointHead{}, err
+		return artifactdb.ArtifactCheckpointHead{}, err
 	}
-	return db.ArtifactCheckpointHead{
+	return artifactdb.ArtifactCheckpointHead{
 		Origin: origin, Sequence: current.Sequence,
 		SessionMapSHA256: hashHex(mapJSON), CheckpointSHA256: identity.SHA256,
 		CheckpointSize: identity.Size,

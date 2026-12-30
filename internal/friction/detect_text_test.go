@@ -62,8 +62,10 @@ func TestDetectWorkaroundsContext(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := DetectWorkarounds([]Message{assistant(tt.text)}, "s1")
 			require.Len(t, got, 1)
-			assert.Equal(t, 200, utf8.RuneCountInString(got[0].Text))
-			assert.True(t, strings.HasPrefix(tt.text, got[0].Text))
+			head, cut := CutByDetector(KindWorkaround, got[0].Text)
+			assert.True(t, cut)
+			assert.Equal(t, 200, utf8.RuneCountInString(head))
+			assert.True(t, strings.HasPrefix(tt.text, head))
 		})
 	}
 	short := DetectWorkarounds([]Message{assistant("for now")}, "s1")
@@ -77,7 +79,7 @@ func TestDetectWorkaroundsContext(t *testing.T) {
 		return got[0]
 	}
 	intro := strings.Repeat("a", 226) + ". "
-	original := Signal{Kind: KindWorkaround, Label: "workaround", Text: intro[:200], SubjectID: "s1"}
+	original := Signal{Kind: KindWorkaround, Label: "workaround", Text: intro[:200] + TruncatedMarker, SubjectID: "s1"}
 	action := "Workaround: use the second printer."
 	got := detect(intro + action)
 	assert.Equal(t, action, got.Evidence)
@@ -90,7 +92,7 @@ func TestDetectWorkaroundsContext(t *testing.T) {
 	const example = "Workaround: e.g. Export as CSV."
 	assert.Contains(t, detect(intro+example).Evidence, example)
 	const chinese = "Workaround:切换打印机。"
-	assert.Equal(t, chinese+strings.Repeat("日", 200-utf8.RuneCountInString(chinese)), detect(intro+chinese+strings.Repeat("日", 200)).Evidence)
+	assert.Equal(t, chinese+strings.Repeat("日", 200-utf8.RuneCountInString(chinese))+TruncatedMarker, detect(intro+chinese+strings.Repeat("日", 200)).Evidence)
 	late := "When " + strings.Repeat("the printer stalls and ", 5) + "the workaround is to use CSV."
 	assert.Equal(t, late, detect(intro+late).Evidence)
 	wrapped := "Workaround:\r\nexport the table as CSV."

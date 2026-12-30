@@ -10,7 +10,28 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestCodexNestedFailuresAreIndividualFrictionErrors(t *testing.T) {
+	t.Parallel()
+	var msgs []db.Message
+	for i := range 3 {
+		msgs = append(msgs, db.Message{
+			Ordinal: i, Role: "system", IsSystem: true, SourceSubtype: parser.SourceSubtypeCodexCommandFailure,
+			ToolCalls: []db.ToolCall{{
+				ToolName: "exec_command", Category: "Bash", InputJSON: `{"cmd":"make check"}`,
+				ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: "Exit code: 2"}},
+			}},
+		})
+	}
+	u, err := ComputeSessionFriction(db.Session{ID: "s", Agent: "codex"}, msgs, nil, FrictionOptions{})
+	require.NoError(t, err)
+	require.Len(t, u.Findings, 3)
+	for _, finding := range u.Findings {
+		assert.Equal(t, string(friction.KindError), finding.Kind)
+	}
+}
 
 func TestComputeSessionFrictionBoundsErrorFindingText(t *testing.T) {
 	const sessionID = "long-error"

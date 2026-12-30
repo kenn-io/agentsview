@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const sid = "7d3f0e91-2c4b-4e2a-9c1b-44a7f3d8a1e2"
@@ -323,7 +324,7 @@ func TestArchivedOpenHandsActionSummary(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(session, "events", "event-00001-action.json"), event, 0o600))
-			provider, ok := parser.NewProvider(parser.AgentOpenHands, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentOpenHands, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			ref, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{StoredFilePath: session})
 			require.NoError(t, err)

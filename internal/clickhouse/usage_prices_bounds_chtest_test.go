@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
@@ -59,8 +60,10 @@ func TestDailyUsageAcceptsLargeReportedCost(t *testing.T) {
 	cost := money.Money{Microdollars: 9_100_000_000_000_000_000}
 	_, err := local.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
 		Session: fixtureSession("large-reported", "gamma", "reported", stamp, 0),
-		UsageEvents: []db.UsageEvent{{Source: "hermes", Model: "large-reported", OccurredAt: stamp,
-			Cost: &cost, CostStatus: "reported", CostSource: string(export.CostSourceReported), DedupKey: "large-reported"}},
+		UsageEvents: []db.UsageEvent{{
+			Source: "hermes", Model: "large-reported", OccurredAt: stamp,
+			Cost: &cost, CostStatus: "reported", CostSource: string(export.CostSourceReported), DedupKey: "large-reported",
+		}},
 		DataVersion: 1, ReplaceMessages: true,
 	}})
 	require.NoError(t, err)
@@ -70,7 +73,7 @@ func TestDailyUsageAcceptsLargeReportedCost(t *testing.T) {
 	store, err := NewStore(t.Context(), target)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC", Model: "large-reported"})
+	got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC", Model: "large-reported"})
 	require.NoError(t, err)
 	require.NotEmpty(t, got.Daily)
 	assert.Equal(t, cost, got.Totals.TotalCost)
@@ -79,17 +82,21 @@ func TestDailyUsageAcceptsLargeReportedCost(t *testing.T) {
 	_, err = local.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
 		Session: fixtureSession("large-reported", "gamma", "reported", stamp, 0),
 		UsageEvents: []db.UsageEvent{
-			{Source: "hermes", Model: "large-reported", OccurredAt: stamp,
-				Cost: &cost, CostStatus: "reported", CostSource: string(export.CostSourceReported), DedupKey: "large-reported"},
-			{Source: "hermes", Model: "large-reported", OccurredAt: stamp,
-				Cost: &cost, CostStatus: "reported", CostSource: string(export.CostSourceReported), DedupKey: "large-reported-second"},
+			{
+				Source: "hermes", Model: "large-reported", OccurredAt: stamp,
+				Cost: &cost, CostStatus: "reported", CostSource: string(export.CostSourceReported), DedupKey: "large-reported",
+			},
+			{
+				Source: "hermes", Model: "large-reported", OccurredAt: stamp,
+				Cost: &cost, CostStatus: "reported", CostSource: string(export.CostSourceReported), DedupKey: "large-reported-second",
+			},
 		},
 		DataVersion: 1, ReplaceMessages: true,
 	}})
 	require.NoError(t, err)
 	_, err = syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
-	_, err = store.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC", Model: "large-reported"})
+	_, err = store.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC", Model: "large-reported"})
 	assert.ErrorIs(t, err, money.ErrOverflow)
 }
 
@@ -113,7 +120,7 @@ func TestDailyUsagePersistedErrorsKeepMoneyIdentity(t *testing.T) {
 	store, err := NewStore(t.Context(), target)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	filter := db.UsageFilter{Timezone: "UTC", Model: "overflow-rate"}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Model: "overflow-rate"}
 	_, err = store.GetDailyUsage(t.Context(), filter)
 	assert.ErrorIs(t, err, money.ErrOverflow, "persisted prices must retain the error identity")
 	_, err = store.conn.ExecContext(t.Context(), "TRUNCATE TABLE usage_event_prices")
@@ -147,7 +154,7 @@ func TestUsagePricingAcrossBatchesAndColdRead(t *testing.T) {
 	store, err := NewStore(t.Context(), target)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	filter := db.UsageFilter{Timezone: "UTC", Model: "batch-price"}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Model: "batch-price"}
 	warm, err := store.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	assert.EqualValues(t, 20_003, warm.Totals.TotalCost.Microdollars, "each 0.8-microdollar request rounds to one")

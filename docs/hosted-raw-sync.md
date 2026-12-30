@@ -240,7 +240,7 @@ sessions with `agentsview session search --pg --semantic "your query"`.
 Start the effective default target:
 
 ```bash
-agentsview replica pg serve --no-browser
+agentsview replica pg serve
 ```
 
 Named targets follow their ordinary selection rules, and a single-target

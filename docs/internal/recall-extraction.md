@@ -3,10 +3,10 @@
 This document records the design contracts of automatic recall extraction: the
 subsystem that distills ended sessions into recall entries with a local model.
 The implementation lives in `internal/recall/extract` (segmenter, client,
-manager), `internal/db/recall_extract.go` (generation and progress storage),
+manager), `internal/db/recalldb/recall_extract.go` (generation and progress storage),
 `internal/config/recall.go` (the `[recall.extract]` section), and
-`cmd/agentsview/recall_extract.go` plus `extract_scheduler.go` (CLI and daemon
-wiring).
+`internal/cli/recallcmd/recall_extract.go` plus
+`internal/cli/vectors/extract_scheduler.go` (CLI and daemon wiring).
 
 ## Generations and fingerprints
 
@@ -342,9 +342,9 @@ The daemon scheduler mirrors the embedding scheduler's shape:
   become eligible only after the quiet period, long after the last sync-driven
   debounce fired, so sync signals alone cannot guarantee eventual extraction;
 - every daemon lifetime begins with one *full* pass (the debounce timer starts
-  armed and the full carry starts set): an auto-started daemon self-reaps after
-  its idle timeout (20 m default), shorter than the backstop interval, so
-  work deferred past a daemon's exit — a session whose quiet period elapsed
+  armed and the full carry starts set): an auto-started daemon self-reaps
+  after its idle timeout (20 m default), shorter than the backstop interval,
+  so work deferred past a daemon's exit — a session whose quiet period elapsed
   with no daemon running, retraction for a session trashed in between, a
   completed session whose transcript grew — must not depend on sync activity
   or a full tick arriving before the next lifetime idles out too. The full
@@ -365,8 +365,8 @@ The daemon scheduler mirrors the embedding scheduler's shape:
 - passes drop instead of queueing when one is already running, and a dropped
   backstop carries into the next debounced pass.
 
-Concurrency is one pass at a time and one unit per model call. Within a pass,
-up to the server's `concurrency` sessions (default 1) distill in parallel, each
+Concurrency is one pass at a time and one unit per model call. Within a pass, up
+to the server's `concurrency` sessions (default 1) distill in parallel, each
 owned by a single worker for the whole pass: its units still distill and commit
 in cursor order, so the progress row's optimistic guards never see two writers
 from one pass. Model calls run outside any transaction and each unit commit
@@ -375,10 +375,11 @@ write-lock hold time. An error that would abort a sequential pass (an
 endpoint-scoped rejection, an exhausted retry ladder, a storage error) stops
 handing out sessions and cancels the ones still in flight; cancellation leaves
 their rows resumable exactly as daemon shutdown does, so an outage cannot burn
-every in-flight session's retry ladder or failure backoff. Each response is bounded locally as well as by the transport size cap: the
-client refuses responses exceeding fixed limits on entries per call and on
-title, body, and entity lengths. The requested JSON schema declares the entry,
-title, entity-count, and entity-length bounds. The 5000-character body bound is
+every in-flight session's retry ladder or failure backoff. Each response is
+bounded locally as well as by the transport size cap: the client refuses
+responses exceeding fixed limits on entries per call and on title, body, and
+entity lengths. The requested JSON schema declares the entry, title,
+entity-count, and entity-length bounds. The 5000-character body bound is
 enforced client-side only because expanding that large `maxLength` makes some
 JSON-schema grammar compilers reject the request before inference. A
 non-compliant endpoint still cannot balloon the archive or hold its write lock
@@ -456,7 +457,7 @@ with: title and body from the model (entity lists folded into the body as an
 agent), the source session id, the generation fingerprint as `source_run_id`,
 the segmenter name as `extractor_method`, and one evidence row spanning the
 unit's message-ordinal range. Generated entries remain outside trusted Recall
-until a separate promotion decision.
+until a person approves them, which also marks them transferable.
 
 ## CLI and ownership
 
@@ -468,8 +469,8 @@ resolved configuration and fingerprint, then makes one tiny probe call), and
 a silent fallback).
 
 Manual write commands refuse while a daemon owns the archive — a daemon with
-Recall on runs passes itself, and there is no extraction HTTP
-seam yet. They also reject `--server` rather than silently operating on the
-local archive while the user targets a remote daemon, and they hold the offline
-writer lock for their lifetime, so a multi-step extraction pass can never
-overlap another direct writer or a resync swapping the database underneath it.
+Recall on runs passes itself, and there is no extraction HTTP seam yet. They
+also reject `--server` rather than silently operating on the local archive while
+the user targets a remote daemon, and they hold the offline writer lock for
+their lifetime, so a multi-step extraction pass can never overlap another direct
+writer or a resync swapping the database underneath it.

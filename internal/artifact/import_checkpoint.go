@@ -11,13 +11,6 @@ import (
 	"strings"
 )
 
-type importCheckpoint struct {
-	Version  int
-	Origin   string
-	Sequence int
-	Sessions map[string]string
-}
-
 type importCheckpointSession struct {
 	GID          string
 	ManifestHash string
@@ -120,72 +113,39 @@ func readVerifiedImportArtifact(
 	return body.Bytes(), nil
 }
 
-func decodeImportCheckpoint(
-	data []byte, expectedOrigin, name string,
-) (importCheckpoint, error) {
-	checkpoint, sessionsRaw, err := decodeImportCheckpointHeader(
-		data, expectedOrigin, name,
-	)
-	if err != nil {
-		return importCheckpoint{}, err
-	}
-	checkpoint.Sessions = make(map[string]string)
-	_, err = streamImportCheckpointSessions(
-		sessionsRaw, expectedOrigin, 128,
-		func(page []importCheckpointSession) error {
-			for _, session := range page {
-				if _, exists := checkpoint.Sessions[session.GID]; exists {
-					return invalidImportCheckpointf(
-						"duplicate session GID %q", session.GID,
-					)
-				}
-				checkpoint.Sessions[session.GID] = session.ManifestHash
-			}
-			return nil
-		},
-	)
-	if err != nil {
-		return importCheckpoint{}, err
-	}
-	return checkpoint, nil
-}
-
 func decodeImportCheckpointHeader(
 	data []byte, expectedOrigin, name string,
-) (importCheckpoint, importCheckpointSessionStream, error) {
-	nameSequence, err := checkpointSequence(name)
+) (sequence int, stream importCheckpointSessionStream, err error) {
+	sequence, err = checkpointSequence(name)
 	if err != nil {
-		return importCheckpoint{}, importCheckpointSessionStream{},
+		return 0, importCheckpointSessionStream{},
 			invalidImportCheckpointf(
 				"checkpoint name is invalid: %v", err,
 			)
 	}
 	version, err := preflightImportCheckpointVersion(data)
 	if err != nil {
-		return importCheckpoint{}, importCheckpointSessionStream{}, err
+		return 0, importCheckpointSessionStream{}, err
 	}
 	switch {
 	case version > checkpointFormatVersion:
-		return importCheckpoint{}, importCheckpointSessionStream{},
+		return 0, importCheckpointSessionStream{},
 			&futureArtifactVersionError{
 				Kind: KindCheckpoints, Version: version,
 			}
 	case version < checkpointFormatVersion:
-		return importCheckpoint{}, importCheckpointSessionStream{},
+		return 0, importCheckpointSessionStream{},
 			invalidImportCheckpointf(
 				"version %d is unsupported", version,
 			)
 	}
-	stream, err := decodeImportCheckpointPrefix(
-		data, expectedOrigin, nameSequence,
+	stream, err = decodeImportCheckpointPrefix(
+		data, expectedOrigin, sequence,
 	)
 	if err != nil {
-		return importCheckpoint{}, importCheckpointSessionStream{}, err
+		return 0, importCheckpointSessionStream{}, err
 	}
-	return importCheckpoint{
-		Version: checkpointFormatVersion,
-		Origin:  expectedOrigin, Sequence: nameSequence,
-	}, stream, nil
+	return sequence, stream, nil
 }
 
 func preflightImportCheckpointVersion(data []byte) (int, error) {
@@ -369,120 +329,6 @@ func decodeImportCheckpointPrefix(
 		invalidImportCheckpointf(`field "sessions" is missing`)
 }
 
-func decodeImportCheckpointFields(
-	data []byte,
-) (map[string]jsontext.Value, int, bool, error) {
-	decoder := jsontext.NewDecoder(bytes.NewReader(data))
-	token, err := decoder.ReadToken()
-	if err != nil {
-		return nil, 0, false,
-			invalidImportCheckpointf("decoding object: %v", err)
-	}
-	if token.Kind() != jsontext.KindBeginObject {
-		return nil, 0, false,
-			invalidImportCheckpointf("checkpoint must be an object")
-	}
-	fields := make(map[string]jsontext.Value, 3)
-	var seen uint8
-	version := 0
-	versionSeen := false
-	future := false
-	unknownBeforeVersion := false
-	for decoder.PeekKind() != jsontext.KindEndObject {
-		token, err := decoder.ReadToken()
-		if err != nil {
-			return nil, 0, false,
-				invalidImportCheckpointf("decoding object key: %v", err)
-		}
-		if token.Kind() != jsontext.KindString {
-			return nil, 0, false,
-				invalidImportCheckpointf("object key is invalid")
-		}
-		key := token.String()
-		field := importCheckpointField(key)
-		if field != 0 && seen&field != 0 {
-			return nil, 0, false,
-				invalidImportCheckpointf("duplicate field %q", key)
-		}
-		if field != 0 {
-			seen |= field
-		}
-		if key == "v" {
-			if err := json.UnmarshalDecode(decoder, &version); err != nil {
-				return nil, 0, false, invalidImportCheckpointf(
-					"version is invalid: %v", err,
-				)
-			}
-			versionSeen = true
-			switch {
-			case version > checkpointFormatVersion:
-				future = true
-			case version < checkpointFormatVersion:
-				return nil, 0, false, invalidImportCheckpointf(
-					"version %d is unsupported", version,
-				)
-			case unknownBeforeVersion:
-				return nil, 0, false, invalidImportCheckpointf(
-					"current-version fields are not exact",
-				)
-			}
-			continue
-		}
-		currentField := field != 0
-		if !currentField {
-			if versionSeen && !future {
-				return nil, 0, false, invalidImportCheckpointf(
-					"current-version fields are not exact",
-				)
-			}
-			unknownBeforeVersion = true
-		}
-		valueStart := skipJSONWhitespace(data, int(decoder.InputOffset()))
-		if valueStart >= len(data) || data[valueStart] != ':' {
-			return nil, 0, false,
-				invalidImportCheckpointf("field %q has no value", key)
-		}
-		valueStart = skipJSONWhitespace(data, valueStart+1)
-		if err := skipImportJSONValue(decoder); err != nil {
-			return nil, 0, false, invalidImportCheckpointf(
-				"decoding field %q: %v", key, err,
-			)
-		}
-		valueEnd := int(decoder.InputOffset())
-		if valueEnd <= valueStart || valueEnd > len(data) {
-			return nil, 0, false,
-				invalidImportCheckpointf("field %q is invalid", key)
-		}
-		if currentField {
-			fields[key] = data[valueStart:valueEnd]
-		}
-	}
-	token, err = decoder.ReadToken()
-	if err != nil || token.Kind() != jsontext.KindEndObject {
-		return nil, 0, false,
-			invalidImportCheckpointf("checkpoint object is incomplete")
-	}
-	_, err = decoder.ReadToken()
-	if !errors.Is(err, io.EOF) {
-		if err == nil {
-			return nil, 0, false,
-				invalidImportCheckpointf("checkpoint has trailing JSON")
-		}
-		return nil, 0, false,
-			invalidImportCheckpointf("decoding trailing content: %v", err)
-	}
-	if !versionSeen {
-		return nil, 0, false,
-			invalidImportCheckpointf("version is missing")
-	}
-	if !future && seen != importCheckpointCurrentFields {
-		return nil, 0, false, invalidImportCheckpointf(
-			"current-version fields are not exact",
-		)
-	}
-	return fields, version, future, nil
-}
-
 func importCheckpointField(key string) uint8 {
 	switch key {
 	case "origin":
@@ -583,38 +429,6 @@ func decodeImportCheckpointField(
 
 func skipImportJSONValue(decoder *jsontext.Decoder) error {
 	return decoder.SkipValue()
-}
-
-func streamImportCheckpointSessions(
-	stream importCheckpointSessionStream,
-	origin string,
-	pageSize int,
-	consume func([]importCheckpointSession) error,
-) (int, error) {
-	if pageSize < 1 {
-		return 0, errors.New("checkpoint session page size must be positive")
-	}
-	if consume == nil {
-		return 0, errors.New("checkpoint session page consumer is required")
-	}
-	var offset int64
-	count := 0
-	for {
-		page, nextOffset, done, err := decodeImportCheckpointSessionPage(
-			stream, origin, offset, pageSize,
-		)
-		if err != nil {
-			return 0, err
-		}
-		if err := consume(page); err != nil {
-			return 0, err
-		}
-		count += len(page)
-		offset = nextOffset
-		if done {
-			return count, nil
-		}
-	}
 }
 
 func decodeImportCheckpointSessionPage(

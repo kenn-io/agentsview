@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/money"
 )
 
 func TestArtifactSyncTwoNodeFolderRoundTripAndReplay(t *testing.T) {
@@ -30,6 +31,8 @@ func TestArtifactSyncTwoNodeFolderRoundTripAndReplay(t *testing.T) {
 	originA := "laptop-a1b2c3"
 	originB := "desktop-d4e5f6"
 	seedSession(t, databaseA, "one", "alpha")
+	total := &db.SessionUsageTotal{Source: "claude-cost-state", SubagentScope: "included", Cost: new(money.MustParseDollars("0.578755")), Models: []db.SessionUsageTotalModel{{Model: "fixture", InputTokens: 10}}}
+	require.NoError(t, databaseA.ReplaceSessionUsageTotal(t.Context(), "one", total))
 
 	published, err := SyncWithRepository(
 		t.Context(),
@@ -60,6 +63,9 @@ func TestArtifactSyncTwoNodeFolderRoundTripAndReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, originA, session.Machine)
+	recorded, err := databaseB.GetSessionUsageTotal(t.Context(), session.ID)
+	require.NoError(t, err)
+	assert.Equal(t, total, recorded)
 	messages, err := databaseB.GetMessages(
 		t.Context(),
 		originA+"~one",

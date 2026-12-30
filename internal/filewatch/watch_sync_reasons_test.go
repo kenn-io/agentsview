@@ -1,0 +1,170 @@
+package filewatch
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
+)
+
+func TestWatcherFullSyncLogsCauseWithoutPendingOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		reasons     WatchSyncReasons
+		wantReasons WatchSyncReasons
+		wantLabels  string
+	}{
+		{name: "backend event loss", wantReasons: watchReasonBackendEventLoss, wantLabels: "backend_event_loss"},
+		{name: "fallback", reasons: watchReasonFallbackStarted | watchReasonStreamStart, wantReasons: watchReasonFallbackStarted | watchReasonStreamStart, wantLabels: "fallback_started,stream_start_failed"},
+		{name: "native recovery", reasons: watchReasonNativeRecovery, wantReasons: watchReasonNativeRecovery, wantLabels: "native_recovery"},
+		{name: "fallback buffer", reasons: watchReasonFallbackBuffer, wantReasons: watchReasonFallbackBuffer, wantLabels: "fallback_buffer_overflow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := testutil.CaptureLog(t)
+			backend := newFakeWatchBackend()
+			calls := make(chan WatchBatch, 1)
+			watcher, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+				calls <- batch
+				return nil
+			}, backend, 8, 1_000)
+			require.NoError(t, err)
+			watcher.Start()
+			t.Cleanup(watcher.Stop)
+			backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: tc.reasons})
+			assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, Reasons: tc.wantReasons}, receiveWatchBatch(t, calls))
+			var fullSyncLogs []string
+			for line := range strings.SplitSeq(logs.Take(), "\n") {
+				if strings.HasPrefix(line, "watcher: authoritative full sync requested") {
+					fullSyncLogs = append(fullSyncLogs, line)
+				}
+			}
+			assert.Equal(t, []string{
+				"watcher: authoritative full sync requested (pending overflows=0 lost_events=true reasons=" + tc.wantLabels + ")",
+			}, fullSyncLogs)
+		})
+	}
+}
+
+func TestWatchReasonsSurviveOverflowAndNativeHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		entries    int
+		bytes      int
+		wantReason WatchSyncReasons
+	}{
+		{name: "entries", entries: 1, bytes: 1000, wantReason: watchReasonPendingEntries},
+		{name: "bytes", entries: 8, bytes: len("/one"), wantReason: watchReasonPendingBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := NewEventSink(tc.entries, tc.bytes)
+			sink.Add(BackendEvent{Path: "/one", Op: BackendOpWrite})
+			sink.Add(BackendEvent{Path: "/two", Op: BackendOpWrite})
+			sink.RetainAuthoritative(backendLifecycleToken{}, watchReasonNativeRecovery)
+			batch, ok := sink.Take(nil)
+			require.True(t, ok)
+			assert.Equal(t, WatchBatch{
+				FullSync: true, LostEvents: true, Reasons: tc.wantReason | watchReasonNativeRecovery,
+			}, batch)
+			assert.Equal(t, uint32(1), sink.overflows.Load())
+			sink.Add(BackendEvent{Path: "/new", Op: BackendOpWrite})
+			batch, ok = sink.Take(nil)
+			require.True(t, ok)
+			assert.Equal(t, WatchBatch{Paths: []string{"/new"}, Renames: []WatchRename{}, ReconcileRoots: []string{}}, batch)
+		})
+	}
+}
+
+func TestWatchAccumulatorMergesReasonsAfterFullPromotion(t *testing.T) {
+	t.Parallel()
+	accumulator := NewWatchBatchAccumulator(nil)
+	accumulator.Add(WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonFallbackStarted})
+	accumulator.Add(WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonNativeRecovery})
+	batch, ok := accumulator.Take()
+	require.True(t, ok)
+	assert.Equal(t, WatchBatch{
+		FullSync: true, LostEvents: true, Reasons: watchReasonFallbackStarted | watchReasonNativeRecovery,
+	}, batch)
+	accumulator.Add(WatchBatch{Paths: []string{"/sessions/new.jsonl"}})
+	batch, ok = accumulator.Take()
+	require.True(t, ok)
+	assert.Equal(t, WatchBatch{Paths: []string{"/sessions/new.jsonl"}, Renames: []WatchRename{}, ReconcileRoots: []string{}}, batch)
+}
+
+func TestWatchReasonsSurviveNarrowedRetry(t *testing.T) {
+	t.Parallel()
+	backend := newFakeWatchBackend()
+	calls := make(chan WatchBatch, 2)
+	attempt := 0
+	watcher, err := newWatcherWithBackend(0, 0, func(_ context.Context, batch WatchBatch) error {
+		attempt++
+		calls <- batch
+		if attempt == 1 {
+			return &BatchError{
+				Cause: errors.New("retry this scope"),
+				Retry: WatchBatch{ReconcileRoots: []string{"/sessions"}, LostEvents: true},
+			}
+		}
+		return nil
+	}, backend, 8, 1_000)
+	require.NoError(t, err)
+	watcher.Start()
+	t.Cleanup(watcher.Stop)
+	backend.SendEvent(t, BackendEvent{Op: BackendOpFullSync, Reasons: watchReasonNativeRecovery})
+	assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonNativeRecovery}, receiveWatchBatch(t, calls))
+	assert.Equal(t, WatchBatch{
+		Paths: []string{}, Renames: []WatchRename{}, ReconcileRoots: []string{"/sessions"}, LostEvents: true,
+		Reasons: watchReasonNativeRecovery | watchReasonCallbackRetry,
+	}, receiveWatchBatch(t, calls))
+}
+
+func TestWatchRetryReasonsPreserveErrorIdentity(t *testing.T) {
+	t.Parallel()
+	sentinel := errors.New("scope unavailable")
+	original := &BatchError{Cause: sentinel, Retry: WatchBatch{
+		ReconcileRoots: []string{"/sessions"}, Reasons: watchReasonNativeRecovery,
+	}}
+	err := ErrorWithReasons(original, watchReasonCallbackRetry)
+	require.ErrorIs(t, err, sentinel)
+	retry, ok := RetryBatch(err)
+	require.True(t, ok)
+	assert.Equal(t, WatchBatch{
+		ReconcileRoots: []string{"/sessions"}, Reasons: watchReasonNativeRecovery | watchReasonCallbackRetry,
+	}, retry)
+	assert.Equal(t, WatchBatch{
+		ReconcileRoots: []string{"/sessions"}, Reasons: watchReasonNativeRecovery,
+	}, original.WatchRetryBatch())
+}
+
+func TestWatchRetryReasonsPreserveDeferOnlyClassification(t *testing.T) {
+	t.Parallel()
+	for _, deferOnly := range []bool{true, false} {
+		original := &BatchError{Cause: errors.New("source deferred"), Retry: WatchBatch{
+			ReconcileRoots: []string{"/sessions"},
+		}, DeferOnly: deferOnly}
+		err := ErrorWithReasons(original, watchReasonNativeRecovery)
+		assert.Equal(t, deferOnly, IsDeferOnly(err))
+		retry, ok := RetryBatch(err)
+		require.True(t, ok)
+		assert.Equal(t, watchReasonNativeRecovery, retry.Reasons)
+	}
+}
+
+func TestWatchReasonLabelsAreStableAndBounded(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		reasons WatchSyncReasons
+		want    string
+	}{
+		{0, "none"},
+		{watchReasonNativeRecovery | watchReasonCallbackRetry, "native_recovery,callback_retry"},
+		{watchReasonShallowStart, "shallow_start_failed"},
+		{WatchSyncReasons(1 << 31), "unknown_reason"},
+		{^WatchSyncReasons(0), "pending_entries,pending_path_bytes,backend_event_loss,fallback_buffer_overflow,fallback_started,native_recovery,stream_create_failed,stream_start_failed,native_events_dropped,root_lifecycle,callback_retry,ambiguous_rename,caller_request,shallow_start_failed,unknown_reason"},
+	} {
+		assert.Equal(t, tc.want, tc.reasons.String())
+	}
+}

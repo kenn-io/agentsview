@@ -6,11 +6,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func TestRankTopSessions_DurationSort(t *testing.T) {
-	sessions := []db.TopSession{
+	sessions := []analyticsdb.TopSession{
 		{ID: "a", ActiveDurationMin: 10.0},
 		{ID: "b", ActiveDurationMin: 30.0},
 		{ID: "c", ActiveDurationMin: 20.0},
@@ -23,7 +23,7 @@ func TestRankTopSessions_DurationSort(t *testing.T) {
 }
 
 func TestRankTopSessions_DurationTieBreaker(t *testing.T) {
-	sessions := []db.TopSession{
+	sessions := []analyticsdb.TopSession{
 		{ID: "z", ActiveDurationMin: 5.0},
 		{ID: "a", ActiveDurationMin: 5.0},
 		{ID: "m", ActiveDurationMin: 5.0},
@@ -36,7 +36,7 @@ func TestRankTopSessions_DurationTieBreaker(t *testing.T) {
 }
 
 func TestRankTopSessions_NearTiePrecision(t *testing.T) {
-	sessions := []db.TopSession{
+	sessions := []analyticsdb.TopSession{
 		{ID: "a", ActiveDurationMin: 10.04},
 		{ID: "b", ActiveDurationMin: 10.06},
 	}
@@ -48,9 +48,9 @@ func TestRankTopSessions_NearTiePrecision(t *testing.T) {
 }
 
 func TestRankTopSessions_TruncatesTo10(t *testing.T) {
-	sessions := make([]db.TopSession, 15)
+	sessions := make([]analyticsdb.TopSession, 15)
 	for i := range sessions {
-		sessions[i] = db.TopSession{
+		sessions[i] = analyticsdb.TopSession{
 			ID:                string(rune('a' + i)),
 			ActiveDurationMin: float64(i),
 		}
@@ -61,7 +61,7 @@ func TestRankTopSessions_TruncatesTo10(t *testing.T) {
 }
 
 func TestRankTopSessions_UsesActiveDurationForSort(t *testing.T) {
-	sessions := []db.TopSession{
+	sessions := []analyticsdb.TopSession{
 		{ID: "wall", DurationMin: 120.0, ActiveDurationMin: 1.0},
 		{ID: "active", DurationMin: 10.0, ActiveDurationMin: 15.0},
 	}
@@ -73,7 +73,7 @@ func TestRankTopSessions_UsesActiveDurationForSort(t *testing.T) {
 }
 
 func TestRankTopSessions_NoSortForMessages(t *testing.T) {
-	sessions := []db.TopSession{
+	sessions := []analyticsdb.TopSession{
 		{ID: "c", MessageCount: 10},
 		{ID: "a", MessageCount: 30},
 		{ID: "b", MessageCount: 20},
@@ -92,7 +92,7 @@ func TestRankTopSessions_NilInput(t *testing.T) {
 }
 
 func TestRankTopSessions_RoundsForDisplay(t *testing.T) {
-	sessions := []db.TopSession{
+	sessions := []analyticsdb.TopSession{
 		{ID: "a", ActiveDurationMin: 12.349},
 		{ID: "b", ActiveDurationMin: 12.351},
 	}

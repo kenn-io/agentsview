@@ -42,7 +42,7 @@ DESKTOP_DIST_DIR := dist/desktop
 # fastgcl builds ./custom-gcl: golangci-lint with the kit and NilAway plugins and
 # a faster engine. .custom-gcl.yml pins the golangci-lint version, and each
 # fastgcl release supports exactly one, so update both together.
-FASTGCL_VERSION := v0.0.3
+FASTGCL_VERSION := v0.0.6
 # Isolate each checkout from stale sibling-worktree fixes and issue positions.
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
@@ -94,7 +94,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci lint-golangci-windows nilaway nilaway-golangci-build tidy clean install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -407,17 +407,17 @@ endif
 
 .PHONY: test-message-usage-counters
 test-message-usage-counters: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run 'UsageCounter|^TestOpenLegacySchemasPreservesArchiveAndRequestsResync$$' -count=1
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb -run 'UsageCounter|^TestOpenLegacySchemasPreservesArchiveAndRequestsResync$$' -count=1
 
 # Keep this focused target separate: `make test` also runs perfsim's
 # unrelated TestActiveAppendGrowth case.
 .PHONY: test-scoped-upgrade-startup
 test-scoped-upgrade-startup: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db ./internal/server ./cmd/agentsview ./internal/sync ./internal/parser -run '^(TestScopedUpgradePrioritizesChangedCurrentDatabaseSource|TestScopedUpgradeSkipsUnchangedZCode|TestScopedUpgradeFlushesWithinScanWindow|TestScopedUpgradeRefreshesRecentFilesFirst|TestScopedUpgradeDoesNotRetryFailedDatabaseSource|TestSortDiscoveredFilesByMtime|TestDiscoveredFileWatermarkCutoffRequiresLiveCapture|TestFirstImportRefreshesWhileOlderSessionsAreWritten|TestFirstImportNewestWaveSurvivesListingFailure|TestSyncPiebaldSingleBulkAndIncremental|TestSyncPiebaldLegacySchema|TestOpenCodeSQLiteDiscoveryMtime|TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta|TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges|TestSyncWorkerStreamsSessionRefresh|TestWorkerSyncRelaysSessionRefreshBeforeCompletion|TestArchiveResyncState|TestScopedUpgradePending|TestScopedUpgradeWaitsForAuthoritativeFullPass|TestScopedUpgradePendingAllowsReadCatchup|TestScopedUpgradeDiagnosticRejectsWriterHandoff|TestScopedUpgradeSessionSyncRejectsWriterHandoff|TestScopedUpgradeFreshnessStatusAndHeader|TestScopedUpgradeQueryErrorKeepsFreshnessWarning|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageRefreshesSubagentTranscripts|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestServeLegacyImageTextAfterRestart|TestServeRestartServesSessionsBeforeStartupSync|TestServeSkipInitialSyncStillReparsesStaleArchive|TestSessionUsageResolvesMissingIDsBySyncStatus|TestSessionUsageWaitPendingFallback)$$' -count=1
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb ./internal/server ./cmd/agentsview ./internal/cli/... ./internal/sync ./internal/parser/... -run '^(TestScopedUpgradePrioritizesChangedCurrentDatabaseSource|TestScopedUpgradeSkipsUnchangedZCode|TestScopedUpgradeFlushesWithinScanWindow|TestScopedUpgradeRefreshesRecentFilesFirst|TestScopedUpgradeDoesNotRetryFailedDatabaseSource|TestSortDiscoveredFilesByMtime|TestDiscoveredFileWatermarkCutoffRequiresLiveCapture|TestFirstImportRefreshesWhileOlderSessionsAreWritten|TestFirstImportNewestWaveSurvivesListingFailure|TestSyncPiebaldSingleBulkAndIncremental|TestSyncPiebaldLegacySchema|TestOpenCodeSQLiteDiscoveryMtime|TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta|TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges|TestSyncWorkerStreamsSessionRefresh|TestWorkerSyncRelaysSessionRefreshBeforeCompletion|TestArchiveResyncState|TestScopedUpgradePending|TestScopedUpgradeWaitsForAuthoritativeFullPass|TestScopedUpgradePendingAllowsReadCatchup|TestScopedUpgradeDiagnosticRejectsWriterHandoff|TestScopedUpgradeSessionSyncRejectsWriterHandoff|TestScopedUpgradeFreshnessStatusAndHeader|TestScopedUpgradeQueryErrorKeepsFreshnessWarning|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageRefreshesSubagentTranscripts|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestServeLegacyImageTextAfterRestart|TestServeRestartServesSessionsBeforeStartupSync|TestServeSkipInitialSyncStillReparsesStaleArchive|TestSessionUsageResolvesMissingIDsBySyncStatus|TestSessionUsageWaitPendingFallback)$$' -count=1
 
 .PHONY: test-tool-substring-upgrade
 test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestToolSubstringScopedUpgrade|TestToolSubstringUpgradeRetry|TestCompleteScopedUpgradeWithoutPending)$$' -count=1
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb -run '^(TestToolSubstringScopedUpgrade|TestToolSubstringUpgradeRetry|TestCompleteScopedUpgradeWithoutPending)$$' -count=1
 
 .PHONY: test-scoped-upgrade-frontend
 test-scoped-upgrade-frontend:
@@ -426,7 +426,7 @@ test-scoped-upgrade-frontend:
 
 .PHONY: test-cursor-account-reporting
 test-cursor-account-reporting: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db ./cmd/agentsview ./internal/cursorusage -run '^(TestCursorAccount|TestCursorSync|TestExportReportingCursorAccount|TestListDailyUsageUsers|TestFetchAllUsageEvents|TestListUsageEventsRejectsNonNumericUserID|TestAccountUsageAgentMigrationPreservesCursorRows|TestOpenReadOnlyDBRejectsStaleArchive)' -count=1
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb ./cmd/agentsview ./internal/cli/... ./internal/cursorusage -run '^(TestCursorAccount|TestCursorSync|TestExportReportingCursorAccount|TestListDailyUsageUsers|TestFetchAllUsageEvents|TestListUsageEventsRejectsNonNumericUserID|TestAccountUsageAgentMigrationPreservesCursorRows|TestOpenReadOnlyDBRejectsStaleArchive)' -count=1
 
 # Reproducible synthetic ingest, steady-state sync, and analytics measurements.
 .PHONY: perf-sim
@@ -434,7 +434,7 @@ PERF_SIM_FLAGS ?=
 perf-sim: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 go run -buildvcs=true -tags fts5 ./cmd/perfsim $(PERF_SIM_FLAGS)
 
-# Check that the generated OpenAPI contract matches its API version record
+# Check API version history and new version records
 test-api-version: pricing-snapshot ensure-embed-dir
 	@base="$${API_VERSION_BASE:-}"; if [ -z "$$base" ]; then base=$$(git merge-base HEAD origin/main) || exit 1; fi; \
 	API_VERSION_BASE="$$base" go test -tags "fts5" ./cmd/agentsview -run '^(TestAPIVersionContract|TestCheckAPIVersionContract|TestLoadAPIVersionRecords|TestOpenAPIProsePreservesSchemaValues|TestBaseAPIVersionRecords)$$' -v
@@ -476,7 +476,7 @@ bench-backends: pricing-snapshot ensure-embed-dir
 # aggregation, secret scanning, signal analysis). For a local comparison,
 # run this target before and after a change, then compare the outputs with
 # `go run ./cmd/benchgate -old old.txt -new new.txt`.
-BENCH_GATE_PACKAGES ?= ./internal/sync ./internal/db ./internal/secrets \
+BENCH_GATE_PACKAGES ?= ./internal/sync ./internal/sync/sessionwrite ./internal/sync/sourcefile ./internal/db/... ./internal/secrets \
 	./internal/requestsign \
 	./internal/signals ./internal/rawcheckpoint
 # Count must stay >= 5: benchgate's time gate needs at least 5
@@ -661,12 +661,18 @@ lint-ci: lint-config-check lint-sql lint-golangci-ci nilaway
 lint-golangci-ci: pricing-snapshot ensure-embed-dir nilaway-golangci-build
 	$(CUSTOM_GCL) run ./...
 
+# Lint the Windows build of the code on Linux. SQLite needs a C compiler that
+# targets Windows; Debian and Ubuntu package it as gcc-mingw-w64-x86-64-win32.
+lint-golangci-windows: pricing-snapshot ensure-embed-dir nilaway-golangci-build
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc $(CUSTOM_GCL) run ./...
+
 .PHONY: lint-config-check lint-sql lint-huma
 lint-sql:
 	$(KIT_TOOL) kennlint sql internal/db/schema.sql
 
 lint-config-check:
 	$(KIT_TOOL) kennlint config -check
+	$(KIT_TOOL) kennlint install-scripts -check
 
 # Check the Huma API contract without rewriting files.
 lint-huma: pricing-snapshot ensure-embed-dir
@@ -742,32 +748,6 @@ docs-assets-branch:
 docs-generated-assets-branch:
 	bash docs/screenshots/update-generated-assets-branch.sh --source "$(CAPTURE_ASSETS)"
 
-# Build release binary for current platform (CGO required for sqlite3)
-release: pricing-snapshot frontend
-	mkdir -p dist
-	CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-$$(go env GOOS)-$$(go env GOARCH) ./cmd/agentsview
-
-# Cross-compile targets (require CC set to target cross-compiler)
-release-darwin-arm64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-darwin-arm64 ./cmd/agentsview
-
-release-darwin-amd64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-darwin-amd64 ./cmd/agentsview
-
-release-linux-amd64: pricing-snapshot frontend
-	mkdir -p dist
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=1 go build -tags fts5 \
-		-ldflags="$(LDFLAGS_RELEASE)" -trimpath \
-		-o dist/agentsview-linux-amd64 ./cmd/agentsview
-
 # Install pre-commit and pre-push hooks via prek
 install-hooks:
 	@if ! command -v prek >/dev/null 2>&1; then \
@@ -821,10 +801,10 @@ help:
 	@echo "  lint           - Run golangci-lint and NilAway (auto-fix golangci issues)"
 	@echo "  lint-ci        - Run golangci-lint and NilAway (no fix, for CI)"
 	@echo "  lint-golangci  - Run golangci-lint with auto-fix"
+	@echo "  lint-golangci-windows - Lint the Windows build on Linux (needs MinGW)"
 	@echo "  nilaway        - Run NilAway through custom golangci-lint"
 	@echo "  tidy           - Tidy go.mod"
 	@echo ""
-	@echo "  release        - Release build for current platform"
 	@echo "  clean          - Remove build artifacts"
 	@echo "  install-hooks  - Install pre-commit and pre-push git hooks"
 

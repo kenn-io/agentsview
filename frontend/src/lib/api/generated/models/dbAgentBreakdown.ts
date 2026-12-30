@@ -10,4 +10,5 @@ export interface DbAgentBreakdown {
   cost: MoneyMoney;
   inputTokens: number;
   outputTokens: number;
+  unpriced?: boolean;
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -56,7 +57,7 @@ func TestSyncClaudeAIResyncRestoresTranscript(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	path := filepath.Join(t.TempDir(), "archive.db")
-	destination, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	destination, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
@@ -64,7 +65,7 @@ func TestSyncClaudeAIResyncRestoresTranscript(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{""}, messageContents(before))
 	require.NoError(t, destination.Close())
-	destination, err = db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentFull)
+	destination, err = archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentFull))
 	require.NoError(t, err)
 	t.Cleanup(func() { destination.Close() })
 	_, err = syncClaudeAI(t.Context(), destination, fetch, BrowserSyncOptions{}, nil)
@@ -244,7 +245,7 @@ func TestSyncClaudeAI(t *testing.T) {
 	})
 }
 
-type trashDuringImportStore struct{ *db.DB }
+type trashDuringImportStore struct{ *archivedb.DB }
 
 func (s trashDuringImportStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
@@ -380,14 +381,14 @@ func TestSyncClaudeAIDetailFailures(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, 1, later)
 				assert.Equal(t, 1, stats.Errors)
-				assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:22222222-2222-4222-8222-222222222222", Reason: RefusalTransient}}, stats.Refusals)
+				assertImportRefusal(t, stats, "claude-ai:22222222-2222-4222-8222-222222222222", RefusalTransient)
 				assert.Equal(t, 1, stats.Imported)
 			})
 		})
 	}
 }
 
-type failedSyncStore struct{ *db.DB }
+type failedSyncStore struct{ *archivedb.DB }
 
 func (s failedSyncStore) UpsertSession(context.Context, db.Session) error {
 	return errors.New("write failed")
@@ -455,7 +456,7 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 					return BrowserResponse{}, nil
 				})
 				var store interface {
-					db.Store
+					archivedb.Store
 					IsSessionTrashed(context.Context, string) bool
 					IsSessionExcluded(context.Context, string) bool
 					GetProviderStatHash(context.Context, parser.AgentType, string) (uint64, bool, error)
@@ -640,7 +641,7 @@ func TestSyncClaudeAIFullArchiveKeepsPreBranchCountFreshness(t *testing.T) {
 
 func TestSyncClaudeAIUsageArchiveShorterBranchUpdatesCounts(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
-	d, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage)
+	d, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	selected := "q2"
@@ -697,7 +698,7 @@ func TestSyncClaudeAIUsageArchiveShorterBranchUpdatesCounts(t *testing.T) {
 	assert.Equal(t, 2, detailCalls)
 }
 
-type excludedSyncStore struct{ *db.DB }
+type excludedSyncStore struct{ *archivedb.DB }
 
 func (s excludedSyncStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
@@ -711,7 +712,7 @@ func (s excludedSyncStore) WriteSessionBatchAtomic(ctx context.Context, writes [
 
 func TestSyncClaudeAIUsageArchiveShorterBranchExcludedDuringWrite(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
-	d, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage)
+	d, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	longer := strings.TrimSuffix(syncDetail, "]}") + `,{"uuid":"q2","parent_message_uuid":"reply","sender":"human","text":"More"}]}`
@@ -730,7 +731,7 @@ func TestSyncClaudeAIUsageArchiveShorterBranchExcludedDuringWrite(t *testing.T) 
 }
 
 type cancelNewSyncStore struct {
-	*db.DB
+	*archivedb.DB
 	cancel context.CancelFunc
 }
 
@@ -765,7 +766,7 @@ func TestSyncClaudeAINewChatCancellationIsAtomic(t *testing.T) {
 }
 
 type failSyncFreshnessStore struct {
-	*db.DB
+	*archivedb.DB
 	cancel context.CancelFunc
 }
 
