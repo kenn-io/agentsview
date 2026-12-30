@@ -136,7 +136,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			}
 			w := db.Writer()
 			if db.MessageFTSRepairPending.Load() {
-				db.Mu.setStep("message_fts")
+				db.Mu.nameHold("message_fts")
 				var exists bool
 				if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {
 					return false, err
