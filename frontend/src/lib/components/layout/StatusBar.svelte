@@ -89,6 +89,12 @@
     }));
   });
 
+  // One failure's full text is open at a time.
+  let openRemoteHost = $state<string | null>(null);
+  $effect(() => {
+    if (!failedRemoteHosts.some((host) => host.host === openRemoteHost)) openRemoteHost = null;
+  });
+
   let showSyncError = $derived(!sync.syncing && sync.lastSyncError !== null);
   let showArchiveNotice = $derived(
     sync.archiveStale || sync.syncPending || sync.upgradePending || sync.writesPaused,
@@ -278,6 +284,10 @@
            tooltip closes right after a touch tap. The tooltip class opts the
            panel into the overlay zoom compensation in app.css. -->
       <Popover
+        bind:open={
+          () => openRemoteHost === host.host,
+          (next) => (openRemoteHost = next ? host.host : null)
+        }
         ariaLabel={m.status_bar_sync_failed()}
         align="end"
         placement="above"
