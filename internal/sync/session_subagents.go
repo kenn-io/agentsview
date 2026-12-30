@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -49,20 +50,19 @@ func (e *Engine) sessionSourcesCurrent(ctx context.Context, sessionID string) bo
 		return false
 	}
 	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
-	path := e.refreshSourceFile(ctx, sessionID, def, true)
+	path := e.FindSourceFile(ctx, sessionID)
 	if path != "" && !e.files.StatDigestCurrent(ctx, def.Type, path) {
 		return false
 	}
 	// A deleted parent's subagents can still be writing.
-	if stored := e.writer.DB.GetSessionFilePath(ctx, sessionID); stored != "" {
-		path = stored
-	}
-	for _, child := range subagentTranscriptPaths(path) {
+	parent := cmp.Or(e.writer.DB.GetSessionFilePath(ctx, sessionID), path)
+	for _, child := range subagentTranscriptPaths(parent) {
 		if !e.files.StatDigestCurrent(ctx, parser.AgentClaude, child) {
 			return false
 		}
 	}
-	return true
+	// Only search for labeled copies if no known change already requires a refresh.
+	return e.preferredRefreshSource(ctx, sessionID, def, path, true) == path
 }
 
 func (e *Engine) syncSessionWithSubagentsContext(ctx context.Context, sessionID string, try, force bool) error {

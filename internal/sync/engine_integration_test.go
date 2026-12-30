@@ -7680,6 +7680,52 @@ func TestRefreshQueuesForChangedClaudeSubagents(t *testing.T) {
 	require.NoError(t, checkRefreshQueues(t, env.Engine, "parent", false))
 }
 
+type codexLookupFactory struct {
+	parser.ProviderFactory
+	searches atomic.Int64
+}
+
+func (f *codexLookupFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	p := f.ProviderFactory.NewProvider(cfg)
+	return codexLookupProvider{p, p.(parser.MultiFileStatHasher), f}
+}
+
+type codexLookupProvider struct {
+	parser.Provider
+	parser.MultiFileStatHasher
+	factory *codexLookupFactory
+}
+
+func (p codexLookupProvider) FindSource(ctx context.Context, req parser.FindSourceRequest) (parser.SourceRef, bool, error) {
+	// Without a stored path Codex searches all roots for labeled copies.
+	if req.StoredFilePath == "" {
+		p.factory.searches.Add(1)
+	}
+	return p.Provider.FindSource(ctx, req)
+}
+
+func TestRefreshAppendedCodexSearchesRootsOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	archive := dbtest.OpenTestDB(t)
+	path := syncfixture.WriteCodexRollout(t, root, "01", "rollout-2026-09-01T10-00-00-"+checkpointTestUUID+".jsonl", checkpointCodexInitial())
+	delegate, ok := providers.FactoryByType(parser.AgentCodex)
+	require.True(t, ok)
+	factory := &codexLookupFactory{ProviderFactory: delegate}
+	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		AgentDirs:         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		ProviderFactories: []parser.ProviderFactory{factory}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
+	factory.searches.Store(0)
+	testutil.AppendFile(t, path, testjsonl.CodexMsgJSON("user", "new message", "2024-01-01T10:00:03Z")+"\n")
+	require.NoError(t, engine.RefreshSessionWithSubagentsContext(ctx, "codex:"+checkpointTestUUID))
+	assert.Equal(t, int64(1), factory.searches.Load())
+	syncenv.AssertSessionMessageCount(t, archive, "codex:"+checkpointTestUUID, 3)
+}
+
 func TestRefreshQueuesForUncommittedCodexRewrite(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

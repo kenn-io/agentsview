@@ -10558,10 +10558,9 @@ func (e *Engine) RefreshSessionByIDContext(ctx context.Context, sessionID string
 	return e.syncSingleSessionContext(ctx, sessionID, false, true, true)
 }
 
-// refreshSourceFile lets a labeled Codex run supersede the stored rollout
+// preferredRefreshSource lets a labeled Codex run supersede the stored rollout
 // even when the original file is still present.
-func (e *Engine) refreshSourceFile(ctx context.Context, sessionID string, def parser.AgentDef, exhaustive bool) string {
-	path := e.FindSourceFile(ctx, sessionID)
+func (e *Engine) preferredRefreshSource(ctx context.Context, sessionID string, def parser.AgentDef, path string, exhaustive bool) string {
 	if exhaustive && def.Type == parser.AgentCodex && e.writer.DB.GetSessionFilePath(ctx, sessionID) != "" {
 		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
 		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
@@ -10634,7 +10633,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		}
 	}
 
-	path := e.refreshSourceFile(ctx, sessionID, def, exhaustive)
+	path := e.preferredRefreshSource(ctx, sessionID, def, e.FindSourceFile(ctx, sessionID), exhaustive)
 	if path == "" {
 		return fmt.Errorf("%w for %s", ErrSourceFileNotFound, sessionID)
 	}
