@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -35,7 +37,7 @@ func TestConversationExportUsesStoredTextThroughNormalSync(t *testing.T) {
 	rows, active := conversationProjectionState(t, database)
 	assert.Zero(t, rows, "sync does not project messages before the first export")
 	assert.False(t, active)
-	initial, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	initial, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	_, active = conversationProjectionState(t, database)
 	assert.True(t, active)
@@ -44,7 +46,7 @@ func TestConversationExportUsesStoredTextThroughNormalSync(t *testing.T) {
 		if change.Type == "session" {
 			continue
 		}
-		body, err := database.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+		body, err := database.GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{
 			SessionID: change.SessionID, MessageID: change.MessageID, Revision: change.Revision,
 			DatabaseID: initial.DatabaseID,
 		})
@@ -54,14 +56,14 @@ func TestConversationExportUsesStoredTextThroughNormalSync(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"user": "Please check α", "assistant": "Working on it."}, texts)
 	engine.SyncAll(t.Context(), nil)
-	unchanged, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{Checkpoint: initial.Checkpoint})
+	unchanged, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{Checkpoint: initial.Checkpoint})
 	require.NoError(t, err)
 	assert.Empty(t, unchanged.Changes)
 	assert.Equal(t, initial.Checkpoint, unchanged.Checkpoint)
 	resync := engine.ResyncAll(t.Context(), nil)
 	require.False(t, resync.Aborted, "warnings: %v", resync.Warnings)
 	require.Zero(t, resync.Failed)
-	rebuilt, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	rebuilt, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, initial.ArchiveID, rebuilt.ArchiveID)
 	assert.NotEqual(t, initial.DatabaseID, rebuilt.DatabaseID)
@@ -77,11 +79,11 @@ func TestConversationExportUsesStoredTextThroughNormalSync(t *testing.T) {
 		}
 	}
 	assert.Equal(t, beforeIDs, afterIDs, "a full source rebuild preserves message identities and equal prose")
-	_, err = database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{Checkpoint: initial.Checkpoint})
-	require.ErrorIs(t, err, db.ErrConversationReconciliationRequired)
+	_, err = database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{Checkpoint: initial.Checkpoint})
+	require.ErrorIs(t, err, conversationdb.ErrConversationReconciliationRequired)
 }
 
-func conversationProjectionState(t *testing.T, database *db.DB) (rows int, active bool) {
+func conversationProjectionState(t *testing.T, database *archivedb.DB) (rows int, active bool) {
 	t.Helper()
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM conversation_messages`).Scan(&rows); err != nil {
@@ -137,7 +139,7 @@ func TestConversationExportColdArchiveStaysColdThroughResync(t *testing.T) {
 	rows, active := conversationProjectionState(t, database)
 	assert.Zero(t, rows, "rebuilding a cold archive projects nothing")
 	assert.False(t, active)
-	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	roles := map[string]bool{}
 	for _, change := range page.Changes {
@@ -171,14 +173,14 @@ func TestConversationExportCodexAppendAfterRestart(t *testing.T) {
 			engine := sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			initial, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			initial, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			var texts []string
 			for _, change := range initial.Changes {
 				if change.Type != "message" {
 					continue
 				}
-				body, err := database.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+				body, err := database.GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{
 					DatabaseID: initial.DatabaseID, SessionID: change.SessionID, MessageID: change.MessageID, Revision: change.Revision,
 				})
 				require.NoError(t, err)
@@ -190,13 +192,13 @@ func TestConversationExportCodexAppendAfterRestart(t *testing.T) {
 			engine = sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			engine.SyncAll(t.Context(), nil)
-			quiet, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{Checkpoint: initial.Checkpoint})
+			quiet, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{Checkpoint: initial.Checkpoint})
 			require.NoError(t, err)
 			require.Empty(t, quiet.Changes)
 			source += `{"type":"response_item","timestamp":"2026-08-01T10:00:04Z","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"The check is complete"}]}}` + "\n"
 			require.NoError(t, os.WriteFile(path, []byte(source), 0o600))
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			delta, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{Checkpoint: quiet.Checkpoint})
+			delta, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{Checkpoint: quiet.Checkpoint})
 			require.NoError(t, err)
 			var messages []db.ConversationChange
 			for _, change := range delta.Changes {
@@ -206,7 +208,7 @@ func TestConversationExportCodexAppendAfterRestart(t *testing.T) {
 			}
 			require.Len(t, messages, 1, "a verified source append must not replay earlier prose")
 			assert.False(t, messages[0].Deleted)
-			body, err := database.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+			body, err := database.GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{
 				DatabaseID: delta.DatabaseID, SessionID: messages[0].SessionID, MessageID: messages[0].MessageID, Revision: messages[0].Revision,
 			})
 			require.NoError(t, err)

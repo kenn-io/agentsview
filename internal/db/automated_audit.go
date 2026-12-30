@@ -67,7 +67,7 @@ var effectiveParentlessRelationshipSQL = unlinkedRelationshipSQL("sessions.spawn
 // applyUsageOnlyMetadataAutomation applies positive metadata-based automation
 // rules in usage-only archives where prompt text has been discarded. Existing
 // prompt-derived verdicts are preserved when metadata does not match.
-func applyUsageOnlyMetadataAutomation(ctx context.Context, w *writerHandle, onlyAudited bool) error {
+func applyUsageOnlyMetadataAutomation(ctx context.Context, w *WriteHandle, onlyAudited bool) error {
 	auditFilter := ""
 	if onlyAudited {
 		auditFilter = " AND automation_audit = 1"
@@ -83,7 +83,7 @@ func applyUsageOnlyMetadataAutomation(ctx context.Context, w *writerHandle, only
 	return nil
 }
 
-func reconcileParentlessWorkers(ctx context.Context, w *writerHandle, onlyAudited bool) error {
+func reconcileParentlessWorkers(ctx context.Context, w *WriteHandle, onlyAudited bool) error {
 	clearable := clearableHeadlessWorkerSQL("sessions.is_automated = 1")
 	if _, err := w.Exec(ctx, `UPDATE sessions
 		SET relationship_type = 'subagent', local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -127,7 +127,7 @@ func (text boundedAutomationText) evidence() AutomationTextEvidence {
 }
 
 func auditAutomatedFull(ctx context.Context,
-	w *writerHandle,
+	w *WriteHandle,
 	patterns automationPatternSnapshot,
 ) (setIDs, clearIDs []string, err error) {
 	rows, err := w.Query(ctx,
@@ -203,7 +203,7 @@ const auditAutomatedMatchingHashSQL = `SELECT
 		 WHERE s.automation_audit = 1`
 
 func auditAutomatedMatchingHash(ctx context.Context,
-	w *writerHandle,
+	w *WriteHandle,
 	patterns automationPatternSnapshot,
 ) (setIDs, clearIDs []string, err error) {
 	rows, err := w.Query(ctx,
@@ -274,7 +274,7 @@ func auditAutomatedMatchingHash(ctx context.Context,
 		return nil, nil, err
 	}
 
-	err = queryChunked(unresolved, func(ids []string) error {
+	err = QueryChunked(unresolved, func(ids []string) error {
 		placeholders, args := InPlaceholders(ids)
 		fullRows, err := w.Query(ctx,
 			`SELECT

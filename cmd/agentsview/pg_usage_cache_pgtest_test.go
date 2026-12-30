@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -26,7 +27,7 @@ func TestPGServeStartsCacheWarmAndFrustrationFill(t *testing.T) {
 	}
 	ctx := t.Context()
 	schema := fmt.Sprintf("usage_launch_%x", rand.Uint64())
-	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	syncer, err := postgres.New(ctx, pgURL, schema, local, "test-machine", true, storage.PusherOptions{})

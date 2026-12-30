@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -33,7 +34,7 @@ func TestPrepareRecordsRemoteInstallationIdentity(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 

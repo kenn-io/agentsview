@@ -5,7 +5,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 type recentFileActivityInput struct {
@@ -24,8 +24,8 @@ func (s *Server) registerRecentFileActivityRoutes() {
 
 func (s *Server) humaRecentFileActivity(
 	ctx context.Context, in *recentFileActivityInput,
-) (*jsonOutput[db.RecentFileActivityResult], error) {
-	res, err := s.db.RecentFileActivity(ctx, db.RecentFileActivityParams{
+) (*jsonOutput[analyticsdb.RecentFileActivityResult], error) {
+	res, err := s.db.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{
 		Project:         in.Project,
 		Search:          in.Search,
 		Category:        in.Category,
@@ -36,5 +36,5 @@ func (s *Server) humaRecentFileActivity(
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.RecentFileActivityResult]{Body: res}, nil
+	return &jsonOutput[analyticsdb.RecentFileActivityResult]{Body: res}, nil
 }

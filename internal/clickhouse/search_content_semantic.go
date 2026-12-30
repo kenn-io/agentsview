@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // searchContentSemantic runs mode "semantic" on the ClickHouse store,
@@ -16,7 +17,7 @@ import (
 // sidebar-child exclusion), routes the survivors through the same
 // subordinate penalty hybrid uses, enriches the anchor messages in one
 // query, and returns them in rank order truncated to f.Limit. The caller has
-// already run db.ValidateSemanticFilter and confirmed a searcher is wired.
+// already run searchdb.ValidateSemanticFilter and confirmed a searcher is wired.
 func (s *Store) searchContentSemantic(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
@@ -24,7 +25,7 @@ func (s *Store) searchContentSemantic(
 	if searcher == nil {
 		return db.ContentSearchPage{}, s.semanticUnavailableError()
 	}
-	k := max(f.Limit*4, db.SemanticOverfetchMin)
+	k := max(f.Limit*4, searchdb.SemanticOverfetchMin)
 	surviving, err := s.survivingVectorHits(ctx, f, searcher, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -32,7 +33,7 @@ func (s *Store) searchContentSemantic(
 	if len(surviving) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
-	surviving = db.ApplySubordinatePenalty(surviving)
+	surviving = searchdb.ApplySubordinatePenalty(surviving)
 
 	meta, err := s.enrichSemanticHits(ctx, surviving)
 	if err != nil {
@@ -78,7 +79,7 @@ func (s *Store) searchContentSemantic(
 func (s *Store) survivingVectorHits(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) ([]db.VectorHit, error) {
-	return db.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDs)
+	return searchdb.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDs)
 }
 
 // semanticAllowedSessionIDs returns activity eligibility for ids passing

@@ -68,7 +68,7 @@ func inPlaceholders(keys []string) (string, []any) {
 }
 
 // UnitSource is the slice of the archive the mirror needs (implemented by
-// *db.DB): the stream of embedding-unit documents — individual user
+// *archivedb.DB): the stream of embedding-unit documents — individual user
 // messages and runs of contiguous assistant messages.
 type UnitSource interface {
 	ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int,

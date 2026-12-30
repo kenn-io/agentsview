@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -44,7 +44,7 @@ func (s *Store) ListProjectIdentityObservations(
 		}
 		out = append(out, part...)
 	}
-	db.SortProjectIdentityObservations(out)
+	projectdb.SortProjectIdentityObservations(out)
 	return out, nil
 }
 

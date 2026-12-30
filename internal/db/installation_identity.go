@@ -24,7 +24,7 @@ type MachineIdentityCandidate struct {
 // ListMachineIdentityCandidates includes orphaned and trashed sessions and
 // machines retained only in rules, so ownership can be selected before startup.
 func (db *DB) ListMachineIdentityCandidates(ctx context.Context) ([]MachineIdentityCandidate, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT machines.machine,
+	rows, err := db.Reader().QueryContext(ctx, `SELECT machines.machine,
 		(SELECT count(*) FROM sessions WHERE machine = machines.machine),
 		(SELECT count(*) FROM worktree_project_mappings WHERE machine = machines.machine)
 		FROM (`+archiveMachineKeysSQL+`) machines ORDER BY machines.machine`)
@@ -74,7 +74,7 @@ func (db *DB) adoptMachineIdentity(
 		return errors.New("installation identity is required")
 	}
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+		if err := LockArtifactPublicationTx(ctx, tx); err != nil {
 			return err
 		}
 		var installed, former string
@@ -84,7 +84,7 @@ func (db *DB) adoptMachineIdentity(
 			return fmt.Errorf("reading installation adoption state: %w", err)
 		}
 		if !explicit && installed != "" {
-			return configureArtifactLocalMachineTx(ctx, tx, identity)
+			return ConfigureArtifactLocalMachineTx(ctx, tx, identity)
 		}
 		if !explicit && former == "" {
 			keys, err := unownedMachineKeysTx(ctx, tx, identity)
@@ -137,7 +137,7 @@ func (db *DB) adoptMachineIdentity(
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_machine_name'`); err != nil {
 			return err
 		}
-		return configureArtifactLocalMachineTx(ctx, tx, identity)
+		return ConfigureArtifactLocalMachineTx(ctx, tx, identity)
 	})
 }
 

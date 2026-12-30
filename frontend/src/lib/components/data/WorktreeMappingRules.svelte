@@ -2,7 +2,7 @@
   import {
     Button,
     Chip,
-    Modal,
+    ConfirmDialog,
     overlayScrollbars,
     SegmentedControl,
     TableHeaderCell,
@@ -96,12 +96,12 @@
   let enabled = $state(true);
   let confirmation: Confirmation | null = $state(null);
   const sort = new TableSort<DbProjectRule>({
-    prefix: row => row.path_prefix,
-    project: row => row.project || row.pattern || derivedLayoutLabel(row.layout),
-    original: row => row.original_project || null,
-    enabled: row => row.enabled ? m.worktree_on() : m.worktree_off(),
-    updated: { value: row => new Date(row.updated_at), firstDirection: "desc" },
-    governed: { value: row => row.governed_sessions, firstDirection: "desc" },
+    prefix: (row) => row.path_prefix,
+    project: (row) => row.project || row.pattern || derivedLayoutLabel(row.layout),
+    original: (row) => row.original_project || null,
+    enabled: (row) => (row.enabled ? m.worktree_on() : m.worktree_off()),
+    updated: { value: (row) => new Date(row.updated_at), firstDirection: "desc" },
+    governed: { value: (row) => row.governed_sessions, firstDirection: "desc" },
   });
   const uid = $props.id();
   const formTitleId = `${uid}-form-title`;
@@ -163,14 +163,16 @@
     loading = true;
     mappingsLoaded = false;
     try {
-      const res = await DataService.getApiV1DataProjectRules({
-            machine: requestedMachine || undefined,
-          }, { signal });
+      const res = await DataService.getApiV1DataProjectRules(
+        {
+          machine: requestedMachine || undefined,
+        },
+        { signal },
+      );
       if (!mappingsRead.isCurrent(signal)) return;
       localMachine = res.local_machine;
       machine = res.machine;
-      machines = Array.from(new Set([res.machine, ...(res.machines ?? [])]))
-        .filter(Boolean);
+      machines = Array.from(new Set([res.machine, ...(res.machines ?? [])])).filter(Boolean);
       mappings = res.rules ?? [];
       mappingsLoaded = true;
       loadError = "";
@@ -298,8 +300,8 @@
     applyError = "";
     try {
       await SettingsService.deleteApiV1SettingsWorktreeMappingsById({
-          id: String(mapping.id),
-        });
+        id: String(mapping.id),
+      });
       onMutated?.();
       if (!isCurrentMachine(initiatingMachine, generation)) return;
       if (editingId === mapping.id) resetForm();
@@ -332,7 +334,9 @@
     applyMessage = "";
     applyError = "";
     try {
-      const res = await SettingsService.postApiV1SettingsWorktreeMappingsApply({ machine: initiatingMachine });
+      const res = await SettingsService.postApiV1SettingsWorktreeMappingsApply({
+        machine: initiatingMachine,
+      });
       onMutated?.();
       if (!isCurrentMachine(initiatingMachine, generation)) return;
       applyMessage = m.worktree_apply_result({
@@ -365,25 +369,6 @@
     return formatDateTime(d, { dateStyle: "medium" });
   }
 </script>
-
-{#snippet confirmationActions()}
-  <Button
-    label={m.worktree_cancel()}
-    tone="neutral"
-    surface="outline"
-    disabled={saving}
-    onclick={() => (confirmation = null)}
-  />
-  <Button
-    label={confirmation?.kind === "delete"
-      ? m.worktree_delete_confirm_action()
-      : m.worktree_disable_confirm_action()}
-    tone="danger"
-    surface="solid"
-    disabled={saving}
-    onclick={confirmChange}
-  />
-{/snippet}
 
 {#snippet loadFailure()}
   <LoadError
@@ -455,9 +440,16 @@
                 <TableHeaderCell label={m.data_rules_col_original()} {sort} column="original" />
                 <TableHeaderCell label={m.data_rules_col_enabled()} {sort} column="enabled" />
                 <TableHeaderCell label={m.data_rules_col_updated()} {sort} column="updated" />
-                <TableHeaderCell label={m.data_rules_col_governed()} {sort} column="governed" numeric />
+                <TableHeaderCell
+                  label={m.data_rules_col_governed()}
+                  {sort}
+                  column="governed"
+                  numeric
+                />
                 {#if !readOnly}
-                  <TableHeaderCell><span class="kit-sr-only">{m.data_rules_col_actions()}</span></TableHeaderCell>
+                  <TableHeaderCell>
+                    <span class="kit-sr-only">{m.data_rules_col_actions()}</span>
+                  </TableHeaderCell>
                 {/if}
               </tr>
             </thead>
@@ -471,24 +463,34 @@
                    too, since a single archive enforces UNIQUE(machine,
                    path_prefix). A config.toml rule can share a prefix with a
                    stored rule, so the key also names the rule's source. -->
-              {#each sort.sort(mappings) as mapping (`${mapping.from_config ? "config" : mapping.source_archive_id}:${mapping.path_prefix}`)}
+              {#each
+                sort.sort(
+                  mappings,
+                ) as mapping (`${mapping.from_config ? "config" : mapping.source_archive_id}:${mapping.path_prefix}`)
+              }
                 <tr class="rule-row" class:disabled={!mapping.enabled}>
-                  <td class="col-prefix" title={mapping.path_prefix}
-                    >{mapping.path_prefix}{#if mapping.from_config}<Chip
+                  <td class="col-prefix" title={mapping.path_prefix}>
+                    {mapping.path_prefix}{#if mapping.from_config}
+                      <Chip
                         size="xs"
                         tone="muted"
                         uppercase={false}
                         class="source-tag"
-                        title={m.worktree_config_rule_hint()}>{m.worktree_config_rule()}</Chip
-                      >{/if}</td
-                  >
+                        title={m.worktree_config_rule_hint()}
+                      >
+                        {m.worktree_config_rule()}
+                      </Chip>
+                    {/if}
+                  </td>
                   <td>
                     {#if mapping.project && onSelectProject}
                       <button
                         class="link-btn"
                         title={m.data_rules_view_project({ project: mapping.project })}
                         onclick={() => onSelectProject?.(mapping.project)}
-                      >{mapping.project}</button>
+                      >
+                        {mapping.project}
+                      </button>
                     {:else if mapping.project}
                       <span>{mapping.project}</span>
                     {:else if mapping.pattern}
@@ -552,7 +554,9 @@
         </div>
         <div class="field-row">
           <label class="field">
-            <span>{isDynamicLayout ? m.worktree_parent_directory() : m.worktree_path_prefix()}</span>
+            <span>
+              {isDynamicLayout ? m.worktree_parent_directory() : m.worktree_path_prefix()}
+            </span>
             <TextInput
               bind:value={pathPrefix}
               block
@@ -597,11 +601,13 @@
         <Toggle bind:checked={enabled} label={m.worktree_enabled()} />
         <div class="form-actions">
           <Button
-            label={saving
-              ? m.worktree_saving()
-              : editingId == null
-                ? m.worktree_add_mapping()
-                : m.worktree_save_mapping()}
+            label={
+              saving
+                ? m.worktree_saving()
+                : editingId == null
+                  ? m.worktree_add_mapping()
+                  : m.worktree_save_mapping()
+            }
             tone="info"
             surface="solid"
             disabled={!canSave || saving}
@@ -621,18 +627,24 @@
 </section>
 
 {#if confirmation}
-  <Modal
-    title={confirmation.kind === "delete"
-      ? m.worktree_delete_confirm_title()
-      : m.worktree_disable_confirm_title()}
-    closeLabel={m.worktree_confirmation_close()}
-    tone="danger"
-    width="440px"
-    onclose={() => (confirmation = null)}
-    footer={confirmationActions}
-  >
-    <p class="confirmation-copy">{m.worktree_change_warning()}</p>
-  </Modal>
+  <ConfirmDialog
+    open
+    title={
+      confirmation.kind === "delete"
+        ? m.worktree_delete_confirm_title()
+        : m.worktree_disable_confirm_title()
+    }
+    message={m.worktree_change_warning()}
+    confirmLabel={
+      confirmation.kind === "delete"
+        ? m.worktree_delete_confirm_action()
+        : m.worktree_disable_confirm_action()
+    }
+    cancelLabel={m.worktree_cancel()}
+    busy={saving}
+    onconfirm={confirmChange}
+    oncancel={() => (confirmation = null)}
+  />
 {/if}
 
 <style>
@@ -844,13 +856,6 @@
 
   .success-text {
     color: var(--accent-green);
-  }
-
-  .confirmation-copy {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 13px;
-    line-height: 1.5;
   }
 
   @media (max-width: 760px) {

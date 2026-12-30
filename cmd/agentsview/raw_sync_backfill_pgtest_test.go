@@ -19,9 +19,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -75,7 +80,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	require.NoError(t, os.MkdirAll(codexRoot, 0o700))
 	unselectedRoot := filepath.Join(t.TempDir(), "unreadable-import")
 	archivePath := filepath.Join(dataDir, "sessions.db")
-	database, err := db.OpenIsolatedContext(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), archivePath))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	archiveBefore := mustReadRawSyncTestFile(t, archivePath)
@@ -88,7 +93,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", enrolled.Identity.DeviceID)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", enrolled.Credential)
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--batch-size", "1", "--format", "json",
 		"--allow-insecure-http",
@@ -110,12 +115,12 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.Equal(t, sourceBefore, mustReadRawSyncTestFile(t, claudePath))
 	assert.Equal(t, archiveBefore, mustReadRawSyncTestFile(t, archivePath), "backfill must leave the archive unchanged")
 
-	checkpoint, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err := rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	roots, err := checkpoint.BackfillRoots(t.Context(), "migration-a", parser.AgentClaude)
 	require.NoError(t, err)
 	require.Len(t, roots, 1)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
 	require.True(t, ok)
 	discovered, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -136,13 +141,13 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 		for _, name := range providers {
 			args = append(args, "--provider", name)
 		}
-		output, err = executeCommand(newRootCommand(), args...)
+		output, err = clitest.ExecuteCommand(newRootCommand(), args...)
 		require.NoError(t, err, output)
 		assert.JSONEq(t, `{"run_id":"migration-a","discovery":"sealed","captured":1,"acknowledged":1,"pending":0,"watermark":1,"failures":{},"complete":true}`, output)
 	}
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 1, manifests)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -152,7 +157,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 
 	otherHTTPServer := httptest.NewServer(rawHandler)
 	t.Cleanup(otherHTTPServer.Close)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json",
 		"--server", otherHTTPServer.URL, "--allow-insecure-http",
@@ -161,7 +166,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.Empty(t, output)
 	assert.Contains(t, err.Error(), "server does not match")
 
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json",
 		"--device-id", "different-device", "--allow-insecure-http",
@@ -176,7 +181,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 		filepath.Join(dataDir, "config.toml"),
 		rawSyncBackfillPGConfig(changedRoot, codexRoot, unselectedRoot), 0o600,
 	))
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json",
 		"--allow-insecure-http",
@@ -187,13 +192,13 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), configBody, 0o600))
 
 	interruptManifestResponse.Store(true)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "receipt-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
-	interrupted := decodeRawSyncBackfillProgress(t, output)
+	assert.True(t, cli.IsSilentExit(err))
+	interrupted := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "receipt-a", interrupted.RunID)
 	assert.Equal(t, int64(1), interrupted.Captured)
 	assert.Zero(t, interrupted.Acknowledged)
@@ -202,7 +207,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.False(t, interrupted.Complete)
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 2, manifests, "custody committed before its response was interrupted")
-	checkpoint, err = rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err = rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	member, found, err = checkpoint.BackfillSource(t.Context(), "receipt-a", rawcheckpoint.SourceIdentity{
 		Provider: parser.AgentClaude, ConfiguredRootID: roots[0].ID,
@@ -212,9 +217,9 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	require.True(t, found)
 	assert.Empty(t, member.Receipt, "an interrupted response cannot acknowledge local custody")
 	require.NoError(t, checkpoint.Close())
-	makeRawSyncBackfillRetryDue(t, rawSyncCheckpointPath(dataDir))
+	makeRawSyncBackfillRetryDue(t, rawsynccmd.RawSyncCheckpointPath(dataDir))
 
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "receipt-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
@@ -222,7 +227,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.JSONEq(t, `{"run_id":"receipt-a","discovery":"sealed","captured":1,"acknowledged":1,"pending":0,"watermark":1,"failures":{},"complete":true}`, output)
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 2, manifests, "receipt retry must replay the committed generation")
-	checkpoint, err = rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err = rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	member, found, err = checkpoint.BackfillSource(t.Context(), "receipt-a", rawcheckpoint.SourceIdentity{
 		Provider: parser.AgentClaude, ConfiguredRootID: roots[0].ID,
@@ -238,18 +243,18 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	revoked, err := auth.RevokeDevice(t.Context(), enrolled.Identity)
 	require.NoError(t, err)
 	require.True(t, revoked)
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "revoked-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	assert.JSONEq(t, `{"run_id":"revoked-a","discovery":"sealed","captured":1,"acknowledged":0,"pending":1,"watermark":1,"failures":{"upload":1},"complete":false}`, output)
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 2, manifests, "revocation must not acknowledge or commit another generation")
 
 	require.NoError(t, os.RemoveAll(claudeRoot))
-	output, err = executeCommand(
+	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "migration-a",
 		"--provider", "claude", "--provider", "codex", "--format", "json", "--allow-insecure-http",
 	)
@@ -302,14 +307,14 @@ func TestRawSyncBackfillCommandRefusesChecksumFailure(t *testing.T) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", enrolled.Identity.DeviceID)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", enrolled.Credential)
 
-	output, err := executeCommand(
+	output, err := clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "checksum-a",
 		"--provider", "claude", "--format", "json", "--allow-insecure-http",
 	)
 
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
-	progress := decodeRawSyncBackfillProgress(t, output)
+	assert.True(t, cli.IsSilentExit(err))
+	progress := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "checksum-a", progress.RunID)
 	assert.Equal(t, int64(1), progress.Captured)
 	assert.Zero(t, progress.Acknowledged)
@@ -321,12 +326,12 @@ func TestRawSyncBackfillCommandRefusesChecksumFailure(t *testing.T) {
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Zero(t, manifests, "checksum refusal must not commit a manifest")
 
-	checkpoint, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err := rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	roots, err := checkpoint.BackfillRoots(t.Context(), "checksum-a", parser.AgentClaude)
 	require.NoError(t, err)
 	require.Len(t, roots, 1)
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{roots[0].LocalPath}})
 	require.True(t, ok)
 	discovered, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)

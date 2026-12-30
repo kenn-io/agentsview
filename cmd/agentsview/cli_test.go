@@ -14,10 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.yaml.in/yaml/v4"
 )
@@ -25,14 +30,14 @@ import (
 func TestCLIArchiveStaleWarning(t *testing.T) {
 	for _, stale := range []bool{false, true} {
 		t.Run(strconv.FormatBool(stale), func(t *testing.T) {
-			newAgentDataDir(t)
-			ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+			clitest.NewAgentDataDir(t)
+			ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if stale {
 					w.Header().Set(apiclient.ArchiveStaleHeader, "true")
 				}
 				switch r.URL.Path {
 				case "/api/v1/sessions":
-					writeJSONResponse(w, `{"sessions":[],"total":0}`)
+					clitest.WriteJSONResponse(w, `{"sessions":[],"total":0}`)
 				default:
 					assert.Fail(t, "unexpected request", r.URL.Path)
 					http.NotFound(w, r)
@@ -40,7 +45,7 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			})
 			var stdout, stderr bytes.Buffer
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "list", "--server", ts.URL, "--json"}, &stdout, &stderr))
-			decodeCLIJSON[cliSessionList](t, stdout.String())
+			clitest.DecodeCLIJSON[clitest.CLISessionList](t, stdout.String())
 			assert.NotContains(t, stdout.String(), apiclient.ArchiveStaleWarning)
 			wantWarning := ""
 			if stale {
@@ -51,24 +56,9 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 	}
 }
 
-func executeCommand(root *cobra.Command, args ...string) (string, error) {
-	_, output, err := executeCommandC(root, args...)
-	return output, err
-}
-
-func executeCommandC(root *cobra.Command, args ...string) (*cobra.Command, string, error) {
-	buf := new(bytes.Buffer)
-	root.SetOut(buf)
-	root.SetErr(buf)
-	root.SetArgs(args)
-
-	cmd, err := root.ExecuteC()
-	return cmd, buf.String(), err
-}
-
 func TestRootHelpShowsKeySectionsAndCommands(t *testing.T) {
 	t.Parallel()
-	help, err := executeCommand(newRootCommand(), "--help")
+	help, err := clitest.ExecuteCommand(newRootCommand(), "--help")
 	require.NoError(t, err, "Execute")
 	for _, want := range []string{
 		"Usage:\n  agentsview [flags]\n  agentsview <command> [flags]",
@@ -106,7 +96,7 @@ func TestPruneCommandFilters(t *testing.T) {
 	cmd := newPruneCommandWithRunner(func(ctx context.Context, cfg PruneConfig) {
 		got = append(got, cfg)
 	})
-	_, err := executeCommand(cmd,
+	_, err := clitest.ExecuteCommand(cmd,
 		"--id", "a", "--id", "b", "--agent", "mimocode", "--project", "project-a", "--max-messages", "0",
 		"--before", "2025-01-01", "--first-message", "hello", "--dry-run", "--yes")
 	require.NoError(t, err)
@@ -122,7 +112,7 @@ func TestPruneCommandMatchesSpaceFiltersLiterally(t *testing.T) {
 	cmd := newPruneCommandWithRunner(func(_ context.Context, cfg PruneConfig) {
 		got = append(got, cfg)
 	})
-	_, err := executeCommand(cmd, "--project", "  ", "--first-message", "  ")
+	_, err := clitest.ExecuteCommand(cmd, "--project", "  ", "--first-message", "  ")
 	require.NoError(t, err)
 	assert.Equal(t, []PruneConfig{{
 		Filter: db.PruneFilter{Project: "  ", FirstMessage: "  "},
@@ -147,7 +137,7 @@ func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 			cmd := newPruneCommandWithRunner(func(context.Context, PruneConfig) {
 				called = true
 			})
-			_, err := executeCommand(cmd, tt.args...)
+			_, err := clitest.ExecuteCommand(cmd, tt.args...)
 			require.EqualError(t, err, tt.want)
 			assert.False(t, called, "runner must not be called")
 		})
@@ -175,16 +165,16 @@ func TestPruneCommandRejectsInvalidBefore(t *testing.T) {
 			cmd := newPruneCommandWithRunner(func(context.Context, PruneConfig) {
 				called = true
 			})
-			_, err := executeCommand(cmd, tt.args...)
+			_, err := clitest.ExecuteCommand(cmd, tt.args...)
 			require.EqualError(t, err, fmt.Sprintf("invalid --before %q", tt.before))
 			assert.False(t, called, "runner must not be called")
-			assert.Equal(t, cliValidationExitCode, exitCodeFromError(err))
+			assert.Equal(t, cli.ValidationExitCode, cli.ExitCode(err))
 		})
 	}
 }
 
 func TestRawSyncCommandsKeepCredentialOutOfArguments(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "raw-sync", "watch", "--help")
+	help, err := clitest.ExecuteCommand(newRootCommand(), "raw-sync", "watch", "--help")
 	require.NoError(t, err)
 	for _, want := range []string{
 		"--server", "--device-id", "--allow-insecure-http", "--debounce", "--interval",
@@ -193,20 +183,20 @@ func TestRawSyncCommandsKeepCredentialOutOfArguments(t *testing.T) {
 		assert.Contains(t, help, want)
 	}
 	assert.NotContains(t, help, "--credential")
-	_, err = executeCommand(
+	_, err = clitest.ExecuteCommand(
 		newRootCommand(), "raw-sync", "watch", "--credential=private-value",
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown flag: --credential")
 	assert.NotContains(t, err.Error(), "private-value")
-	status, err := executeCommand(newRootCommand(), "raw-sync", "status", "--help")
+	status, err := clitest.ExecuteCommand(newRootCommand(), "raw-sync", "status", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, status, "Show durable laptop raw-sync status")
 }
 
 func TestOpenAPICommandEmitsSpec(t *testing.T) {
 	t.Parallel()
-	out, err := executeCommand(newRootCommand(), "openapi")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "openapi")
 	require.NoError(t, err, "Execute")
 
 	var spec struct {
@@ -223,7 +213,7 @@ func TestOpenAPICommandEmitsSpec(t *testing.T) {
 
 func TestOpenAPICommandEmitsYAML(t *testing.T) {
 	t.Parallel()
-	out, err := executeCommand(newRootCommand(), "openapi", "--yaml")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "openapi", "--yaml")
 	require.NoError(t, err)
 	var spec struct {
 		OpenAPI string                    `yaml:"openapi"`
@@ -236,10 +226,10 @@ func TestOpenAPICommandEmitsYAML(t *testing.T) {
 }
 
 func TestServeCheckDataVersionRejectsNewerDatabase(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	dbPath := filepath.Join(dataDir, "sessions.db")
 
-	database, err := db.Open(t.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 	require.NoError(t, err, "open db")
 	require.NoError(t, database.Close(), "close db")
 
@@ -250,9 +240,9 @@ func TestServeCheckDataVersionRejectsNewerDatabase(t *testing.T) {
 	require.NoError(t, err, "set future user_version")
 	require.NoError(t, conn.Close(), "close raw sqlite")
 
-	out, err := executeCommand(newRootCommand(), "serve", "--check-data-version")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "serve", "--check-data-version")
 	require.Error(t, err, "preflight should reject newer archive")
-	assert.Equal(t, dataVersionTooNewExitCode, exitCodeFromError(err))
+	assert.Equal(t, cli.DataVersionTooNewExitCode, cli.ExitCode(err))
 	assert.Empty(t, out)
 	assert.Contains(t, err.Error(), "database data version")
 	assert.Contains(t, err.Error(), "is newer than this agentsview binary")
@@ -266,9 +256,9 @@ func TestServeCheckDataVersionRejectsNewerDatabase(t *testing.T) {
 }
 
 func TestServeCheckDataVersionDoesNotCreateConfig(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 
-	out, err := executeCommand(newRootCommand(), "serve", "--check-data-version")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "serve", "--check-data-version")
 
 	require.NoError(t, err, "preflight with no database")
 	assert.Empty(t, out)
@@ -279,7 +269,7 @@ func TestServeCheckDataVersionDoesNotCreateConfig(t *testing.T) {
 
 func TestRootNoArgsShowsHelp(t *testing.T) {
 	t.Parallel()
-	out, err := executeCommand(newRootCommand())
+	out, err := clitest.ExecuteCommand(newRootCommand())
 	require.NoError(t, err, "Execute")
 	for _, want := range []string{
 		"Usage:\n  agentsview [flags]\n  agentsview <command> [flags]",
@@ -292,7 +282,7 @@ func TestRootNoArgsShowsHelp(t *testing.T) {
 
 func TestRootHelpKeepsSummaryClean(t *testing.T) {
 	t.Parallel()
-	help, err := executeCommand(newRootCommand(), "--help")
+	help, err := clitest.ExecuteCommand(newRootCommand(), "--help")
 	require.NoError(t, err, "Execute")
 	for _, unwanted := range []string{
 		"agentsview serve [flags]",
@@ -339,25 +329,25 @@ func TestFlagHelpWidthFallback(t *testing.T) {
 
 func TestRootVersionFlag(t *testing.T) {
 	t.Parallel()
-	got, err := executeCommand(newRootCommand(), "--version")
+	got, err := clitest.ExecuteCommand(newRootCommand(), "--version")
 	require.NoError(t, err, "Execute")
 	assert.Contains(t, got, "agentsview ", "version output = %q", got)
 }
 
 func TestVersionJSONContractDoesNotRequireRuntimeState(t *testing.T) {
-	oldVersion, oldCommit, oldBuildDate := version, commit, buildDate
+	oldVersion, oldCommit, oldBuildDate := buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate
 	t.Cleanup(func() {
-		version, commit, buildDate = oldVersion, oldCommit, oldBuildDate
+		buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate = oldVersion, oldCommit, oldBuildDate
 	})
-	version = "v1.2.3"
-	commit = "abc1234"
-	buildDate = "2026-07-12T14:30:00Z"
+	buildinfo.Version = "v1.2.3"
+	buildinfo.Commit = "abc1234"
+	buildinfo.BuildDate = "2026-07-12T14:30:00Z"
 
 	dataDirFile := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(dataDirFile, []byte("occupied"), 0o600))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDirFile)
 
-	got, err := executeCommand(newRootCommand(), "version", "--json")
+	got, err := clitest.ExecuteCommand(newRootCommand(), "version", "--json")
 	require.NoError(t, err, "Execute")
 
 	var doc struct {
@@ -377,8 +367,8 @@ func TestVersionJSONContractDoesNotRequireRuntimeState(t *testing.T) {
 
 func TestNormalizeLegacyLongFlags(t *testing.T) {
 	t.Parallel()
-	flags := collectLongFlags(newRootCommand())
-	got, rewrites := normalizeLegacyLongFlags([]string{
+	flags := cli.CollectLongFlags(newRootCommand())
+	got, rewrites := cli.NormalizeLegacyLongFlags([]string{
 		"-host", "0.0.0.0",
 		"-port=9090",
 		"sync",
@@ -405,8 +395,8 @@ func TestNormalizeLegacyLongFlags(t *testing.T) {
 
 func TestNormalizeLegacyLongFlagsSkipsShortFlagsAndNumbers(t *testing.T) {
 	t.Parallel()
-	flags := collectLongFlags(newRootCommand())
-	got, rewrites := normalizeLegacyLongFlags([]string{
+	flags := cli.CollectLongFlags(newRootCommand())
+	got, rewrites := cli.NormalizeLegacyLongFlags([]string{
 		"-h",
 		"-v",
 		"-1",
@@ -420,7 +410,7 @@ func TestNormalizeLegacyLongFlagsSkipsShortFlagsAndNumbers(t *testing.T) {
 
 func TestLegacyLongFlagWarning(t *testing.T) {
 	t.Parallel()
-	got := legacyLongFlagWarning([]string{
+	got := cli.LegacyLongFlagWarning([]string{
 		"-host -> --host",
 		"-port -> --port",
 	})
@@ -465,15 +455,15 @@ func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
 }
 
 func TestCLICollectionOffMissing(t *testing.T) {
-	newAgentDataDir(t)
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	clitest.NewAgentDataDir(t)
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(apiclient.NotCollectingHeader, "true")
 		http.NotFound(w, r)
 	})
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, &stdout, &stderr)
 	require.Error(t, err)
-	writeCLIDiagnostic(&stderr, err)
+	cli.WriteDiagnostic(&stderr, err)
 	lines := strings.SplitN(strings.TrimSpace(stderr.String()), "\n", 2)
 	require.Len(t, lines, 2)
 	assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
@@ -482,13 +472,13 @@ func TestCLICollectionOffMissing(t *testing.T) {
 }
 
 func TestCLICollectionOffWatchLookupWarnsBeforeEnd(t *testing.T) {
-	newAgentDataDir(t)
+	clitest.NewAgentDataDir(t)
 	release := make(chan struct{})
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+	ts := runtimetest.SessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/sessions/codex:watch":
 			w.Header().Set(apiclient.NotCollectingHeader, "true")
-			writeJSONResponse(w, `{"id":"codex:watch"}`)
+			clitest.WriteJSONResponse(w, `{"id":"codex:watch"}`)
 		case "/api/v1/sessions/codex:watch/watch":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
@@ -500,9 +490,9 @@ func TestCLICollectionOffWatchLookupWarnsBeforeEnd(t *testing.T) {
 	})
 	started := make(chan string, 1)
 	var stdout, stderr bytes.Buffer
-	previous := sessionWatchStarted
-	sessionWatchStarted = func() { started <- stderr.String() }
-	t.Cleanup(func() { sessionWatchStarted = previous })
+	previous := query.SessionWatchStarted
+	query.SessionWatchStarted = func() { started <- stderr.String() }
+	t.Cleanup(func() { query.SessionWatchStarted = previous })
 	done := make(chan error, 1)
 	go func() {
 		done <- executeCLIWithLegacyFlagCompat([]string{"session", "watch", "codex:watch", "--server", ts.URL}, &stdout, &stderr)

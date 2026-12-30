@@ -6,16 +6,17 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
-func (s *Store) GetProjectInventory(ctx context.Context, filter db.ProjectDateFilter) (db.ProjectInventory, error) {
+func (s *Store) GetProjectInventory(ctx context.Context, filter projectdb.ProjectDateFilter) (projectdb.ProjectInventory, error) {
 	return s.catalog().GetProjectInventory(ctx, filter)
 }
 
 func (s *Store) projectInventoryAggregate(
 	ctx context.Context,
-	filter db.ProjectDateFilter,
-) (map[string]db.ProjectInventoryAgg, error) {
+	filter projectdb.ProjectDateFilter,
+) (map[string]projectdb.ProjectInventoryAgg, error) {
 	where, args := db.BuildSessionBaseFilterSQL(filter.SessionFilter(), db.ClickHouseQueryDialect())
 	rows, err := s.queryContext(ctx, `
 		SELECT project,
@@ -35,10 +36,10 @@ func (s *Store) projectInventoryAggregate(
 	}
 	defer rows.Close()
 
-	out := map[string]db.ProjectInventoryAgg{}
+	out := map[string]projectdb.ProjectInventoryAgg{}
 	for rows.Next() {
 		var project string
-		var agg db.ProjectInventoryAgg
+		var agg projectdb.ProjectInventoryAgg
 		var first, last any
 		if err := rows.Scan(
 			&project, &agg.Sessions, &agg.Machines, &agg.Agents,

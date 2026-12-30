@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -192,7 +194,7 @@ func TestReadOnlyBackendRefusesWritesWithoutRequest(t *testing.T) {
 			return err
 		}},
 		{"recall import", func(ctx context.Context, b *httpBackend) error {
-			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), db.RecallImportOptions{})
+			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), recalldb.RecallImportOptions{})
 			return err
 		}},
 		{"secret scan", func(ctx context.Context, b *httpBackend) error {
@@ -200,7 +202,7 @@ func TestReadOnlyBackendRefusesWritesWithoutRequest(t *testing.T) {
 			return err
 		}},
 		{"diagnostic", func(ctx context.Context, b *httpBackend) error {
-			_, err := b.AppendDiagnostic(ctx, db.DiagnosticEvent{Source: "cli", Message: "hello"})
+			_, err := b.AppendDiagnostic(ctx, frictiondb.DiagnosticEvent{Source: "cli", Message: "hello"})
 			return err
 		}},
 		{"labels", func(ctx context.Context, b *httpBackend) error {
@@ -252,7 +254,7 @@ func TestNotImplementedDaemonMapsToReadOnly(t *testing.T) {
 			return err
 		}},
 		{"recall import", func(ctx context.Context, b *httpBackend) error {
-			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), db.RecallImportOptions{})
+			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), recalldb.RecallImportOptions{})
 			return err
 		}},
 		{"secret scan", func(ctx context.Context, b *httpBackend) error {
@@ -454,7 +456,7 @@ func TestFileReferencesMissingSessionIsRejectedRequest(t *testing.T) {
 func TestAppendDiagnosticOnOlderDaemonExplainsUnavailable(t *testing.T) {
 	srv, _ := fixedServer(t, http.StatusNotFound, `404 page not found`)
 	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
-	_, err := backend.AppendDiagnostic(t.Context(), db.DiagnosticEvent{Source: "cli", Message: "hello"})
+	_, err := backend.AppendDiagnostic(t.Context(), frictiondb.DiagnosticEvent{Source: "cli", Message: "hello"})
 	require.ErrorContains(t, err, "diagnostic writes are unavailable")
 	assert.True(t, IsRequestRejected(err))
 }

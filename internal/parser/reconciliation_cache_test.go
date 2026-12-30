@@ -13,11 +13,11 @@ func TestReconciliationCacheAddIntIncrementsEachKeyIndependently(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cleanup()) })
 
-	first, err := reconciliationCacheAddInt(ctx, "first")
+	first, err := ReconciliationCacheAddInt(ctx, "first")
 	require.NoError(t, err)
-	second, err := reconciliationCacheAddInt(ctx, "first")
+	second, err := ReconciliationCacheAddInt(ctx, "first")
 	require.NoError(t, err)
-	other, err := reconciliationCacheAddInt(ctx, "other")
+	other, err := ReconciliationCacheAddInt(ctx, "other")
 	require.NoError(t, err)
 
 	assert.Equal(t, 0, first)
@@ -34,11 +34,11 @@ func TestReconciliationCacheWritesMonotonicAcrossReset(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, cleanup()) })
 
 	assert.Zero(t, ReconciliationCacheWrites(ctx))
-	require.NoError(t, reconciliationCachePut(ctx, "put-key", "v1"))
+	require.NoError(t, ReconciliationCachePut(ctx, "put-key", "v1"))
 	assert.Equal(t, int64(1), ReconciliationCacheWrites(ctx))
-	require.NoError(t, reconciliationCacheAppend(ctx, "append-key", "v2"))
+	require.NoError(t, ReconciliationCacheAppend(ctx, "append-key", "v2"))
 	assert.Equal(t, int64(2), ReconciliationCacheWrites(ctx))
-	_, err = reconciliationCacheAddInt(ctx, "int-key")
+	_, err = ReconciliationCacheAddInt(ctx, "int-key")
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), ReconciliationCacheWrites(ctx))
 

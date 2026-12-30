@@ -104,7 +104,7 @@ func (db *DB) GetParserCheckpoint(ctx context.Context,
 ) (*ParserCheckpoint, bool, error) {
 	var cp ParserCheckpoint
 	var inode, device, nextOrdinal int64
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT agent, file_path, file_inode, file_device, file_mtime,
 		        file_change_time,
 		        offset, tail_anchor_digest, hash,
@@ -139,7 +139,7 @@ func (db *DB) GetParserCheckpointBlobs(ctx context.Context,
 	sessionID string,
 ) (ParserCheckpointBlobs, bool, error) {
 	var b ParserCheckpointBlobs
-	err := db.getReader().QueryRow(ctx,
+	err := db.Reader().QueryRow(ctx,
 		`SELECT cursor, hash_state
 		 FROM parser_checkpoint_blobs
 		 WHERE session_id = ?`,
@@ -160,9 +160,9 @@ func (db *DB) GetParserCheckpointBlobs(ctx context.Context,
 // DeleteParserCheckpoint removes a session's checkpoint rows. Used when a
 // source is replaced or deleted so a stale checkpoint can never be resumed.
 func (db *DB) DeleteParserCheckpoint(ctx context.Context, sessionID string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning checkpoint delete tx: %w", err)
 	}
@@ -199,9 +199,9 @@ func (db *DB) UpsertParserCheckpoint(ctx context.Context,
 	cp ParserCheckpoint, blobs ParserCheckpointBlobs,
 ) error {
 	blobs.SessionID = cp.SessionID
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning checkpoint upsert tx: %w", err)
 	}
@@ -219,9 +219,9 @@ func (db *DB) UpsertParserCheckpoint(ctx context.Context,
 func (db *DB) RecordSourceTouch(ctx context.Context,
 	sessionID string, mtime, changeTime int64,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning source touch tx: %w", err)
 	}

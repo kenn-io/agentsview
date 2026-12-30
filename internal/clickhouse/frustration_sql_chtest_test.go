@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -58,7 +58,7 @@ func seedMarkerPrompts(t *testing.T, prompts []markerPrompt) (*Store, []string) 
 // panel runs for sessions without stored counts.
 func scanMarkers(t *testing.T, store *Store, ids []string) []int {
 	t.Helper()
-	rows := make([]db.SignalRow, len(ids))
+	rows := make([]analyticsdb.SignalRow, len(ids))
 	for i, id := range ids {
 		rows[i].ID = id
 	}

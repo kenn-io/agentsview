@@ -43,11 +43,11 @@ func IsWindowsAbsolutePath(s string) bool {
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
-	key, _ := recordedPathKey(recorded, cwd)
+	key, _ := RecordedPathKey(recorded, cwd)
 	return key
 }
 
-func recordedPathKey(recorded, cwd string) (key, display string) {
+func RecordedPathKey(recorded, cwd string) (key, display string) {
 	resolved, win := resolvedPath(recorded, cwd)
 	if win {
 		return strings.ToLower(resolved), resolved
@@ -94,12 +94,12 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 
 func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize int) (FileHistoryResult, error) {
 	result := FileHistoryResult{Calls: []FileHistoryCall{}}
-	release, err := db.acquireBulkRead(ctx)
+	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer release()
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err
 	}
@@ -130,7 +130,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 		c.ToolUseID = toolID.String
 		c.CallIndex = int(index.Int64)
 		c.Timestamp = stamp.String
-		c.instant, _ = parseTimestamp(cmp.Or(c.Timestamp, sessionTime.String))
+		c.instant, _ = ParseTimestamp(cmp.Or(c.Timestamp, sessionTime.String))
 		if !p.Since.IsZero() && c.instant.Before(p.Since) {
 			continue
 		}

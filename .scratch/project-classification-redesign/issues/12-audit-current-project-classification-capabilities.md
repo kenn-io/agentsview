@@ -34,7 +34,7 @@ only; leave product choices to the dependent decision tickets.
   prefix is non-empty and is not a filesystem root; it does not check whether
   the directory currently exists or can be reached from the server.
 
-Sources: `internal/db/worktree_candidates.go` and
+Sources: `internal/db/projectdb/worktree_candidates.go` and
 `internal/postgres/worktree_candidates.go`.
 
 ### Machine, path, and rule identity
@@ -56,8 +56,8 @@ Sources: `internal/db/worktree_candidates.go` and
   can contain rules from several source archives and do not publish SQLite
   IDs.
 
-Sources: `internal/db/schema.sql`, `internal/db/worktree_mappings.go`,
-`internal/db/worktree_reclassification.go`, and `internal/db/project_rules.go`.
+Sources: `internal/db/schema.sql`, `internal/db/projectdb/worktree_mappings.go`,
+`internal/db/projectdb/worktree_reclassification.go`, and `internal/db/projectdb/project_rules.go`.
 
 ### Matching and precedence
 
@@ -76,7 +76,7 @@ Sources: `internal/db/schema.sql`, `internal/db/worktree_mappings.go`,
   can reevaluate every visible session for one machine. Neither path requires
   the stored directory to exist on the current host.
 
-Sources: `internal/db/worktree_mappings.go` and `internal/sync/engine.go`.
+Sources: `internal/db/projectdb/worktree_mappings.go` and `internal/sync/engine.go`.
 
 ### Preview and apply
 
@@ -103,7 +103,7 @@ Sources: `internal/db/worktree_mappings.go` and `internal/sync/engine.go`.
   their evaluation in memory. Candidate selection begins with all visible
   sessions. Neither API has pagination or a declared performance budget.
 
-Sources: `internal/db/worktree_reclassification.go`, `internal/sync/engine.go`,
+Sources: `internal/db/projectdb/worktree_reclassification.go`, `internal/sync/engine.go`,
 `internal/server/huma_routes_settings.go`, and
 `frontend/src/lib/components/data/ProjectReclassificationEditor.svelte`.
 
@@ -120,7 +120,7 @@ Sources: `internal/db/worktree_reclassification.go`, `internal/sync/engine.go`,
   and apply it, but that is a new forward reclassification rather than an undo
   of the earlier session set.
 
-Sources: `internal/db/worktree_mappings.go`,
+Sources: `internal/db/projectdb/worktree_mappings.go`,
 `internal/server/huma_routes_settings.go`, and
 `frontend/src/lib/components/data/WorktreeMappingRules.svelte`.
 
@@ -143,7 +143,7 @@ Sources: `internal/db/worktree_mappings.go`,
   governed-session counts and candidates, but they cannot mutate the source
   archive or reclassify mirrored session rows through the UI.
 
-Sources: `internal/server/huma_routes_settings.go`, `internal/db/store.go`,
+Sources: `internal/server/huma_routes_settings.go`, `internal/db/listingdb/store.go`,
 `internal/postgres/store.go`, and
 `internal/postgres/worktree_mappings_push.go`.
 

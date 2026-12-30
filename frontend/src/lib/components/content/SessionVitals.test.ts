@@ -282,7 +282,7 @@ describe("SessionVitals", () => {
         row!.querySelector<HTMLElement>('[data-activity-kind="unattributed"]')!.style.width,
       ),
     ).toBeCloseTo(66.6667);
-    expect(document.querySelector(".activity-totals")?.textContent).toContain(
+    expect(document.querySelector(".activity-totals")?.textContent?.replace(/\s+/g, " ")).toContain(
       "Unattributed · 4.0s",
     );
     expect([...document.querySelectorAll(".cd")].map((el) => el.textContent?.trim())).toEqual([
@@ -382,7 +382,7 @@ describe("SessionVitals", () => {
     expect(
       row!.querySelector<HTMLElement>('[data-activity-kind="unattributed"]')!.style.width,
     ).toBe("80%");
-    expect(document.querySelector(".activity-totals")?.textContent).toContain(
+    expect(document.querySelector(".activity-totals")?.textContent?.replace(/\s+/g, " ")).toContain(
       "Unattributed · 4.0s",
     );
   });

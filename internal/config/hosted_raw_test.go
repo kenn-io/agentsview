@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -286,6 +287,5 @@ func TestRawSyncUploadConfigAndCredentialResolution(t *testing.T) {
 }
 
 func quoteTOMLString(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
+	return stringutil.QuoteJSON(s)
 }

@@ -94,6 +94,46 @@ async function resolvedColor(
 }
 
 test.describe("Appearance accessibility", () => {
+  test("paints the saved dark theme before the app loads", async ({ page, browserName }) => {
+    // WebKit's screenshot waits for fonts, which cannot settle while the entry script is held.
+    test.skip(browserName === "webkit", "WebKit cannot capture a page that is still loading");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+    const entry = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/assets/index-*.js", async (route) => {
+      entry.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await entry.promise;
+      // The hidden document can have a dark background while the browser still paints white.
+      await expect
+        .poll(
+          async () => {
+            const pixel = await page.screenshot({ clip: { x: 0, y: 0, width: 1, height: 1 } });
+            return page.evaluate(
+              async (source) => {
+                const image = new Image();
+                image.src = source;
+                await image.decode();
+                const context = document.createElement("canvas").getContext("2d")!;
+                context.drawImage(image, 0, 0);
+                return Math.max(...context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+              },
+              `data:image/png;base64,${pixel.toString("base64")}`,
+            );
+          },
+          { timeout: 2000 },
+        )
+        .toBeLessThan(32);
+    } finally {
+      release.resolve();
+    }
+  });
+
   test("keeps Quality semantic wrappers as rendered layout boxes", async ({ page }) => {
     let failSignals = false;
     await page.route("**/api/v1/analytics/signals*", (route) => {
@@ -755,7 +795,7 @@ test.describe("Named kit-ui themes", () => {
     expect(await kitTheme(page)).toBeNull();
     expect(await rootToken(page, "--bg-primary")).toBe("#f0f0ee");
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBeNull();
     expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
@@ -798,7 +838,7 @@ test.describe("Named kit-ui themes", () => {
     }));
     expect(ink.selection).toBe(ink.text);
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBe("quiet");
     expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
@@ -880,7 +920,7 @@ test.describe("Named kit-ui themes", () => {
     expect(await rootToken(page, "--bg-primary")).toBe("#e7dfc6");
     expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await rootToken(page, "--bg-primary")).toBe("#151c18");
     expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
@@ -930,7 +970,7 @@ test.describe("Named kit-ui themes", () => {
     expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
 
     // Dark mode: dark host tokens apply without light-mode leakage.
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await rootToken(page, "--bg-primary")).toBe("#1a2128");
     expect(await rootToken(page, "--accent-orange")).toBe("#f59e0b");
@@ -944,7 +984,7 @@ test.describe("Named kit-ui themes", () => {
     await page.addStyleTag({ content: "/* Host stylesheet loaded after appearance changes. */" });
     expect(await resolvedColor(root, "--text-primary")).toEqual([255, 255, 255]);
 
-    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await page.getByRole("button", { name: /^Change theme/ }).click();
     await expect(root).not.toHaveClass(/\bdark\b/);
     await expect(root).toHaveClass(/\bhigh-contrast\b/);
     expect(await resolvedColor(root, "--text-primary")).toEqual([0, 0, 0]);

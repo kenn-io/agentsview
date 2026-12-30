@@ -10,9 +10,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T) {
@@ -38,7 +40,7 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 	require.NoError(t, os.WriteFile(brainPath, append(line, '\n'), 0o600))
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.Open(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 	config := sync.EngineConfig{
@@ -65,10 +67,10 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 
-	reopened, err := db.Open(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
-	require.Equal(t, []string{envelope}, antigravityCLIMessageContents(fetchMessages(t, reopened, sessionID)))
+	require.Equal(t, []string{envelope}, antigravityCLIMessageContents(syncenv.FetchMessages(t, reopened, sessionID)))
 	stored, err := reopened.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.FirstMessage)
@@ -76,7 +78,7 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 	upgraded := sync.NewEngine(t.Context(), reopened, config)
 	t.Cleanup(upgraded.Close)
 	upgraded.SyncAll(t.Context(), nil)
-	assert.Equal(t, []string{prompt}, antigravityCLIMessageContents(fetchMessages(t, reopened, sessionID)))
+	assert.Equal(t, []string{prompt}, antigravityCLIMessageContents(syncenv.FetchMessages(t, reopened, sessionID)))
 	after, err := reopened.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, after.FirstMessage)
@@ -111,7 +113,7 @@ func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *te
 	require.NoError(t, err)
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.Open(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	config := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
@@ -123,7 +125,7 @@ func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *te
 	require.NoError(t, err)
 	hashBefore, ok := database.GetSessionFileHash(t.Context(), sessionID)
 	require.True(t, ok)
-	want := antigravityCLIMessageContents(fetchMessages(t, database, sessionID))
+	want := antigravityCLIMessageContents(syncenv.FetchMessages(t, database, sessionID))
 	require.Equal(t, []string{prompt, "The deployment check passed", prompt}, want)
 	engine.Close()
 	require.NoError(t, database.Close())
@@ -142,16 +144,16 @@ func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *te
 
 	assert.Equal(t, []parser.AgentType{parser.AgentAntigravityCLI}, db.ScopedDataVersionProviders(previousVersion, previousVersion+1),
 		"the history repair must reparse only antigravity-cli sources in place")
-	reopened, err := db.Open(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	upgraded := sync.NewEngine(t.Context(), reopened, config)
 	defer upgraded.Close()
-	require.Equal(t, []string{prompt, "The deployment check passed"}, antigravityCLIMessageContents(fetchMessages(t, reopened, sessionID)))
+	require.Equal(t, []string{prompt, "The deployment check passed"}, antigravityCLIMessageContents(syncenv.FetchMessages(t, reopened, sessionID)))
 	require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced,
 		"the version bump must bypass freshness checks on unchanged sources")
 
-	assert.Equal(t, want, antigravityCLIMessageContents(fetchMessages(t, reopened, sessionID)))
+	assert.Equal(t, want, antigravityCLIMessageContents(syncenv.FetchMessages(t, reopened, sessionID)))
 	after, err := reopened.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, before.ID, after.ID)

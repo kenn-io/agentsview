@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
 )
@@ -136,6 +136,7 @@ func TestRawProjectionPartialMembersKeepPriorProof(t *testing.T) {
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT state FROM raw_ingest_jobs WHERE id=$1`, lease.ID).Scan(&state))
 	assert.Equal(t, "retrying", state)
 }
+
 func TestRawProjectionRetainsProviderHistoryAndEveryAcceptedContributor(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
@@ -220,7 +221,7 @@ func TestRawProjectionUsageOnlyMemberAndDerivedFindings(t *testing.T) {
 	require.Len(t, messages[1].ToolCalls, 1)
 	require.Len(t, messages[1].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "synthetic result", messages[1].ToolCalls[0].ResultEvents[0].Content)
-	findings, err := store.ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	findings, err := store.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{})
 	require.NoError(t, err)
 	require.NotEmpty(t, findings.Findings)
 	assert.Equal(t, "tool_input", findings.Findings[0].LocationKind)
@@ -346,4 +347,24 @@ func TestRawProjectionReprocessedCronPublishesGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT group_key FROM sessions WHERE id=$1`, resolved.SessionID).Scan(&key))
 	assert.Equal(t, "digest", key)
+}
+
+func TestRawProjectionEmptiedCodexFork(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	m, first := f.accept(t, "device-a", "fork", "")
+	parsed := projectionOutcome("child prompt")
+	result := &parsed.Outcome.Results[0].Result
+	result.Session.CodexFork = &parser.CodexForkInfo{ParentID: "codex:parent", Resolved: true}
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, parsed))
+	next, _ := f.accept(t, "device-a", "header", first.Receipt)
+	result.Messages = nil
+	result.UsageEvents = nil
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, parsed))
+	identity, err := f.sink.Resolve(t.Context(), "codex:portable")
+	require.NoError(t, err)
+	messages, err := (&Store{pg: f.runtime}).GetMessages(t.Context(), identity.SessionID, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "child prompt", messages[0].Content)
 }

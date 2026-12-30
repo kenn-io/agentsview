@@ -14,6 +14,14 @@ import (
 	"github.com/google/uuid"
 	activity "go.kenn.io/agentsview/internal/activity"
 	db "go.kenn.io/agentsview/internal/db"
+	analyticsdb "go.kenn.io/agentsview/internal/db/analyticsdb"
+	annotationdb "go.kenn.io/agentsview/internal/db/annotationdb"
+	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
+	listingdb "go.kenn.io/agentsview/internal/db/listingdb"
+	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
+	recalldb "go.kenn.io/agentsview/internal/db/recalldb"
+	searchdb "go.kenn.io/agentsview/internal/db/searchdb"
+	usagedb "go.kenn.io/agentsview/internal/db/usagedb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
@@ -28946,7 +28954,7 @@ type GetAPIV1ActivityReportReportIDSessionsErrorResponseJSON503 = APIErrorRespon
 
 type GetAPIV1ActivityReportReportIDSessionsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSignalSessionsResponse = db.SignalSessionsResponse
+type GetAPIV1AnalyticsSignalSessionsResponse = analyticsdb.SignalSessionsResponse
 
 type GetAPIV1AnalyticsSignalSessionsErrorResponse = APIErrorResponse
 
@@ -28970,7 +28978,7 @@ type GetAPIV1AnalyticsSignalSessionsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSignalSessionsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSignalsResponse = db.SignalsAnalyticsResponse
+type GetAPIV1AnalyticsSignalsResponse = analyticsdb.SignalsAnalyticsResponse
 
 type GetAPIV1AnalyticsSignalsErrorResponse = APIErrorResponse
 
@@ -28994,7 +29002,7 @@ type GetAPIV1AnalyticsSignalsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSignalsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsSkillsResponse = db.SkillsAnalyticsResponse
+type GetAPIV1AnalyticsSkillsResponse = analyticsdb.SkillsAnalyticsResponse
 
 type GetAPIV1AnalyticsSkillsErrorResponse = APIErrorResponse
 
@@ -29018,7 +29026,7 @@ type GetAPIV1AnalyticsSkillsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSkillsErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1AnalyticsToolsResponse = db.ToolsAnalyticsResponse
+type GetAPIV1AnalyticsToolsResponse = analyticsdb.ToolsAnalyticsResponse
 
 type GetAPIV1AnalyticsToolsErrorResponse = APIErrorResponse
 
@@ -29092,7 +29100,7 @@ type GetAPIV1CodexCloudStatusErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1CodexCloudStatusErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1CommitsSessionsResponse = db.CommitSessionList
+type PostAPIV1CommitsSessionsResponse = annotationdb.CommitSessionList
 
 type PostAPIV1CommitsSessionsErrorResponse = APIErrorResponse
 
@@ -29182,7 +29190,7 @@ type PostAPIV1DaemonRestartErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1DaemonRestartErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1DataCompactResponse = db.CompactResult
+type PostAPIV1DataCompactResponse = rebuilddb.CompactResult
 
 type PostAPIV1DataCompactErrorResponse = APIErrorResponse
 
@@ -30075,7 +30083,7 @@ type GetAPIV1RecallEntriesErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1RecallEntriesErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1RecallEntriesIDResponse = db.RecallEntry
+type GetAPIV1RecallEntriesIDResponse = recalldb.RecallEntry
 
 type GetAPIV1RecallEntriesIDErrorResponse = APIErrorResponse
 
@@ -30095,7 +30103,7 @@ type GetAPIV1RecallEntriesIDErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1RecallEntriesIDErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1RecallImportResponse = db.RecallImportResult
+type PostAPIV1RecallImportResponse = recalldb.RecallImportResult
 
 type PostAPIV1RecallImportErrorResponse = APIErrorResponse
 
@@ -30135,7 +30143,7 @@ type PostAPIV1RecallQueryErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1RecallQueryErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1RecentEditsResponse = db.RecentFileActivityResult
+type GetAPIV1RecentEditsResponse = analyticsdb.RecentFileActivityResult
 
 type GetAPIV1RecentEditsErrorResponse = APIErrorResponse
 
@@ -30409,7 +30417,7 @@ type GetAPIV1SessionIdsResolveErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SessionIdsResolveErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1SessionStatsResponse = db.SessionStats
+type GetAPIV1SessionStatsResponse = analyticsdb.SessionStats
 
 type GetAPIV1SessionStatsErrorResponse = APIErrorResponse
 
@@ -30557,7 +30565,7 @@ type GetAPIV1SessionsIDChildrenErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SessionsIDChildrenErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1SessionsIDCommitsResponse = db.SessionCommitList
+type GetAPIV1SessionsIDCommitsResponse = annotationdb.SessionCommitList
 
 type GetAPIV1SessionsIDCommitsErrorResponse = APIErrorResponse
 
@@ -30867,7 +30875,7 @@ type GetAPIV1SyncStatusErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1SyncStatusErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1TrendsTermsResponse = db.TrendsTermsResponse
+type GetAPIV1TrendsTermsResponse = analyticsdb.TrendsTermsResponse
 
 type GetAPIV1TrendsTermsErrorResponse = APIErrorResponse
 
@@ -33354,9 +33362,9 @@ func (d DBCodeAttributionSource) Validate() error {
 
 type DBCommitLink = db.CommitLink
 
-type DBCommitSessionList = db.CommitSessionList
+type DBCommitSessionList = annotationdb.CommitSessionList
 
-type DBCommitSessionMatch = db.CommitSessionMatch
+type DBCommitSessionMatch = annotationdb.CommitSessionMatch
 
 type DBCommitTurn = db.CommitTurn
 
@@ -33374,7 +33382,7 @@ type DBCompactEstimate struct {
 	WalBytes               int64 `json:"wal_bytes"`
 }
 
-type DBCompactResult = db.CompactResult
+type DBCompactResult = rebuilddb.CompactResult
 
 type DBConceptEvidence struct {
 	Concept            string  `json:"concept" validate:"required"`
@@ -33552,7 +33560,7 @@ func (d DBCursorConversationCount) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBDailyUsageEntry = db.DailyUsageEntry
+type DBDailyUsageEntry = usagedb.DailyUsageEntry
 
 type DBDiagnosticEvent struct {
 	AcceptedAt time.Time `json:"accepted_at" validate:"required"`
@@ -33642,14 +33650,14 @@ func (d DBFileToolCall) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBFrictionErrorGroup = db.FrictionErrorGroup
+type DBFrictionErrorGroup = frictiondb.FrictionErrorGroup
 
 type DBFrictionRetry struct {
 	CallIndex      int64 `json:"call_index"`
 	MessageOrdinal int64 `json:"message_ordinal"`
 }
 
-type DBHourlyUsageEntry = db.HourlyUsageEntry
+type DBHourlyUsageEntry = usagedb.HourlyUsageEntry
 
 type DBMachineBreakdown struct {
 	CacheCreationTokens int64      `json:"cacheCreationTokens"`
@@ -33824,7 +33832,7 @@ func (d DBProjectBreakdown) Validate() error {
 	return errors
 }
 
-type DBProjectInfo = db.ProjectInfo
+type DBProjectInfo = listingdb.ProjectInfo
 
 type DBQualitySignalTotals struct {
 	DuplicatePromptCount        int64 `json:"duplicate_prompt_count"`
@@ -33848,7 +33856,7 @@ type DBQualitySignals struct {
 	Version                     int64 `json:"version"`
 }
 
-type DBRecallEntry = db.RecallEntry
+type DBRecallEntry = recalldb.RecallEntry
 
 type DBRecallEvidence struct {
 	ContentDigest          *string `json:"content_digest,omitempty"`
@@ -33880,11 +33888,11 @@ func (d DBRecallImportItem) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBRecallImportResult = db.RecallImportResult
+type DBRecallImportResult = recalldb.RecallImportResult
 
-type DBRecallResult = db.RecallResult
+type DBRecallResult = recalldb.RecallResult
 
-type DBRecentFileActivityResult = db.RecentFileActivityResult
+type DBRecentFileActivityResult = analyticsdb.RecentFileActivityResult
 
 type DBRemoteOriginSessionIdentity struct {
 	CheckoutState        *string `json:"checkout_state,omitempty"`
@@ -33955,7 +33963,7 @@ func (d DBScopedDistributionPair) Validate() error {
 	return errors
 }
 
-type DBSearchResult = db.SearchResult
+type DBSearchResult = searchdb.SearchResult
 
 type DBSecretFindingRow struct {
 	Agent          string `json:"agent" validate:"required"`
@@ -33980,9 +33988,9 @@ func (d DBSecretFindingRow) Validate() error {
 
 type DBSession = db.Session
 
-type DBSessionCommitList = db.SessionCommitList
+type DBSessionCommitList = annotationdb.SessionCommitList
 
-type DBSessionExclusionCounts = db.SessionExclusionCounts
+type DBSessionExclusionCounts = listingdb.SessionExclusionCounts
 
 type DBSessionExternalParent = db.SessionExternalParent
 
@@ -34034,7 +34042,7 @@ func (d DBSessionRecordedCost) Validate() error {
 	return errors
 }
 
-type DBSessionStats = db.SessionStats
+type DBSessionStats = analyticsdb.SessionStats
 
 type DBSessionUsageTotal struct {
 	Cost          *MoneyMoney                `json:"cost,omitempty"`
@@ -34137,7 +34145,7 @@ func (d DBSignalSessionExample) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBSignalSessionsResponse = db.SignalSessionsResponse
+type DBSignalSessionsResponse = analyticsdb.SignalSessionsResponse
 
 type DBSignalsAgentRow struct {
 	Agent             string   `json:"agent" validate:"required"`
@@ -34151,7 +34159,7 @@ func (d DBSignalsAgentRow) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBSignalsAnalyticsResponse = db.SignalsAnalyticsResponse
+type DBSignalsAnalyticsResponse = analyticsdb.SignalsAnalyticsResponse
 
 type DBSignalsContextHealth struct {
 	AvgCompactionCount            float64  `json:"avg_compaction_count"`
@@ -34292,7 +34300,7 @@ func (d DBSkillUsage) Validate() error {
 	return errors
 }
 
-type DBSkillsAnalyticsResponse = db.SkillsAnalyticsResponse
+type DBSkillsAnalyticsResponse = analyticsdb.SkillsAnalyticsResponse
 
 type DBStatsAdoption struct {
 	ClaudeOnly          bool    `json:"claude_only"`
@@ -34669,7 +34677,7 @@ func (d DBToolUsageAnalysis) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
-type DBToolsAnalyticsResponse = db.ToolsAnalyticsResponse
+type DBToolsAnalyticsResponse = analyticsdb.ToolsAnalyticsResponse
 
 type DBTrendBucket struct {
 	Date         string `json:"date" validate:"required"`
@@ -34720,11 +34728,11 @@ func (d DBTrendSeries) Validate() error {
 	return errors
 }
 
-type DBTrendsTermsResponse = db.TrendsTermsResponse
+type DBTrendsTermsResponse = analyticsdb.TrendsTermsResponse
 
-type DBUsageSessionCounts = db.UsageSessionCounts
+type DBUsageSessionCounts = usagedb.UsageSessionCounts
 
-type DBUsageTotals = db.UsageTotals
+type DBUsageTotals = usagedb.UsageTotals
 
 type DiagnosticAppendInputBody struct {
 	ID         string     `json:"id" validate:"required"`
@@ -36223,9 +36231,10 @@ func (r RemotesyncManifest) Validate() error {
 }
 
 type RemotesyncManifestEntry struct {
-	MtimeNs int64  `json:"mtime_ns"`
-	Path    string `json:"path" validate:"required"`
-	Size    int64  `json:"size"`
+	MtimeNs  int64  `json:"mtime_ns"`
+	Path     string `json:"path" validate:"required"`
+	Size     int64  `json:"size"`
+	Snapshot *bool  `json:"snapshot,omitempty"`
 }
 
 func (r RemotesyncManifestEntry) Validate() error {
@@ -36816,7 +36825,7 @@ func (s SessionToolSequencesResponse) Validate() error {
 	return errors
 }
 
-type SessionUsageBreakdownResponse = db.SessionUsageBreakdownEntry
+type SessionUsageBreakdownResponse = usagedb.SessionUsageBreakdownEntry
 
 type SessionUsageResponse struct {
 	Agent               string                          `json:"agent" validate:"required"`
@@ -37588,6 +37597,7 @@ type VectorRepairStats struct {
 type VectorSetupStatus struct {
 	Action            string  `json:"action" validate:"required"`
 	Busy              bool    `json:"busy"`
+	CanTurnOff        *bool   `json:"can_turn_off,omitempty"`
 	DownloadedBytes   int64   `json:"downloaded_bytes"`
 	Enabled           bool    `json:"enabled"`
 	ErrorData         *string `json:"error,omitempty"`

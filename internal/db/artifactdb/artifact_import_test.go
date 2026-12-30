@@ -1,0 +1,982 @@
+package artifactdb
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+)
+
+func ArtifactImportTestWork(origin string, sequence int) ArtifactImportWork {
+	return ArtifactImportWork{
+		Origin: origin,
+		Kind:   "checkpoints",
+		Name:   fmt.Sprintf("cp-%010d.json", sequence),
+		SHA256: strings.Repeat("a", 64),
+		Size:   42,
+	}
+}
+
+func TestArtifactImportQueueExactClaims(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	work := ArtifactImportTestWork("peer-a1b2c3", 2)
+	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
+	// Older builds deferred this checkpoint until a decoder upgrade.
+	_, err := database.Writer().ExecContext(ctx, "UPDATE artifact_import_queue SET required_manifest_version = 99")
+	require.NoError(t, err)
+	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+
+	pending, err := database.PendingArtifactImports(
+		ctx,
+		attempt,
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, work.Name, pending[0].Name)
+
+	acknowledged, err := database.AcknowledgeArtifactImport(ctx, pending[0])
+	require.NoError(t, err)
+	assert.True(t, acknowledged)
+}
+
+func TestArtifactImportQueueIdentityAndSequenceAuthority(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	work := ArtifactImportTestWork("peer-a1b2c3", 1)
+
+	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
+	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
+
+	conflict := work
+	conflict.SHA256 = strings.Repeat("b", 64)
+	err := database.EnqueueArtifactImport(ctx, conflict)
+	require.ErrorIs(t, err, ErrArtifactImportConflict)
+
+	for sequence := 2; sequence <= 3; sequence++ {
+		next := ArtifactImportTestWork(work.Origin, sequence)
+		next.SHA256 = strings.Repeat(string(rune('a'+sequence)), 64)
+		require.NoError(t, database.EnqueueArtifactImport(ctx, next))
+	}
+	require.NoError(t, database.EnqueueArtifactImport(
+		ctx, ArtifactImportTestWork(work.Origin, 2),
+	))
+
+	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+	pending, err := database.PendingArtifactImports(
+		ctx,
+		attempt,
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "cp-0000000003.json", pending[0].Name)
+}
+
+func TestArtifactImportQueueAttemptAndStaleAcknowledgement(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, database.EnqueueArtifactImport(
+		ctx, ArtifactImportTestWork("peer-a1b2c3", 1),
+	))
+
+	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+	pending, err := database.PendingArtifactImports(
+		ctx,
+		attempt,
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	claim := pending[0]
+
+	staleTime := claim
+	staleTime.EnqueuedAt = "2000-01-01T00:00:00Z"
+	acknowledged, err := database.AcknowledgeArtifactImport(ctx, staleTime)
+	require.NoError(t, err)
+	assert.False(t, acknowledged)
+
+	staleIdentity := claim
+	staleIdentity.SHA256 = strings.Repeat("b", 64)
+	acknowledged, err = database.AcknowledgeArtifactImport(ctx, staleIdentity)
+	require.NoError(t, err)
+	assert.False(t, acknowledged)
+
+	marked, err := database.MarkArtifactImportAttempted(ctx, claim, attempt)
+	require.NoError(t, err)
+	assert.True(t, marked)
+	pending, err = database.PendingArtifactImports(
+		ctx,
+		attempt,
+		10,
+	)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+
+	nextAttempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+	assert.Greater(t, nextAttempt, attempt)
+	pending, err = database.PendingArtifactImports(
+		ctx,
+		nextAttempt,
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+}
+
+func TestArtifactImportQuarantineIntentIsDurableAndExact(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	work := ArtifactImportTestWork("peer-a1b2c3", 1)
+	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
+	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+	pending, err := database.PendingArtifactImports(
+		ctx,
+		attempt,
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+
+	marked, err := database.MarkArtifactImportQuarantinePending(
+		ctx, pending[0],
+	)
+	require.NoError(t, err)
+	require.True(t, marked)
+	nextAttempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+	pending, err = database.PendingArtifactImports(
+		ctx,
+		nextAttempt,
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.True(t, pending[0].QuarantinePending)
+
+	stale := pending[0]
+	stale.SHA256 = strings.Repeat("b", 64)
+	marked, err = database.MarkArtifactImportQuarantinePending(ctx, stale)
+	require.NoError(t, err)
+	assert.False(t, marked)
+}
+
+func TestArtifactImportQueuePaginationDoesNotRetryAttemptedPage(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	for i := 1; i <= 3; i++ {
+		work := ArtifactImportTestWork(fmt.Sprintf("peer-%04d", i), 1)
+		work.SHA256 = fmt.Sprintf("%064x", i)
+		require.NoError(t, database.EnqueueArtifactImport(ctx, work))
+	}
+
+	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+	first, err := database.PendingArtifactImports(ctx, attempt, 2)
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	for _, claim := range first {
+		marked, markErr := database.MarkArtifactImportAttempted(
+			ctx, claim, attempt,
+		)
+		require.NoError(t, markErr)
+		require.True(t, marked)
+	}
+
+	second, err := database.PendingArtifactImports(ctx, attempt, 2)
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	assert.NotEqual(t, first[0].Origin, second[0].Origin)
+}
+
+func TestArtifactImportQueueStatsAndLimits(
+	t *testing.T,
+) {
+	database := testDB(t)
+	ctx := t.Context()
+	work := ArtifactImportTestWork("peer-a1b2c3", 1)
+	require.NoError(t, database.EnqueueArtifactImport(ctx, work))
+
+	count, oldest, err := database.ArtifactImportQueueStats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	assert.NotEmpty(t, oldest)
+
+	attempt, err := database.ReserveArtifactImportAttemptGeneration(ctx)
+	require.NoError(t, err)
+	for _, limit := range []int{0, 1025} {
+		_, err := database.PendingArtifactImports(
+			ctx,
+			attempt,
+			limit,
+		)
+		require.Error(t, err)
+	}
+}
+
+func TestArtifactPeerCheckpointHeadIsMonotonic(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	head := ArtifactPeerCheckpointHead{
+		Origin:           "peer-a1b2c3",
+		Sequence:         2,
+		CheckpointSHA256: strings.Repeat("a", 64),
+		CheckpointSize:   42,
+	}
+
+	advanced, err := database.RecordArtifactPeerCheckpointHead(ctx, head)
+	require.NoError(t, err)
+	assert.True(t, advanced)
+	advanced, err = database.RecordArtifactPeerCheckpointHead(ctx, head)
+	require.NoError(t, err)
+	assert.False(t, advanced)
+
+	older := head
+	older.Sequence = 1
+	advanced, err = database.RecordArtifactPeerCheckpointHead(ctx, older)
+	require.NoError(t, err)
+	assert.False(t, advanced)
+
+	conflict := head
+	conflict.CheckpointSHA256 = strings.Repeat("b", 64)
+	advanced, err = database.RecordArtifactPeerCheckpointHead(ctx, conflict)
+	require.ErrorIs(t, err, ErrArtifactImportConflict)
+	assert.False(t, advanced)
+
+	newer := head
+	newer.Sequence = 3
+	newer.CheckpointSHA256 = strings.Repeat("c", 64)
+	advanced, err = database.RecordArtifactPeerCheckpointHead(ctx, newer)
+	require.NoError(t, err)
+	assert.True(t, advanced)
+
+	got, found, err := database.GetArtifactPeerCheckpointHead(ctx, head.Origin)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, newer, got)
+
+	_, found, err = database.GetArtifactPeerCheckpointHead(ctx, "missing")
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestArtifactImportQueueRejectsInvalidClaims(t *testing.T) {
+	database := testDB(t)
+	ctx := t.Context()
+	tests := []struct {
+		name   string
+		mutate func(*ArtifactImportWork)
+	}{
+		{"blank origin", func(work *ArtifactImportWork) { work.Origin = "" }},
+		{"wrong kind", func(work *ArtifactImportWork) { work.Kind = "manifests" }},
+		{"bad name", func(work *ArtifactImportWork) { work.Name = "cp-1.json" }},
+		{"bad hash", func(work *ArtifactImportWork) { work.SHA256 = "ABC" }},
+		{"negative size", func(work *ArtifactImportWork) { work.Size = -1 }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			work := ArtifactImportTestWork("peer-a1b2c3", 1)
+			tc.mutate(&work)
+			err := database.EnqueueArtifactImport(ctx, work)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrArtifactImportConflict)
+		})
+	}
+}
+
+func seedArtifactCheckpointLandingDB(tb testing.TB, sessionCount int) (*Artifact, ArtifactPeerCheckpointHead) {
+	tb.Helper()
+	database := testDB(tb)
+	ctx := tb.Context()
+	head := ArtifactPeerCheckpointHead{
+		Origin:           "peer-a1b2c3",
+		Sequence:         2,
+		CheckpointSHA256: strings.Repeat("a", 64),
+		CheckpointSize:   99,
+	}
+	_, err := database.RecordArtifactPeerCheckpointHead(ctx, head)
+	require.NoError(tb, err)
+	sessionMap := make(map[string]string, sessionCount)
+	for i := range sessionCount {
+		sessionMap[fmt.Sprintf("%s~session-%04d", head.Origin, i)] = fmt.Sprintf("%064x", i+1)
+	}
+	landCheckpointForTest(tb, database, ArtifactCheckpointLanding(head), sessionMap)
+	return database, head
+}
+
+func TestArtifactCheckpointLandingIdentityRead(t *testing.T) {
+	t.Parallel()
+	database, head := seedArtifactCheckpointLandingDB(t, 4)
+	got, found, err := database.GetArtifactCheckpointLandingIdentity(t.Context(), head.Origin)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, ArtifactCheckpointLanding(head), got)
+}
+
+func BenchmarkGetArtifactCheckpointLandingIdentity(b *testing.B) {
+	database, head := seedArtifactCheckpointLandingDB(b, 2_000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		got, found, err := database.GetArtifactCheckpointLandingIdentity(b.Context(), head.Origin)
+		require.NoError(b, err)
+		require.True(b, found)
+		require.Equal(b, ArtifactCheckpointLanding(head), got)
+	}
+}
+
+func TestArtifactCheckpointLandingReadUsesOneSnapshot(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	firstHead := ArtifactPeerCheckpointHead{
+		Origin:           "peer-a1b2c3",
+		Sequence:         1,
+		CheckpointSHA256: strings.Repeat("a", 64),
+		CheckpointSize:   41,
+	}
+	_, err := database.RecordArtifactPeerCheckpointHead(ctx, firstHead)
+	require.NoError(t, err)
+	firstMap := map[string]string{
+		firstHead.Origin + "~one": strings.Repeat("b", 64),
+	}
+	landCheckpointForTest(t, database, ArtifactCheckpointLanding(firstHead), firstMap)
+
+	secondHead := firstHead
+	secondHead.Sequence = 2
+	secondHead.CheckpointSHA256 = strings.Repeat("c", 64)
+	secondHead.CheckpointSize = 42
+	secondMap := map[string]string{
+		firstHead.Origin + "~two": strings.Repeat("d", 64),
+	}
+	var once sync.Once
+	gotLanding, gotMap, found, err := database.getArtifactCheckpointLanding(
+		ctx, firstHead.Origin, func() {
+			once.Do(func() {
+				advanced, recordErr := database.RecordArtifactPeerCheckpointHead(
+					context.WithoutCancel(ctx), secondHead,
+				)
+				require.NoError(t, recordErr)
+				require.True(t, advanced)
+				landCheckpointForTest(
+					t, database, ArtifactCheckpointLanding(secondHead), secondMap,
+				)
+				pruned, _, pruneErr := database.PruneArtifactCheckpointStages(
+					context.WithoutCancel(ctx), 10,
+				)
+				require.NoError(t, pruneErr)
+				require.Positive(t, pruned)
+			})
+		},
+	)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, ArtifactCheckpointLanding(firstHead), gotLanding)
+	assert.Equal(t, firstMap, gotMap)
+
+	gotLanding, gotMap, found, err = database.GetArtifactCheckpointLanding(
+		ctx, firstHead.Origin,
+	)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, ArtifactCheckpointLanding(secondHead), gotLanding)
+	assert.Equal(t, secondMap, gotMap)
+}
+
+func TestArtifactImportedSessionProvenanceIsBoundedAndAdvances(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	origin := "peer-a1b2c3"
+	one := ArtifactImportedSession{
+		Origin:            origin,
+		GID:               origin + "~one",
+		ManifestHash:      strings.Repeat("a", 64),
+		ImportedSessionID: origin + "~one",
+	}
+	two := ArtifactImportedSession{
+		Origin:            origin,
+		GID:               origin + "~two",
+		ManifestHash:      strings.Repeat("b", 64),
+		ImportedSessionID: origin + "~two",
+	}
+	require.NoError(t, database.RecordArtifactImportedSession(ctx, one))
+	require.NoError(t, database.RecordArtifactImportedSession(ctx, two))
+	require.NoError(t, database.RecordArtifactImportedSession(ctx, one))
+
+	got, err := database.ArtifactImportedManifestHashes(
+		ctx, origin, []string{two.GID, two.GID},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{two.GID: two.ManifestHash}, got)
+
+	one.ManifestHash = strings.Repeat("c", 64)
+	require.NoError(t, database.RecordArtifactImportedSession(ctx, one))
+	got, err = database.ArtifactImportedManifestHashes(
+		ctx, origin, []string{one.GID, two.GID},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		one.GID: one.ManifestHash,
+		two.GID: two.ManifestHash,
+	}, got)
+
+	tooMany := make([]string, 1025)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("%s~%04d", origin, i)
+	}
+	_, err = database.ArtifactImportedManifestHashes(ctx, origin, tooMany)
+	require.Error(t, err)
+}
+
+func TestApplyArtifactImportedSessionPreservesLocalCollision(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	origin := "peer-a1b2c3"
+	gid := origin + "~native"
+	localWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID: gid, Project: "local-project", Machine: "developer-host",
+			Agent: "claude",
+		},
+		Messages: []db.Message{{
+			SessionID: gid, Ordinal: 0, Role: "user", Content: "local",
+		}},
+		ReplaceMessages: true,
+	}
+	result, err := database.WriteSessionBatchAtomic(ctx,
+		[]db.SessionBatchWrite{localWrite},
+	)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.WrittenSessions)
+
+	imported := ArtifactImportedSession{
+		Origin:            origin,
+		GID:               gid,
+		ManifestHash:      strings.Repeat("a", 64),
+		ImportedSessionID: gid,
+	}
+	peerWrite := localWrite
+	peerWrite.Session.Project = "peer-project"
+	peerWrite.Session.Machine = origin
+	peerWrite.Messages[0].Content = "peer"
+	applied, err := database.ApplyArtifactImportedSession(
+		ctx, imported, peerWrite,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "session ID belongs to another source", applied.SuppressionReason)
+	assert.False(t, applied.Written)
+
+	session, err := database.GetSession(ctx, gid)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "local-project", session.Project)
+	assert.Equal(t, "developer-host", session.Machine)
+	messages, err := database.GetAllMessages(ctx, gid)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "local", messages[0].Content)
+	provenance, err := database.ArtifactImportedManifestHashes(
+		ctx, origin, []string{gid},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{gid: imported.ManifestHash}, provenance)
+}
+
+func TestApplyArtifactImportedSessionPreservesDeletedPush(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	origin, gid := "peer-a1b2c3", "peer-a1b2c3~native"
+	receipt, write := coretest.SessionPushFixture(gid)
+	_, err := database.ApplySessionPush(ctx, receipt, write)
+	require.NoError(t, err)
+	write.Session.Machine = origin
+	imported := ArtifactImportedSession{Origin: origin, GID: gid, ManifestHash: strings.Repeat("b", 64), ImportedSessionID: gid}
+	_, err = database.Writer().ExecContext(ctx, "DELETE FROM sessions WHERE id = ?", gid)
+	require.NoError(t, err)
+	result, err := database.ApplyArtifactImportedSession(ctx, imported, write)
+	require.NoError(t, err)
+	assert.Equal(t, "session ID belongs to another source", result.SuppressionReason)
+	session, err := database.GetSession(ctx, gid)
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	hashes, err := database.ArtifactImportedManifestHashes(ctx, origin, []string{gid})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{gid: imported.ManifestHash}, hashes)
+}
+
+func TestApplyArtifactImportedSessionProjectsToolResultImages(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	database.SetToolResultImages(config.ToolResultImagesOffload)
+	database.SetAssetsDir(t.TempDir())
+	ctx := t.Context()
+	origin := "peer-a1b2c3"
+	gid := origin + "~image"
+	imported := ArtifactImportedSession{
+		Origin:            origin,
+		GID:               gid,
+		ManifestHash:      strings.Repeat("a", 64),
+		ImportedSessionID: gid,
+	}
+	write := db.SessionBatchWrite{
+		Session: db.Session{
+			ID: gid, Project: "project", Machine: origin, Agent: "codex",
+		},
+		Messages:        []db.Message{coretest.TestImageMessage(gid)},
+		ReplaceMessages: true,
+	}
+
+	result, err := database.ApplyArtifactImportedSession(ctx, imported, write)
+	require.NoError(t, err)
+	require.True(t, result.Written)
+
+	messages, err := database.GetAllMessages(ctx, gid)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	call := messages[0].ToolCalls[0]
+	coretest.AssertOffloadedImage(t, call.ResultContent, database.AssetsDir())
+	require.Len(t, call.ResultEvents, 1)
+	coretest.AssertOffloadedImage(t, call.ResultEvents[0].Content, database.AssetsDir())
+}
+
+func TestArtifactImportedManifestHashesChunksWithinSQLiteVariableLimit(
+	t *testing.T,
+) {
+	database := testDB(t)
+	ctx := t.Context()
+	origin := "peer-a1b2c3"
+	gids := make([]string, maxArtifactQueuePageSize)
+	for i := range gids {
+		gids[i] = fmt.Sprintf("%s~%04d", origin, i)
+	}
+	first := ArtifactImportedSession{
+		Origin:            origin,
+		GID:               gids[0],
+		ManifestHash:      strings.Repeat("a", 64),
+		ImportedSessionID: gids[0],
+	}
+	last := ArtifactImportedSession{
+		Origin:            origin,
+		GID:               gids[len(gids)-1],
+		ManifestHash:      strings.Repeat("b", 64),
+		ImportedSessionID: gids[len(gids)-1],
+	}
+	require.NoError(t, database.RecordArtifactImportedSession(ctx, first))
+	require.NoError(t, database.RecordArtifactImportedSession(ctx, last))
+	coretest.ForceReaderVarLimit(t, database.DB, 999)
+
+	got, err := database.ArtifactImportedManifestHashes(ctx, origin, gids)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		first.GID: first.ManifestHash,
+		last.GID:  last.ManifestHash,
+	}, got)
+}
+
+func TestArtifactCheckpointStagePagesDeferredSessionsAndLands(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	landing := ArtifactCheckpointLanding{
+		Origin:           "peer-a1b2c3",
+		Sequence:         7,
+		CheckpointSHA256: strings.Repeat("c", 64),
+		CheckpointSize:   321,
+	}
+	entries := []ArtifactCheckpointSession{
+		{
+			GID:          landing.Origin + "~one",
+			ManifestHash: strings.Repeat("1", 64),
+		},
+		{
+			GID:          landing.Origin + "~two",
+			ManifestHash: strings.Repeat("2", 64),
+		},
+		{
+			GID:          landing.Origin + "~three",
+			ManifestHash: strings.Repeat("3", 64),
+		},
+	}
+	advanced, err := database.RecordArtifactPeerCheckpointHead(
+		ctx,
+		ArtifactPeerCheckpointHead(landing),
+	)
+	require.NoError(t, err)
+	require.True(t, advanced)
+	require.NoError(t, database.BeginArtifactCheckpointStage(ctx, landing, 1))
+	require.NoError(t, database.StageArtifactCheckpointSessions(
+		ctx, landing, entries[:2],
+	))
+	require.NoError(t, database.StageArtifactCheckpointSessions(
+		ctx, landing, entries[2:],
+	))
+	require.NoError(t, database.CompleteArtifactCheckpointStage(
+		ctx, landing, len(entries),
+	))
+	require.NoError(t, database.RecordArtifactImportedSession(
+		ctx,
+		ArtifactImportedSession{
+			Origin:            landing.Origin,
+			GID:               entries[0].GID,
+			ManifestHash:      entries[0].ManifestHash,
+			ImportedSessionID: entries[0].GID,
+		},
+	))
+
+	pending, err := database.PendingArtifactCheckpointSessions(
+		ctx, landing, 11, 1,
+	)
+	require.NoError(t, err)
+	require.Equal(t, []ArtifactCheckpointSession{entries[2]}, pending)
+	marked, err := database.MarkArtifactCheckpointSessionAttempted(
+		ctx, landing, entries[2], 11,
+	)
+	require.NoError(t, err)
+	require.True(t, marked)
+
+	pending, err = database.PendingArtifactCheckpointSessions(
+		ctx, landing, 11, 10,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []ArtifactCheckpointSession{entries[1]}, pending)
+	pending, err = database.PendingArtifactCheckpointSessions(
+		ctx, landing, 12, 10,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []ArtifactCheckpointSession{entries[1], entries[2]}, pending)
+
+	missingStage := landing
+	missingStage.Sequence++
+	err = database.RecordArtifactCheckpointLandingFromStage(ctx, missingStage)
+	require.ErrorIs(t, err, ErrArtifactImportConflict)
+	require.ErrorContains(t, err, "stage is missing")
+
+	err = database.RecordArtifactCheckpointLandingFromStage(ctx, landing)
+	require.ErrorIs(t, err, ErrArtifactImportConflict)
+	for _, entry := range entries[1:] {
+		require.NoError(t, database.RecordArtifactImportedSession(
+			ctx,
+			ArtifactImportedSession{
+				Origin:            landing.Origin,
+				GID:               entry.GID,
+				ManifestHash:      entry.ManifestHash,
+				ImportedSessionID: entry.GID,
+			},
+		))
+	}
+	require.NoError(t, database.RecordArtifactCheckpointLandingFromStage(
+		ctx, landing,
+	))
+
+	gotLanding, gotMap, found, err := database.GetArtifactCheckpointLanding(
+		ctx, landing.Origin,
+	)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, landing, gotLanding)
+	assert.Equal(t, map[string]string{
+		entries[0].GID: entries[0].ManifestHash,
+		entries[1].GID: entries[1].ManifestHash,
+		entries[2].GID: entries[2].ManifestHash,
+	}, gotMap)
+
+	require.NoError(t, database.RecordArtifactCheckpointLandingFromStage(ctx, landing))
+	next := ArtifactPeerCheckpointHead(landing)
+	next.Sequence++
+	advanced, err = database.RecordArtifactPeerCheckpointHead(ctx, next)
+	require.NoError(t, err)
+	require.True(t, advanced)
+	err = database.RecordArtifactCheckpointLandingFromStage(ctx, landing)
+	require.ErrorIs(t, err, ErrArtifactImportConflict)
+	require.ErrorContains(t, err, "does not match peer head")
+
+	require.NoError(t, database.BeginArtifactCheckpointStage(ctx, landing, 2))
+	require.NoError(t, database.StageArtifactCheckpointSessions(ctx, landing, entries[:1]))
+	gotLanding, gotMap, found, err = database.GetArtifactCheckpointLanding(ctx, landing.Origin)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, landing, gotLanding)
+	assert.Empty(t, gotMap)
+}
+
+func TestPendingArtifactCheckpointSessionsUsesBoundedPendingOrder(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	landing := ArtifactCheckpointLanding{
+		Origin:           "peer-a1b2c3",
+		Sequence:         9,
+		CheckpointSHA256: strings.Repeat("d", 64),
+		CheckpointSize:   654,
+	}
+	require.NoError(t, database.BeginArtifactCheckpointStage(ctx, landing, 1))
+
+	const satisfiedCount = 512
+	entries := make([]ArtifactCheckpointSession, 0, satisfiedCount+2)
+	for i := range satisfiedCount {
+		entry := ArtifactCheckpointSession{
+			GID:          fmt.Sprintf("%s~a-satisfied-%04d", landing.Origin, i),
+			ManifestHash: fmt.Sprintf("%064x", i+1),
+		}
+		require.NoError(t, database.RecordArtifactImportedSession(
+			ctx,
+			ArtifactImportedSession{
+				Origin:            landing.Origin,
+				GID:               entry.GID,
+				ManifestHash:      entry.ManifestHash,
+				ImportedSessionID: entry.GID,
+			},
+		))
+		entries = append(entries, entry)
+	}
+	newerAttempt := ArtifactCheckpointSession{
+		GID:          landing.Origin + "~z-newer-attempt",
+		ManifestHash: strings.Repeat("e", 64),
+	}
+	olderAttempt := ArtifactCheckpointSession{
+		GID:          landing.Origin + "~zz-older-attempt",
+		ManifestHash: strings.Repeat("f", 64),
+	}
+	entries = append(entries, newerAttempt, olderAttempt)
+	for start := 0; start < len(entries); start += MaxArtifactImportSessionPageSize {
+		end := min(start+MaxArtifactImportSessionPageSize, len(entries))
+		require.NoError(t, database.StageArtifactCheckpointSessions(
+			ctx, landing, entries[start:end],
+		))
+	}
+	require.NoError(t, database.CompleteArtifactCheckpointStage(
+		ctx, landing, len(entries),
+	))
+	marked, err := database.MarkArtifactCheckpointSessionAttempted(
+		ctx, landing, newerAttempt, 5,
+	)
+	require.NoError(t, err)
+	require.True(t, marked)
+
+	pending, err := database.PendingArtifactCheckpointSessions(
+		ctx, landing, 10, 1,
+	)
+	require.NoError(t, err)
+	require.Equal(t, []ArtifactCheckpointSession{olderAttempt}, pending)
+
+	rows, err := database.Reader().Query(ctx,
+		`PRAGMA index_info('idx_artifact_checkpoint_stage_ready')`,
+	)
+	require.NoError(t, err)
+	defer rows.Close()
+	var columns []string
+	for rows.Next() {
+		var sequence, columnID int
+		var name string
+		require.NoError(t, rows.Scan(&sequence, &columnID, &name))
+		columns = append(columns, name)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{
+		"origin", "sequence", "satisfied",
+		"attempt_generation", "gid", "manifest_hash",
+	}, columns)
+}
+
+func TestArtifactCheckpointStageRestartsForNewDecoderVersion(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	landing := ArtifactCheckpointLanding{
+		Origin:           "peer-a1b2c3",
+		Sequence:         10,
+		CheckpointSHA256: strings.Repeat("a", 64),
+		CheckpointSize:   777,
+	}
+	entry := ArtifactCheckpointSession{
+		GID:          landing.Origin + "~session",
+		ManifestHash: strings.Repeat("b", 64),
+	}
+	require.NoError(t, database.BeginArtifactCheckpointStage(
+		ctx, landing, 1,
+	))
+	require.NoError(t, database.StageArtifactCheckpointSessionPage(
+		ctx, landing, []ArtifactCheckpointSession{entry}, 0, 42,
+	))
+	require.NoError(t, database.BeginArtifactCheckpointStage(
+		ctx, landing, 1,
+	))
+	progress, err := database.ArtifactCheckpointStageProgress(ctx, landing)
+	require.NoError(t, err)
+	assert.Equal(t, 1, progress.DecodedCount)
+	assert.Equal(t, int64(42), progress.DecodeOffset)
+
+	require.NoError(t, database.BeginArtifactCheckpointStage(
+		ctx, landing, 2,
+	))
+	progress, err = database.ArtifactCheckpointStageProgress(ctx, landing)
+	require.NoError(t, err)
+	assert.False(t, progress.Complete)
+	assert.Zero(t, progress.DecodedCount)
+	assert.Zero(t, progress.DecodeOffset)
+	var staged int
+	require.NoError(t, database.Reader().QueryRowContext(ctx, `
+		SELECT count(*)
+		FROM artifact_checkpoint_stage_sessions
+		WHERE origin = ? AND sequence = ?`,
+		landing.Origin, landing.Sequence,
+	).Scan(&staged))
+	assert.Zero(t, staged)
+}
+
+func TestArtifactCheckpointStageRejectsNestedNativeSessionID(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	ctx := t.Context()
+	landing := ArtifactCheckpointLanding{
+		Origin:           "peer-a1b2c3",
+		Sequence:         1,
+		CheckpointSHA256: strings.Repeat("a", 64),
+		CheckpointSize:   100,
+	}
+	_, err := database.RecordArtifactPeerCheckpointHead(
+		ctx, ArtifactPeerCheckpointHead(landing),
+	)
+	require.NoError(t, err)
+	require.NoError(t, database.BeginArtifactCheckpointStage(ctx, landing, 1))
+
+	err = database.StageArtifactCheckpointSessions(
+		ctx,
+		landing,
+		[]ArtifactCheckpointSession{{
+			GID:          landing.Origin + "~session~nested",
+			ManifestHash: strings.Repeat("b", 64),
+		}},
+	)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrArtifactImportConflict)
+}
+
+func TestPruneArtifactCheckpointStagesIsBoundedAndKeepsCurrentLanding(
+	t *testing.T,
+) {
+	database := testDB(t)
+	ctx := t.Context()
+	origin := "peer-a1b2c3"
+	first := ArtifactCheckpointLanding{
+		Origin: origin, Sequence: 1,
+		CheckpointSHA256: strings.Repeat("a", 64),
+		CheckpointSize:   100,
+	}
+	_, err := database.RecordArtifactPeerCheckpointHead(
+		ctx, ArtifactPeerCheckpointHead(first),
+	)
+	require.NoError(t, err)
+	require.NoError(t, database.BeginArtifactCheckpointStage(ctx, first, 1))
+	for i := range 3 {
+		entry := ArtifactCheckpointSession{
+			GID:          fmt.Sprintf("%s~old-%d", origin, i),
+			ManifestHash: fmt.Sprintf("%064x", i+1),
+		}
+		require.NoError(t, database.StageArtifactCheckpointSessions(
+			ctx, first, []ArtifactCheckpointSession{entry},
+		))
+		require.NoError(t, database.RecordArtifactImportedSession(
+			ctx,
+			ArtifactImportedSession{
+				Origin: origin, GID: entry.GID,
+				ManifestHash:      entry.ManifestHash,
+				ImportedSessionID: entry.GID,
+			},
+		))
+	}
+	require.NoError(t, database.CompleteArtifactCheckpointStage(ctx, first, 3))
+	require.NoError(t, database.RecordArtifactCheckpointLandingFromStage(ctx, first))
+	unlanded := first
+	unlanded.Sequence = 2
+	StageCheckpointForCopyTest(t, database, unlanded, nil, 0, true)
+
+	current := ArtifactCheckpointLanding{
+		Origin: origin, Sequence: 3,
+		CheckpointSHA256: strings.Repeat("b", 64),
+		CheckpointSize:   50,
+	}
+	_, err = database.RecordArtifactPeerCheckpointHead(
+		ctx, ArtifactPeerCheckpointHead(current),
+	)
+	require.NoError(t, err)
+	require.NoError(t, database.BeginArtifactCheckpointStage(ctx, current, 1))
+	require.NoError(t, database.CompleteArtifactCheckpointStage(ctx, current, 0))
+	require.NoError(t, database.RecordArtifactCheckpointLandingFromStage(
+		ctx, current,
+	))
+
+	next := ArtifactPeerCheckpointHead(current)
+	next.Sequence++
+	_, err = database.RecordArtifactPeerCheckpointHead(ctx, next)
+	require.NoError(t, err)
+
+	pruned, more, err := database.PruneArtifactCheckpointStages(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 2, pruned)
+	assert.True(t, more)
+	pruned, more, err = database.PruneArtifactCheckpointStages(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 2, pruned)
+	assert.True(t, more)
+	pruned, more, err = database.PruneArtifactCheckpointStages(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pruned)
+	assert.False(t, more)
+	_, err = database.ArtifactCheckpointStageProgress(ctx, first)
+	require.ErrorIs(t, err, ErrArtifactImportConflict)
+	_, err = database.ArtifactCheckpointStageProgress(ctx, unlanded)
+	require.ErrorIs(t, err, ErrArtifactImportConflict)
+	state, err := database.ArtifactCheckpointStageProgress(ctx, current)
+	require.NoError(t, err)
+	assert.True(t, state.Complete)
+
+	got, sessionMap, found, err := database.GetArtifactCheckpointLanding(
+		ctx, origin,
+	)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, current, got)
+	assert.Empty(t, sessionMap)
+}
+
+func landCheckpointForTest(
+	tb testing.TB,
+	database *Artifact,
+	landing ArtifactCheckpointLanding,
+	sessionMap map[string]string,
+) {
+	tb.Helper()
+	ctx := tb.Context()
+	entries := make([]ArtifactCheckpointSession, 0, len(sessionMap))
+	for gid, hash := range sessionMap {
+		entries = append(entries, ArtifactCheckpointSession{GID: gid, ManifestHash: hash})
+		require.NoError(tb, database.RecordArtifactImportedSession(ctx, ArtifactImportedSession{
+			Origin: landing.Origin, GID: gid, ManifestHash: hash, ImportedSessionID: gid,
+		}))
+	}
+	StageCheckpointForCopyTest(tb, database, landing, entries, 0, true)
+	require.NoError(tb, database.RecordArtifactCheckpointLandingFromStage(ctx, landing))
+}

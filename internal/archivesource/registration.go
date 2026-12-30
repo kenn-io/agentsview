@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 // The catalog term re-registers a directory whose accepted sources changed.
@@ -25,7 +27,7 @@ func attachmentTarget(cfg config.Config, catalog string) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(claude+codex+catalog))), nil
 }
 
-func (i *Index) register(ctx context.Context, database *db.DB, cfg config.Config) error {
+func (i *Index) register(ctx context.Context, database *archivedb.DB, cfg config.Config) error {
 	key := db.ArchiveAttachmentKey{RepositoryID: i.Info.RepositoryID, SnapshotID: i.Info.SnapshotID}
 	if err := database.RegisterArchiveAttachment(ctx, key, i.ArchiveID); err != nil {
 		return err
@@ -41,7 +43,7 @@ func (i *Index) register(ctx context.Context, database *db.DB, cfg config.Config
 	if status.Target == target {
 		return i.configureMachineName(ctx, database)
 	}
-	var targets []db.ArchiveSourceTarget
+	var targets []rebuilddb.ArchiveSourceTarget
 	after := ""
 	for {
 		sources, err := i.Sources(ctx, after, 128)
@@ -56,7 +58,7 @@ func (i *Index) register(ctx context.Context, database *db.DB, cfg config.Config
 			if err != nil {
 				return err
 			}
-			targets = append(targets, db.ArchiveSourceTarget{Provenance: i.provenance(source), Target: wanted, MachineLabel: source.Root.Machine})
+			targets = append(targets, rebuilddb.ArchiveSourceTarget{Provenance: i.provenance(source), Target: wanted, MachineLabel: source.Root.Machine})
 			after = source.ManifestID
 		}
 	}
@@ -78,7 +80,7 @@ func (i *Index) source(ctx context.Context, manifestID string) (Source, error) {
 
 // configureMachineName applies the configured label, or restores each
 // registered machine's captured label when the setting is omitted.
-func (i *Index) configureMachineName(ctx context.Context, database *db.DB) error {
+func (i *Index) configureMachineName(ctx context.Context, database *archivedb.DB) error {
 	labels := make(map[string]string)
 	if i.machineName == "" {
 		var err error

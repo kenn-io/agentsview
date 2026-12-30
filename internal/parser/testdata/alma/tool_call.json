@@ -1,0 +1,1 @@
+{"role":"assistant","parts":[{"type":"reasoning","text":"Planning the read."},{"type":"text","text":"Reading the parser now."},{"type":"tool-Read","toolCallId":"call_read","state":"output-available","input":{"file_path":"parser.go"},"output":{"content":"package parser"}}]}

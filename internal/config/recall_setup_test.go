@@ -307,7 +307,7 @@ func TestSaveRecallExtractKeyFileCleanup(t *testing.T) {
 			remote, err := LoadRemote()
 			require.NoError(t, err)
 			assert.Equal(t, path, remote.TokenFile)
-			key, err := remote.ReadToken()
+			key, err := remote.ReadServerToken("")
 			require.NoError(t, err)
 			assert.Equal(t, "first", key)
 		}},

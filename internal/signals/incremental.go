@@ -363,7 +363,7 @@ func ExactToolSignature(c ToolCallRow) string { return toolSignature(c) }
 // CommandClass returns the command class the runaway window detector uses.
 func CommandClass(c ToolCallRow) string { return commandClass(c) }
 
-// CompactionCallOrdinals excludes presentation-only patch rows from tool windows.
+// CompactionCallOrdinals excludes derived Codex events from tool windows.
 func CompactionCallOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
 	ords := make([]ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
@@ -373,7 +373,7 @@ func CompactionCallOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
 }
 
 func appendCompactionOrdinal(ords []ToolCallOrdinal, c ToolCallRow) []ToolCallOrdinal {
-	if c.SourceSubtype != parser.SourceSubtypeCodexPatchEvent {
+	if !parser.IsCodexDerivedToolEvent(c.SourceSubtype) {
 		ords = append(ords, ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
 	}
 	return ords

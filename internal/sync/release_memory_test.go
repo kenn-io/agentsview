@@ -3,6 +3,8 @@ package sync
 import (
 	"os"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // Test archives hold a few small sessions, so collecting garbage after each pass
@@ -14,5 +16,5 @@ func init() {
 			return
 		}
 	}
-	releaseMemory = func() {}
+	sessionwrite.ReleaseMemory = func() {}
 }

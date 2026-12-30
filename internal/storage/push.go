@@ -85,8 +85,6 @@ type PushProgress struct {
 }
 
 // PushResult summarizes a replica push.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type PushResult struct {
 	SessionsPushed   int
 	MessagesPushed   int

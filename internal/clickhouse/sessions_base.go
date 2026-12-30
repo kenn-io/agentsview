@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -82,13 +85,13 @@ func (s sessionsSQL) GetMachineMetadataSQL(prefix string) (string, []any) {
 		WHERE startsWith(key, ?)`, []any{prefix}
 }
 
-func (s sessionsSQL) ListSecretFindingsSQL(f db.SecretFindingFilter) (string, []any) {
+func (s sessionsSQL) ListSecretFindingsSQL(f annotationdb.SecretFindingFilter) (string, []any) {
 	return readbase.SecretFindingsSQL(f, "toDate(COALESCE(s.started_at, s.created_at))", "toDate(?)", "sf.finding_index")
 }
 
 func (s *Store) ListSecretFindings(
-	ctx context.Context, f db.SecretFindingFilter,
-) (db.SecretFindingPage, error) {
+	ctx context.Context, f annotationdb.SecretFindingFilter,
+) (annotationdb.SecretFindingPage, error) {
 	return s.sessions().ListSecretFindings(ctx, f)
 }
 
@@ -140,7 +143,7 @@ func (s sessionsSQL) ToolResultEventsSQL(ordinals int) string {
 		ORDER BY tool_call_message_ordinal, call_index, event_index`
 }
 
-func (s *Store) GetSessionActivity(ctx context.Context, sessionID string) (*db.SessionActivityResponse, error) {
+func (s *Store) GetSessionActivity(ctx context.Context, sessionID string) (*analyticsdb.SessionActivityResponse, error) {
 	return s.sessions().GetSessionActivity(ctx, sessionID)
 }
 
@@ -156,7 +159,7 @@ func (s sessionsSQL) CallRows(ctx context.Context, id string) ([]db.CallRow, err
 	return s.queryCallRows(ctx, id)
 }
 
-func (s *Store) ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error) {
+func (s *Store) ListSessions(ctx context.Context, f db.SessionFilter) (listingdb.SessionPage, error) {
 	return s.sessions().ListSessions(ctx, f)
 }
 
@@ -170,10 +173,10 @@ func (s sessionsSQL) SessionColumns(source bool) string {
 }
 
 func (s sessionsSQL) ScanSessions(rows *sql.Rows, source, activity bool) ([]db.Session, error) {
-	return db.ScanSessionRows(rows, source, activity, scanSessionWithSource)
+	return listingdb.ScanSessionRows(rows, source, activity, scanSessionWithSource)
 }
 
-func (s *Store) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
+func (s *Store) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error) {
 	return s.sessions().GetSidebarSessionIndex(ctx, f)
 }
 

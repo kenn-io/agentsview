@@ -14,19 +14,21 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/capture"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/rawpath"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/shellquote"
 )
 
-func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, cwd string) (Result, error) {
+func materializeCodex(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, cwd string) (Result, error) {
 	host, raw := parser.StripHostPrefix(session.ID)
 	key, ok := strings.CutPrefix(raw, "codex:")
 	thread := parser.CodexThreadIDFromSessionKey(key)
@@ -72,7 +74,7 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 	return retained, nil
 }
 
-func materializeCodexSaved(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, owners []db.ArchiveSessionProvenance, raw, thread, cwd string) (Result, error) {
+func materializeCodexSaved(ctx context.Context, cfg config.Config, database *archivedb.DB, session *db.Session, owners []db.ArchiveSessionProvenance, raw, thread, cwd string) (Result, error) {
 	if len(owners) > 0 && (owners[0].NativeSessionID != raw || owners[0].Source.DeviceID != session.Machine) {
 		return Result{}, errors.New("archive session identity differs")
 	}
@@ -113,7 +115,7 @@ func materializeCodexS3(ctx context.Context, cfg config.Config, session *db.Sess
 			root = candidate
 		}
 	}
-	p, valid := parser.S3ProviderFor(parser.AgentCodex)
+	p, valid := providers.S3ProviderFor(parser.AgentCodex)
 	if root == "" || !valid || p.S3SessionID(source) != raw {
 		return Result{}, errors.New("native Codex S3 source identity differs")
 	}
@@ -272,7 +274,7 @@ func materializeCodexFilesystem(ctx context.Context, cfg config.Config, session 
 		providerCfg.Machine = cfg.LocalSessionMachine()
 		providerCfg.SourceMachines = cfg.SourceMachines[parser.AgentCodex]
 	}
-	provider, valid := parser.NewProvider(parser.AgentCodex, providerCfg)
+	provider, valid := providers.New(parser.AgentCodex, providerCfg)
 	discovery, streaming := provider.(parser.StreamingDiscoverer)
 	if !valid || !streaming {
 		return Result{}, errors.New("native Codex source provider unavailable")
@@ -340,7 +342,7 @@ func materializeCodexFilesystem(ctx context.Context, cfg config.Config, session 
 					Machine:        cfg.LocalSessionMachine(),
 					SourceMachines: cfg.SourceMachines[parser.AgentCodex],
 				}
-				otherProvider, ok := parser.NewProvider(parser.AgentCodex, otherCfg)
+				otherProvider, ok := providers.New(parser.AgentCodex, otherCfg)
 				otherDiscovery, okStream := otherProvider.(parser.StreamingDiscoverer)
 				if !ok || !okStream {
 					return nil, errors.New("native Codex source provider unavailable")

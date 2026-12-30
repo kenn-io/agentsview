@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
@@ -25,7 +26,7 @@ func derivePiManifest(t *testing.T, manifest rawsync.CanonicalManifest, objects 
 	materialized, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 	hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
 	require.NoError(t, err)
@@ -67,7 +68,7 @@ func TestProviderParserHostedPiFamilyParents(t *testing.T) {
 				`{"type":"message","id":"r1","parentId":"a1","message":{"role":"toolResult","toolCallId":"call1","content":[{"type":"text","text":"hello"}]}}` + "\n"
 			writePiDeriveFixture(t, child, body)
 
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "collector"})
+			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "collector"})
 			require.True(t, ok)
 			sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: child})
 			require.NoError(t, err)
@@ -107,7 +108,7 @@ func TestProviderParserHostedPiMetadataStaysLexical(t *testing.T) {
 		`{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"toolCall","id":"read1","name":"read","arguments":{"path":"SKILL.md"}}]}}` + "\n"
 	writePiDeriveFixture(t, child, body)
 
-	provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: child})
 	require.NoError(t, err)
@@ -139,7 +140,7 @@ func TestProviderParserHostedPiSameSuffixCompanion(t *testing.T) {
 			writePiDeriveFixture(t, parent, `{"type":"session","id":"parent-header","parentSession":"./"}`+"\n")
 			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
 
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
 			require.NoError(t, err)
@@ -198,7 +199,7 @@ func TestProviderParserHostedStoredParentReference(t *testing.T) {
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			got := hosted.Outcome.Results[0].Result.Session
-			provider, _ := parser.NewProvider(tc.agent, parser.ProviderConfig{})
+			provider, _ := providers.New(tc.agent, parser.ProviderConfig{})
 			want := ""
 			if tc.want != "" {
 				want = provider.Definition().IDPrefix + tc.want
@@ -249,7 +250,7 @@ func TestProviderParserHostedPiWindowsAndPOSIXParentLookup(t *testing.T) {
 					})
 					hosted := derivePiManifest(t, manifest, objects)
 					require.Len(t, hosted.Outcome.Results, 1)
-					provider, _ := parser.NewProvider(agent, parser.ProviderConfig{})
+					provider, _ := providers.New(agent, parser.ProviderConfig{})
 					assert.Equal(t, provider.Definition().IDPrefix+"stored-parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
 				})
 			}
@@ -277,12 +278,12 @@ func TestProviderParserHostedPiWindowsAndPOSIXParentLookup(t *testing.T) {
 				require.True(t, ok, "windows source must fold case for materialized structural parent paths")
 				assert.Equal(t, wantParent, resolved)
 
-				dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+				dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 				require.NoError(t, err)
 				hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
 				require.NoError(t, err)
 				require.Len(t, hosted.Outcome.Results, 1)
-				provider, _ := parser.NewProvider(agent, parser.ProviderConfig{})
+				provider, _ := providers.New(agent, parser.ProviderConfig{})
 				got := hosted.Outcome.Results[0].Result.Session
 				assert.Equal(t, provider.Definition().IDPrefix+"stored-parent-header", got.ParentSessionID)
 				assert.Equal(t, parser.RelSubagent, got.RelationshipType)
@@ -301,7 +302,7 @@ func TestProviderParserHostedPiWindowsAndPOSIXParentLookup(t *testing.T) {
 				materialized, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-				dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+				dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 				require.NoError(t, err)
 				_, err = dispatch.Parse(t.Context(), manifest, materialized)
 				require.ErrorIs(t, err, rawsync.ErrInvalid)

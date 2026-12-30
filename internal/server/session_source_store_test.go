@@ -9,13 +9,14 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 type sessionSourceFake struct {
-	db.Store
+	archivedb.Store
 	found bool
 	err   error
 }
@@ -29,13 +30,13 @@ func (f *sessionSourceFake) SessionSourceRevision(context.Context, string) (db.S
 func TestSessionSourceStore(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		store  db.Store
+		store  archivedb.Store
 		status int
 	}{
 		{"found", &sessionSourceFake{found: true}, http.StatusOK},
 		{"missing", &sessionSourceFake{}, http.StatusNotFound},
 		{"unavailable", &sessionSourceFake{err: db.ErrSessionRevisionUnavailable}, http.StatusNotImplemented},
-		{"unsupported", struct{ db.Store }{}, http.StatusNotImplemented},
+		{"unsupported", struct{ archivedb.Store }{}, http.StatusNotImplemented},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &Server{db: tc.store}

@@ -15,6 +15,8 @@ import (
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -352,7 +354,7 @@ func prepareReplicaPushWatch(
 			log.Printf("%s watch: releasing lock: %v", name, rerr)
 		}
 	}
-	wake, stopLifecycle, err := installReplicaWatchLifecycle(
+	wake, stopLifecycle, err := runtimestate.InstallReplicaWatchLifecycle(
 		appCfg.DataDir, name, target.Name,
 	)
 	if err != nil {
@@ -375,7 +377,7 @@ func prepareReplicaPushWatch(
 	// A watcher that exits with an error records it as a failed push, so a
 	// service manager restarting it builds a failure streak instead of
 	// refreshing the watcher's start time on every attempt.
-	writer, closeWriter, err := resolveArchiveWriteBackend(ctx, appCfg, transportIntentLongLived)
+	writer, closeWriter, err := resolveArchiveWriteBackend(ctx, appCfg, daemonctl.IntentLongLived)
 	if err != nil {
 		err = fmt.Errorf("opening writer: %w", err)
 		cfg.Health.finish(err)

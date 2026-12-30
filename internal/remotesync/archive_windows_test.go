@@ -36,13 +36,13 @@ func setWindowsFileSDDLForTest(t *testing.T, path, sddl string) {
 func TestUnreadableArchiveMembersAreSkippedOnWindows(t *testing.T) {
 	root := t.TempDir()
 	healthyDir := filepath.Join(root, "proj-a")
-	secretDir := filepath.Join(root, "proj-b", "memory")
+	secretDir := filepath.Join(root, "proj-b")
 	for _, dir := range []string{healthyDir, secretDir} {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
 
 	healthy := filepath.Join(healthyDir, "session.jsonl")
-	secret := filepath.Join(secretDir, "dysync-troubleshooting.md")
+	secret := filepath.Join(secretDir, "unreadable.jsonl")
 	require.NoError(t, os.WriteFile(healthy, []byte("healthy session"), 0o644))
 	require.NoError(t, os.WriteFile(secret, []byte("restricted note"), 0o644))
 

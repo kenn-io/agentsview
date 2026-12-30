@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -104,7 +104,7 @@ func TestPGCommitLinkParity(t *testing.T) {
 	}
 	_, err = pg.ExecContext(ctx, `UPDATE sessions SET updated_at='2000-01-01T00:00:00Z' WHERE id='commit-trailer'`)
 	require.NoError(t, err)
-	dbtest.AssertTrailerIncrementalPush(t, local, func() db.CommitLinkReader { return store }, func() {
+	dbtest.AssertTrailerIncrementalPush(t, local, func() annotationdb.CommitLinkReader { return store }, func() {
 		_, err := syncer.Push(t.Context(), false, nil)
 		require.NoError(t, err)
 	})
@@ -181,9 +181,9 @@ func TestPGCommitLinksBeforeUpgradePush(t *testing.T) {
 	_, err = pg.ExecContext(ctx, `DROP TABLE commit_links`)
 	require.NoError(t, err)
 	_, err = store.SessionCommitLinks(ctx, "commit-live")
-	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+	require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 	_, err = store.CommitSessionLinks(ctx, []string{"abc1234"}, "")
-	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+	require.ErrorIs(t, err, annotationdb.ErrCommitLinksUnavailable)
 }
 
 func TestPGCommitLinkScopeAndOwnership(t *testing.T) {
@@ -229,7 +229,7 @@ func TestPGRetainedCommitLinkScope(t *testing.T) {
 	store, err := NewStore(t.Context(), testPGURL(t), syncer.schema, true)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
-	dbtest.AssertRetainedCommitLinkScope(t, local, func() db.CommitLinkReader { return store }, func(projects, exclude []string) {
+	dbtest.AssertRetainedCommitLinkScope(t, local, func() annotationdb.CommitLinkReader { return store }, func(projects, exclude []string) {
 		syncer.projects, syncer.excludeProjects = projects, exclude
 		_, err := syncer.Push(ctx, true, nil)
 		require.NoError(t, err)

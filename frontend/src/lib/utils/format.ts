@@ -125,13 +125,16 @@ export interface HighlightSegment {
  */
 /**
  * Split a search query into terms the way the backend does (see
- * PrepareFTSQuery and FTSTerms in internal/db/search.go): a query that starts
+ * PrepareFTSQuery and FTSTerms in internal/db/searchdb/search.go): a query that starts
  * with a double quote uses FTS syntax, where quoted runs are single terms and
  * a doubled quote inside one is a literal quote; any other query is literal
  * whitespace-separated words, quotes included.
  */
 export function searchTerms(raw: string): string[] {
   const query = raw.trim();
+  const phrase = /^(?:[“„]([^“”„]*)[”“]|«([^«»]*)»)$/.exec(query);
+  const text = (phrase?.[1] ?? phrase?.[2])?.trim();
+  if (text) return [text];
   if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
   let current = "";

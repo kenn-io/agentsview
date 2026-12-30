@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -27,8 +28,8 @@ func TestTrendsKeptPartialPush(t *testing.T) {
 	require.NoError(t, store.openActivityReportDisk(syncer.target))
 	ctx := t.Context()
 	f := db.AnalyticsFilter{Timezone: "UTC", Project: "alpha", From: "2026-01-01", To: "2026-01-31"}
-	terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
-	read := func(s *Store) db.TrendsTermsResponse {
+	terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+	read := func(s *Store) analyticsdb.TrendsTermsResponse {
 		t.Helper()
 		report, err := s.GetTrendsTerms(ctx, f, terms, "day")
 		require.NoError(t, err)
@@ -83,14 +84,14 @@ func TestTrendsKeptRestart(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	first, syncer, local := newPushedStore(t)
 	require.NoError(t, first.openActivityReportDisk(syncer.target))
-	terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
-	read := func(store *Store, f db.AnalyticsFilter) db.TrendsTermsResponse {
+	terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+	read := func(store *Store, f db.AnalyticsFilter) analyticsdb.TrendsTermsResponse {
 		t.Helper()
 		result, err := store.GetTrendsTerms(t.Context(), f, terms, "day")
 		require.NoError(t, err)
 		return result
 	}
-	var reports []db.TrendsTermsResponse
+	var reports []analyticsdb.TrendsTermsResponse
 	for _, zone := range []string{"UTC", "America/New_York"} {
 		f := db.AnalyticsFilter{Timezone: zone, From: "2026-01-01", To: "2026-01-31"}
 		beforePartsRead := trendPartsTextQueryCount(t, first)
@@ -162,7 +163,7 @@ func TestTrendsKeptTimezoneProcess(t *testing.T) {
 		defer store.Close()
 		require.NoError(t, store.openActivityReportDisk(target))
 		f := db.AnalyticsFilter{Timezone: os.Getenv("TRENDS_TZ_FILTER"), Project: "alpha", From: "2026-01-01", To: "2026-01-31"}
-		terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+		terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
 		report, err := store.GetTrendsTerms(t.Context(), f, terms, "day")
 		require.NoError(t, err)
 		require.Len(t, report.Series, 1)
@@ -220,8 +221,8 @@ func TestTrendsKeptMemoryHitRepairsDiskVersion(t *testing.T) {
 	store, syncer, _ := newPushedStore(t)
 	require.NoError(t, store.openActivityReportDisk(syncer.target))
 	f := db.AnalyticsFilter{Timezone: "UTC", From: "2026-01-01", To: "2026-01-31"}
-	terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
-	read := func(s *Store) db.TrendsTermsResponse {
+	terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+	read := func(s *Store) analyticsdb.TrendsTermsResponse {
 		t.Helper()
 		report, err := s.GetTrendsTerms(t.Context(), f, terms, "day")
 		require.NoError(t, err)
@@ -238,7 +239,7 @@ func TestTrendsKeptMemoryHitRepairsDiskVersion(t *testing.T) {
 		if !ok {
 			continue
 		}
-		var persisted db.TrendsTermsResponse
+		var persisted analyticsdb.TrendsTermsResponse
 		if err := json.Unmarshal([]byte(payload), &persisted); err == nil && reflect.DeepEqual(want, persisted) {
 			require.Empty(t, reportFile)
 			reportFile = file
@@ -253,7 +254,7 @@ func TestTrendsKeptMemoryHitRepairsDiskVersion(t *testing.T) {
 	require.NoError(t, err)
 	_, payload, ok := strings.Cut(string(saved), "\n")
 	require.True(t, ok)
-	var persisted db.TrendsTermsResponse
+	var persisted analyticsdb.TrendsTermsResponse
 	require.NoError(t, json.Unmarshal([]byte(payload), &persisted))
 	require.Equal(t, want, persisted)
 	_, slot, err := trendsTermsKeys(f, terms, "day")
@@ -304,10 +305,10 @@ func TestTrendsKeptPush(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	var sized atomic.Int64
-	store.trendsReads.Size = func(db.TrendsTermsResponse) int64 { sized.Add(1); return 1 }
+	store.trendsReads.Size = func(analyticsdb.TrendsTermsResponse) int64 { sized.Add(1); return 1 }
 	f := db.AnalyticsFilter{Project: session.Project, Timezone: "UTC", From: "2026-01-01", To: "2026-01-31"}
-	terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
-	read := func(filter db.AnalyticsFilter) db.TrendsTermsResponse {
+	terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+	read := func(filter db.AnalyticsFilter) analyticsdb.TrendsTermsResponse {
 		r, err := store.GetTrendsTerms(ctx, filter, terms, "week")
 		require.NoError(t, err)
 		return r

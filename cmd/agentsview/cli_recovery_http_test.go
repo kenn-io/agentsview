@@ -12,11 +12,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 func TestCLIRecoveryHTTP(t *testing.T) {
-	isolateDirectCLISources(t)
-	newAgentDataDir(t)
+	clitest.IsolateDirectCLISources(t)
+	clitest.NewAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
 	for _, tc := range []struct {
 		name, body, kind, message, hint string
@@ -59,7 +61,7 @@ func TestCLIRecoveryHTTP(t *testing.T) {
 					var stdout, stderr bytes.Buffer
 					err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
 					require.Error(t, err)
-					assert.Equal(t, tc.code, reportCLIError(err, &stderr))
+					assert.Equal(t, tc.code, cli.ReportError(err, &stderr))
 					assert.Empty(t, stdout.String())
 					if output.json {
 						var diagnostic struct {
@@ -98,7 +100,7 @@ func TestCLIRecoveryRawSyncEnvironmentTarget(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"raw-sync", "server-status", "--allow-insecure-http"}, &stdout, &stderr)
 	require.Error(t, err)
-	assert.Equal(t, 69, reportCLIError(err, &stderr))
+	assert.Equal(t, 69, cli.ReportError(err, &stderr))
 	assert.Empty(t, stdout.String())
 	assert.Contains(t, stderr.String(), "AGENTSVIEW_RAW_SYNC_URL")
 	assert.NotContains(t, stderr.String(), "daemon status")
@@ -110,8 +112,8 @@ func TestCLIRecoveryUpdateNetworkAdvice(t *testing.T) {
 	require.NoError(t, err)
 	cause := &url.Error{Op: "Get", URL: "https://example.invalid/private-path?token=fixture-secret", Err: errors.New("fixture unavailable")}
 	var stderr bytes.Buffer
-	err = contextualizeCLIError(cmd, cause, false)
-	assert.Equal(t, 69, reportCLIError(err, &stderr))
+	err = cli.ContextualizeError(cmd, cause, false)
+	assert.Equal(t, 69, cli.ReportError(err, &stderr))
 	require.ErrorIs(t, err, cause)
 	assert.Contains(t, stderr.String(), "GitHub")
 	assert.Contains(t, stderr.String(), "agentsview update --help")

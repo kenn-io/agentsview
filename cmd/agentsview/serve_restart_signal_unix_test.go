@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -102,5 +103,5 @@ func (sqliteReplica) ResolveTarget(config.Config, storage.ReplicaTargetRef) (sto
 }
 
 func (r sqliteReplica) OpenServeStore(ctx context.Context, _ storage.ReplicaTarget) (storage.ReplicaStore, error) {
-	return db.Open(ctx, filepath.Join(r.dir, "replica.db"))
+	return archivedb.Wrap(db.Open(ctx, filepath.Join(r.dir, "replica.db")))
 }

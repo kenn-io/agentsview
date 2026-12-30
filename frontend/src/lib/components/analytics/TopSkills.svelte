@@ -5,7 +5,10 @@
   import { ChevronRightIcon } from "../../icons.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
-  import type { DbSkillAgentBreakdown as SkillAgentBreakdown, DbSkillUsage as SkillUsage } from "../../api/generated/index.js";
+  import type {
+    DbSkillAgentBreakdown as SkillAgentBreakdown,
+    DbSkillUsage as SkillUsage,
+  } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
 
   const uid = $props.id();
@@ -58,9 +61,7 @@
   } | null>(null);
 
   function showTooltip(e: MouseEvent, text: string) {
-    const rect = (
-      e.currentTarget as HTMLElement
-    ).getBoundingClientRect();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
@@ -144,10 +145,7 @@
                 onmouseenter={(e) => handleSkillHover(e, skill)}
                 onmouseleave={handleLeave}
               >
-                <span
-                  class="bar-fill"
-                  style="width: {barWidth(skill.pct)}%"
-                ></span>
+                <span class="bar-fill" style="width: {barWidth(skill.pct)}%"></span>
               </span>
             </td>
             <td class="num">{formatCount(skill.call_count)}</td>
@@ -165,7 +163,12 @@
                     <ul class="breakdown-items" aria-labelledby="{detailId}-agents">
                       {#each skill.agent_breakdown as agent (agent.agent)}
                         <li>
-                          <Chip size="xs" uppercase={false} class="breakdown-chip" title={agent.agent}>
+                          <Chip
+                            size="xs"
+                            uppercase={false}
+                            class="breakdown-chip"
+                            title={agent.agent}
+                          >
                             {agent.agent}
                             {#snippet trailing()}
                               <span class="item-count">{formatCount(agent.count)}</span>
@@ -189,7 +192,12 @@
                     <ul class="breakdown-items" aria-labelledby="{detailId}-projects">
                       {#each skill.project_breakdown as project (project.project)}
                         <li>
-                          <Chip size="xs" uppercase={false} class="breakdown-chip" title={project.project}>
+                          <Chip
+                            size="xs"
+                            uppercase={false}
+                            class="breakdown-chip"
+                            title={project.project}
+                          >
                             {project.project}
                             {#snippet trailing()}
                               <span class="item-count">{formatCount(project.count)}</span>
@@ -210,10 +218,7 @@
     </Table>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}

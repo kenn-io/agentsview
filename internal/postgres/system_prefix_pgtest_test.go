@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 func TestSystemPrefixSQLClassification(t *testing.T) {
@@ -17,8 +17,8 @@ func TestSystemPrefixSQLClassification(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	for name, predicate := range map[string]func(string, string) string{
-		"guarded": db.PostgresSystemPrefixSQL,
-		"scoped":  db.PostgresSystemPrefixSQLWithoutGuard,
+		"guarded": searchdb.PostgresSystemPrefixSQL,
+		"scoped":  searchdb.PostgresSystemPrefixSQLWithoutGuard,
 	} {
 		t.Run(name, func(t *testing.T) {
 			query := "SELECT " + predicate("content", "role") + " FROM (SELECT $1::text AS content, $2::text AS role) AS candidate"

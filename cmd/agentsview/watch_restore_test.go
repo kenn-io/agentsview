@@ -11,7 +11,9 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -47,7 +49,7 @@ func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
 			write("control", "first")
 			database := dbtest.OpenTestDB(t)
 			cfg := config.Config{Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, SyncInterval: time.Second}
-			for _, factory := range parser.ProviderFactories() {
+			for _, factory := range providers.Factories() {
 				if agent := factory.Definition().Type; agent != parser.AgentClaude {
 					cfg.DisabledAgents = append(cfg.DisabledAgents, agent)
 				}
@@ -112,9 +114,9 @@ func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	var batches []agentsync.WatchBatch
+	var batches []filewatch.WatchBatch
 	ingestion := newDaemonIngestionDeferred(t.Context(), config.Config{}, engine, database, nil, nil)
-	ingestion.watchers = &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) { batches = append(batches, batch) }}
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(batch filewatch.WatchBatch) { batches = append(batches, batch) }}
 	for _, tc := range []struct {
 		name   string
 		path   string
@@ -125,7 +127,7 @@ func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
 			dbtest.SeedSession(t, database, "restored", "project", func(s *db.Session) { s.FilePath = &tc.path })
 			ingestion.QueueRestoredSession(t.Context(), "restored")
 			if tc.queued {
-				require.Equal(t, []agentsync.WatchBatch{{Paths: []string{tc.path}}}, batches)
+				require.Equal(t, []filewatch.WatchBatch{{Paths: []string{tc.path}}}, batches)
 			} else {
 				require.Empty(t, batches)
 			}
@@ -144,9 +146,9 @@ func TestQueueRestoredSessionIgnoresSharedDatabaseRows(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentHermes: {root}}, Machine: "local",
 	})
 	t.Cleanup(engine.Close)
-	var batches []agentsync.WatchBatch
+	var batches []filewatch.WatchBatch
 	ingestion := newDaemonIngestionDeferred(t.Context(), config.Config{}, engine, database, nil, nil)
-	ingestion.watchers = &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) { batches = append(batches, batch) }}
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(batch filewatch.WatchBatch) { batches = append(batches, batch) }}
 	dbtest.SeedSession(t, database, "hermes:restored", "project", func(s *db.Session) { s.FilePath = &path })
 	ingestion.QueueRestoredSession(t.Context(), "hermes:restored")
 	require.Empty(t, batches)

@@ -78,7 +78,12 @@
 </div>
 {#if openSource !== null}
   <div {@attach attachToBody}>
-    <Modal ariaLabel={alt || m.tool_block_image_open()} closable={false} maxWidth="calc(100vw - 32px)" onclose={close}>
+    <Modal
+      ariaLabel={alt || m.tool_block_image_open()}
+      closable={false}
+      maxWidth="calc(100vw - 32px)"
+      onclose={close}
+    >
       <button
         type="button"
         class="tool-image-full"

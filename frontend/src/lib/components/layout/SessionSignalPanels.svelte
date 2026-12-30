@@ -4,10 +4,7 @@
   import { m } from "../../i18n/index.js";
   import { onDestroy, untrack } from "svelte";
   import type { Session } from "../../api/types.js";
-  import {
-    SessionsService,
-    type SessionToolSequencesResponse,
-  } from "../../api/generated/index";
+  import { SessionsService, type SessionToolSequencesResponse } from "../../api/generated/index";
   import { ApiError, isAbortError } from "../../api/runtime.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { sessions } from "../../stores/sessions.svelte.js";

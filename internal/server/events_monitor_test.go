@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
@@ -22,7 +23,7 @@ import (
 )
 
 type watchStateStore struct {
-	db.Store
+	archivedb.Store
 	mu     sync.RWMutex
 	states map[string]db.SessionWatchState
 }
@@ -145,7 +146,7 @@ func TestEvents_UnresolvedHostedSessionIsMissing(t *testing.T) {
 }
 
 type sessionLookupFailureStore struct {
-	db.Store
+	archivedb.Store
 	cancel context.CancelFunc
 	called *atomic.Bool
 }
@@ -161,7 +162,7 @@ func (s *sessionLookupFailureStore) GetSession(ctx context.Context, id string) (
 }
 
 type watchStateFailureStore struct {
-	db.Store
+	archivedb.Store
 	cancel context.CancelFunc
 	called *atomic.Bool
 	reads  atomic.Int32
@@ -181,12 +182,12 @@ func (s *watchStateFailureStore) GetSessionWatchState(id string) (db.SessionWatc
 func TestEvents_SessionLookupError(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		store func(db.Store, context.CancelFunc, *atomic.Bool) db.Store
+		store func(archivedb.Store, context.CancelFunc, *atomic.Bool) archivedb.Store
 	}{
-		{"session", func(store db.Store, cancel context.CancelFunc, called *atomic.Bool) db.Store {
+		{"session", func(store archivedb.Store, cancel context.CancelFunc, called *atomic.Bool) archivedb.Store {
 			return &sessionLookupFailureStore{Store: store, cancel: cancel, called: called}
 		}},
-		{"watch state", func(store db.Store, cancel context.CancelFunc, called *atomic.Bool) db.Store {
+		{"watch state", func(store archivedb.Store, cancel context.CancelFunc, called *atomic.Bool) archivedb.Store {
 			return &watchStateFailureStore{Store: store, cancel: cancel, called: called}
 		}},
 	} {
@@ -236,7 +237,7 @@ func TestEvents_SessionLookupError(t *testing.T) {
 	}
 }
 
-type versionFailureStore struct{ db.Store }
+type versionFailureStore struct{ archivedb.Store }
 
 func (s *versionFailureStore) GetSessionVersion(context.Context, string) (int, int64, bool) {
 	return 0, 0, false
@@ -252,7 +253,7 @@ func TestEvents_SessionVersionIDs(t *testing.T) {
 			t.Cleanup(sessionwatch.SetTimingsForTest(25*time.Millisecond, 50*time.Millisecond))
 			te := setup(t)
 			require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{ID: "watch-a", Project: "project", Machine: "test", Agent: "claude"}))
-			var store db.Store = te.db
+			var store archivedb.Store = te.db
 			if failed {
 				store = &versionFailureStore{Store: te.db}
 			}

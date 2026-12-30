@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const rawParityMaxDiscrepancies = 100
@@ -119,7 +121,7 @@ func resolveRawParityProviderAgents(provider string) ([]string, error) {
 		return nil, nil
 	}
 	found := false
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if string(factory.Definition().Type) == provider {
 			found = true
 			break
@@ -474,7 +476,7 @@ func loadRawParityReadiness(
 	ctx context.Context, tx *sql.Tx, opts RawParityOptions,
 ) ([]RawParityReadiness, error) {
 	var supported []string
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Capabilities().RawCapture.Support == parser.CapabilitySupported {
 			supported = append(supported, string(factory.Definition().Type))
 		}
@@ -786,7 +788,7 @@ func loadRawParitySnapshot(ctx context.Context, tx *sql.Tx, id string) (rawParit
 		`SELECT `+sessionUsageTotalColumns+` FROM session_usage_totals WHERE session_id = $1`,
 		id,
 		func(rows *sql.Rows) error {
-			t, err := db.ScanSessionUsageTotal(rows.Scan)
+			t, err := usagedb.ScanSessionUsageTotal(rows.Scan)
 			if err != nil {
 				return err
 			}

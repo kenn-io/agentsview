@@ -7,7 +7,9 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
 const artifactImportDrainLimit = 128
@@ -33,7 +35,7 @@ type importCoordinatorHooks struct {
 }
 
 type StoreImportCoordinator struct {
-	database    *db.DB
+	database    *archivedb.DB
 	store       ArtifactStore
 	localOrigin string
 	hooks       *importCoordinatorHooks
@@ -60,7 +62,7 @@ type retainedImportCheckpoint struct {
 }
 
 func NewStoreImportCoordinator(
-	database *db.DB, store ArtifactStore, localOrigin string,
+	database *archivedb.DB, store ArtifactStore, localOrigin string,
 ) *StoreImportCoordinator {
 	return &StoreImportCoordinator{
 		database: database, store: store, localOrigin: localOrigin,
@@ -102,7 +104,7 @@ func (c *StoreImportCoordinator) RecordChanged(
 	}
 	advanced, err := c.database.RecordArtifactPeerCheckpointHead(
 		ctx,
-		db.ArtifactPeerCheckpointHead{
+		artifactdb.ArtifactPeerCheckpointHead{
 			Origin: entry.Ref.Origin, Sequence: sequence,
 			CheckpointSHA256: entry.Identity.SHA256,
 			CheckpointSize:   entry.Identity.Size,
@@ -127,7 +129,7 @@ func (c *StoreImportCoordinator) RecordChanged(
 			return nil
 		}
 	}
-	err = c.database.EnqueueArtifactImport(ctx, db.ArtifactImportWork{
+	err = c.database.EnqueueArtifactImport(ctx, artifactdb.ArtifactImportWork{
 		Origin: entry.Ref.Origin, Kind: string(entry.Ref.Kind),
 		Name: entry.Ref.Name, SHA256: entry.Identity.SHA256,
 		Size: entry.Identity.Size,
@@ -228,7 +230,7 @@ func (c *StoreImportCoordinator) Finalize(
 
 func (c *StoreImportCoordinator) processImportClaim(
 	ctx context.Context,
-	work db.ArtifactImportWork,
+	work artifactdb.ArtifactImportWork,
 	sessionBudget *int,
 	result *ImportResult,
 ) error {
@@ -269,7 +271,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 			Size:   work.Size,
 		},
 	}
-	landingIdentity := db.ArtifactCheckpointLanding{
+	landingIdentity := artifactdb.ArtifactCheckpointLanding{
 		Origin: work.Origin, Sequence: sequence,
 		CheckpointSHA256: entry.Identity.SHA256,
 		CheckpointSize:   entry.Identity.Size,
@@ -310,7 +312,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 	if checkpoint.Sequence != landingIdentity.Sequence {
 		return fmt.Errorf(
 			"%w: decoded checkpoint sequence changed",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	if err := c.database.BeginArtifactCheckpointStage(
@@ -335,7 +337,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 			if err := c.database.CompleteArtifactCheckpointStage(
 				ctx, landingIdentity, state.DecodedCount,
 			); err != nil {
-				if errors.Is(err, db.ErrArtifactImportConflict) {
+				if errors.Is(err, artifactdb.ErrArtifactImportConflict) {
 					return c.quarantineCheckpoint(ctx, work, ref, result)
 				}
 				return err
@@ -361,9 +363,9 @@ func (c *StoreImportCoordinator) processImportClaim(
 			}
 			return decodeErr
 		}
-		entries := make([]db.ArtifactCheckpointSession, len(page))
+		entries := make([]artifactdb.ArtifactCheckpointSession, len(page))
 		for i, session := range page {
-			entries[i] = db.ArtifactCheckpointSession{
+			entries[i] = artifactdb.ArtifactCheckpointSession{
 				GID:          session.GID,
 				ManifestHash: session.ManifestHash,
 			}
@@ -372,7 +374,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 			ctx, landingIdentity, entries,
 			state.DecodeOffset, nextOffset,
 		); err != nil {
-			if errors.Is(err, db.ErrArtifactImportConflict) {
+			if errors.Is(err, artifactdb.ErrArtifactImportConflict) {
 				return c.quarantineCheckpoint(ctx, work, ref, result)
 			}
 			return err
@@ -388,7 +390,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 		if err := c.database.CompleteArtifactCheckpointStage(
 			ctx, landingIdentity, state.DecodedCount+len(entries),
 		); err != nil {
-			if errors.Is(err, db.ErrArtifactImportConflict) {
+			if errors.Is(err, artifactdb.ErrArtifactImportConflict) {
 				return c.quarantineCheckpoint(ctx, work, ref, result)
 			}
 			return err
@@ -401,7 +403,7 @@ func (c *StoreImportCoordinator) processImportClaim(
 }
 
 func (c *StoreImportCoordinator) deferFutureCheckpoint(
-	ctx context.Context, work db.ArtifactImportWork, future *futureArtifactVersionError, result *ImportResult,
+	ctx context.Context, work artifactdb.ArtifactImportWork, future *futureArtifactVersionError, result *ImportResult,
 ) error {
 	if err := c.deferImportClaim(ctx, work); err != nil {
 		return err
@@ -413,7 +415,7 @@ func (c *StoreImportCoordinator) deferFutureCheckpoint(
 
 func (c *StoreImportCoordinator) loadImportCheckpoint(
 	ctx context.Context,
-	work db.ArtifactImportWork,
+	work artifactdb.ArtifactImportWork,
 	entry Entry,
 ) (importCheckpoint, importCheckpointSessionStream, error) {
 	if cached := c.checkpoint; cached != nil &&
@@ -444,7 +446,7 @@ func (c *StoreImportCoordinator) loadImportCheckpoint(
 }
 
 func (c *StoreImportCoordinator) discardRetainedCheckpoint(
-	work db.ArtifactImportWork,
+	work artifactdb.ArtifactImportWork,
 ) {
 	if cached := c.checkpoint; cached != nil &&
 		cached.origin == work.Origin &&
@@ -457,8 +459,8 @@ func (c *StoreImportCoordinator) discardRetainedCheckpoint(
 
 func (c *StoreImportCoordinator) importCheckpointSessions(
 	ctx context.Context,
-	work db.ArtifactImportWork,
-	landing db.ArtifactCheckpointLanding,
+	work artifactdb.ArtifactImportWork,
+	landing artifactdb.ArtifactCheckpointLanding,
 	sessionBudget *int,
 	result *ImportResult,
 ) error {
@@ -531,7 +533,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 		}
 		applied, err := c.database.ApplyStagedArtifactImportedSession(
 			ctx, landing, staged,
-			db.ArtifactImportedSession{
+			artifactdb.ArtifactImportedSession{
 				Origin: work.Origin, GID: staged.GID,
 				ManifestHash:      staged.ManifestHash,
 				ImportedSessionID: staged.GID,
@@ -592,7 +594,7 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 	if err := c.database.RecordArtifactCheckpointLandingFromStage(
 		ctx, landing,
 	); err != nil {
-		if !errors.Is(err, db.ErrArtifactImportConflict) {
+		if !errors.Is(err, artifactdb.ErrArtifactImportConflict) {
 			return err
 		}
 		head, found, headErr := c.database.GetArtifactPeerCheckpointHead(
@@ -623,8 +625,8 @@ func (c *StoreImportCoordinator) importCheckpointSessions(
 
 func (c *StoreImportCoordinator) markCheckpointSessionAttempted(
 	ctx context.Context,
-	landing db.ArtifactCheckpointLanding,
-	session db.ArtifactCheckpointSession,
+	landing artifactdb.ArtifactCheckpointLanding,
+	session artifactdb.ArtifactCheckpointSession,
 ) error {
 	marked, err := c.database.MarkArtifactCheckpointSessionAttempted(
 		ctx, landing, session, c.activeAttemptGeneration,
@@ -635,14 +637,14 @@ func (c *StoreImportCoordinator) markCheckpointSessionAttempted(
 	if !marked {
 		return fmt.Errorf(
 			"%w: staged artifact session changed while deferring",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	return nil
 }
 
 func (c *StoreImportCoordinator) deferImportClaim(
-	ctx context.Context, work db.ArtifactImportWork,
+	ctx context.Context, work artifactdb.ArtifactImportWork,
 ) error {
 	marked, err := c.database.MarkArtifactImportAttempted(
 		ctx, work, c.activeAttemptGeneration,
@@ -653,7 +655,7 @@ func (c *StoreImportCoordinator) deferImportClaim(
 	if !marked {
 		return fmt.Errorf(
 			"%w: artifact import claim changed while deferring",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	return nil
@@ -661,7 +663,7 @@ func (c *StoreImportCoordinator) deferImportClaim(
 
 func (c *StoreImportCoordinator) quarantineCheckpoint(
 	ctx context.Context,
-	work db.ArtifactImportWork,
+	work artifactdb.ArtifactImportWork,
 	ref Ref,
 	result *ImportResult,
 ) error {
@@ -672,7 +674,7 @@ func (c *StoreImportCoordinator) quarantineCheckpoint(
 	if !marked {
 		return fmt.Errorf(
 			"%w: artifact import claim changed before quarantine",
-			db.ErrArtifactImportConflict,
+			artifactdb.ErrArtifactImportConflict,
 		)
 	}
 	work.QuarantinePending = true
@@ -681,7 +683,7 @@ func (c *StoreImportCoordinator) quarantineCheckpoint(
 
 func (c *StoreImportCoordinator) finishCheckpointQuarantine(
 	ctx context.Context,
-	work db.ArtifactImportWork,
+	work artifactdb.ArtifactImportWork,
 	ref Ref,
 	result *ImportResult,
 ) error {

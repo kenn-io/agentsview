@@ -204,8 +204,33 @@ test("keeps keyboard focus inside the open palette and returns it on close", asy
   }
 
   await page.keyboard.press("Escape");
+  await expect(page.locator(".palette-input")).toHaveValue("");
+  await expect(page.locator(".palette-input")).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(page.locator(".palette")).toHaveCount(0);
   await expect(opener).toBeFocused();
+});
+
+test("a press outside closes the date list, then the palette", async ({ page }) => {
+  await page.goto("/usage");
+  await openSearch(page, "synchronous DB read");
+  await expect(page.locator(".palette-item").first()).toBeVisible();
+  const dates = page.locator(".palette [role='dialog']");
+  await page.locator(".palette-controls button[aria-haspopup='dialog']").click();
+  await expect(dates).toBeVisible();
+
+  await page.mouse.click(10, 10);
+  await expect(dates).toBeHidden();
+  await expect(page.locator(".palette-input")).toHaveValue("synchronous DB read");
+  // The press took focus from the palette, so it goes back inside.
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector(".palette")?.contains(document.activeElement)),
+    )
+    .toBe(true);
+
+  await page.mouse.click(10, 10);
+  await expect(page.locator(".palette")).toHaveCount(0);
 });
 
 test("keeps a real result selected when a new search returns fewer rows", async ({ page }) => {

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -58,12 +59,16 @@ func sqlUsageTestResolver(tb testing.TB) *export.PricingResolver {
 	]`))
 	require.NoError(tb, err)
 	bands := []export.PricingBand{
-		{AboveInputTokens: 200_000, InputPerMTok: money.MustParseDollars("6"), OutputPerMTok: money.MustParseDollars("22"),
-			CacheReadPerMTok: money.MustParseDollars("0.6"), CacheWritePerMTok: money.MustParseDollars("7.5")},
+		{
+			AboveInputTokens: 200_000, InputPerMTok: money.MustParseDollars("6"), OutputPerMTok: money.MustParseDollars("22"),
+			CacheReadPerMTok: money.MustParseDollars("0.6"), CacheWritePerMTok: money.MustParseDollars("7.5"),
+		},
 		// A second band at the same threshold never prices a request.
 		{AboveInputTokens: 200_000, InputPerMTok: money.MustParseDollars("60")},
-		{AboveInputTokens: 500_000, InputPerMTok: money.MustParseDollars("9"), OutputPerMTok: money.MustParseDollars("30"),
-			CacheWrite1hPerMTok: money.MustParseDollars("19")},
+		{
+			AboveInputTokens: 500_000, InputPerMTok: money.MustParseDollars("9"), OutputPerMTok: money.MustParseDollars("30"),
+			CacheWrite1hPerMTok: money.MustParseDollars("19"),
+		},
 	}
 	return export.NewPricingResolver([]export.EffectivePricingRow{
 		{GenAI: genAI, GenAISource: export.PricingRowSourceEmbedded},
@@ -157,7 +162,7 @@ func sqlUsageTestRows(rng *rand.Rand, id string, copilot bool) []clickSessionUsa
 		case 1:
 			if copilot {
 				row.cost = sql.NullInt64{Int64: int64(rng.IntN(90_000)), Valid: true}
-				row.costSource = db.CopilotReportedCostSource
+				row.costSource = usagedb.CopilotReportedCostSource
 			}
 		case 2, 3:
 			row.recordedCost = sql.NullInt64{Int64: int64(rng.IntN(4000)), Valid: true}
@@ -311,13 +316,19 @@ func TestSQLActivityUsageMatchesGoSelection(t *testing.T) {
 	require.NoError(t, err)
 	end := sqlUsageTestStart.Add(5 * 24 * time.Hour)
 	queries := []activity.Query{
-		{Loc: time.UTC, RangeStart: sqlUsageTestStart, RangeEnd: end, EffectiveEnd: end,
-			Bucket: activity.BucketSpec{Unit: activity.BucketDay, NominalSeconds: 86400}},
-		{Loc: time.UTC, RangeStart: sqlUsageTestStart.Add(90 * time.Minute), RangeEnd: end,
+		{
+			Loc: time.UTC, RangeStart: sqlUsageTestStart, RangeEnd: end, EffectiveEnd: end,
+			Bucket: activity.BucketSpec{Unit: activity.BucketDay, NominalSeconds: 86400},
+		},
+		{
+			Loc: time.UTC, RangeStart: sqlUsageTestStart.Add(90 * time.Minute), RangeEnd: end,
 			EffectiveEnd: sqlUsageTestStart.Add(70*time.Hour + 500*time.Nanosecond), Partial: true,
-			Bucket: activity.BucketSpec{Unit: activity.BucketHour, NominalSeconds: 3600}},
-		{Loc: newYork, RangeStart: sqlUsageTestStart.Add(4 * time.Hour), RangeEnd: end.Add(4 * time.Hour),
-			EffectiveEnd: end.Add(4 * time.Hour), Bucket: activity.BucketSpec{Unit: activity.BucketDay, NominalSeconds: 86400}},
+			Bucket: activity.BucketSpec{Unit: activity.BucketHour, NominalSeconds: 3600},
+		},
+		{
+			Loc: newYork, RangeStart: sqlUsageTestStart.Add(4 * time.Hour), RangeEnd: end.Add(4 * time.Hour),
+			EffectiveEnd: end.Add(4 * time.Hour), Bucket: activity.BucketSpec{Unit: activity.BucketDay, NominalSeconds: 86400},
+		},
 	}
 	for seed := range uint64(8) {
 		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
@@ -349,8 +360,10 @@ func TestSQLActivityUsagePricingFailures(t *testing.T) {
 	t.Parallel()
 	u := newSQLUsageTestTable(t)
 	end := sqlUsageTestStart.Add(24 * time.Hour)
-	q := activity.Query{Loc: time.UTC, RangeStart: sqlUsageTestStart, RangeEnd: end, EffectiveEnd: end,
-		Bucket: activity.BucketSpec{Unit: activity.BucketDay, NominalSeconds: 86400}}
+	q := activity.Query{
+		Loc: time.UTC, RangeStart: sqlUsageTestStart, RangeEnd: end, EffectiveEnd: end,
+		Bucket: activity.BucketSpec{Unit: activity.BucketDay, NominalSeconds: 86400},
+	}
 	row := func(provider string, input int) clickSessionUsageOrderedRow {
 		ts := sqlUsageTestStart.Add(time.Hour)
 		text := ts.Format(time.RFC3339Nano)
@@ -663,7 +676,7 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
 					r.agent = "copilot"
 					r.cost = sql.NullInt64{Int64: 50_000, Valid: true}
-					r.costSource = db.CopilotReportedCostSource
+					r.costSource = usagedb.CopilotReportedCostSource
 					r.inputTok = 2000
 				}),
 				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
@@ -707,7 +720,7 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 					r.claudeMessageID, r.claudeRequestID = "m-plain", "r-plain"
 					r.inputTok, r.outputTok = 1500, 120
 					r.cost = sql.NullInt64{Int64: 60_000, Valid: true}
-					r.costSource = db.CopilotReportedCostSource
+					r.costSource = usagedb.CopilotReportedCostSource
 				}),
 				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
 					r.claudeMessageID, r.claudeRequestID = "m:c", "r"
@@ -732,7 +745,7 @@ func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
 					r.claudeMessageID, r.claudeRequestID = "m-cop", "r-cop"
 					r.inputTok, r.outputTok = 2000, 300
 					r.cost = sql.NullInt64{Int64: 75_000, Valid: true}
-					r.costSource = db.CopilotReportedCostSource
+					r.costSource = usagedb.CopilotReportedCostSource
 				}),
 			},
 		},
