@@ -2954,6 +2954,7 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 }
 
 func testTranscriptScopedUpgrade(t *testing.T, from, wantSynced int) {
+	t.Helper()
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
 	root := filepath.Join(t.TempDir(), "project#2")

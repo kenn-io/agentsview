@@ -369,10 +369,12 @@ var plainTranscripts = map[parser.AgentType][]string{
 // rows cannot be told apart from complete rows at the archive version.
 const firstScopedDataVersion = 131
 
-// scopedUpgradePendingKey is the stats key that keeps startup sync and cold
-// reads waiting until a full sync pass has reparsed affected sources.
-const scopedUpgradePendingKey = "scoped_upgrade_pending"
-const scopedUpgradeFromKey = "scoped_upgrade_from"
+const (
+	// scopedUpgradePendingKey is the stats key that keeps startup sync and cold
+	// reads waiting until a full sync pass has reparsed affected sources.
+	scopedUpgradePendingKey = "scoped_upgrade_pending"
+	scopedUpgradeFromKey    = "scoped_upgrade_from"
+)
 
 // RetryDataVersionSQL keeps restored or moved rows outside the promotion range.
 // Never raise an old version: usage still needs it to interpret token totals.
