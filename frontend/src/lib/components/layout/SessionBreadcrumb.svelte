@@ -199,7 +199,8 @@
   // then the session metadata; from 1100px, and on a mobile viewport, the
   // transcript controls join the title row, otherwise they start the
   // metadata row. On phones: the title with the transcript controls, then
-  // the metadata with the actions. The markup follows these rows directly
+  // the metadata with the actions, which take a third row when both don't
+  // fit. The markup follows these rows directly
   // (instead of CSS order) so keyboard focus moves through the header in the
   // order it reads. Keep the widths in step with the media queries in the
   // style block.
@@ -1091,14 +1092,14 @@
       pointer-events: none;
     }
 
-    /* The model name takes its full width when the strip has room. */
+    /* The model name is never cut; the strip scrolls to what doesn't fit. */
     .model-badge {
       max-width: none;
     }
 
     .breadcrumb-meta {
       gap: 1px;
-      flex: 1 1 0;
+      flex: 1 1 auto;
       flex-wrap: wrap;
       min-width: min(100%, 150px);
     }
@@ -1112,7 +1113,6 @@
       min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
       min-height: calc(30px + var(--scrollbar-track-size));
       flex: 1 1 0;
-      container-type: inline-size;
       margin-right: 6px;
       padding-bottom: var(--scrollbar-track-size);
       margin-bottom: calc(-1 * var(--scrollbar-track-size));
@@ -1130,29 +1130,6 @@
       flex-wrap: nowrap;
       flex-shrink: 0;
       max-width: none;
-    }
-
-    /* Short of room, the model name ellipsizes so the figures and grade
-       stay in view. The warning badges keep their widths, and the strip
-       scrolls to them. */
-    .meta-identity {
-      flex-shrink: 1;
-      min-width: min-content;
-    }
-
-    /* The model leads the group here, so only its column can narrow. */
-    .meta-identity:has(.model-badge) {
-      display: grid;
-      grid-auto-flow: column;
-      grid-template-columns: minmax(min(6em, 30cqi), max-content);
-      grid-auto-columns: max-content;
-    }
-
-    .meta-stats :global(.cost-badge) {
-      max-width: 100cqi;
-      white-space: normal;
-      overflow-wrap: anywhere;
-      line-height: 12px;
     }
 
     /* The phone strip scrolls sideways and may start with an empty

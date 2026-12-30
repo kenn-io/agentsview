@@ -417,18 +417,25 @@ test.describe("phone top bar", () => {
     await expectNothingPastScreenEdges(page);
   });
 
-  test("the session details fit beside the title at 320px", async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 844 });
-    await page.goto(SESSION);
-    const details = page.locator(".session-breadcrumb .meta-groups");
-    const grade = details.locator(".grade-badge");
-    await expect(grade).toBeVisible();
-    await expect(details.locator(".meta-stats")).toBeVisible();
-    // The grade chip's clear side border reaches 1px past its group.
-    expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    const box = (await grade.boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
-  });
+  for (const width of [320, 390]) {
+    test(`the session details fit under the title at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(SESSION);
+      const details = page.locator(".session-breadcrumb .meta-groups");
+      const model = details.locator(".model-badge__model");
+      await expect(model).toHaveText("claude-opus-4-20250514");
+      const grade = details.locator(".grade-badge");
+      await expect(grade).toBeVisible();
+      await expect(details.locator(".meta-stats")).toBeVisible();
+      expect(await model.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      // The grade chip's clear side border reaches 1px past its group.
+      expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+        1,
+      );
+      const box = (await grade.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width - 11);
+    });
+  }
 
   test("keyboard focus stays in the top bar across the phone breakpoint", async ({ page }) => {
     const bar = page.locator(".kit-top-bar");
