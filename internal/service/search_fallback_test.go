@@ -95,6 +95,7 @@ func TestHybridFallbackWithContext(t *testing.T) {
 		{name: "failure after empty words", semanticErr: db.ErrSemanticTransient, empty: true, mode: "hybrid_keyword", note: db.SemanticTransientReason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			store := &fakeContentStore{
 				page:    db.ContentSearchPage{KeywordLate: tc.semanticErr == nil, SemanticErr: tc.semanticErr},
 				windows: map[string][]db.Message{contextWindowKey("found", 5): contextWindowFixture("found", 5)[1:4]},

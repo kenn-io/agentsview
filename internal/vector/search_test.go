@@ -68,11 +68,13 @@ func TestSearchCancelsQueryEncoding(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	var encodeErr error
 	_, err = ix.Search(ctx, func(encCtx context.Context, _ []string) ([][]float32, error) {
 		cancel()
-		assert.ErrorIs(t, encCtx.Err(), context.Canceled)
-		return nil, encCtx.Err()
+		encodeErr = encCtx.Err()
+		return nil, encodeErr
 	}, "alpha", 10)
+	require.ErrorIs(t, encodeErr, context.Canceled)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

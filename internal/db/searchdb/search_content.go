@@ -2096,12 +2096,12 @@ func (store *Searcher) searchContentHybrid(
 			late = true
 		case vectors = <-semantic:
 			semantic = nil
-			if err := vectors.err; err != nil && !(f.AllowPartial && (errors.Is(err, db.ErrSemanticUnavailable) || errors.Is(err, db.ErrSemanticTransient))) {
+			if err := vectors.err; err != nil && (!f.AllowPartial || !errors.Is(err, db.ErrSemanticUnavailable) && !errors.Is(err, db.ErrSemanticTransient)) {
 				return db.ContentSearchPage{}, err
 			}
 		case words = <-keyword:
 			keyword = nil
-			if err := words.err; err != nil && !(f.AllowPartial && errors.Is(err, context.DeadlineExceeded)) {
+			if err := words.err; err != nil && (!f.AllowPartial || !errors.Is(err, context.DeadlineExceeded)) {
 				return db.ContentSearchPage{}, err
 			}
 		}

@@ -106,7 +106,7 @@ func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	select {
 	case <-searcher.started:
 	default:
-		t.Fatal("semantic search did not start while the FTS probe waited")
+		require.FailNow(t, "semantic search did not start while the FTS probe waited")
 	}
 	assert.NoError(t, ctx.Err(), "the keyword deadline expired before the caller deadline")
 }

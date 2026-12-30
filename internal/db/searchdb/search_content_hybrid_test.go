@@ -18,13 +18,14 @@ import (
 
 type timedHybridSearcher struct {
 	fakeVectorSearcher
-	wait time.Duration
+	wait    time.Duration
+	cleanup func()
 }
 
 func (s *timedHybridSearcher) PrepareSemanticSearch(ctx context.Context, query string) (db.VectorSearchPage, int, error) {
 	select {
 	case <-ctx.Done():
-		time.Sleep(time.Second) // Model cleanup before the canceled lookup releases its reader.
+		s.cleanup()
 		return nil, 0, ctx.Err()
 	case <-time.After(s.wait):
 		return s.fakeVectorSearcher.PrepareSemanticSearch(ctx, query)
@@ -57,17 +58,19 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 		{name: "strict slow meaning", hits: hit, strict: true, meaning: 121, want: 121},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := testDB(t)
 			coretest.RequireFTS(t, d.DB)
 			coretest.SeedSearchSession(t, d.DB, "found", "project", [][2]string{{"user", "needle"}})
-			d.SetVectorSearcher(&timedHybridSearcher{
-				wait:               time.Duration(tc.meaning) * time.Second,
-				fakeVectorSearcher: fakeVectorSearcher{hits: tc.hits, err: tc.failure, resolveErr: tc.unitErr},
-			})
 			if tc.pattern == "" {
 				tc.pattern = "needle"
 			}
 			synctest.Test(t, func(t *testing.T) {
+				d.SetVectorSearcher(&timedHybridSearcher{
+					wait:    time.Duration(tc.meaning) * time.Second,
+					cleanup: func() { time.Sleep(time.Second) },
+					hits:    tc.hits, err: tc.failure, resolveErr: tc.unitErr,
+				})
 				if tc.words > 0 {
 					for range db.FTSSearchSlots {
 						release, err := d.AcquireFTSLane(t.Context())
@@ -91,9 +94,9 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 				assert.True(t, ContentScanDeadline(ctx).After(time.Now()), "follow-up reads still have time")
 				assert.Equal(t, tc.keywordLate, page.KeywordLate)
 				if tc.lateReason != "" {
-					assert.ErrorContains(t, page.SemanticErr, tc.lateReason)
+					require.ErrorContains(t, page.SemanticErr, tc.lateReason)
 				} else {
-					assert.ErrorIs(t, page.SemanticErr, tc.failure)
+					require.ErrorIs(t, page.SemanticErr, tc.failure)
 				}
 				require.Len(t, page.Matches, 1)
 				assert.Equal(t, 0, page.Matches[0].Ordinal)
