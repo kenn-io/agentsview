@@ -3127,21 +3127,20 @@ func updateSessionIncrementalTx(ctx context.Context,
 	return nil
 }
 
-// Each Claude record repeats the output so far. Compute the prior maximum
-// before filtering to the changed tail, since it can come from an earlier write.
+// Each Claude record repeats the output so far. Only the part above the
+// previous maximum adds tokens, even when that maximum precedes this range.
+// Limit the outer scan to the changed suffix and look up each response by ID.
 func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int) (int64, error) {
 	var repeated int64
 	err := tx.QueryRowContext(ctx, `
-		WITH snapshots AS (
-			SELECT ordinal, output_tokens, MAX(output_tokens) OVER (
-				PARTITION BY claude_message_id, claude_request_id
-				ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-			) AS prior_output
-			FROM messages
-			WHERE session_id = ?1 AND claude_message_id != '' AND has_output_tokens != 0
-			  AND (claude_message_id, claude_request_id) IN (SELECT claude_message_id, claude_request_id FROM messages WHERE session_id = ?1 AND ordinal >= ?2)
-		)
-		SELECT COALESCE(SUM(MIN(output_tokens, COALESCE(prior_output, 0))), 0) FROM snapshots WHERE ordinal >= ?2`, id, from).Scan(&repeated)
+		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
+			SELECT MAX(p.output_tokens) FROM messages p
+			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
+			  AND p.claude_message_id = m.claude_message_id AND p.claude_request_id = m.claude_request_id
+			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''), 0))), 0)
+		FROM messages m
+		WHERE m.session_id = ? AND m.ordinal >= ?
+		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`, id, from).Scan(&repeated)
 	return repeated, err
 }
 
