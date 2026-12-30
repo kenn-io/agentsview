@@ -153,6 +153,9 @@ func (m *Manager) ResetTiming() {
 
 // Pause discards the reading speed and the last failure.
 func (m *Manager) Pause() {
+	if m == nil {
+		return
+	}
 	m.ResetTiming()
 	m.mu.Lock()
 	defer m.mu.Unlock()
