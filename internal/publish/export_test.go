@@ -186,7 +186,7 @@ func TestFormatContentForExport_FencedCode(t *testing.T) {
 	t.Parallel()
 	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n```\nAfter `inline`"
 	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\nAfter <code>inline</code>"
-	assert.Equal(t, want, formatContentForExport(input))
+	assert.Equal(t, want, formatContentForExport(input, true))
 }
 
 func TestFormatContentForExport_UnclosedFence(t *testing.T) {
@@ -196,7 +196,7 @@ func TestFormatContentForExport_UnclosedFence(t *testing.T) {
 		{"- item\n  ```js\n  `value`\n- next", "- item\n  <pre><code>`value`\n</code></pre>\n- next"},
 		{"> ```js\n> `value`\n\nafter", "&gt; <pre><code>`value`\n</code></pre>\n\nafter"},
 	} {
-		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+		assert.Equal(t, tt.want, formatContentForExport(tt.input, true))
 	}
 }
 
@@ -204,7 +204,7 @@ func TestFormatContentForExport_ThinkingWithFence(t *testing.T) {
 	t.Parallel()
 	input := "[Thinking]\nplan\n```go\nx := `value`\n```\ndone\n[/Thinking]\nanswer"
 	want := `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan` + "\n<pre><code>x := `value`\n</code></pre>\ndone</div>\nanswer"
-	assert.Equal(t, want, formatContentForExport(input))
+	assert.Equal(t, want, formatContentForExport(input, true))
 }
 
 func TestFormatContentForExport_FenceVariants(t *testing.T) {
@@ -216,7 +216,7 @@ func TestFormatContentForExport_FenceVariants(t *testing.T) {
 		}
 		for _, newline := range []string{"\n", "\r\n"} {
 			input := fence + newline + "`value`" + newline + delim
-			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input))
+			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input, true))
 		}
 	}
 }
@@ -229,7 +229,7 @@ func TestFormatContentForExport_FenceContents(t *testing.T) {
 				t.Parallel()
 				body := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
 				want := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
-				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" "))
+				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" ", true))
 			})
 		}
 	}
@@ -245,7 +245,7 @@ func TestFormatContentForExport_ParsedFences(t *testing.T) {
 		{"[Thinking]\n```\nx\n[/Thinking]", "<div class=\"thinking-block\"><div class=\"thinking-label\">Thinking</div><pre><code>x\n[/Thinking]\n</code></pre></div>"},
 		{"- item\n  ```\n  x\n  ```\n- next", "- item\n  <pre><code>x\n</code></pre>\n- next"},
 	} {
-		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+		assert.Equal(t, tt.want, formatContentForExport(tt.input, true))
 	}
 }
 
@@ -255,13 +255,13 @@ func TestFormatContentForExport_MarkersAtLineStart(t *testing.T) {
 		"Our log prints [Thinking] before every reply. Remove that prefix.",
 		"See [Task 12] and [Read more] first.",
 	} {
-		assert.Equal(t, prose, formatContentForExport(prose))
+		assert.Equal(t, prose, formatContentForExport(prose, true))
 	}
 	legacy := "Intro\n[Thinking]\nplan\n\n[Bash] ls\n\n[Read a.go]\nbody\n\nanswer"
 	want := "Intro\n" + `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan</div>` +
 		`<div class="tool-block">[Bash] ls</div>` +
 		`<div class="tool-block">[Read a.go]` + "\nbody</div>answer"
-	assert.Equal(t, want, formatContentForExport(legacy))
+	assert.Equal(t, want, formatContentForExport(legacy, true))
 }
 
 func TestGenerateExportHTML_ShowsTypedMarkers(t *testing.T) {
@@ -399,7 +399,7 @@ func TestFormatContentForExport_Escaping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := formatContentForExport(tt.input)
+			got := formatContentForExport(tt.input, true)
 			assertContainsAll(t, got, tt.contains)
 			assertContainsNone(t, got, tt.excludes)
 		})
@@ -542,7 +542,7 @@ func TestGenerateExportHTML_ShowsEachCallTitleOnce(t *testing.T) {
 
 	kept := "Checking.\n```\n[Read: cart.py]\n```\n" +
 		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
-	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept)+
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept, true)+
 		`<div class="tool-block tool-call">[Read] cart.py</div>`+
 		`<details class="tool-block tool-call"><summary>[Bash: Run tests]<span class="tool-preview"> $ pytest -q</span></summary>`+
 		`<pre><code>$ pytest -q</code></pre></details>`+
@@ -578,7 +578,7 @@ func TestGenerateExportHTML_MessageTextNeverPlacesToolOutput(t *testing.T) {
 
 	out := SessionHTML(testSession(), msgs)
 
-	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(content)+
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(content, true)+
 		`<details class="tool-block tool-call"><summary>[find]</summary>`+
 		`<div class="tool-section">Output</div><pre><code>found foo</code></pre></details>`+
 		`<details class="tool-block tool-call"><summary>[Bash]</summary>`+

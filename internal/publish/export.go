@@ -693,7 +693,7 @@ func SessionHTML(
 			contentHTML = html.EscapeString(content)
 		} else {
 			content = hideExportToolLabels(content, session.Agent, m.ToolCalls)
-			contentHTML = formatExportText(content, hasParserMarkers(m)) +
+			contentHTML = formatContentForExport(content, hasParserMarkers(m)) +
 				formatToolCallsForExport(m.ToolCalls)
 		}
 
@@ -770,7 +770,7 @@ func InsightHTML(insight *db.Insight) string {
 		Agent:       agentDisplayName(insight.Agent),
 		Model:       strings.TrimSpace(derefString(insight.Model)),
 		CreatedAt:   formatTimestamp(insight.CreatedAt),
-		ContentHTML: template.HTML(formatContentForExport(insight.Content)),
+		ContentHTML: template.HTML(formatContentForExport(insight.Content, true)),
 	}
 
 	var b strings.Builder
@@ -796,8 +796,8 @@ var (
 	// A thinking block takes the line break after it, so a label can also
 	// follow its closing tag.
 	toolBlockRe = regexp.MustCompile(
-		`(?s)((?m:^)|</div>)\[(` + exportToolNames +
-			`)([^\]]*)\](.*?)(?:\n\[|\n\n|$)`)
+		`(?s)((?m:^)|</div>)(\[(?:` + exportToolNames +
+			`)[^\]]*\].*?)(?:\n\[|\n\n|$)`)
 )
 
 const thinkingHTML = `<div class="thinking-block">` +
@@ -870,20 +870,16 @@ func exportCodeBlocks(input string) (string, []string) {
 	return text.String(), blocks
 }
 
-func formatContentForExport(text string) string {
-	return formatExportText(text, true)
-}
-
-// formatExportText turns parser markers into blocks only when parsed is set.
-// In a user prompt or tool output the same characters are ordinary text.
-func formatExportText(text string, parsed bool) string {
+// formatContentForExport turns parser markers into blocks only when parsed is
+// set. In a user prompt or tool output the same characters are ordinary text.
+func formatContentForExport(text string, parsed bool) string {
 	text, blocks := exportCodeBlocks(text)
 	s := html.EscapeString(text)
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
 	if parsed {
 		s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
 		s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-		s = toolBlockRe.ReplaceAllString(s, `$1<div class="tool-block">[$2$3]$4</div>`)
+		s = toolBlockRe.ReplaceAllString(s, `$1<div class="tool-block">$2</div>`)
 	}
 	for i, block := range blocks {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
