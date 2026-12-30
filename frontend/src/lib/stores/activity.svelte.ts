@@ -20,6 +20,7 @@ import {
 import { sync } from "./sync.svelte.js";
 import { events } from "./events.svelte.js";
 import { router } from "./router.svelte.js";
+import { parseWindowDaysParam } from "./sessionRouteParams.js";
 import { localDateStr, parseLocalDate, rollingRange } from "../utils/dates.js";
 import { LatestRead } from "../utils/latest-read.js";
 import type { DataChangedEvent } from "../api/client.js";
@@ -33,15 +34,6 @@ const PRESETS: ReadonlySet<string> = new Set<Preset>(["day", "week", "month", "c
 export type Automation = "all" | "interactive" | "automated";
 
 const AUTOMATIONS: ReadonlySet<string> = new Set<Automation>(["all", "interactive", "automated"]);
-
-function parseWindowDays(raw: string | undefined): number | null {
-  if (!raw) return null;
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isInteger(n) || n <= 0 || String(n) !== raw) {
-    return null;
-  }
-  return n;
-}
 
 /**
  * Translate a date-only custom `to` value (YYYY-MM-DD, local zone) to the
@@ -520,14 +512,13 @@ class ActivityStore {
 
   /**
    * Replace range/preset/filter state from URL query params. `preset` defaults
-   * to "day" (and falls back to "day" for any unknown value or a custom range with
-   * an unreadable bound); `date` defaults
-   * to today's local YYYY-MM-DD; `automation` defaults to "all" (and falls back
+   * to "day" (and falls back to "day" for any unknown value or a custom range
+   * without two readable bounds); `date` defaults to today's local YYYY-MM-DD; `automation` defaults to "all" (and falls back
    * to "all" for any unknown value). The remaining filters default to empty.
    * This is the single hydration path, run on mount and on popstate.
    */
   hydrateFromUrl(params: Record<string, string>) {
-    const windowDays = parseWindowDays(params.window_days);
+    const windowDays = parseWindowDaysParam(params.window_days);
     if (windowDays !== null) {
       const range = rollingRange(windowDays);
       this.preset = "custom";
@@ -542,10 +533,9 @@ class ActivityStore {
       this.date = validDate(params.date) || localDateStr(new Date());
       this.from = validDate(params.from);
       this.to = validDate(params.to);
-      // load() keeps the current report for a range with one bound missing, so a
-      // broken bound would leave the previous page's results under these filters.
-      const broken = (params.from && !this.from) || (params.to && !this.to);
-      if (this.preset === "custom" && broken) this.preset = "day";
+      // load() keeps the current report for a range with a bound missing, which
+      // would leave the previous page's results under these filters.
+      if (this.preset === "custom" && (!this.from || !this.to)) this.preset = "day";
       this.rollingWindowDays = null;
     }
     this.bucket = params.bucket ?? "";

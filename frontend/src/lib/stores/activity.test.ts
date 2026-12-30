@@ -260,18 +260,26 @@ describe("load", () => {
     expect(activity.to).toBe("");
   });
 
-  it("loads the default range for a custom link with an unreadable date", async () => {
-    activity.report = makeReport();
-    api.getActivityReport.mockResolvedValue(makeReport());
-    activity.hydrateFromUrl({
-      preset: "custom",
-      from: "yesterday",
-      to: "2026-02-28",
-      project: "beta",
-    });
-    await expect(activity.load()).resolves.toBe(true);
-    expect(activity.preset).toBe("day");
-  });
+  it.each([
+    { from: "yesterday", to: "2026-02-28" },
+    { from: "2026-02-01", to: "" },
+    { from: "2026-02-01" },
+    { window_days: "1000000000" },
+  ] as Record<string, string>[])(
+    "loads the default range for a custom link with %o",
+    async (range) => {
+      activity.report = makeReport();
+      api.getActivityReport.mockResolvedValue(makeReport());
+      activity.hydrateFromUrl({ preset: "custom", project: "beta", ...range });
+      await expect(activity.load()).resolves.toBe(true);
+      expect(activity.preset).toBe("day");
+      expect(api.getActivityReport.mock.lastCall?.[0]).toMatchObject({
+        preset: "day",
+        date: localDateStr(new Date()),
+        project: "beta",
+      });
+    },
+  );
 
   it("defaults the automation class to all", async () => {
     api.getActivityReport.mockResolvedValue(makeReport());
