@@ -1,12 +1,24 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { Button, formatSize, SearchByMeaningHint, SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    formatSize,
+    SearchByMeaningHint,
+    SearchByMeaningRow,
+    type SearchByMeaningState,
+  } from "@kenn-io/kit-ui";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
   import { ApiError } from "../../api/runtime.js";
   import { getLocale, m } from "../../i18n/index.js";
   import { searchStore } from "../../stores/search.svelte.js";
 
-  let { status, hint = false, offerTurnOff = false, onchange = () => {}, extra }: {
+  let {
+    status,
+    hint = false,
+    offerTurnOff = false,
+    onchange = () => {},
+    extra,
+  }: {
     status: VectorBuildStatus | null;
     hint?: boolean;
     offerTurnOff?: boolean;
@@ -18,34 +30,71 @@
   let turningOff = $state(false);
   const setup = $derived(status?.setup);
   const rowState = $derived.by((): SearchByMeaningState => {
-    if (setup?.busy || setup?.installing) return { kind: "downloading", doneBytes: setup?.downloaded_bytes ?? 0, totalBytes: setup?.total_bytes ?? 0 };
-    if (status?.running) return { kind: "indexing", done: status.done, total: status.total, etaMs: status.estimate_ready ? status.eta_milliseconds : undefined };
-    if (setup?.action === "turn-on" || !setup?.enabled) return setup?.missing_bytes && setup.provider === "built-in" ? { kind: "off", downloadBytes: setup.missing_bytes } : { kind: "downloaded" };
+    if (setup?.busy || setup?.installing)
+      return {
+        kind: "downloading",
+        doneBytes: setup?.downloaded_bytes ?? 0,
+        totalBytes: setup?.total_bytes ?? 0,
+      };
+    if (status?.running)
+      return {
+        kind: "indexing",
+        done: status.done,
+        total: status.total,
+        etaMs: status.estimate_ready ? status.eta_milliseconds : undefined,
+      };
+    if (setup?.action === "turn-on" || !setup?.enabled)
+      return setup?.missing_bytes && setup.provider === "built-in"
+        ? { kind: "off", downloadBytes: setup.missing_bytes }
+        : { kind: "downloaded" };
     if (setup.provider === "ollama") return { kind: "ollama" };
     return { kind: "on" };
   });
-  const showTurnOff = $derived(offerTurnOff && setup?.can_turn_off && rowState.kind !== "downloading");
+  const showTurnOff = $derived(
+    offerTurnOff && setup?.can_turn_off && rowState.kind !== "downloading",
+  );
   // Turn on approves only the download the row or hint shows; the server declines a larger one.
   const shownBytes = $derived(setup?.provider === "built-in" ? (setup.missing_bytes ?? 0) : 0);
-  const downloadLabel = $derived(m.meaning_download({ size: formatSize(setup?.missing_bytes ?? 0, getLocale()) }));
+  const downloadLabel = $derived(
+    m.meaning_download({ size: formatSize(setup?.missing_bytes ?? 0, getLocale()) }),
+  );
   const labels = $derived({
-    name: m.meaning_name(), off: m.meaning_off(),
+    name: m.meaning_name(),
+    off: m.meaning_off(),
     on: setup?.server ? m.meaning_on_server({ server: setup.server }) : m.meaning_on(),
     ollama: m.meaning_ollama(),
-    turningOn: m.meaning_turning_on(), turnOn: m.meaning_turn_on(),
-    download: m.meaning_download({ size: "{size}" }), downloaded: setup?.provider === "ollama" ? m.meaning_uses_ollama() : setup?.provider === "configured" ? m.meaning_configured() : m.meaning_downloaded(),
+    turningOn: m.meaning_turning_on(),
+    turnOn: m.meaning_turn_on(),
+    download: m.meaning_download({ size: "{size}" }),
+    downloaded:
+      setup?.provider === "ollama"
+        ? m.meaning_uses_ollama()
+        : setup?.provider === "configured"
+          ? m.meaning_configured()
+          : m.meaning_downloaded(),
     // An Ollama setup prints no line: nothing switches providers.
-    keepsIndex: "", downloading: m.meaning_downloading({ done: "{done}", total: "{total}" }),
-    indexing: m.meaning_indexing({ done: "{done}", total: "{total}", items: "{items}" }), timeLeft: m.meaning_time_left({ time: "{time}" }), meanwhile: m.meaning_meanwhile(),
-    underMinute: m.meaning_under_minute(), aboutTime: m.meaning_about_time({ time: "{time}" }), progress: m.meaning_progress(), hint: setup?.provider === "built-in" && setup.missing_bytes > 0 ? `${m.meaning_hint()} · ${downloadLabel}` : m.meaning_hint(),
+    keepsIndex: "",
+    downloading: m.meaning_downloading({ done: "{done}", total: "{total}" }),
+    indexing: m.meaning_indexing({ done: "{done}", total: "{total}", items: "{items}" }),
+    timeLeft: m.meaning_time_left({ time: "{time}" }),
+    meanwhile: m.meaning_meanwhile(),
+    underMinute: m.meaning_under_minute(),
+    aboutTime: m.meaning_about_time({ time: "{time}" }),
+    progress: m.meaning_progress(),
+    hint:
+      setup?.provider === "built-in" && setup.missing_bytes > 0
+        ? `${m.meaning_hint()} · ${downloadLabel}`
+        : m.meaning_hint(),
   });
   async function activate() {
     if (setup?.action !== "turn-on") return;
     error = null;
     try {
-      await EmbeddingsService.postApiV1EmbeddingsSetup({ approved_bytes: shownBytes }).catch((e) => {
-        if (!(e instanceof ApiError && e.status === 409)) throw e;
-      });
+      await EmbeddingsService.postApiV1EmbeddingsSetup({ approved_bytes: shownBytes }).catch(
+        (e) => {
+          if (!(e instanceof ApiError && e.status === 409)) throw e;
+        },
+      );
       onchange();
     } catch (e) {
       error = e instanceof Error ? e.message : m.settings_embeddings_load_failed();
@@ -72,11 +121,30 @@
       <SearchByMeaningHint {labels} onturnon={() => void activate()} />
     {/if}
   {:else}
-    <div class="status-row" class:status-row--action={showTurnOff} class:status-row--top={rowState.kind === "indexing"}>
-      <SearchByMeaningRow state={rowState} {labels} locale={getLocale()} readonly={!setup.action || !!setup.error} itemNoun={m.meaning_chunks({ count: status?.total ?? 0 })} onturnon={() => void activate()} onusebuiltin={() => {}} />
+    <div
+      class="status-row"
+      class:status-row--action={showTurnOff}
+      class:status-row--top={rowState.kind === "indexing"}
+    >
+      <SearchByMeaningRow
+        state={rowState}
+        {labels}
+        locale={getLocale()}
+        readonly={!setup.action || !!setup.error}
+        itemNoun={m.meaning_chunks({ count: status?.total ?? 0 })}
+        onturnon={() => void activate()}
+        onusebuiltin={() => {}}
+      />
       {@render extra?.()}
       {#if showTurnOff}
-        <Button size="sm" tone="neutral" surface="outline" label={m.meaning_turn_off()} disabled={turningOff} onclick={() => void turnOff()} />
+        <Button
+          size="sm"
+          tone="neutral"
+          surface="outline"
+          label={m.meaning_turn_off()}
+          disabled={turningOff}
+          onclick={() => void turnOff()}
+        />
       {/if}
     </div>
   {/if}

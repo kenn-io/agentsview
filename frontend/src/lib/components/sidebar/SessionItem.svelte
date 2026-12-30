@@ -5,19 +5,13 @@
   import { sessions } from "../../stores/sessions.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import type { SessionGroupInput } from "../../stores/sessionGroups.js";
-  import {
-    buildReadProgressToken,
-    readProgress,
-  } from "../../stores/read-progress.svelte.js";
+  import { buildReadProgressToken, readProgress } from "../../stores/read-progress.svelte.js";
   import { starred } from "../../stores/starred.svelte.js";
   import { formatFullCount, formatRelativeTime, formatTimestamp } from "../../utils/format.js";
   import { sessionMachineDisplay } from "../../utils/machines.js";
   import { agentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
   import { agentGlyph } from "../../utils/agent-glyph.js";
-  import {
-    normalizeMessagePreview,
-    previewMessage,
-  } from "../../utils/messages.js";
+  import { normalizeMessagePreview, previewMessage } from "../../utils/messages.js";
   import {
     isCutPreview,
     parseSessionTitle,
@@ -35,7 +29,14 @@
     UsersRoundIcon,
     XIcon,
   } from "../../icons.js";
-  import { Button, HarnessIcon, IconButton, showFlash, StatusDot, isComposingKey } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    HarnessIcon,
+    IconButton,
+    showFlash,
+    StatusDot,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
   import { sessionStatusLabel } from "../../utils/sessionStatus.js";
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -120,14 +121,16 @@
       seen.add(member.agent);
       const label = agentLabel(member.agent, member.agent_label);
       const entrypoint = entrypointBadge(member.entrypoint);
-      return [{
-        name: member.agent,
-        label,
-        title: entrypoint ? `${label} · ${entrypoint}` : label,
-        glyph: agentGlyph(member.agent),
-        ink: agentInk(member.agent),
-        initial: (Array.from(label.trim())[0] ?? "?").toUpperCase(),
-      }];
+      return [
+        {
+          name: member.agent,
+          label,
+          title: entrypoint ? `${label} · ${entrypoint}` : label,
+          glyph: agentGlyph(member.agent),
+          ink: agentInk(member.agent),
+          initial: (Array.from(label.trim())[0] ?? "?").toUpperCase(),
+        },
+      ];
     });
   });
 
@@ -136,28 +139,28 @@
   const MAX_AGENT_MARKS = 3;
   let shownAgents = $derived(rowAgents.slice(0, MAX_AGENT_MARKS));
   let moreAgents = $derived(
-    rowAgents.slice(MAX_AGENT_MARKS).map((agent) => agent.label).join(", "),
+    rowAgents
+      .slice(MAX_AGENT_MARKS)
+      .map((agent) => agent.label)
+      .join(", "),
   );
 
   const machineDisplay = $derived(sessionMachineDisplay(session, sessions.machineLabels));
   let showMachine = $derived(!compact && machineDisplay.ids.some((id) => id !== "local"));
 
   let hasUnread = $derived.by(() => {
-    const candidates = groupSessions && !expanded
-      ? groupSessions
-      : [session];
+    const candidates = groupSessions && !expanded ? groupSessions : [session];
     return candidates.some((candidate) => {
       const token = buildReadProgressToken(candidate);
-      return token !== null &&
-        readProgress.hasUnread(candidate.id, token);
+      return token !== null && readProgress.hasUnread(candidate.id, token);
     });
   });
 
   /** Whether this session is a team member (received a <teammate-message>). */
   let isTeamSession = $derived(
-    session.is_teammate
-      ?? sessions.view(session).first_message?.includes("<teammate-message")
-      ?? false,
+    session.is_teammate ??
+      sessions.view(session).first_message?.includes("<teammate-message") ??
+      false,
   );
 
   /**
@@ -165,49 +168,50 @@
    * description (e.g. "Task #2: Align ROADMAP.md...") instead of the
    * repetitive "You are a teammate on..." boilerplate.
    */
-  let displayLabel = $derived.by((): {
-    text: string;
-    isShell: boolean;
-    runs: TitleRun[] | null;
-  } => {
-    const name = session.display_name ?? null;
-    if (name) {
-      return { text: name, isShell: false, runs: null };
-    }
-    const raw = sessions.view(session).first_message ?? "";
-    const fromPrompt = (prompt: string, cut = false) => {
-      const runs = parseSessionTitle(prompt, { cut });
-      const text = titleRunsText(runs);
-      return text
-        ? { text, isShell: false, runs }
-        : { text: prompt, isShell: false, runs: null };
-    };
-    let msg = raw;
-    if (msg.includes("<teammate-message")) {
-      msg = msg
-        .replace(/<teammate-message[^>]*>/g, "")
-        .replace(/<\/teammate-message>/g, "")
-        .trim();
-      // An extracted task is cut only when it runs to the end of a cut preview.
-      const fromTask = (task: string) =>
-        fromPrompt(task, isCutPreview(raw) && msg.endsWith(task));
-      // Extract "Task #N: description" from the boilerplate.
-      const taskMatch = msg.match(/Task\s*#?\d+[:\s]+(.+?)(?:\s+\d+\.|$)/s);
-      if (taskMatch) {
-        return fromTask(taskMatch[1]!.trim());
+  let displayLabel = $derived.by(
+    (): {
+      text: string;
+      isShell: boolean;
+      runs: TitleRun[] | null;
+    } => {
+      const name = session.display_name ?? null;
+      if (name) {
+        return { text: name, isShell: false, runs: null };
       }
-      // Fallback: skip the "You are a teammate on ..." boilerplate.
-      const afterTeam = msg.match(/team[."]\s*[^.]*?[.]\s+(.+)/s)
-        ?? msg.match(/You are a teammate[^.]*\.\s+(.+)/s);
-      if (afterTeam) {
-        return fromTask(afterTeam[1]!.trim());
+      const raw = sessions.view(session).first_message ?? "";
+      const fromPrompt = (prompt: string, cut = false) => {
+        const runs = parseSessionTitle(prompt, { cut });
+        const text = titleRunsText(runs);
+        return text ? { text, isShell: false, runs } : { text: prompt, isShell: false, runs: null };
+      };
+      let msg = raw;
+      if (msg.includes("<teammate-message")) {
+        msg = msg
+          .replace(/<teammate-message[^>]*>/g, "")
+          .replace(/<\/teammate-message>/g, "")
+          .trim();
+        // An extracted task is cut only when it runs to the end of a cut preview.
+        const fromTask = (task: string) =>
+          fromPrompt(task, isCutPreview(raw) && msg.endsWith(task));
+        // Extract "Task #N: description" from the boilerplate.
+        const taskMatch = msg.match(/Task\s*#?\d+[:\s]+(.+?)(?:\s+\d+\.|$)/s);
+        if (taskMatch) {
+          return fromTask(taskMatch[1]!.trim());
+        }
+        // Fallback: skip the "You are a teammate on ..." boilerplate.
+        const afterTeam =
+          msg.match(/team[."]\s*[^.]*?[.]\s+(.+)/s) ??
+          msg.match(/You are a teammate[^.]*\.\s+(.+)/s);
+        if (afterTeam) {
+          return fromTask(afterTeam[1]!.trim());
+        }
       }
-    }
-    const p = previewMessage(msg);
-    if (p.isShell) return { text: p.text, isShell: true, runs: null };
-    if (p.text) return fromPrompt(p.text, isCutPreview(raw));
-    return { text: session.project, isShell: false, runs: null };
-  });
+      const p = previewMessage(msg);
+      if (p.isShell) return { text: p.text, isShell: true, runs: null };
+      if (p.text) return fromPrompt(p.text, isCutPreview(raw));
+      return { text: session.project, isShell: false, runs: null };
+    },
+  );
 
   const userMessageCount = $derived(session.user_message_count ?? 0);
   const promptCountLabel = $derived(
@@ -224,20 +228,14 @@
 
   let isStarred = $derived(starred.isStarred(session.id));
 
-  let childCount = $derived(
-    continuationCount > 1 ? continuationCount - 1 : 0,
-  );
+  let childCount = $derived(continuationCount > 1 ? continuationCount - 1 : 0);
 
   let hasChildren = $derived(childCount > 0 && !!onToggleExpand);
 
-  const sessionHref = $derived.by(() =>
-    router.buildSessionHref(session.id),
-  );
+  const sessionHref = $derived.by(() => router.buildSessionHref(session.id));
 
   /** Whether this is an orphaned teammate showing at root level. */
-  let isOrphanedTeammate = $derived(
-    depth === 0 && isTeamSession,
-  );
+  let isOrphanedTeammate = $derived(depth === 0 && isTeamSession);
 
   function handleStar(e: MouseEvent) {
     e.stopPropagation();
@@ -371,9 +369,7 @@
       projectEditor = null;
       showFlash(m.data_session_assignment_saved({ project }), { tone: "success" });
     } catch (error) {
-      projectError = error instanceof Error
-        ? error.message
-        : m.data_session_assignment_failed();
+      projectError = error instanceof Error ? error.message : m.data_session_assignment_failed();
     } finally {
       projectSaving = false;
     }
@@ -388,9 +384,8 @@
       projectEditor = null;
       showFlash(m.data_session_assignment_cleared({ project }), { tone: "success" });
     } catch (error) {
-      projectError = error instanceof Error
-        ? error.message
-        : m.data_session_assignment_clear_failed();
+      projectError =
+        error instanceof Error ? error.message : m.data_session_assignment_clear_failed();
     } finally {
       projectSaving = false;
     }
@@ -399,9 +394,7 @@
   function startRename() {
     renameError = "";
     renameValue =
-      session.display_name
-      ?? normalizeMessagePreview(sessions.view(session).first_message)
-      ?? "";
+      session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message) ?? "";
     renameInitialValue = renameValue;
     renaming = true;
     closeContextMenu();
@@ -450,13 +443,7 @@
   /** The session link covers the whole row, so this handles clicks
    * anywhere on it. Modified clicks keep the browser's link behavior. */
   function handleSessionClick(e: MouseEvent) {
-    if (
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey ||
-      e.button !== 0
-    ) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
     }
     e.preventDefault();
@@ -515,7 +502,8 @@
 <div
   class="session-item"
   class:active={isActive}
-  class:compact class:years={ui.alwaysShowYear}
+  class:compact
+  class:years={ui.alwaysShowYear}
   class:depth-1={depth === 1}
   class:depth-2={depth >= 2}
   class:orphaned-teammate={isOrphanedTeammate}
@@ -551,20 +539,23 @@
       class:checked={selected}
       onclick={handleSelectClick}
       tabindex="-1"
-      aria-label={selected
-        ? m.sidebar_row_deselect_session()
-        : m.sidebar_row_select_session()}
+      aria-label={selected ? m.sidebar_row_deselect_session() : m.sidebar_row_select_session()}
     >
       {#if selected}
         <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          <path
+            d="M2.5 6L5 8.5L9.5 3.5"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
         </svg>
       {/if}
     </button>
   {/if}
 
   <StatusDot status={sessionStatus} label={sessionStatusLabel(sessionStatus)} size={6} />
-
 
   <div class="session-info">
     {#if renaming}
@@ -587,7 +578,9 @@
           }
         }}
       />
-      {#if renameError}<span class="rename-error" role="alert" title={renameError}>{renameError}</span>{/if}
+      {#if renameError}
+        <span class="rename-error" role="alert" title={renameError}>{renameError}</span>
+      {/if}
     {:else}
       <!-- The link is the row's one primary control: its ::before stretches
            over the whole row, so a click anywhere opens the session. The
@@ -606,17 +599,29 @@
              count, and agents. Compact child rows put the time on the meta line;
              a row showing years, compact or not, moves it to a third line. -->
         <div class="session-name-row">
-          <div
-            class="session-name"
-            class:shell={displayLabel.isShell}
-            title={displayLabel.text}
-          >
+          <div class="session-name" class:shell={displayLabel.isShell} title={displayLabel.text}>
             {#if displayLabel.isShell}
               <code>{displayLabel.text}</code>
             {:else if displayLabel.runs}
               <!-- One line, kept on one source line so no stray spaces land
                    between runs. -->
-              {#each displayLabel.runs as run, index (index)}{#if run.kind === "code"}<code class="title-code">{run.text}</code>{:else if run.kind === "skill"}<span class="title-skill" title={run.token}><SparklesIcon size="9" strokeWidth="2.5" aria-hidden="true" />{run.token}</span>{:else if run.bold && run.italic}<strong><em>{run.text}</em></strong>{:else if run.bold}<strong>{run.text}</strong>{:else if run.italic}<em>{run.text}</em>{:else}{run.text}{/if}{/each}
+              {#each displayLabel.runs as run, index (index)}
+                {#if run.kind === "code"}
+                  <code class="title-code">{run.text}</code>
+                {:else if run.kind === "skill"}
+                  <span class="title-skill" title={run.token}>
+                    <SparklesIcon size="9" strokeWidth="2.5" aria-hidden="true" />{run.token}
+                  </span>
+                {:else if run.bold && run.italic}
+                  <strong><em>{run.text}</em></strong>
+                {:else if run.bold}
+                  <strong>{run.text}</strong>
+                {:else if run.italic}
+                  <em>{run.text}</em>
+                {:else}
+                  {run.text}
+                {/if}
+              {/each}
             {:else}
               {displayLabel.text}
             {/if}
@@ -676,7 +681,11 @@
                   {#each shownAgents as agent (agent.name)}
                     {#if agent.glyph}
                       <span class="agent-tag" title={agent.title}>
-                        <HarnessIcon harness={agent.glyph} label={agent.label} size={compact ? 11 : 13} />
+                        <HarnessIcon
+                          harness={agent.glyph}
+                          label={agent.label}
+                          size={compact ? 11 : 13}
+                        />
                       </span>
                     {:else}
                       <span
@@ -685,7 +694,9 @@
                         role="img"
                         aria-label={agent.label}
                         title={agent.title}
-                      >{agent.initial}</span>
+                      >
+                        {agent.initial}
+                      </span>
                     {/if}
                   {/each}
                   {#if moreAgents}
@@ -694,7 +705,9 @@
                       role="img"
                       aria-label={moreAgents}
                       title={moreAgents}
-                    >+{rowAgents.length - MAX_AGENT_MARKS}</span>
+                    >
+                      +{rowAgents.length - MAX_AGENT_MARKS}
+                    </span>
                   {/if}
                 </span>
               {/if}
@@ -824,18 +837,20 @@
     <div class="project-editor-actions">
       <Button
         size="sm"
-        label={projectSaving
-          ? m.data_session_assignment_saving()
-          : m.data_session_assignment_save()}
+        label={
+          projectSaving ? m.data_session_assignment_saving() : m.data_session_assignment_save()
+        }
         disabled={!targetProject.trim() || projectSaving}
         onclick={() => void assignProject()}
       />
       {#if session.project_assigned}
         <Button
           size="sm"
-          label={projectSaving
-            ? m.data_session_assignment_clearing()
-            : m.data_session_assignment_use_automatic()}
+          label={
+            projectSaving
+              ? m.data_session_assignment_clearing()
+              : m.data_session_assignment_use_automatic()
+          }
           disabled={projectSaving}
           onclick={() => void clearProjectAssignment()}
         />
@@ -857,7 +872,9 @@
     padding: 0 10px;
     padding-right: 10px;
     text-align: left;
-    transition: background 0.1s, box-shadow 0.1s;
+    transition:
+      background 0.1s,
+      box-shadow 0.1s;
     user-select: none;
     -webkit-user-select: none;
     cursor: pointer;
@@ -928,7 +945,9 @@
     flex-shrink: 0;
     cursor: pointer;
     color: var(--text-muted);
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .tree-toggle:hover {
@@ -1129,7 +1148,11 @@
     margin-right: 1px;
     border-radius: 4px;
     background: color-mix(in srgb, var(--accent-violet) 14%, transparent);
-    color: color-mix(in srgb, var(--accent-violet-ink, var(--accent-violet)) 85%, var(--text-primary));
+    color: color-mix(
+      in srgb,
+      var(--accent-violet-ink, var(--accent-violet)) 85%,
+      var(--text-primary)
+    );
     letter-spacing: 0;
   }
 
@@ -1283,8 +1306,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-
-
   /* The dot sits above the stretched session link so its tooltip shows. */
   .session-item > :global(.kit-status-dot),
   .session-item > :global(.kit-status-bubble) {
@@ -1332,9 +1353,7 @@
     height: 7px;
     border-radius: 999px;
     background: var(--accent-blue);
-    box-shadow: 0 0 0 1px color-mix(
-      in srgb, var(--accent-blue) 24%, transparent
-    );
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 24%, transparent);
     flex-shrink: 0;
   }
 
@@ -1369,7 +1388,10 @@
     color: var(--text-muted);
     flex-shrink: 0;
     opacity: 0;
-    transition: opacity 0.12s, color 0.12s, background 0.12s;
+    transition:
+      opacity 0.12s,
+      color 0.12s,
+      background 0.12s;
   }
 
   .session-item:hover .star-btn,
@@ -1512,7 +1534,9 @@
     border-radius: 3px;
     cursor: pointer;
     color: white;
-    transition: background 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      border-color 0.1s;
   }
 
   .select-checkbox:hover {

@@ -91,7 +91,7 @@
       const rows: Message[] = [];
       let revision: string | undefined;
       try {
-        for (let from = 0; ; ) {
+        for (let from = 0; ;) {
           const page = await SessionsService.getApiV1SessionsByIdMessages(
             { id },
             {

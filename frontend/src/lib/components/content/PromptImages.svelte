@@ -16,6 +16,13 @@
 {/each}
 
 <style>
-  .image-unavailable { font-size: 13px; line-height: 1.7; color: var(--text-muted); }
-  :global(.compact) .image-unavailable { font-size: 12px; line-height: 1.55; }
+  .image-unavailable {
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-muted);
+  }
+  :global(.compact) .image-unavailable {
+    font-size: 12px;
+    line-height: 1.55;
+  }
 </style>

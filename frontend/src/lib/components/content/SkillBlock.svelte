@@ -20,14 +20,16 @@
   let { content, name, searchKey }: Props = $props();
   let userCollapsed = $state(true);
   let overrideSeq = $state(-1);
-  let collapsed = $derived(searchCollapsed(
-    userCollapsed, inSessionSearch.isCurrentBlock(searchKey),
-    inSessionSearch.navigationRevision, overrideSeq,
-  ));
-
-  let previewLine = $derived(
-    truncate(content.split("\n")[0] ?? "", 80),
+  let collapsed = $derived(
+    searchCollapsed(
+      userCollapsed,
+      inSessionSearch.isCurrentBlock(searchKey),
+      inSessionSearch.navigationRevision,
+      overrideSeq,
+    ),
   );
+
+  let previewLine = $derived(truncate(content.split("\n")[0] ?? "", 80));
 </script>
 
 <div class="skill-block">

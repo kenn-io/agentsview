@@ -5,18 +5,24 @@
     type ImporterImportRefusal as ImportRefusal,
     type ImporterImportStats as ImportStats,
   } from "../../api/generated/index.js";
-  import { Button, Card, Chip, CopyCommand, IconButton, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Card,
+    Chip,
+    CopyCommand,
+    IconButton,
+    Modal,
+    Notice,
+    Spinner,
+    TextInput,
+    Typeahead,
+  } from "@kenn-io/kit-ui";
   import { LatestRead } from "../../utils/latest-read.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { untrack } from "svelte";
-  import {
-    importClaudeAI,
-    importChatGPT,
-    connectClaudeAI,
-    relayHost,
-  } from "../../api/client.js";
+  import { importClaudeAI, importChatGPT, connectClaudeAI, relayHost } from "../../api/client.js";
   import {
     browserSync,
     browserSyncPlatforms,
@@ -40,7 +46,9 @@
     initialProvider?: BrowserSyncPlatform | null;
   }
 
-  type SavedProject = Awaited<ReturnType<typeof ImportService.getApiV1ImportChatgptProjects>>["projects"][number];
+  type SavedProject = Awaited<
+    ReturnType<typeof ImportService.getApiV1ImportChatgptProjects>
+  >["projects"][number];
 
   let {
     open = $bindable(),
@@ -57,19 +65,23 @@
   let dragCount = $state(0);
   let result = $state<ImportStats | null>(null);
   let error = $state<string | null>(null);
-  let phase = $state<"importing" | "indexing">(
-    "importing",
-  );
+  let phase = $state<"importing" | "indexing">("importing");
   let progressStats = $state<ImportStats | null>(null);
   const host = getBrowserHost();
   // The desktop app relays Claude.ai only; other platforms use Chrome there too.
-  const syncProvider = $derived(browserSync.running || browserSync.error || browserSync.flag === "browser_sync_auth_required" ? browserSync.provider : provider);
+  const syncProvider = $derived(
+    browserSync.running || browserSync.error || browserSync.flag === "browser_sync_auth_required"
+      ? browserSync.provider
+      : provider,
+  );
   const activeHost = $derived(relayHost(syncProvider, host));
   const platform = $derived(browserSyncPlatforms[syncProvider]);
   let chromeRefused = $state(false);
   const canSync = $derived(open && !isRemoteConnection() && !syncState.readOnly && !chromeRefused);
   let chromeStatus = $state<ChromeStatusOutputBody | null>(null);
-  let chromeSetup = $state<{ running: boolean; folder?: string; error?: string }>({ running: false });
+  let chromeSetup = $state<{ running: boolean; folder?: string; error?: string }>({
+    running: false,
+  });
   let signInError = $state<string | null>(null);
   const chromeRead = new LatestRead();
   const projectsRead = new LatestRead();
@@ -94,16 +106,25 @@
   const shownResult = $derived(importing ? null : (result ?? browserSync.result));
   const shownProgress = $derived(browserSync.running ? browserSync.progress : progressStats);
   const chromeState = $derived(
-    browserSync.running ? "connected" :
-    !activeHost && browserSync.flag === "chrome_host_update_required" ? "extension-update" :
-    !activeHost && !chromeStatus ? "checking" :
-    !activeHost && !chromeStatus?.connected ? "disconnected" :
-    browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
+    browserSync.running
+      ? "connected"
+      : !activeHost && browserSync.flag === "chrome_host_update_required"
+        ? "extension-update"
+        : !activeHost && !chromeStatus
+          ? "checking"
+          : !activeHost && !chromeStatus?.connected
+            ? "disconnected"
+            : browserSync.flag === "browser_sync_auth_required"
+              ? "signed-out"
+              : "connected",
   );
-  const needsSetup = $derived(!activeHost && (chromeState === "disconnected" || chromeState === "extension-update"));
+  const needsSetup = $derived(
+    !activeHost && (chromeState === "disconnected" || chromeState === "extension-update"),
+  );
   const syncDisabled = $derived(
     busy ||
-      (syncProvider === "chatgpt" && (loadingProjects || savingProject || savingSelection || selectedScopes.length === 0)) ||
+      (syncProvider === "chatgpt" &&
+        (loadingProjects || savingProject || savingSelection || selectedScopes.length === 0)) ||
       (!activeHost && !chromeStatus?.connected),
   );
 
@@ -111,10 +132,13 @@
     const signal = projectsRead.begin();
     loadingProjects = true;
     try {
-      const { projects, selected_project_ids, include_regular } = await ImportService.getApiV1ImportChatgptProjects({ signal });
+      const { projects, selected_project_ids, include_regular } =
+        await ImportService.getApiV1ImportChatgptProjects({ signal });
       if (projectsRead.isCurrent(signal)) {
         savedProjects = projects;
-        const ids = (selected_project_ids ?? []).filter((id) => projects.some((project) => project.id === id));
+        const ids = (selected_project_ids ?? []).filter((id) =>
+          projects.some((project) => project.id === id),
+        );
         savedSelection = include_regular ? [regularScope, ...ids] : ids;
         selectedScopes = savedSelection;
       }
@@ -164,7 +188,10 @@
         const next = queuedSelection;
         queuedSelection = undefined;
         await ImportService.putApiV1ImportChatgptProjectsSelection(
-          { project_ids: next.filter((id) => id !== regularScope), include_regular: next.includes(regularScope) },
+          {
+            project_ids: next.filter((id) => id !== regularScope),
+            include_regular: next.includes(regularScope),
+          },
           { keepalive: true },
         );
         savedSelection = next;
@@ -222,7 +249,8 @@
   // A running Sync's outcome waits for the next open. Status can't detect an
   // outdated extension, so its flag stays until Sync succeeds.
   function dismissOutcome() {
-    if (!browserSync.running && browserSync.flag !== "chrome_host_update_required") browserSync.dismiss();
+    if (!browserSync.running && browserSync.flag !== "chrome_host_update_required")
+      browserSync.dismiss();
   }
 
   async function setUpChrome() {
@@ -287,7 +315,9 @@
     try {
       if (activeHost) await connectClaudeAI(activeHost);
       else window.open(platform.signInURL, "_blank", "noopener,noreferrer");
-    } catch (e) { signInError = e instanceof Error ? e.message : String(e); }
+    } catch (e) {
+      signInError = e instanceof Error ? e.message : String(e);
+    }
   }
 
   function sync(targetProvider: BrowserSyncPlatform = provider) {
@@ -306,16 +336,10 @@
       : "",
   );
 
-  const accepted = $derived(
-    provider === "claude-ai" ? ".json,.zip" : ".zip",
-  );
+  const accepted = $derived(provider === "claude-ai" ? ".json,.zip" : ".zip");
 
   const totalProcessed = $derived(
-    shownResult
-      ? shownResult.imported +
-          shownResult.updated +
-          shownResult.skipped
-      : 0,
+    shownResult ? shownResult.imported + shownResult.updated + shownResult.skipped : 0,
   );
 
   // Reset file when provider changes. The fileInput access
@@ -377,15 +401,10 @@
     const file = e.dataTransfer?.files[0];
     if (!file) return;
 
-    const ext =
-      file.name.toLowerCase().split(".").pop() ?? "";
-    const allowed =
-      provider === "claude-ai"
-        ? ["json", "zip"]
-        : ["zip"];
+    const ext = file.name.toLowerCase().split(".").pop() ?? "";
+    const allowed = provider === "claude-ai" ? ["json", "zip"] : ["zip"];
     if (!allowed.includes(ext)) {
-      error =
-        `Expected ${allowed.map((s) => "." + s).join(" or ")} file`;
+      error = `Expected ${allowed.map((s) => "." + s).join(" or ")} file`;
       return;
     }
     selectedFile = file;
@@ -434,10 +453,7 @@
       }
       onimported();
     } catch (e) {
-      error =
-        e instanceof Error
-          ? e.message
-          : m.import_failed();
+      error = e instanceof Error ? e.message : m.import_failed();
     } finally {
       importing = false;
     }
@@ -466,18 +482,8 @@
 
 {#snippet actions()}
   {#if shownResult}
-    <Button
-      label={m.import_import_more()}
-      tone="neutral"
-      surface="outline"
-      onclick={handleReset}
-    />
-    <Button
-      label={m.import_done()}
-      tone="info"
-      surface="solid"
-      onclick={handleClose}
-    />
+    <Button label={m.import_import_more()} tone="neutral" surface="outline" onclick={handleReset} />
+    <Button label={m.import_done()} tone="info" surface="solid" onclick={handleClose} />
   {:else}
     <Button
       label={browserSync.running ? m.import_close_aria() : m.import_cancel()}
@@ -612,7 +618,12 @@
       </div>
 
       {#if canSync}
-        <Card class="chrome-card" level="inset" padding="sm" title={activeHost ? m.import_claude_desktop_title() : m.import_sync_chrome_title()}>
+        <Card
+          class="chrome-card"
+          level="inset"
+          padding="sm"
+          title={activeHost ? m.import_claude_desktop_title() : m.import_sync_chrome_title()}
+        >
           {#snippet actions()}
             {#if chromeState === "signed-out"}
               <Chip size="xs" tone="warning">{m.import_sync_status_signed_out()}</Chip>
@@ -624,40 +635,96 @@
               <Chip size="xs" tone="success">{m.import_sync_status_connected()}</Chip>
             {/if}
             {#if browserSync.running}
-              <Button size="sm" label={m.import_sync_stop()} tone="neutral" surface="outline" onclick={() => browserSync.stop()} />
+              <Button
+                size="sm"
+                label={m.import_sync_stop()}
+                tone="neutral"
+                surface="outline"
+                onclick={() => browserSync.stop()}
+              />
             {:else}
               {#if activeHost || chromeState === "signed-out"}
-                <Button size="sm" label={m.import_sync_connect()} ariaLabel={activeHost ? undefined : m.import_sync_signed_out({ site: platform.site })} tone={chromeState === "signed-out" ? "info" : "neutral"} surface={chromeState === "signed-out" ? "soft" : "outline"} disabled={busy} onclick={connect} />
+                <Button
+                  size="sm"
+                  label={m.import_sync_connect()}
+                  ariaLabel={
+                    activeHost ? undefined : m.import_sync_signed_out({ site: platform.site })
+                  }
+                  tone={chromeState === "signed-out" ? "info" : "neutral"}
+                  surface={chromeState === "signed-out" ? "soft" : "outline"}
+                  disabled={busy}
+                  onclick={connect}
+                />
               {/if}
               {#if needsSetup}
-                <Button size="sm" label={m.import_sync_setup()} tone={chromeSetup.folder ? "neutral" : "info"} surface={chromeSetup.folder ? "outline" : "soft"} busy={chromeSetup.running} onclick={setUpChrome} />
+                <Button
+                  size="sm"
+                  label={m.import_sync_setup()}
+                  tone={chromeSetup.folder ? "neutral" : "info"}
+                  surface={chromeSetup.folder ? "outline" : "soft"}
+                  busy={chromeSetup.running}
+                  onclick={setUpChrome}
+                />
               {/if}
-              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" || (needsSetup && !chromeSetup.folder) ? "neutral" : "info"} surface={chromeState === "signed-out" || (needsSetup && !chromeSetup.folder) ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />
+              <Button
+                size="sm"
+                label={m.import_sync()}
+                tone={
+                  chromeState === "signed-out" || (needsSetup && !chromeSetup.folder)
+                    ? "neutral"
+                    : "info"
+                }
+                surface={
+                  chromeState === "signed-out" || (needsSetup && !chromeSetup.folder)
+                    ? "outline"
+                    : "soft"
+                }
+                disabled={syncDisabled}
+                onclick={() => sync(syncProvider)}
+              />
             {/if}
           {/snippet}
           <div class="chrome-body">
             {#if activeHost}
               <p class="hint">{m.import_claude_desktop_note()}</p>
             {:else if chromeState === "disconnected"}
-              <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_open_chrome()}</p>
+              <p class="hint">
+                {chromeStatus?.launcher_program_missing
+                  ? m.import_sync_launcher_missing()
+                  : m.import_sync_open_chrome()}
+              </p>
             {:else if chromeState === "connected"}
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
             {:else if chromeState === "signed-out"}
               <p class="hint">{m.import_sync_signed_out({ site: platform.site })}</p>
             {:else if chromeState === "extension-update" && !chromeSetup.folder}
-              <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_update_app()}</p>
+              <p class="hint">
+                {chromeStatus?.launcher_program_missing
+                  ? m.import_sync_launcher_missing()
+                  : m.import_sync_update_app()}
+              </p>
             {/if}
             {#if needsSetup && chromeSetup.folder}
               <div class="chrome-folder">
                 <p class="hint">{m.import_sync_extension_folder()}</p>
-                <CopyCommand command={chromeSetup.folder} width="fill" ariaLabel={m.import_sync_copy_folder()} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
+                <CopyCommand
+                  command={chromeSetup.folder}
+                  width="fill"
+                  ariaLabel={m.import_sync_copy_folder()}
+                  copiedLabel={m.common_copied()}
+                  failedLabel={m.common_copy_failed()}
+                />
               </div>
               <p class="hint">
                 {m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
             {/if}
             {#if needsSetup && chromeSetup.error}
-              <Notice tone="error" toneLabel={m.import_sync_setup_failed()} message={chromeSetup.error} />
+              <Notice
+                tone="error"
+                toneLabel={m.import_sync_setup_failed()}
+                message={chromeSetup.error}
+              />
             {/if}
             {#if syncProvider === "chatgpt"}
               <div class="chatgpt-scope">
@@ -698,7 +765,13 @@
                     label={m.import_chatgpt_save_project()}
                     tone="neutral"
                     surface="outline"
-                    disabled={busy || loadingProjects || savingProject || savingSelection || !projectURL.trim()}
+                    disabled={
+                      busy ||
+                      loadingProjects ||
+                      savingProject ||
+                      savingSelection ||
+                      !projectURL.trim()
+                    }
                   />
                 </div>
               </form>
@@ -720,24 +793,51 @@
                 </ul>
               {/if}
               {#if projectError}
-                <Notice tone="error" toneLabel={m.import_chatgpt_projects_error()} message={projectError} />
+                <Notice
+                  tone="error"
+                  toneLabel={m.import_chatgpt_projects_error()}
+                  message={projectError}
+                />
               {/if}
             {/if}
             {#if browserSync.error}
-              <Notice tone="error" toneLabel={m.import_sync_failed()} message={browserSync.error} actionLabel={m.shared_retry()} onaction={() => sync(browserSync.provider)} />
+              <Notice
+                tone="error"
+                toneLabel={m.import_sync_failed()}
+                message={browserSync.error}
+                actionLabel={m.shared_retry()}
+                onaction={() => sync(browserSync.provider)}
+              />
             {/if}
             {#if signInError}
-              <Notice tone="error" toneLabel={m.import_sync_sign_in_failed()} message={signInError} />
+              <Notice
+                tone="error"
+                toneLabel={m.import_sync_sign_in_failed()}
+                message={signInError}
+              />
             {/if}
-            {#if !browserSync.running && browserSync.progress && (browserSync.error || browserSync.flag)}
+            {#if
+              !browserSync.running &&
+              browserSync.progress &&
+              (browserSync.error || browserSync.flag)
+            }
               {@const p = browserSync.progress}
-              <p class="hint">{m.import_processed({ count: p.imported + p.updated + p.skipped })}</p>
+              <p class="hint">
+                {m.import_processed({ count: p.imported + p.updated + p.skipped })}
+              </p>
               {@render counts(p)}
             {/if}
           </div>
         </Card>
       {:else if isRemoteConnection() || chromeRefused}
-        <Notice tone="info" message={isRemoteConnection() ? m.import_sync_remote_unavailable() : m.import_sync_server_unavailable()} />
+        <Notice
+          tone="info"
+          message={
+            isRemoteConnection()
+              ? m.import_sync_remote_unavailable()
+              : m.import_sync_server_unavailable()
+          }
+        />
       {/if}
 
       {#if !browserSync.running}
@@ -810,10 +910,7 @@
           ondrop={handleDrop}
           onclick={() => fileInput?.click()}
           onkeydown={(e) => {
-            if (
-              e.key === "Enter" ||
-              e.key === " "
-            ) {
+            if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               fileInput?.click();
             }
@@ -946,7 +1043,9 @@
     font-weight: 500;
     color: var(--text-muted);
     background: var(--bg-surface);
-    transition: color 0.12s, background 0.12s;
+    transition:
+      color 0.12s,
+      background 0.12s;
   }
 
   .provider-pill:hover:not(:disabled) {
@@ -1032,17 +1131,8 @@
   .zone-empty.drag-over {
     border-color: var(--accent-blue);
     border-style: solid;
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 6%,
-      transparent
-    );
-    box-shadow: 0 0 0 3px
-      color-mix(
-        in srgb,
-        var(--accent-blue) 12%,
-        transparent
-      );
+    background: color-mix(in srgb, var(--accent-blue) 6%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 12%, transparent);
   }
 
   .zone-empty.drag-over :global(.upload-icon) {
@@ -1129,7 +1219,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-muted);
     flex-shrink: 0;
-    transition: background 0.08s, color 0.08s;
+    transition:
+      background 0.08s,
+      color 0.08s;
   }
 
   .file-clear:hover {

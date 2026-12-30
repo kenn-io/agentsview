@@ -14,11 +14,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import type { Session } from "../../api/types.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
-  import {
-    agentInk,
-    agentLabel,
-    entrypointBadge,
-  } from "../../utils/agents.js";
+  import { agentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
   import { formatCount } from "../../utils/format.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { getGradeStyle, getGradeLabel } from "../../utils/grade.js";
@@ -95,9 +91,7 @@
     return entrypoint ? `${label} · ${entrypoint}` : label;
   });
 
-  const gradeStyle = $derived(
-    getGradeStyle(session?.health_grade),
-  );
+  const gradeStyle = $derived(getGradeStyle(session?.health_grade));
 
   let copiedLinkId = $state("");
   let copiedLinkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -134,8 +128,7 @@
   }
 
   const insightGenerationAvailable = $derived(
-    sync.serverVersion?.insight_generation_available ??
-      (sync.serverVersion?.read_only !== true),
+    sync.serverVersion?.insight_generation_available ?? sync.serverVersion?.read_only !== true,
   );
 
   function handleToolEffectiveness() {
@@ -157,10 +150,7 @@
     renameError = "";
     if (!session) return;
     renameSessionId = session.id;
-    renameValue =
-      session.display_name
-      ?? normalizeMessagePreview(session.first_message)
-      ?? "";
+    renameValue = session.display_name ?? normalizeMessagePreview(session.first_message) ?? "";
     renameInitialValue = renameValue;
     renaming = true;
     closeMenu();
@@ -171,7 +161,8 @@
     if (!renaming || !session) return;
     renaming = false;
     if (renameValue === renameInitialValue) return;
-    const name = renameValue.trim() || null, id = session.id;
+    const name = renameValue.trim() || null,
+      id = session.id;
     try {
       await sessions.renameSession(id, name);
     } catch (error) {
@@ -240,10 +231,7 @@
     const target = e.target as Node;
     // Close actions menu
     if (menuOpen) {
-      if (
-        !menuEl?.contains(target) &&
-        !menuBtnEl?.contains(target)
-      ) {
+      if (!menuEl?.contains(target) && !menuBtnEl?.contains(target)) {
         closeMenu();
       }
     }
@@ -254,128 +242,109 @@
   }
 </script>
 
-<svelte:document
-  onkeydown={handleKeydown}
-  onclick={handleClickOutside}
-/>
+<svelte:document onkeydown={handleKeydown} onclick={handleClickOutside} />
 
 <!-- The session's action groups render in one of two places so the
      document (and Tab) order always follows the visual rows; see
      twoRowHeader. -->
 {#snippet sessionActions()}
-    <div class="actions-wrapper">
-      <button
-        class="link-btn"
-        class:link-btn--copied={copiedLinkId === session?.id}
-        title={m.session_breadcrumb_copy_link_to_session()}
-        onclick={copySessionLink}
-        aria-label={m.session_breadcrumb_copy_link_to_session()}
-      >
-        {#if copiedLinkId === session?.id}
-          <CheckIcon size="14" aria-hidden="true" />
-        {:else}
-          <LinkIcon size="14" aria-hidden="true" />
-        {/if}
-      </button>
-      <button
-        class="minimap-btn"
-        class:minimap-btn--active={ui.vitalsOpen}
-        title={ui.vitalsOpen
+  <div class="actions-wrapper">
+    <button
+      class="link-btn"
+      class:link-btn--copied={copiedLinkId === session?.id}
+      title={m.session_breadcrumb_copy_link_to_session()}
+      onclick={copySessionLink}
+      aria-label={m.session_breadcrumb_copy_link_to_session()}
+    >
+      {#if copiedLinkId === session?.id}
+        <CheckIcon size="14" aria-hidden="true" />
+      {:else}
+        <LinkIcon size="14" aria-hidden="true" />
+      {/if}
+    </button>
+    <button
+      class="minimap-btn"
+      class:minimap-btn--active={ui.vitalsOpen}
+      title={
+        ui.vitalsOpen
           ? m.session_breadcrumb_hide_session_analysis()
-          : m.session_breadcrumb_show_session_analysis()}
-        onclick={() => ui.toggleVitals()}
-        aria-label={ui.vitalsOpen
+          : m.session_breadcrumb_show_session_analysis()
+      }
+      onclick={() => ui.toggleVitals()}
+      aria-label={
+        ui.vitalsOpen
           ? m.session_breadcrumb_hide_session_analysis()
-          : m.session_breadcrumb_show_session_analysis()}
-      >
-        <ChartColumnIcon size="14" aria-hidden="true" />
-      </button>
-      <SessionPromptPicker />
-      <button
-        class="insight-btn"
-        title={m.insights_page_agent_analysis()}
-        aria-label={m.insights_page_agent_analysis()}
-        onclick={handleAgentAnalysis}
-      >
-        <LightbulbIcon size="14" aria-hidden="true" />
-      </button>
-      <button
-        class="find-btn"
-        class:find-btn--active={inSessionSearch.isOpen}
-        title={m.session_breadcrumb_find_in_session_shortcut()}
-        onclick={() => inSessionSearch.toggle()}
-        aria-label={m.session_breadcrumb_find_in_session()}
-      >
-        <SearchIcon size="14" aria-hidden="true" />
-      </button>
-      <button
-        class="actions-btn"
-        title={m.session_breadcrumb_session_actions()}
-        aria-label={m.session_breadcrumb_session_actions()}
-        bind:this={menuBtnEl}
-        onclick={toggleMenu}
-      >
-        <!-- The same horizontal dots as the top bar menu, so the two overflow
+          : m.session_breadcrumb_show_session_analysis()
+      }
+    >
+      <ChartColumnIcon size="14" aria-hidden="true" />
+    </button>
+    <SessionPromptPicker />
+    <button
+      class="insight-btn"
+      title={m.insights_page_agent_analysis()}
+      aria-label={m.insights_page_agent_analysis()}
+      onclick={handleAgentAnalysis}
+    >
+      <LightbulbIcon size="14" aria-hidden="true" />
+    </button>
+    <button
+      class="find-btn"
+      class:find-btn--active={inSessionSearch.isOpen}
+      title={m.session_breadcrumb_find_in_session_shortcut()}
+      onclick={() => inSessionSearch.toggle()}
+      aria-label={m.session_breadcrumb_find_in_session()}
+    >
+      <SearchIcon size="14" aria-hidden="true" />
+    </button>
+    <button
+      class="actions-btn"
+      title={m.session_breadcrumb_session_actions()}
+      aria-label={m.session_breadcrumb_session_actions()}
+      bind:this={menuBtnEl}
+      onclick={toggleMenu}
+    >
+      <!-- The same horizontal dots as the top bar menu, so the two overflow
              menus share one glyph. -->
-        <EllipsisIcon size="14" aria-hidden="true" />
-      </button>
-      {#if menuOpen}
-        <div class="actions-menu" bind:this={menuEl}>
-          {#if insightGenerationAvailable}
-            <button
-              class="actions-menu-item"
-              onclick={handleToolEffectiveness}
-            >
-              {m.session_breadcrumb_tool_effectiveness()}
-            </button>
-          {/if}
-          {#if session && !session.health_grade}
-            <!-- Graded sessions open this panel from the grade chip; an
+      <EllipsisIcon size="14" aria-hidden="true" />
+    </button>
+    {#if menuOpen}
+      <div class="actions-menu" bind:this={menuEl}>
+        {#if insightGenerationAvailable}
+          <button class="actions-menu-item" onclick={handleToolEffectiveness}>
+            {m.session_breadcrumb_tool_effectiveness()}
+          </button>
+        {/if}
+        {#if session && !session.health_grade}
+          <!-- Graded sessions open this panel from the grade chip; an
                  ungraded session has no chip, so the panel lives here. -->
-            <button
-              class="actions-menu-item"
-              aria-pressed={ui.signalPanelOpen}
-              onclick={() => {
-                menuOpen = false;
-                ui.toggleSignalPanel();
-              }}
-            >
-              {m.session_breadcrumb_session_health_and_tool_sequences()}
-            </button>
-          {/if}
           <button
             class="actions-menu-item"
-            onclick={startRename}
+            aria-pressed={ui.signalPanelOpen}
+            onclick={() => {
+              menuOpen = false;
+              ui.toggleSignalPanel();
+            }}
           >
-            {m.session_breadcrumb_rename()}
+            {m.session_breadcrumb_session_health_and_tool_sequences()}
           </button>
-          <button
-            class="actions-menu-item danger"
-            onclick={handleDelete}
-          >
-            {m.session_breadcrumb_delete()}
-          </button>
-        </div>
-      {/if}
-    </div>
+        {/if}
+        <button class="actions-menu-item" onclick={startRename}>
+          {m.session_breadcrumb_rename()}
+        </button>
+        <button class="actions-menu-item danger" onclick={handleDelete}>
+          {m.session_breadcrumb_delete()}
+        </button>
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
-<div
-  class="session-breadcrumb"
-  data-usage-loaded={usageStats.loaded}
-  {@attach markWrappedGroups}
->
+<div class="session-breadcrumb" data-usage-loaded={usageStats.loaded} {@attach markWrappedGroups}>
   {#if !ui.isMobileViewport && !ui.sidebarOpen}
-    <div
-      class="sidebar-controls"
-      data-sidebar-focus-region="content"
-    >
+    <div class="sidebar-controls" data-sidebar-focus-region="content">
       <SidebarToggleButton placement="content" />
-      <SessionFilterControl
-        showDisplay={false}
-        showStarred={false}
-        align="left"
-      />
+      <SessionFilterControl showDisplay={false} showStarred={false} align="left" />
     </div>
   {/if}
   <button
@@ -401,7 +370,9 @@
       }}
       onblur={submitRename}
     />
-    {#if renameError}<span class="rename-error" role="alert" title={renameError}>{renameError}</span>{/if}
+    {#if renameError}
+      <span class="rename-error" role="alert" title={renameError}>{renameError}</span>
+    {/if}
   {:else}
     <span class="breadcrumb-current">
       {session?.display_name ?? session?.project ?? ""}
@@ -430,17 +401,21 @@
            sideways. -->
       <span class="meta-groups" {@attach overlayScrollbars({ axis: "x" })}>
         <span class="meta-group meta-identity">
-          <span
-            class="agent-badge"
-            style:--agent-ink={agentInk(session.agent)}
-            title={agentTitle}
-          >{agentLabel(session.agent, session.agent_label)}</span>
+          <span class="agent-badge" style:--agent-ink={agentInk(session.agent)} title={agentTitle}>
+            {agentLabel(session.agent, session.agent_label)}
+          </span>
           {#if mainModelInfo.model}
             <span
               class="model-badge"
               class:model-badge--with-effort={mainModelInfo.reasoningEffort}
               title={mainModel}
-            ><span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}{" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>{/if}</span>
+            >
+              <span class="model-badge__model">{mainModelInfo.model}</span>{#if
+                mainModelInfo.reasoningEffort
+              }
+                {" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>
+              {/if}
+            </span>
           {/if}
           {#if session.agent === "antigravity-cli" && session.transcript_fidelity === "summary"}
             <a
@@ -449,7 +424,9 @@
               target="_blank"
               rel="noopener noreferrer"
               title={m.session_breadcrumb_summary_mode_tooltip()}
-            >{m.session_breadcrumb_summary_mode()}</a>
+            >
+              {m.session_breadcrumb_summary_mode()}
+            </a>
           {/if}
           {#if session.parser_malformed_lines}
             <span
@@ -458,33 +435,37 @@
                 count: session.parser_malformed_lines,
                 countLabel: formatCount(session.parser_malformed_lines),
               })}
-            >{m.session_breadcrumb_malformed_lines({
-              count: session.parser_malformed_lines,
-              countLabel: formatCount(session.parser_malformed_lines),
-            })}</span>
+            >
+              {m.session_breadcrumb_malformed_lines({
+                count: session.parser_malformed_lines,
+                countLabel: formatCount(session.parser_malformed_lines),
+              })}
+            </span>
           {/if}
-          {#if (session.agent === "antigravity" || session.agent === "antigravity-cli") && session.decode_confidence === "low"}
+          {#if
+            (session.agent === "antigravity" || session.agent === "antigravity-cli") &&
+            session.decode_confidence === "low"
+          }
             <span
               class="decode-badge"
               title={m.session_breadcrumb_antigravity_decode_confidence_low_tooltip()}
-            >{m.session_breadcrumb_antigravity_decode_confidence_low()}</span>
+            >
+              {m.session_breadcrumb_antigravity_decode_confidence_low()}
+            </span>
           {/if}
         </span>
         {#if session.started_at}
           <span class="meta-group meta-time">
             <span class="session-time">
-              {new Date(session.started_at).toLocaleDateString(
-                undefined,
-                {
-                  year: ui.alwaysShowYear ? "numeric" : undefined,
-                  month: "short",
-                  day: "numeric",
-                },
-              )}
-              {new Date(session.started_at).toLocaleTimeString(
-                undefined,
-                { hour: "2-digit", minute: "2-digit" },
-              )}
+              {new Date(session.started_at).toLocaleDateString(undefined, {
+                year: ui.alwaysShowYear ? "numeric" : undefined,
+                month: "short",
+                day: "numeric",
+              })}
+              {new Date(session.started_at).toLocaleTimeString(undefined, {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
             </span>
           </span>
         {/if}
@@ -511,7 +492,13 @@
               {@const rawId = sessionDisplayId(session.id)}
               {@const copyLabel = m.session_breadcrumb_copy_session_id_value({ id: rawId })}
               <span class="session-id">
-                <CopyValue value={rawId} label={copyLabel} ariaLabel={copyLabel} copiedLabel={m.session_breadcrumb_copied()} failedLabel={m.common_copy_failed()} />
+                <CopyValue
+                  value={rawId}
+                  label={copyLabel}
+                  ariaLabel={copyLabel}
+                  copiedLabel={m.session_breadcrumb_copied()}
+                  failedLabel={m.common_copy_failed()}
+                />
               </span>
             {/if}
           </span>
@@ -878,7 +865,9 @@
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
     flex-shrink: 0;
   }
 
@@ -938,11 +927,7 @@
   }
 
   .actions-menu-item.danger:hover {
-    background: color-mix(
-      in srgb,
-      var(--accent-red, #e55) 10%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-red, #e55) 10%, transparent);
   }
 
   /* Above phone width the strip becomes two lines: the session title with

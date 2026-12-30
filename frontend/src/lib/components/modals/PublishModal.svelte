@@ -5,14 +5,8 @@
   import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
-  import {
-    ConfigService,
-    InsightsService,
-    SessionsService,
-  } from "../../api/generated/index";
-  import {
-    isAbortError,
-  } from "../../api/runtime.js";
+  import { ConfigService, InsightsService, SessionsService } from "../../api/generated/index";
+  import { isAbortError } from "../../api/runtime.js";
   import type { PublishResponse } from "../../api/generated/index.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
@@ -27,10 +21,9 @@
   let confirmed = false;
   const configRead = new LatestRead();
 
-  const target = ui.publishTarget ??
-    (sessions.activeSessionId
-      ? { kind: "session" as const, id: sessions.activeSessionId }
-      : null);
+  const target =
+    ui.publishTarget ??
+    (sessions.activeSessionId ? { kind: "session" as const, id: sessions.activeSessionId } : null);
   const publishSecret = ui.publishSecret;
 
   function isClosed() {
@@ -71,8 +64,7 @@
       await startPublish();
     } catch (err) {
       if (isClosed()) return;
-      errorMessage =
-        err instanceof Error ? err.message : m.publish_save_token_failed();
+      errorMessage = err instanceof Error ? err.message : m.publish_save_token_failed();
       view = "error";
     }
   }
@@ -111,8 +103,7 @@
         view = "success";
       } catch (err) {
         if (isClosed()) return;
-        errorMessage =
-          err instanceof Error ? err.message : m.publish_failed();
+        errorMessage = err instanceof Error ? err.message : m.publish_failed();
         view = "error";
       }
       return;
@@ -128,8 +119,7 @@
       view = "success";
     } catch (err) {
       if (isClosed()) return;
-      errorMessage =
-        err instanceof Error ? err.message : m.publish_failed();
+      errorMessage = err instanceof Error ? err.message : m.publish_failed();
       view = "error";
     }
   }
@@ -160,18 +150,8 @@
       onclick={handleSaveToken}
     />
   {:else if view === "confirm"}
-    <Button
-      label={m.publish_cancel_btn()}
-      tone="neutral"
-      surface="outline"
-      onclick={closeModal}
-    />
-    <Button
-      label={m.publish_confirm_btn()}
-      tone="info"
-      surface="solid"
-      onclick={confirmPublish}
-    />
+    <Button label={m.publish_cancel_btn()} tone="neutral" surface="outline" onclick={closeModal} />
+    <Button label={m.publish_confirm_btn()} tone="info" surface="solid" onclick={confirmPublish} />
   {:else if view === "success"}
     <Button
       label={m.publish_open_in_browser()}
@@ -179,25 +159,10 @@
       surface="solid"
       onclick={() => window.open(result!.view_url, "_blank")}
     />
-    <Button
-      label={m.publish_close_btn()}
-      tone="neutral"
-      surface="outline"
-      onclick={closeModal}
-    />
+    <Button label={m.publish_close_btn()} tone="neutral" surface="outline" onclick={closeModal} />
   {:else if view === "error"}
-    <Button
-      label={m.publish_retry()}
-      tone="info"
-      surface="solid"
-      onclick={startPublish}
-    />
-    <Button
-      label={m.publish_close_btn()}
-      tone="neutral"
-      surface="outline"
-      onclick={closeModal}
-    />
+    <Button label={m.publish_retry()} tone="info" surface="solid" onclick={startPublish} />
+    <Button label={m.publish_close_btn()} tone="neutral" surface="outline" onclick={closeModal} />
   {/if}
 {/snippet}
 
@@ -221,10 +186,8 @@
         if (e.key === "Enter" && !isComposingKey(e)) handleSaveToken();
       }}
     />
-
   {:else if view === "confirm"}
     <p class="setup-text">{m.publish_confirm_content()}</p>
-
   {:else if view === "progress"}
     <div class="progress-view">
       <Spinner />
@@ -232,10 +195,14 @@
         {publishSecret ? m.publish_creating_secret() : m.publish_creating_public()}
       </p>
     </div>
-
   {:else if view === "success" && result}
     <div class="success-view">
-      {#each [{ label: m.publish_view_url(), url: result.view_url }, { label: m.publish_gist_url(), url: result.gist_url }] as field (field.label)}
+      {#each
+        [
+          { label: m.publish_view_url(), url: result.view_url },
+          { label: m.publish_gist_url(), url: result.gist_url },
+        ] as field (field.label)
+      }
         <div class="url-field">
           <span class="url-label">{field.label}</span>
           <CopyValue
@@ -249,7 +216,6 @@
         </div>
       {/each}
     </div>
-
   {:else if view === "error"}
     <p class="modal-error-text" {@attach errorTelemetry("export")}>{errorMessage}</p>
   {/if}

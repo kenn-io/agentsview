@@ -43,11 +43,7 @@
   import { SignalEvidence } from "./signalEvidence.svelte.js";
 
   const QUALITY_WINDOW_PARAM = "window_days";
-  const QUALITY_DATE_PARAM_KEYS = [
-    QUALITY_WINDOW_PARAM,
-    "date_from",
-    "date_to",
-  ] as const;
+  const QUALITY_DATE_PARAM_KEYS = [QUALITY_WINDOW_PARAM, "date_from", "date_to"] as const;
 
   let unsubEvents: (() => void) | undefined;
   let fetchDeferred = $state(false);
@@ -59,9 +55,7 @@
   const signals = $derived(analytics.signals);
   const summary = $derived(buildQualitySummary(signals));
   const patterns = $derived(buildQualityPatterns(signals));
-  const recommendations = $derived(
-    buildRuleBasedRecommendations(patterns),
-  );
+  const recommendations = $derived(buildRuleBasedRecommendations(patterns));
   const loading = $derived(analytics.loading.signals);
   const querying = $derived(analytics.querying.signals);
   const error = $derived(analytics.errors.signals);
@@ -75,14 +69,9 @@
       earliestSession,
     }),
   );
-  const hasData = $derived(
-    summary.totalSessions > 0 || summary.computedQualitySessions > 0,
-  );
+  const hasData = $derived(summary.totalSessions > 0 || summary.computedQualitySessions > 0);
   const maxGradeCount = $derived(
-    Math.max(
-      1,
-      ...summary.scoreDistribution.map((bucket) => bucket.count),
-    ),
+    Math.max(1, ...summary.scoreDistribution.map((bucket) => bucket.count)),
   );
   const agentOptions = $derived.by(() => {
     const opts = [...sessions.agents]
@@ -138,9 +127,7 @@
     return n;
   }
 
-  function qualityParamsToPanelDate(
-    params: Record<string, string>,
-  ): PanelDateState | null {
+  function qualityParamsToPanelDate(params: Record<string, string>): PanelDateState | null {
     const windowDays = parseQualityWindowDays(params[QUALITY_WINDOW_PARAM]);
     if (windowDays !== null) {
       const range = rollingRange(windowDays);
@@ -149,18 +136,11 @@
         windowDays,
       });
     }
-    return panelDateState(
-      params.date_from ?? "",
-      params.date_to ?? "",
-      { mode: "fixed" },
-    );
+    return panelDateState(params.date_from ?? "", params.date_to ?? "", { mode: "fixed" });
   }
 
-  function hasQualityDateParams(
-    params: Record<string, string>,
-  ): boolean {
-    return !!params.date_from || !!params.date_to ||
-      !!params[QUALITY_WINDOW_PARAM];
+  function hasQualityDateParams(params: Record<string, string>): boolean {
+    return !!params.date_from || !!params.date_to || !!params[QUALITY_WINDOW_PARAM];
   }
 
   function applyQualityPanelDate(state: PanelDateState): boolean {
@@ -197,9 +177,7 @@
   }
 
   function paramsWithQualityDate(
-    state: PanelDateState | null = qualityDateIntentEstablished
-      ? currentQualityPanelDate()
-      : null,
+    state: PanelDateState | null = qualityDateIntentEstablished ? currentQualityPanelDate() : null,
     extra: Record<string, string> = {},
   ): Record<string, string> {
     const nextParams = { ...router.params };
@@ -237,12 +215,8 @@
     if (hasQualityDateParams(router.params)) return;
 
     const seed = yokedDates.seedForPanel();
-    const retained = seed
-      ? null
-      : analyticsPageDates.restoreWithIntent("quality");
-    const state = seed
-      ? rangeToPanelDate(seed)
-      : retained?.state ?? null;
+    const retained = seed ? null : analyticsPageDates.restoreWithIntent("quality");
+    const state = seed ? rangeToPanelDate(seed) : (retained?.state ?? null);
     if (!state) return;
     if (retained) {
       qualityDateIntentEstablished = retained.explicitDateIntent;
@@ -304,9 +278,7 @@
     const selected = evidence.selectedSignalId;
     if (!selected) return m.insights_page_signal_examples();
     for (const pattern of patterns) {
-      const found = pattern.drivers.find(
-        (driver) => driver.id === selected,
-      );
+      const found = pattern.drivers.find((driver) => driver.id === selected);
       if (found) return found.label;
     }
     return selected;
@@ -351,8 +323,7 @@
     untrack(() => {
       const edits = Object.entries(header).filter(
         ([key, value]) =>
-          appliedHeader[key] !== value &&
-          analytics[key as keyof typeof header] !== value,
+          appliedHeader[key] !== value && analytics[key as keyof typeof header] !== value,
       );
       appliedHeader = header;
       if (edits.length === 0 && !deferred) return;
@@ -366,16 +337,10 @@
     analytics.setFilterChangeHandler(undefined);
     const state = currentQualityPanelDate();
     if (state) {
-      analyticsPageDates.retain(
-        "quality",
-        state,
-        qualityDateIntentEstablished,
-      );
+      analyticsPageDates.retain("quality", state, qualityDateIntentEstablished);
     }
     unsubEvents?.();
   });
-
-
 </script>
 
 <div class="quality-page">
@@ -401,9 +366,7 @@
         <Typeahead
           options={agentOptions}
           value={analytics.agent}
-          fallbackLabel={analytics.agent
-            ? agentLabel(analytics.agent)
-            : m.filter_dropdown_all()}
+          fallbackLabel={analytics.agent ? agentLabel(analytics.agent) : m.filter_dropdown_all()}
           placeholder={m.insights_page_filter_agents()}
           title={m.insights_page_filter_by_agent()}
           emptyLabel={m.insights_page_no_matching_agents()}
@@ -414,9 +377,7 @@
       <FilterChip active={analytics.automatedScope !== "human"}>
         <Typeahead
           options={scopeOptions}
-          value={analytics.automatedScope === "human"
-            ? ""
-            : analytics.automatedScope}
+          value={analytics.automatedScope === "human" ? "" : analytics.automatedScope}
           fallbackLabel={m.insights_page_scope_no_automated()}
           placeholder={m.insights_page_filter_scopes()}
           title={m.insights_page_filter_by_scope()}
@@ -441,11 +402,7 @@
 
   <ActiveFilters showPageFilters={false} />
 
-  <main
-    class="content"
-    aria-busy={querying}
-    {@attach overlayScrollbars({ axis: "y" })}
-  >
+  <main class="content" aria-busy={querying} {@attach overlayScrollbars({ axis: "y" })}>
     {#if querying}
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
@@ -558,12 +515,14 @@
           <StatCard
             tier="lead"
             label={m.insights_page_average_score()}
-            value={summary.avgHealthScore == null
-              ? "--"
-              : String(Math.round(summary.avgHealthScore))}
-            sub={summary.avgHealthScore == null
-              ? m.insights_page_no_scored_sessions()
-              : m.insights_page_grade_badge({ grade: scoreToGrade(summary.avgHealthScore) })}
+            value={
+              summary.avgHealthScore == null ? "--" : String(Math.round(summary.avgHealthScore))
+            }
+            sub={
+              summary.avgHealthScore == null
+                ? m.insights_page_no_scored_sessions()
+                : m.insights_page_grade_badge({ grade: scoreToGrade(summary.avgHealthScore) })
+            }
           />
           <StatCard
             label={m.insights_page_scored_sessions()}
@@ -618,7 +577,6 @@
         {/if}
       {/if}
     </section>
-
   </main>
 </div>
 
@@ -671,11 +629,7 @@
     z-index: 4;
     height: 2px;
     overflow: hidden;
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 16%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
   }
 
   .query-progress::before {
@@ -777,16 +731,8 @@
 
   .badge.rule {
     color: var(--accent-blue);
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 9%,
-      var(--bg-surface)
-    );
-    border-color: color-mix(
-      in srgb,
-      var(--accent-blue) 22%,
-      var(--border-muted)
-    );
+    background: color-mix(in srgb, var(--accent-blue) 9%, var(--bg-surface));
+    border-color: color-mix(in srgb, var(--accent-blue) 22%, var(--border-muted));
   }
 
   .summary-grid {
@@ -889,11 +835,7 @@
   .pattern-grid :global(.severity-watch .severity),
   .pattern-grid :global(.severity-clear .severity) {
     color: color-mix(in srgb, var(--severity-tone) 65%, var(--text-primary));
-    background: color-mix(
-      in srgb,
-      var(--severity-tone) var(--severity-fill),
-      transparent
-    );
+    background: color-mix(in srgb, var(--severity-tone) var(--severity-fill), transparent);
   }
 
   .pattern-grid :global(.severity-critical .severity) {

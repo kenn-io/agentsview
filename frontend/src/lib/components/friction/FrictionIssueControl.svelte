@@ -17,7 +17,14 @@
     autoFile?: boolean;
   }
 
-  let { fingerprint, kind, issue = null, filing = null, canFile, autoFile = false }: Props = $props();
+  let {
+    fingerprint,
+    kind,
+    issue = null,
+    filing = null,
+    canFile,
+    autoFile = false,
+  }: Props = $props();
 
   let linking = $state(false);
   let ref = $state("");

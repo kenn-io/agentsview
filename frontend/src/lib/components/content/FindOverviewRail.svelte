@@ -2,7 +2,12 @@
   import { untrack } from "svelte";
   import type { DisplayItem } from "../../utils/display-items.js";
   import { collectSearchBlocks } from "../../search/block-text.js";
-  import { nearestOverviewMatch, overviewLocations, overviewTicks, overviewY } from "../../search/overview.js";
+  import {
+    nearestOverviewMatch,
+    overviewLocations,
+    overviewTicks,
+    overviewY,
+  } from "../../search/overview.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
   import { m } from "../../i18n/index.js";
@@ -24,23 +29,42 @@
     const scope = inSessionSearch.scope;
     const total = totalSize;
     const renderUnknownXmlBlocksAsPreformatted = ui.renderUnknownXmlBlocksAsPreformatted;
-    return untrack(() => overviewLocations(ordered.map((item, index) => {
-      const offset = rowOffset(index);
-      const end = index + 1 < ordered.length ? rowOffset(index + 1) : total;
-      const messages = item.kind === "message" ? [item.message]
-        : newestFirst ? [...item.messages].reverse() : item.messages;
-      return { offset, size: Math.max(1, end - offset), blocks: messages.flatMap((message) =>
-        collectSearchBlocks(message, { renderUnknownXmlBlocksAsPreformatted })
-          .filter((block) => scope?.allowsBlock(message, block.kind))) };
-    }), matches));
+    return untrack(() =>
+      overviewLocations(
+        ordered.map((item, index) => {
+          const offset = rowOffset(index);
+          const end = index + 1 < ordered.length ? rowOffset(index + 1) : total;
+          const messages =
+            item.kind === "message"
+              ? [item.message]
+              : newestFirst
+                ? [...item.messages].reverse()
+                : item.messages;
+          return {
+            offset,
+            size: Math.max(1, end - offset),
+            blocks: messages.flatMap((message) =>
+              collectSearchBlocks(message, { renderUnknownXmlBlocksAsPreformatted }).filter(
+                (block) => scope?.allowsBlock(message, block.kind),
+              ),
+            ),
+          };
+        }),
+        matches,
+      ),
+    );
   });
 
   const TRACK_WIDTH = 6;
   let trackX = $derived(Math.max(0, (width - TRACK_WIDTH) / 2));
   let ticks = $derived(overviewTicks(locations, totalSize, height));
-  let currentLocation = $derived(locations.find(({ match }) =>
-    match.blockKey === inSessionSearch.resolvedCurrent?.blockKey &&
-    match.occurrence === inSessionSearch.resolvedCurrent?.occurrence));
+  let currentLocation = $derived(
+    locations.find(
+      ({ match }) =>
+        match.blockKey === inSessionSearch.resolvedCurrent?.blockKey &&
+        match.occurrence === inSessionSearch.resolvedCurrent?.occurrence,
+    ),
+  );
 
   $effect(() => {
     const node = rail;
@@ -73,23 +97,48 @@
     else if (event.key === "Home" || event.key === "End") {
       const match = event.key === "Home" ? locations[0]?.match : locations.at(-1)?.match;
       if (match) inSessionSearch.goTo(match);
-    } else if (inSessionSearch.resolvedCurrent) inSessionSearch.goTo(inSessionSearch.resolvedCurrent);
+    } else if (inSessionSearch.resolvedCurrent)
+      inSessionSearch.goTo(inSessionSearch.resolvedCurrent);
   }
 </script>
 
-<svg class="find-overview-rail" bind:this={rail}
-  role="button" tabindex="0" aria-label={m.session_find_rail_label({ count: inSessionSearch.total })}
-  onclick={selectAt} onkeydown={navigate}>
+<svg
+  class="find-overview-rail"
+  bind:this={rail}
+  role="button"
+  tabindex="0"
+  aria-label={m.session_find_rail_label({ count: inSessionSearch.total })}
+  onclick={selectAt}
+  onkeydown={navigate}
+>
   <!-- A faint full-height track makes the ticks read as a map of the
        transcript's scroll extent; ticks use the in-text match amber. -->
-  <rect class="track" x={trackX} y="0" width={TRACK_WIDTH} height={Math.max(0, height)} rx={TRACK_WIDTH / 2} />
+  <rect
+    class="track"
+    x={trackX}
+    y="0"
+    width={TRACK_WIDTH}
+    height={Math.max(0, height)}
+    rx={TRACK_WIDTH / 2}
+  />
   {#each ticks as mark}
     <rect class="tick" x={trackX} y={mark.y} width={TRACK_WIDTH} height={mark.height} />
   {/each}
   {#if currentLocation && height > 0}
-    <rect class="tick current" x={trackX - 1}
-      y={Math.max(0, Math.min(height - 3, Math.round(overviewY(currentLocation.offset, totalSize, height) - 1.5)))}
-      width={TRACK_WIDTH + 2} height={Math.min(3, height)} rx="1" />
+    <rect
+      class="tick current"
+      x={trackX - 1}
+      y={Math.max(
+        0,
+        Math.min(
+          height - 3,
+          Math.round(overviewY(currentLocation.offset, totalSize, height) - 1.5),
+        ),
+      )}
+      width={TRACK_WIDTH + 2}
+      height={Math.min(3, height)}
+      rx="1"
+    />
   {/if}
 </svg>
 
@@ -106,14 +155,24 @@
     height: 100%;
     cursor: pointer;
   }
-  .track { fill: color-mix(in srgb, var(--text-primary) 7%, transparent); }
+  .track {
+    fill: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  }
   /* Ticks match the in-text highlight: other matches in a softer amber,
      the current match in solid amber, a pixel wider and taller, as its
      in-text frame is the stronger mark. */
-  .tick { fill: color-mix(in srgb, var(--accent-amber) 72%, transparent); }
-  .tick.current { fill: var(--accent-amber); }
+  .tick {
+    fill: color-mix(in srgb, var(--accent-amber) 72%, transparent);
+  }
+  .tick.current {
+    fill: var(--accent-amber);
+  }
   /* Light amber is too pale for a 3:1 mark on the track; light ticks step
      the same hue toward primary ink, the current match furthest. */
-  :global(:root:not(.dark)) .tick { fill: color-mix(in srgb, var(--accent-amber) 75%, var(--text-primary)); }
-  :global(:root:not(.dark)) .tick.current { fill: color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary)); }
+  :global(:root:not(.dark)) .tick {
+    fill: color-mix(in srgb, var(--accent-amber) 75%, var(--text-primary));
+  }
+  :global(:root:not(.dark)) .tick.current {
+    fill: color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary));
+  }
 </style>

@@ -98,20 +98,22 @@
     candidatesLoading = true;
     candidatesError = "";
     try {
-      const response = await DataService.getApiV1DataProjectReclassificationCandidates({
+      const response = await DataService.getApiV1DataProjectReclassificationCandidates(
+        {
           project_label: projectLabel,
           project_key: projectKey,
           ...data.dateParams,
-        }, { signal });
+        },
+        { signal },
+      );
       if (!candidatesRead.isCurrent(signal)) return;
       candidates = response.candidates ?? [];
       onCandidateCount?.(candidates.length);
       if (candidates.length === 1) selectCandidate(candidates[0]!.id);
     } catch (error) {
       if (isAbortError(error) || !candidatesRead.isCurrent(signal)) return;
-      candidatesError = error instanceof Error
-        ? error.message
-        : m.data_reclassify_candidates_failed();
+      candidatesError =
+        error instanceof Error ? error.message : m.data_reclassify_candidates_failed();
     } finally {
       if (candidatesRead.finish(signal)) candidatesLoading = false;
     }
@@ -226,15 +228,15 @@
     previewLoading = true;
     previewError = "";
     try {
-      const result = await SettingsService.postApiV1SettingsWorktreeMappingsPreview(requestBody, { signal });
+      const result = await SettingsService.postApiV1SettingsWorktreeMappingsPreview(requestBody, {
+        signal,
+      });
       if (!previewRead.isCurrent(signal)) return;
       preview = result;
     } catch (error) {
       if (isAbortError(error) || !previewRead.isCurrent(signal)) return;
       preview = null;
-      previewError = error instanceof Error
-        ? error.message
-        : m.data_reclassify_preview_failed();
+      previewError = error instanceof Error ? error.message : m.data_reclassify_preview_failed();
     } finally {
       if (previewRead.finish(signal)) previewLoading = false;
     }
@@ -269,14 +271,17 @@
       await refreshInventory();
     } catch (error) {
       if (disposed) return;
-      if (typeof error === "object" && error !== null && "status" in error && error.status === 409) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "status" in error &&
+        error.status === 409
+      ) {
         clearAcceptedPreview();
         conflict = true;
         await loadPreview();
       } else {
-        applyError = error instanceof Error
-          ? error.message
-          : m.data_reclassify_apply_failed();
+        applyError = error instanceof Error ? error.message : m.data_reclassify_apply_failed();
       }
     } finally {
       if (!disposed) applying = false;
@@ -348,13 +353,21 @@
                   </span>
                   <span class="folder-details">
                     <span>{sessions.machineLabel(candidate.machine)}</span>
-                    <span>{m.data_reclassify_candidate_sessions({ count: candidate.contributing_sessions })}</span>
+                    <span>
+                      {m.data_reclassify_candidate_sessions({
+                        count: candidate.contributing_sessions,
+                      })}
+                    </span>
                   </span>
                   <span class="folder-footer">
                     {#if candidate.available}
                       <span class="folder-action">{m.data_reclassify_use_for_project()}</span>
                     {/if}
-                    <Chip size="xs" tone={candidate.available ? "muted" : "warning"} uppercase={false}>
+                    <Chip
+                      size="xs"
+                      tone={candidate.available ? "muted" : "warning"}
+                      uppercase={false}
+                    >
                       {evidenceLabel(candidate.evidence_kind)}
                     </Chip>
                   </span>
@@ -409,25 +422,37 @@
           {:else if preview}
             <div class="impact">
               <span>{m.data_reclassify_sessions_matched({ count: preview.matched_sessions })}</span>
-              <span>{m.data_reclassify_sessions_changing({ count: preview.updated_sessions })}</span>
-              <span>{m.data_reclassify_projects_affected({ count: preview.distinct_projects })}</span>
+              <span>
+                {m.data_reclassify_sessions_changing({ count: preview.updated_sessions })}
+              </span>
+              <span>
+                {m.data_reclassify_projects_affected({ count: preview.distinct_projects })}
+              </span>
             </div>
           {/if}
         </div>
 
         {#if preview}
           {#if preview.normalized_project && preview.normalized_project !== targetProject.trim()}
-            <p class="normalized">{m.data_reclassify_normalized_target({ project: preview.normalized_project })}</p>
+            <p class="normalized">
+              {m.data_reclassify_normalized_target({ project: preview.normalized_project })}
+            </p>
           {/if}
           {#if requiresReview}
             <div class="impact-warning" role="alert">
-              <strong>{preview.existing_mapping_id != null
-                ? m.data_reclassify_replaces_rule()
-                : m.data_reclassify_multiple_projects()}</strong>
+              <strong>
+                {preview.existing_mapping_id != null
+                  ? m.data_reclassify_replaces_rule()
+                  : m.data_reclassify_multiple_projects()}
+              </strong>
               {#if reviewing && preview.project_samples?.length}
                 <ul>
                   {#each preview.project_samples as sample}
-                    <li>{sample.project} ({m.data_reclassify_project_sample_sessions({ count: sample.count })})</li>
+                    <li>
+                      {sample.project} ({m.data_reclassify_project_sample_sessions({
+                        count: sample.count,
+                      })})
+                    </li>
                   {/each}
                 </ul>
               {/if}
@@ -447,14 +472,18 @@
         {#if onOpenRules}
           <p class="rules-note">
             {m.data_reclassify_managed_in_rules()}
-            <button class="link-btn" onclick={() => onOpenRules?.(machine)}>{m.data_reclassify_open_rules()}</button>
+            <button class="link-btn" onclick={() => onOpenRules?.(machine)}>
+              {m.data_reclassify_open_rules()}
+            </button>
           </p>
         {/if}
 
         <div class="action-row">
           {#if applied}
             <Button
-              label={refreshing ? m.data_reclassify_refreshing() : m.data_reclassify_retry_refresh()}
+              label={
+                refreshing ? m.data_reclassify_refreshing() : m.data_reclassify_retry_refresh()
+              }
               disabled={refreshing}
               tone="info"
               surface="solid"
@@ -472,11 +501,13 @@
           {:else}
             <Button label={m.data_reclassify_cancel()} onclick={cancelCorrection} />
             <Button
-              label={applying
-                ? m.data_reclassify_applying()
-                : requiresReview
-                  ? m.data_reclassify_review_impact()
-                  : m.data_reclassify_apply()}
+              label={
+                applying
+                  ? m.data_reclassify_applying()
+                  : requiresReview
+                    ? m.data_reclassify_review_impact()
+                    : m.data_reclassify_apply()
+              }
               disabled={!canApply}
               tone="info"
               surface="solid"
@@ -495,7 +526,9 @@
       {/if}
     </section>
   {:else if readOnly}
-    <section class="composer"><p class="warning" role="note">{m.data_reclassify_read_only()}</p></section>
+    <section class="composer">
+      <p class="warning" role="note">{m.data_reclassify_read_only()}</p>
+    </section>
   {/if}
 </div>
 
@@ -506,10 +539,23 @@
     flex-direction: column;
   }
 
-  .editor { flex: 1; min-height: 0; overflow-y: auto; }
-  .field { gap: var(--space-2); font-size: 12px; }
-  .target-field { --typeahead-min-width: 100%; }
-  .muted, .rules-note { color: var(--text-muted); font-size: 11px; }
+  .editor {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .field {
+    gap: var(--space-2);
+    font-size: 12px;
+  }
+  .target-field {
+    --typeahead-min-width: 100%;
+  }
+  .muted,
+  .rules-note {
+    color: var(--text-muted);
+    font-size: 11px;
+  }
   .suggestions {
     display: flex;
     flex-direction: column;
@@ -523,7 +569,11 @@
     justify-content: space-between;
     gap: 12px;
   }
-  h4 { margin: 0; color: var(--text-primary); font-size: 12px; }
+  h4 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 12px;
+  }
   .suggestions :global(.suggestions-toggle.kit-button) {
     width: 100%;
     min-height: 28px;
@@ -542,7 +592,11 @@
     background: transparent;
     color: var(--text-primary);
   }
-  .suggestions-intro { margin: 0; color: var(--text-muted); font-size: 10px; }
+  .suggestions-intro {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 10px;
+  }
   .composer {
     display: flex;
     flex-direction: column;
@@ -563,7 +617,9 @@
   .folder-row + .folder-row {
     border-top: 1px solid var(--border-muted);
   }
-  .folder-row.selected { background: var(--bg-inset); }
+  .folder-row.selected {
+    background: var(--bg-inset);
+  }
   .folder-row :global(.folder-choice) {
     width: 100%;
     min-width: 0;
@@ -617,14 +673,50 @@
     min-height: 16px;
     align-items: center;
   }
-  .impact { display: flex; flex-wrap: wrap; gap: var(--space-5); color: var(--text-secondary); font-size: 10px; }
-  .normalized { color: var(--text-secondary); font-size: 12px; }
-  .warning { color: var(--accent-orange); font-size: 12px; }
-  .error-text { color: var(--accent-red); font-size: 12px; }
-  .warning, .error-text, .muted, .normalized, .rules-note { margin: 0; }
-  .impact-warning { padding: 8px; border: 1px solid color-mix(in srgb, var(--accent-orange) 35%, var(--border-muted)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent-orange) 7%, var(--bg-surface)); color: var(--text-secondary); font-size: 11px; line-height: 1.45; }
-  .impact-warning ul { margin: 6px 0 0; padding-left: 18px; }
-  .action-row { display: flex; justify-content: flex-end; gap: 8px; }
+  .impact {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-5);
+    color: var(--text-secondary);
+    font-size: 10px;
+  }
+  .normalized {
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .warning {
+    color: var(--accent-orange);
+    font-size: 12px;
+  }
+  .error-text {
+    color: var(--accent-red);
+    font-size: 12px;
+  }
+  .warning,
+  .error-text,
+  .muted,
+  .normalized,
+  .rules-note {
+    margin: 0;
+  }
+  .impact-warning {
+    padding: 8px;
+    border: 1px solid color-mix(in srgb, var(--accent-orange) 35%, var(--border-muted));
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent-orange) 7%, var(--bg-surface));
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.45;
+  }
+  .impact-warning ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+  }
+  .action-row {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
   .link-btn {
     margin-left: 4px;
     padding: 0;

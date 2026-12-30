@@ -20,7 +20,9 @@
     </p>
     {#if !recoverySteps}
       <Button disabled={settings.restarting} onclick={() => settings.checkConnection()}>
-        {settings.restarting ? m.settings_restart_restarting() : m.settings_restart_check_connection()}
+        {settings.restarting
+          ? m.settings_restart_restarting()
+          : m.settings_restart_check_connection()}
       </Button>
     {/if}
   {:else if settings.restartFailed && !settings.restartError}
@@ -35,12 +37,17 @@
     </p>
     <div class="restart-buttons">
       {#if settings.restartCanRetry}
-        <Button disabled={settings.saving || settings.restarting} onclick={() => settings.restartDaemon()}>
+        <Button
+          disabled={settings.saving || settings.restarting}
+          onclick={() => settings.restartDaemon()}
+        >
           {m.settings_restart_now()}
         </Button>
       {/if}
       <Button disabled={settings.restarting} onclick={() => settings.checkConnection()}>
-        {settings.restarting ? m.settings_restart_restarting() : m.settings_restart_check_connection()}
+        {settings.restarting
+          ? m.settings_restart_restarting()
+          : m.settings_restart_check_connection()}
       </Button>
     </div>
   {:else}
@@ -66,7 +73,15 @@
       {/if}
       {#if recoverySteps}
         <ol class="restart-text restart-steps">
-          <li>{#each m.settings_restart_address({ command: "agentsview serve status" }).split("agentsview serve status") as part, i}{#if i}<InlineCode>agentsview serve status</InlineCode>{/if}{part}{/each}</li>
+          <li>
+            {#each
+              m
+                .settings_restart_address({ command: "agentsview serve status" })
+                .split("agentsview serve status") as part, i
+            }
+              {#if i}<InlineCode>agentsview serve status</InlineCode>{/if}{part}
+            {/each}
+          </li>
           <li>{m.settings_restart_if_stopped()}</li>
         </ol>
       {:else}

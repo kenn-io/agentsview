@@ -48,13 +48,8 @@
     });
   }
 
-  function handleCellHover(
-    e: MouseEvent,
-    cell: DayCell,
-  ) {
-    const rect = (
-      e.currentTarget as SVGElement
-    ).getBoundingClientRect();
+  function handleCellHover(e: MouseEvent, cell: DayCell) {
+    const rect = (e.currentTarget as SVGElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
@@ -122,20 +117,13 @@
     }
     return Math.min(
       MAX_CELL_STEP,
-      Math.max(
-        1,
-        (chartAreaWidth - LABEL_WIDTH - 4) / grid.cols.length,
-      ),
+      Math.max(1, (chartAreaWidth - LABEL_WIDTH - 4) / grid.cols.length),
     );
   });
   const cellGap = $derived(Math.min(MAX_CELL_GAP, cellStep * 0.2));
   const cellSize = $derived(Math.max(1, cellStep - cellGap));
-  const svgWidth = $derived(
-    grid.cols.length * cellStep + LABEL_WIDTH + 4,
-  );
-  const svgHeight = $derived(
-    7 * cellStep + HEADER_HEIGHT + 4,
-  );
+  const svgWidth = $derived(grid.cols.length * cellStep + LABEL_WIDTH + 4);
+  const svgHeight = $derived(7 * cellStep + HEADER_HEIGHT + 4);
 </script>
 
 <div class="heatmap-container">
@@ -181,11 +169,7 @@
          active days from the table below instead of a year of unlabelled
          squares. -->
     <div class="heatmap-scroll" bind:clientWidth={chartAreaWidth} aria-hidden="true">
-      <Chart
-        width={svgWidth}
-        height={svgHeight}
-        padding={0}
-      >
+      <Chart width={svgWidth} height={svgHeight} padding={0}>
         <Layer class="heatmap-svg">
           {#each DAY_LABELS as label, i}
             {#if label}
@@ -221,8 +205,7 @@
                 onmouseenter={(event) => handleCellHover(event, cell)}
                 onmouseleave={handleCellLeave}
                 onclick={() => {
-                  if (cell.value > 0 || analytics.selectedDate === cell.date)
-                    handleCellClick(cell);
+                  if (cell.value > 0 || analytics.selectedDate === cell.date) handleCellClick(cell);
                 }}
               />
             {/each}
@@ -233,7 +216,9 @@
 
     <!-- A screen-reader copy of the chart data: never shown, so nothing to sort. -->
     <Table bare unsorted class="kit-sr-only">
-      <caption>{m.analytics_activity_title()}</caption>
+      <caption>
+        {m.analytics_activity_title()}
+      </caption>
       <thead>
         <tr>
           <th scope="col">{m.analytics_skill_trend_date()}</th>
@@ -251,10 +236,7 @@
     </Table>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}
@@ -298,7 +280,9 @@
     font-weight: 500;
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .toggle-btn:hover {
