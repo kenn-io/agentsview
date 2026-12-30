@@ -1,6 +1,7 @@
 package searchdb
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -200,6 +201,7 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 			if state == "stale" {
 				_, err := d.Writer().Exec(t.Context(), `DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au; DROP TABLE messages_fts;
  CREATE VIRTUAL TABLE messages_fts USING fts5(content, content='messages', content_rowid='id');
+ CREATE VIEW legacy_view AS SELECT missing_column FROM messages;
  UPDATE stats SET value='0' WHERE key='message_search_corpus_version'`)
 				require.NoError(t, err)
 			}
@@ -209,6 +211,10 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 			d = New(reopened)
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			assert.Equal(t, state == "current", d.HasFTS(t.Context()))
+			const retiredSQL = `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='messages_fts_retired')`
+			var retired bool
+			require.NoError(t, d.Reader().QueryRow(t.Context(), retiredSQL).Scan(&retired))
+			assert.Equal(t, state == "stale", retired)
 			if state != "current" {
 				filter := db.ContentSearchFilter{Pattern: "deploy window", Limit: 50, Sources: []string{"messages"}}
 				_, err := d.SearchContent(t.Context(), filter)
@@ -222,6 +228,8 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 			var tokenBefore, tokenAfter string
 			require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&tokenBefore))
 			require.NoError(t, d.RepairMessageFTS(t.Context()))
+			require.NoError(t, d.Reader().QueryRow(t.Context(), retiredSQL).Scan(&retired))
+			assert.False(t, retired)
 			require.NoError(t, d.Reader().QueryRow(t.Context(), `SELECT value FROM archive_metadata WHERE key='search_history_token'`).Scan(&tokenAfter))
 			if state == "current" {
 				assert.Equal(t, tokenBefore, tokenAfter)
@@ -236,6 +244,42 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 			assert.Len(t, page.Results, 1)
 		})
 	}
+}
+
+func TestRepairMessageFTSResumesRetiredIndexCleanup(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := New(coretest.OpenAt(t, path))
+	coretest.SeedSearchSession(t, d.DB, "session", "project", nil)
+	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "session", Role: "user", Content: "needle"})
+	require.NoError(t, db.PrepareMessageFTSRepair(t.Context(), d.Writer()))
+	d.MessageFTSRepairPending.Store(true)
+	// Pad the retired index past one batch without building a large archive.
+	_, err := d.Writer().Exec(t.Context(), `WITH RECURSIVE pages(id) AS (
+ SELECT 11 UNION ALL SELECT id+1 FROM pages WHERE id < 2011
+) INSERT INTO messages_fts_retired_data(id, block) SELECT id, zeroblob(1) FROM pages`)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.SetRepairBatchHookForTest(cancel)
+	require.ErrorIs(t, d.RepairMessageFTS(ctx), context.Canceled)
+	var remaining int
+	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM messages_fts_retired_data WHERE id > 10").Scan(&remaining))
+	require.Positive(t, remaining)
+	require.Less(t, remaining, 2001)
+	require.NoError(t, d.Close())
+
+	reopened, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	require.True(t, reopened.MessageFTSRepairPending.Load())
+	var headers int
+	require.NoError(t, reopened.Reader().QueryRow(t.Context(), "SELECT count(*) FROM messages_fts_retired_data WHERE id IN (1, 10)").Scan(&headers))
+	require.Equal(t, 2, headers)
+	require.NoError(t, reopened.RepairMessageFTS(t.Context()))
+	page, err := New(reopened).Search(t.Context(), db.SearchFilter{Query: "needle"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
 }
 
 func TestRepairMessageFTSInvalidatesSavedSearchPage(t *testing.T) {

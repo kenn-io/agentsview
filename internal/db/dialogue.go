@@ -72,11 +72,14 @@ func rebuildMessageFTS(ctx context.Context, w *WriteHandle, progress OpenProgres
 	return tx.Commit()
 }
 
-var messageFTSDrops = []string{
+var messageFTSTriggerDrops = []string{
 	"DROP TRIGGER IF EXISTS messages_ai", "DROP TRIGGER IF EXISTS messages_ad", "DROP TRIGGER IF EXISTS messages_au",
 	"DROP TRIGGER IF EXISTS image_text_ai", "DROP TRIGGER IF EXISTS image_text_ad", "DROP TRIGGER IF EXISTS image_text_au",
-	"DROP TABLE IF EXISTS messages_fts",
 }
+
+const dropRetiredMessageFTS = "DROP TABLE IF EXISTS messages_fts_retired"
+
+var messageFTSDrops = slices.Concat(messageFTSTriggerDrops, []string{"DROP TABLE IF EXISTS messages_fts", dropRetiredMessageFTS})
 
 func PrepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.BeginTx(ctx, nil)
@@ -84,12 +87,42 @@ func PrepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, query := range slices.Concat(messageFTSDrops, []string{"DROP VIEW IF EXISTS message_search_content", schemaMessageSearchView}) {
+	for _, query := range slices.Concat(messageFTSTriggerDrops, []string{"DROP VIEW IF EXISTS message_search_content", schemaMessageSearchView}) {
 		if _, err := tx.ExecContext(ctx, query); err != nil {
 			return fmt.Errorf("preparing message FTS repair: %w", err)
 		}
 	}
+	exists, err := TxHasTable(ctx, tx, "messages_fts")
+	if err != nil {
+		return err
+	}
+	if exists {
+		// Other views may reference columns that startup hasn't added yet.
+		if _, err := tx.ExecContext(ctx, dropRetiredMessageFTS+"; PRAGMA legacy_alter_table=ON"); err != nil {
+			return err
+		}
+		_, renameErr := tx.ExecContext(ctx, "ALTER TABLE messages_fts RENAME TO messages_fts_retired")
+		_, resetErr := tx.ExecContext(context.WithoutCancel(ctx), "PRAGMA legacy_alter_table=OFF")
+		if err := errors.Join(renameErr, resetErr); err != nil {
+			return fmt.Errorf("retiring message FTS: %w", err)
+		}
+	}
 	return tx.Commit()
+}
+
+func deleteRetiredMessageFTSBatch(ctx context.Context, w *WriteHandle) error {
+	// FTS5 needs the header rows (1 and 10) to reopen and drop the table.
+	result, err := w.ExecContext(ctx, `DELETE FROM messages_fts_retired_data WHERE id IN (
+ SELECT id FROM messages_fts_retired_data WHERE id > 10 ORDER BY id LIMIT 2000)`)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n != 0 {
+		return err
+	}
+	_, err = w.ExecContext(ctx, dropRetiredMessageFTS)
+	return err
 }
 
 // BlockingSearchRepairPending reports whether search repair holds the writer
@@ -136,9 +169,14 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			}
 			w := db.Writer()
 			if db.MessageFTSRepairPending.Load() {
-				var exists bool
-				if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {
+				var exists, retired bool
+				if err := w.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts'),
+ EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts_retired')`).Scan(&exists, &retired); err != nil {
 					return false, err
+				}
+				if retired {
+					return false, deleteRetiredMessageFTSBatch(ctx, w)
 				}
 				if !exists {
 					if err := rebuildMessageFTS(ctx, w, nil, true); err != nil {
