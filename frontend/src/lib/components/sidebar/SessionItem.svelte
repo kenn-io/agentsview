@@ -35,7 +35,7 @@
     UsersRoundIcon,
     XIcon,
   } from "../../icons.js";
-  import { Button, HarnessIcon, IconButton, showFlash, StatusDot, isComposingKey } from "@kenn-io/kit-ui";
+  import { Button, escapeLayer, HarnessIcon, IconButton, showFlash, StatusDot, isComposingKey } from "@kenn-io/kit-ui";
   import { sessionStatusLabel } from "../../utils/sessionStatus.js";
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -496,19 +496,12 @@
 
   $effect(() => {
     if (!contextMenu && !projectEditor) return;
-    function handler(e: KeyboardEvent) {
-      if (e.key === "Escape" && !e.defaultPrevented && !isComposingKey(e)) {
-        // Claim Escape so the window-level shortcut handler does not also
-        // deselect the open session transcript.
-        e.preventDefault();
-        const restore = !!contextMenu;
-        contextMenu = null;
-        projectEditor = null;
-        if (restore) sessionLinkRef?.focus();
-      }
-    }
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
+    return escapeLayer(() => {
+      const restore = !!contextMenu;
+      contextMenu = null;
+      projectEditor = null;
+      if (restore) sessionLinkRef?.focus();
+    });
   });
 </script>
 
