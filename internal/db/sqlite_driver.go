@@ -149,6 +149,12 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
+	if err := conn.RegisterFunc("agentsview_virtual_member", func(agent, path string) bool {
+		base := path[strings.LastIndexAny(path, `/\`)+1:]
+		return strings.Contains(base, "#") && !isPlainTranscript(parser.AgentType(agent), path)
+	}, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}

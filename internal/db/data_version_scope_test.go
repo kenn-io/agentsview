@@ -356,6 +356,12 @@ func TestValidateDataVersionScopes(t *testing.T) {
 		"declared parser upgrades must stay within the scoped-upgrade rules")
 	require.NoError(t, db.ValidateDataVersionScopesForTest(db.DataVersionUsageOnlyProviders),
 		"declared usage-only parser upgrades must stay within the scoped-upgrade rules")
+	for version := range db.DataVersionSessionScopes {
+		if version > 292 {
+			require.Contains(t, db.DataVersionScopes, version-1)
+			assert.Empty(t, db.DataVersionScopes[version-1], "reserve the version before %d for retries", version)
+		}
+	}
 	tests := []struct {
 		name    string
 		scopes  map[int][]parser.AgentType
@@ -398,11 +404,11 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{131: "first_message = 'matched'"}))
 	d := coretest.Open(t)
 	ctx := t.Context()
-	for _, id := range []string{"matched", "unmatched", "codex"} {
+	for _, id := range []string{"matched", "unmatched", "codex", "pi"} {
 		coretest.InsertSession(t, d, id, "example", func(s *db.Session) {
 			s.Agent = "claude"
-			if id == "codex" {
-				s.Agent = "codex"
+			if id == "codex" || id == "pi" {
+				s.Agent = id
 			}
 			if id == "matched" {
 				s.FirstMessage = &id
@@ -417,16 +423,18 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 		return db.AdvanceDataVersion(ctx, tx, 132)
 	}))
 	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "matched"))
-	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "unmatched"))
+	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "unmatched"))
+	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "pi"))
 	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "codex"))
 }
 
 func TestSplitResponseUpgradeScope(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(291))
 	d := coretest.Open(t)
 	ctx := t.Context()
+	path := "/source.jsonl"
 	for _, id := range []string{"split", "distinct"} {
-		coretest.InsertSession(t, d, id, "project", func(s *db.Session) { s.Agent = "claude" })
+		coretest.InsertSession(t, d, id, "project", func(s *db.Session) { s.Agent = "claude"; s.FilePath = &path })
 		require.NoError(t, d.SetSessionDataVersion(ctx, id, 289))
 		for ordinal, messageID := range []string{"split", id} {
 			coretest.InsertMessages(t, d, db.Message{
@@ -436,13 +444,16 @@ func TestSplitResponseUpgradeScope(t *testing.T) {
 		}
 	}
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := db.WriteUserVersion(ctx, tx, 289); err != nil {
-			return err
-		}
-		return db.AdvanceDataVersion(ctx, tx, 291)
+		return db.WriteUserVersion(ctx, tx, 289)
 	}))
+	require.NoError(t, d.SetDataVersion(ctx))
 	assert.Equal(t, 289, d.GetSessionDataVersion(ctx, "split"))
-	assert.Equal(t, 291, d.GetSessionDataVersion(ctx, "distinct"))
+	assert.Equal(t, 289, d.GetSessionDataVersion(ctx, "distinct"))
+	changed, err := d.SettleUnaffectedSource(ctx, parser.AgentClaude, path)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, 289, d.GetSessionDataVersion(ctx, "split"))
+	assert.Equal(t, db.DataVersion, d.GetSessionDataVersion(ctx, "distinct"))
 }
 
 func TestScopedUpgradePending(t *testing.T) {
@@ -511,9 +522,10 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 }
 
 func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(212))
 	d := coretest.Open(t)
 	ctx := t.Context()
+	path := "/conversations.db"
 
 	rows := []struct {
 		id           string
@@ -523,24 +535,25 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 	}{
 		{"antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
 		{"remote-a~antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
-		{"antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
-		{"remote-a~antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
-		{"antigravity-cli:conv-1", parser.AgentAntigravityCLI, 0, 212},
-		{"codex:unrelated", parser.AgentCodex, 1, 212},
+		{"antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, db.DataVersion},
+		{"remote-a~antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, db.DataVersion},
+		{"antigravity-cli:conv-1", parser.AgentAntigravityCLI, 0, db.DataVersion},
+		{"codex:unrelated", parser.AgentCodex, 1, db.DataVersion},
 	}
 	for _, row := range rows {
 		coretest.InsertSession(t, d, row.id, "example", func(s *db.Session) {
 			s.Agent = string(row.agent)
+			s.FilePath = &path
 			s.MessageCount = row.messageCount
 		})
 		require.NoError(t, d.SetSessionDataVersion(ctx, row.id, 211))
 	}
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := db.WriteUserVersion(ctx, tx, 211); err != nil {
-			return err
-		}
-		return db.AdvanceDataVersionForArchive(ctx, tx, 212, false)
+		return db.WriteUserVersion(ctx, tx, 211)
 	}))
+	require.NoError(t, d.SetDataVersion(ctx))
+	_, err := d.SettleUnaffectedSource(ctx, parser.AgentAntigravityCLI, path)
+	require.NoError(t, err)
 	for _, row := range rows {
 		assert.Equal(t, row.wantVersion, d.GetSessionDataVersion(ctx, row.id), row.id)
 	}
@@ -579,5 +592,115 @@ func TestRewindVersionScope(t *testing.T) {
 			require.NoError(t, d.Reader().QueryRow(t.Context(), query, agent, path).Scan(&matched))
 			assert.Equal(t, agent == "qwen" || text == marker, matched, agent)
 		}
+	}
+}
+
+func TestSettleUnaffectedSource(t *testing.T) {
+	const v = db.DataVersion
+	for _, tc := range []struct {
+		name            string
+		from, row, want int
+		alsoWide        bool
+	}{
+		{"unaffected", v - 2, v - 2, v, false},
+		{"affected", v - 2, v - 2, v - 2, false},
+		{"retry", v - 2, v - 1, v - 1, false},
+		{"earlier failure", v - 2, v - 3, v - 3, false},
+		{"provider wide", v - 3, v - 3, v - 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scopes := map[int][]parser.AgentType{v - 1: {}, v: {parser.AgentClaude}}
+			if tc.alsoWide {
+				scopes[v-2] = []parser.AgentType{parser.AgentClaude}
+			}
+			t.Cleanup(coretest.InstallDataVersionScopesForTest(scopes))
+			t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{v: "id = 'affected'"}))
+			d := coretest.Open(t)
+			ctx := t.Context()
+			path := "/source"
+			coretest.InsertSession(t, d, tc.name, "project", func(s *db.Session) { s.Agent = "claude"; s.FilePath = &path })
+			require.NoError(t, d.SetSessionDataVersion(ctx, tc.name, tc.row))
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, tc.from) }))
+			require.NoError(t, d.SetDataVersion(ctx))
+			changed, err := d.SettleUnaffectedSource(ctx, parser.AgentClaude, path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want == v, changed)
+			assert.Equal(t, tc.want, d.GetSessionDataVersion(ctx, tc.name))
+		})
+	}
+}
+
+func TestScopedUpgradeConcurrentEdits(t *testing.T) {
+	const from = db.DataVersion - 2
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{from + 1: {}, db.DataVersion: {parser.AgentClaude}}))
+	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{db.DataVersion: "0"}))
+	for _, edit := range []string{"restore", "cwd"} {
+		t.Run(edit, func(t *testing.T) {
+			ctx := t.Context()
+			d := coretest.Open(t)
+			path := "/shared.jsonl"
+			ids := []string{"edited", "other"}
+			for _, id := range ids {
+				coretest.InsertSession(t, d, id, "project", func(s *db.Session) { s.Agent = "claude"; s.FilePath = &path })
+				require.NoError(t, d.SetSessionDataVersion(ctx, id, from))
+			}
+			if edit == "restore" {
+				require.NoError(t, d.SoftDeleteSession(ctx, "edited"))
+			}
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, from) }))
+			require.NoError(t, d.SetDataVersion(ctx))
+			if edit == "restore" {
+				_, err := d.RestoreSessionIDs(ctx, "edited")
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, d.UpdateSessionCwd(ctx, "edited", "/new"))
+			}
+			// The read already returned both IDs before the edit committed.
+			changed, err := d.StampUnaffectedSessionsForTest(ctx, ids, from)
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, from-1, d.GetSessionDataVersion(ctx, "edited"))
+			assert.Equal(t, db.DataVersion, d.GetSessionDataVersion(ctx, "other"))
+		})
+	}
+}
+
+func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
+	const v = db.DataVersion
+	for _, tc := range []struct {
+		name        string
+		nextUpgrade bool
+		want        int
+	}{
+		{"next upgrade", true, v - 4},
+		{"provider disabled during sync", false, v},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{v - 3: {}, v - 2: {parser.AgentClaude}, v - 1: {}, v: {parser.AgentClaude}}))
+			t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{v - 2: "0", v: "0"}))
+			ctx := t.Context()
+			d := coretest.Open(t)
+			path := "/source"
+			coretest.InsertSession(t, d, "old", "project", func(s *db.Session) { s.Agent = "claude"; s.FilePath = &path })
+			require.NoError(t, d.SetSessionDataVersion(ctx, "old", v-4))
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				if err := db.WriteUserVersion(ctx, tx, v-4); err != nil {
+					return err
+				}
+				if !tc.nextUpgrade {
+					return nil
+				}
+				return db.AdvanceDataVersion(ctx, tx, v-2)
+			}))
+			require.NoError(t, d.SetDataVersion(ctx))
+			if !tc.nextUpgrade {
+				require.NoError(t, d.CompleteScopedUpgrade(ctx))
+				require.NoError(t, d.SetDataVersion(ctx))
+			}
+			changed, err := d.SettleUnaffectedSource(ctx, parser.AgentClaude, path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want == v, changed)
+			assert.Equal(t, tc.want, d.GetSessionDataVersion(ctx, "old"))
+		})
 	}
 }
