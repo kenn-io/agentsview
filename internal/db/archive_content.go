@@ -129,6 +129,24 @@ func (db *DB) sessionAndMessagesForStorage(
 	)
 }
 
+// ToolPayloadStripped reports whether a stored message has a cleared
+// rendering or an empty standalone tool output.
+func (m Message) ToolPayloadStripped() bool {
+	return (m.Content == "" && isToolOutputRow(m)) || slices.ContainsFunc(m.ToolCalls, func(call ToolCall) bool {
+		return call.span.end.Valid && call.span.end.V == 0
+	})
+}
+
+// HistoryComparisonPolicy limits comparison keys to the evidence still
+// available in the archive. Expiry can outlive the setting that applied it.
+// Keep the original source messages for ingestion and attribution.
+func HistoryComparisonPolicy(policy config.ArchiveContent, archived []Message) config.ArchiveContent {
+	if !policy.OmitsToolContent() && slices.ContainsFunc(archived, Message.ToolPayloadStripped) {
+		return config.ArchiveContentTranscripts
+	}
+	return policy
+}
+
 // ProjectSessionForStoragePolicy applies an explicit storage policy without a
 // database handle. Hosted and local ingestion use this same projection.
 func ProjectSessionForStoragePolicy(
@@ -1015,7 +1033,7 @@ func redactStoredToolUseRenderingsTx(
 ) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
-		       COALESCE(tc.input_json, ''), tc.rendering_start, tc.rendering_end
+		       COALESCE(tc.input_json, ''), COALESCE(tc.file_path, ''), tc.rendering_start, tc.rendering_end
 		  FROM messages m
 		  JOIN tool_calls tc ON tc.message_id = m.id
 		 WHERE `+where+`
@@ -1040,7 +1058,7 @@ func redactStoredToolUseRenderingsTx(
 		var dialogue sql.NullString
 		var call ToolCall
 		if err := rows.Scan(
-			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.span.start, &call.span.end,
+			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.FilePath, &call.span.start, &call.span.end,
 		); err != nil {
 			rows.Close()
 			return fmt.Errorf("scanning copied tool rendering: %w", err)
@@ -1107,6 +1125,16 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 		}
 		if call.Category == "Read" {
 			known = append(known, knownRendering{full: "[Read: ]", complete: true})
+		}
+		// Legacy transcript copies have no input. Recognize only the
+		// headers that can be reproduced from retained path metadata.
+		if call.InputJSON == "" {
+			if call.FilePath != "" {
+				known = append(known, knownRendering{full: "[" + call.Category + ": " + call.FilePath + "]", complete: true})
+			}
+			if call.Category == "Glob" {
+				known = append(known, knownRendering{full: "[Glob:  in " + cmp.Or(call.FilePath, ".") + "]", complete: true})
+			}
 		}
 		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full != "" {

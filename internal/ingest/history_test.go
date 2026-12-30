@@ -929,6 +929,10 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 	changedGlob.ContentLength = len(changedGlob.Content)
 	changedGlob.DialogueText = new("Changed")
 
+	output := msg(1, "tool", "stdout", "u1", "", a1.Timestamp, "shell output", 0)
+	strippedOutput := projectFor(config.ArchiveContentTranscripts, []db.Message{u1, output, u2, a2})
+	require.Empty(t, strippedOutput[1].Content)
+
 	priorUsageFourMsgs := projectFor(
 		config.ArchiveContentUsage, []db.Message{u1, a1, u2, a2},
 	)
@@ -1097,6 +1101,12 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			truncated:  false,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
+		},
+		{
+			name:      "preserves the tail after cleared standalone shell output",
+			prior:     &ingest.PriorSession{Session: priorFour.Session, Messages: strippedOutput},
+			candidate: []db.Message{u1, output, u2}, fileSize: 420, truncated: true,
+			wantAction: ingest.HistoryPreserve, wantPrior: true,
 		},
 		{
 			name:  "preserves the tail across different tool renderings",
@@ -1451,6 +1461,46 @@ func TestReconcileEmptiedTranscript(t *testing.T) {
 			if tc.want == ingest.HistoryPreserve {
 				assert.True(t, result.PriorContributed)
 			}
+		})
+	}
+}
+
+func TestHistoryAfterToolPayloadExpiry(t *testing.T) {
+	t.Parallel()
+	prompt := db.Message{Role: "user", Content: "inspect"}
+	const rendering = "[Bash: run checks]\n$ make check"
+	turn := db.Message{
+		Role: "assistant", HasToolUse: true, Timestamp: "2024-01-01T00:00:00Z", Content: rendering,
+		ToolCalls: []db.ToolCall{{
+			ToolName: "Bash", Category: "Bash", ToolUseID: "run", Rendering: rendering,
+			InputJSON: `{"command":"make check","description":"run checks"}`,
+		}},
+	}
+	_, stored := db.ProjectSessionForStoragePolicy(db.Session{}, []db.Message{prompt, turn}, config.ArchiveContentTranscripts)
+	require.Equal(t, "[Bash]", stored[1].Content)
+	next := db.Message{Role: "user", Content: "next"}
+	summary := db.Message{Role: "assistant", Content: "summary", IsSystem: true, IsCompactBoundary: true, SourceUUID: "summary"}
+	for _, agent := range []parser.AgentType{parser.AgentGrok, parser.AgentDeepSeekTUI, parser.AgentOpenClaw} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			fresh := []db.Message{prompt, turn, summary, next}
+			c := ingest.Candidate{Messages: fresh, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: agent}}}
+			if agent == parser.AgentGrok {
+				c.Parsed.Session.File.Path = "/example/meta.json"
+				fresh[0].SourceUUID, fresh[1].SourceUUID = "prompt", "tool"
+			}
+			if agent == parser.AgentOpenClaw {
+				c = openClawSQLiteCandidate([]db.Message{prompt, turn, next}, true)
+			}
+			got, err := ingest.ReconcileProviderHistory(t.Context(), c, &ingest.PriorSession{Messages: stored}, ingest.ContentOptions{})
+			require.NoError(t, err)
+			require.Len(t, got.Candidate.Messages, len(c.Messages))
+			assert.Equal(t, "next", got.Candidate.Messages[len(c.Messages)-1].Content)
+			require.Equal(t, turn.ToolCalls, got.Candidate.Messages[1].ToolCalls)
+			if agent == parser.AgentGrok {
+				assert.Equal(t, "[Bash]", got.Candidate.Messages[1].PriorContent)
+			}
+			assert.NotEmpty(t, c.Messages[1].ToolCalls[0].InputJSON)
 		})
 	}
 }

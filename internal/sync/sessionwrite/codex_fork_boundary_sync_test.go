@@ -163,41 +163,59 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 
 func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	e, d, child, parent, meta := syncenv.NewCodexFork(t, 1<<30, parser.AgentCodex)
-	const id = "codex:" + syncenv.CodexForkChild
-	const ts = syncenv.CodexForkTime
-	replay := testjsonl.JoinJSONL(
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent", ts),
-		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "replayed", `{"cmd":"echo parent"}`, ts))
-	own := testjsonl.JoinJSONL(
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", ts),
-		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "own", `{"cmd":"echo child"}`, ts),
-		testjsonl.CodexTokenCountJSON(ts, 20, 7, 0))
-	require.NoError(t, os.WriteFile(child, []byte(meta+replay+own), 0o600))
-	require.Equal(t, 1, e.SyncAll(ctx, nil).Deferred)
-	state, err := d.GetCodexForkState(ctx, id)
-	require.NoError(t, err)
-	require.NotNil(t, state)
-	require.Len(t, state.Messages, 2)
-	require.NotNil(t, state.Messages[1].PendingUsage)
-	require.Equal(t, 7, state.Messages[1].PendingUsage.OutputTokens)
-	d.ToolPayloadRetentionDays = 30
-	n, err := d.ExpireToolPayloads(ctx, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
-	// Neither call remains in the child file when its parent becomes available.
-	require.NoError(t, os.WriteFile(child, []byte(meta), 0o600))
-	require.NoError(t, os.WriteFile(parent, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", ts))+replay), 0o600))
-	require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
-	usage, err := d.GetSessionUsage(ctx, id, true)
-	require.NoError(t, err)
-	require.NotNil(t, usage)
-	assert.Equal(t, 7, usage.TotalOutputTokens)
-	msgs, err := d.GetAllMessages(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, msgs, 1)
-	require.Len(t, msgs[0].ToolCalls, 1)
-	assert.Equal(t, "own", msgs[0].ToolCalls[0].ToolUseID)
-	assert.Empty(t, msgs[0].ToolCalls[0].InputJSON)
+	for _, scenario := range []string{"shortened", "disabled", "lost usage after recovery"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			e, d, child, parent, meta := syncenv.NewCodexFork(t, 1<<30, parser.AgentCodex)
+			const id = "codex:" + syncenv.CodexForkChild
+			const ts = syncenv.CodexForkTime
+			replay := testjsonl.JoinJSONL(
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent", ts),
+				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "replayed", `{"cmd":"echo parent"}`, ts))
+			own := testjsonl.JoinJSONL(
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", ts),
+				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "own", `{"cmd":"echo child"}`, ts))
+			counts := testjsonl.JoinJSONL(testjsonl.CodexTokenCountJSON(ts, 20, 7, 0))
+			require.NoError(t, os.WriteFile(child, []byte(meta+replay+own+counts), 0o600))
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Deferred)
+			state, err := d.GetCodexForkState(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, state)
+			require.Len(t, state.Messages, 2)
+			require.NotNil(t, state.Messages[1].PendingUsage)
+			require.Equal(t, 7, state.Messages[1].PendingUsage.OutputTokens)
+			d.ToolPayloadRetentionDays = 30
+			n, err := d.ExpireToolPayloads(ctx, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			switch scenario {
+			case "disabled":
+				d.ToolPayloadRetentionDays = 0
+			case "shortened":
+				// Neither call remains in the child file when its parent becomes available.
+				require.NoError(t, os.WriteFile(child, []byte(meta), 0o600))
+			}
+			require.NoError(t, os.WriteFile(parent, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(syncenv.CodexForkParent, "/work/project", "user", ts))+replay), 0o600))
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
+			if scenario == "lost usage after recovery" {
+				require.NoError(t, os.WriteFile(child, []byte(meta+replay+own), 0o600))
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
+			}
+			usage, err := d.GetSessionUsage(ctx, id, true)
+			require.NoError(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 7, usage.TotalOutputTokens)
+			msgs, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			assert.Equal(t, "own", msgs[0].ToolCalls[0].ToolUseID)
+			if scenario == "disabled" {
+				assert.JSONEq(t, `{"cmd":"echo child"}`, msgs[0].ToolCalls[0].InputJSON)
+			} else {
+				assert.Empty(t, msgs[0].ToolCalls[0].InputJSON)
+			}
+		})
+	}
 }

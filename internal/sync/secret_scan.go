@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -150,7 +151,8 @@ func (e *Engine) scanOneSession(
 	if err != nil {
 		return 0, 0, false
 	}
-	projectedSession, msgs := e.writer.DB.ProjectSessionForStorage(*sess, msgs)
+	// Age-based expiry changes the stored offsets only at publication.
+	projectedSession, msgs := db.ProjectSessionForStoragePolicy(*sess, msgs, e.writer.DB.ArchiveContent())
 	findings, leak := sessionwrite.ScanSecretsFromMessages(projectedSession, msgs, secrets.Scan)
 	saved, err := e.writer.DB.ReplaceSessionSecretFindingsAtRevision(
 		ctx, id, findings, leak, ver, revision)

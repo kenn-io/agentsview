@@ -14,7 +14,7 @@ const expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_tool_payload_
 	((m.role = 'tool' OR m.source_subtype = '` + parser.SourceSubtypeToolResult + `')
 		AND (octet_length(m.content)>0 OR octet_length(m.dialogue_text)>0))
 	OR EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id=m.id
-		AND (tc.rendering_end>0 OR octet_length(tc.input_json)>0 OR octet_length(tc.result_content)>0))
+		AND (tc.rendering_end IS NOT 0 OR octet_length(tc.input_json)>0 OR octet_length(tc.result_content)>0))
 	OR EXISTS (SELECT 1 FROM tool_result_events ev WHERE ev.session_id=m.session_id
 		AND ev.tool_call_message_ordinal=m.ordinal AND octet_length(ev.content)>0)
 )`
@@ -47,6 +47,15 @@ func ExpireToolPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string, cut
 	if err := dropStoredToolContentTx(ctx, tx, "session_id = ?1", cutoff, sessionID); err != nil {
 		return false, err
 	}
+	// The incremental analysis cache can hold raw inputs. Drop it before
+	// publication and let the existing deferred worker rebuild observations.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_signal_state WHERE session_id = ?`, sessionID); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET signals_pending_since =
+		COALESCE(signals_pending_since, strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id = ?`, sessionID); err != nil {
+		return false, err
+	}
 	return true, refreshCodexForkDigestsTx(ctx, tx, "session_id = ?", false, sessionID)
 }
 
@@ -62,9 +71,9 @@ func dropStoredToolContentTx(ctx context.Context, tx *sql.Tx, sessions string, c
 		state += " AND message_ordinal" + ordinals
 		events += " AND tool_call_message_ordinal" + ordinals
 	}
-	// Only legacy calls with input need best-effort reconstruction. An
-	// already stripped rendering is terminal, even across policy changes.
-	renderings := "m." + messages + " AND (tc.rendering_end>0 OR (tc.rendering_end IS NULL AND octet_length(tc.input_json)>0))"
+	// NULL is a legacy range. Even a call with no input can have a
+	// provider summary. Only a zero end proves we already stripped it.
+	renderings := "m." + messages + " AND tc.rendering_end IS NOT 0"
 	if err := redactStoredToolUseRenderingsTx(ctx, tx, renderings, args...); err != nil {
 		return err
 	}

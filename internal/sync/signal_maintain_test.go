@@ -618,3 +618,55 @@ func TestIncrementalSignalMaintainerExpiredToolPayloads(t *testing.T) {
 	require.NotNil(t, rebuilt)
 	assert.Equal(t, snapshotSessionSignals(rebuilt), snapshotSessionSignals(sess))
 }
+
+func TestSignalsAcrossToolExpiry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := openTestDB(t)
+	const id = "codex:expiry"
+	const rendering = "[Bash]\n$ make check"
+	const secret = "AKIA7QHWN2DKR4FYPLJM"
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: id, Agent: "codex", Project: "example", Machine: "local", MessageCount: 1}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{
+		SessionID: id, Role: "assistant", Timestamp: "2024-01-01T10:00:00Z", Content: rendering + "\n" + secret, HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Bash", Category: "Bash", Rendering: rendering, InputJSON: `{"command":"make check"}`}},
+	}}))
+	engine := NewEngine(ctx, d, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	d.ToolPayloadRetentionDays = 30
+	checkOffsets := func() {
+		t.Helper()
+		msgs, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		findings, err := d.SessionSecretFindings(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		f := findings[0]
+		require.LessOrEqual(t, f.MatchEnd, len(msgs[0].Content))
+		assert.Equal(t, secret, msgs[0].Content[f.MatchStart:f.MatchEnd])
+	}
+	check := func() {
+		t.Helper()
+		require.NoError(t, engine.RecomputeSignals(ctx, id))
+		checkOffsets()
+		summary, err := engine.ScanSecrets(ctx, SecretScanInput{}, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, summary.Scanned)
+		checkOffsets()
+	}
+	check()
+	_, ok, err := d.GetSessionSignalState(ctx, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	n, err := d.ExpireToolPayloads(ctx, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	_, ok, err = d.GetSessionSignalState(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	pending, err := d.PendingSignalSessions(ctx, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	require.NoError(t, err)
+	assert.Contains(t, pending, id)
+	check()
+}

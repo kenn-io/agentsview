@@ -347,8 +347,9 @@ func reconcileGrokAgentHostTranscript(
 	// keep the original rows for ingestion and pin restoration.
 	match, stored := fresh[:cut], prefix
 	if legacy {
-		_, match = db.ProjectSessionForStoragePolicy(candidate.Session, match, options.ArchiveContent)
-		_, stored = db.ProjectSessionForStoragePolicy(prior.Session, prefix, options.ArchiveContent)
+		policy := db.HistoryComparisonPolicy(options.ArchiveContent, prefix)
+		_, match = db.ProjectSessionForStoragePolicy(candidate.Session, match, policy)
+		_, stored = db.ProjectSessionForStoragePolicy(prior.Session, prefix, policy)
 	}
 	for i, m := range match {
 		byID[m.SourceUUID] = i
@@ -383,7 +384,7 @@ func reconcileGrokAgentHostTranscript(
 		if found && at >= next {
 			if old.SourceUUID == "" && !old.IsSystem {
 				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
-				if old.Content != stored[i].Content {
+				if old.Content != stored[i].Content || old.Content != fresh[at].Content {
 					fresh[at].PriorContent = old.Content
 				}
 			}
@@ -681,13 +682,14 @@ func shouldPreserveTruncatedClaudeArchive(
 	cur := candidate.Messages
 	prev := prior.Messages
 	usageOnly := options.ArchiveContent.UsageOnly()
-	if usageOnly {
+	policy := options.ArchiveContent
+	if policy.OmitsToolContent() {
 		policySession := db.Session{Agent: string(agent)}
 		_, cur = db.ProjectSessionForStoragePolicy(
-			policySession, cur, options.ArchiveContent,
+			policySession, cur, policy,
 		)
 		_, prev = db.ProjectSessionForStoragePolicy(
-			policySession, prev, options.ArchiveContent,
+			policySession, prev, policy,
 		)
 	}
 	// The candidate's prompt images were already dropped when it was read.
@@ -748,6 +750,11 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	}
 	if usageOnly {
 		return true
+	}
+	// Standalone tool output can expire independently of the surrounding
+	// dialogue. Its envelope and usage above still identify the row.
+	if prev.Content == "" && prev.ToolPayloadStripped() && len(prev.ToolCalls) == 0 {
+		cur.Content = ""
 	}
 	// Inline tool summaries are presentation, and can change independently
 	// of the conversation. Compare the parser's dialogue when available.

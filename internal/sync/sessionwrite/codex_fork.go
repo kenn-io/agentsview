@@ -90,7 +90,11 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	if err != nil {
 		return c, nil, nil, err
 	}
-	needsHistory := retainMessages
+	// A later snapshot of a resolved fork can lose the token record for
+	// an expired call. Match its metadata without loading result bodies.
+	needsHistory := retainMessages || previous != nil && slices.ContainsFunc(c.Messages, func(m db.Message) bool {
+		return len(m.ToolCalls) > 0 && len(m.TokenUsage) == 0 && !m.HasContextTokens && !m.HasOutputTokens
+	})
 	for _, event := range retainedEvents {
 		needsHistory = needsHistory || event.MessageOrdinal != nil
 	}
@@ -207,9 +211,10 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	byOrigin := make(map[parser.CodexMessageOrigin][]int)
 	byContent := make(map[[32]byte][]int)
 	contentKeys := make([][32]byte, len(incoming))
+	policy := db.HistoryComparisonPolicy(w.DB.ArchiveContent(), prior)
 	for i, item := range incoming {
 		byOrigin[item.provenance.Origin] = append(byOrigin[item.provenance.Origin], i)
-		_, projected := w.DB.ProjectSessionForStorage(c.Session, []db.Message{item.message})
+		_, projected := db.ProjectSessionForStoragePolicy(c.Session, []db.Message{item.message}, policy)
 		if len(projected) == 0 {
 			continue
 		}
@@ -252,7 +257,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			inheritedPrior[i] = true
 			continue
 		}
-		_, projected := w.DB.ProjectSessionForStorage(c.Session, w.codexForkSavedForComparison(m))
+		_, projected := db.ProjectSessionForStoragePolicy(c.Session, w.codexForkSavedForComparison(m), policy)
 		if len(projected) > 0 {
 			key, err = w.codexForkComparisonKey(projected[0])
 			if err != nil {
@@ -355,6 +360,8 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 					current.provenance.TurnContext = old.TurnContext
 					state.PreserveHistory = true
 				}
+			}
+			if retainMessages || m.ToolPayloadStripped() {
 				previousUsage := m
 				if old.PendingUsage != nil {
 					usage := old.PendingUsage
@@ -372,10 +379,12 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 				} else if len(current.message.TokenUsage) == 0 && !current.message.HasContextTokens && !current.message.HasOutputTokens {
 					current.message.TokenUsage, current.message.ContextTokens, current.message.OutputTokens = previousUsage.TokenUsage, previousUsage.ContextTokens, previousUsage.OutputTokens
 					current.message.HasContextTokens, current.message.HasOutputTokens = previousUsage.HasContextTokens, previousUsage.HasOutputTokens
-					if len(previousUsage.TokenUsage) > 0 || previousUsage.HasContextTokens || previousUsage.HasOutputTokens {
+					if retainMessages && (len(previousUsage.TokenUsage) > 0 || previousUsage.HasContextTokens || previousUsage.HasOutputTokens) {
 						state.PreserveHistory = true
 					}
 				}
+			}
+			if retainMessages {
 				for j := range current.message.ToolCalls {
 					call := &current.message.ToolCalls[j]
 					for _, saved := range m.ToolCalls {

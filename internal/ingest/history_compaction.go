@@ -65,6 +65,7 @@ func reconcileCompactedArchive(
 	} else {
 		// Compare what the archive would store, so that a changed content
 		// policy does not make every message look new.
+		options.ArchiveContent = db.HistoryComparisonPolicy(options.ArchiveContent, archived)
 		stored := compactionKeys(candidate.Session, archived, options, copiesInFront)
 		source := compactionKeys(candidate.Session, fresh, options, copiesInFront)
 		kept, keptKeys := fresh[last+1:], source[last+1:]
@@ -86,6 +87,7 @@ func reconcileCompactedArchive(
 	merged := make([]db.Message, 0, len(frozen)+len(live)+1)
 	merged = append(merged, frozen...)
 	if copiesInFront {
+		restoreCopiedToolCalls(merged, fresh[:start])
 		merged = fillMissingToolResults(merged, fresh[:last])
 	} else if !usageOnly {
 		merged, start = history.restoreText(merged, fresh, start)
@@ -485,6 +487,38 @@ func (c *compactionCredit) uncounted(m db.Message) (db.Message, error) {
 	}, json.Deterministic(true))
 	m.TokenUsage = raw
 	return m, err
+}
+
+// A retained CodeWhale copy can supply the original call for attribution
+// and the current storage policy. Keep the archive's timestamps and usage.
+func restoreCopiedToolCalls(archived, copies []db.Message) {
+	byID := make(map[string][]int)
+	for i, m := range copies {
+		if len(m.ToolCalls) > 0 && m.ToolCalls[0].ToolUseID != "" {
+			id := m.ToolCalls[0].ToolUseID
+			byID[id] = append(byID[id], i)
+		}
+	}
+	for i, m := range slices.Backward(archived) {
+		if len(m.ToolCalls) == 0 {
+			continue
+		}
+		id := m.ToolCalls[0].ToolUseID
+		positions := byID[id]
+		if len(positions) == 0 {
+			continue
+		}
+		fresh := copies[positions[len(positions)-1]]
+		byID[id] = positions[:len(positions)-1]
+		if !m.ToolPayloadStripped() || m.Role != fresh.Role || !holdsArchived(m, fresh) ||
+			len(m.ToolCalls) != len(fresh.ToolCalls) || !toolCallsCoverStored(fresh.ToolCalls, m.ToolCalls) {
+			continue
+		}
+		if text, _ := db.RedactToolUseRenderings(fresh.Content, fresh.ToolCalls); db.SanitizeUTF8(text) == m.Content {
+			archived[i].Content, archived[i].ContentLength = fresh.Content, fresh.ContentLength
+			archived[i].DialogueText, archived[i].ToolCalls = fresh.DialogueText, fresh.ToolCalls
+		}
+	}
 }
 
 // fillMissingToolResults adds the output of tools that finished after the

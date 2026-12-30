@@ -135,7 +135,12 @@ func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
 		return false
 	}
 	if usageOnly {
-		return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+		return toolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+	}
+	// Compare the display text without discarded arguments, but retain
+	// the original calls for the input, event and length coverage checks.
+	if stored.ToolPayloadStripped() {
+		cur.Content, _ = db.RedactToolUseRenderings(cur.Content, cur.ToolCalls)
 	}
 	storedContent := db.SanitizeUTF8(stored.Content)
 	curContent := db.SanitizeUTF8(cur.Content)
@@ -160,7 +165,7 @@ func openClawMessageCoversStored(cur, stored db.Message, usageOnly bool) bool {
 			return false
 		}
 	}
-	return openClawToolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
+	return toolCallsCoverStored(cur.ToolCalls, stored.ToolCalls)
 }
 
 func openClawUsageCoversStored(cur, stored db.Message) bool {
@@ -196,7 +201,7 @@ func openClawUsageCoversStored(cur, stored db.Message) bool {
 	return true
 }
 
-func openClawToolCallsCoverStored(cur, stored []db.ToolCall) bool {
+func toolCallsCoverStored(cur, stored []db.ToolCall) bool {
 	if len(cur) < len(stored) {
 		return false
 	}

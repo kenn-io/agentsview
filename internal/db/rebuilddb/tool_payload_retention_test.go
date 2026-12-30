@@ -327,3 +327,23 @@ func TestToolPayloadRetentionRenderingBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	check(dest)
 }
+
+func TestToolPayloadRetentionLegacySummary(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	coretest.InsertSession(t, d.DB, "old", "project")
+	for i, text := range []string{"Before\n[Bash: private summary]", "[Glob:  in /example]\nKeep this."} {
+		label := []string{"Bash", "Glob"}[i]
+		path := []string{"", "/example"}[i]
+		coretest.InsertMessages(t, d.DB, db.Message{SessionID: "old", Role: "assistant", Ordinal: i, Content: text, HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: label, Category: label, FilePath: path}}})
+	}
+	dest := testDB(t)
+	dest.SetArchiveContent(config.ArchiveContentTranscripts)
+	_, err := dest.CopyOrphanedDataFrom(t.Context(), d.Path())
+	require.NoError(t, err)
+	got, err := dest.GetAllMessages(t.Context(), "old")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "Before\n[Bash]", got[0].Content)
+	assert.Equal(t, "[Glob:  in /example]\nKeep this.", got[1].Content)
+}
