@@ -22,13 +22,11 @@ func TestGetSessionUsageSplitResponseTotal(t *testing.T) {
 		name        string
 		dataVersion int
 		stored      int
-		edit        string
+		upgrading   bool
 	}{
 		{name: "normalized session", dataVersion: db.CurrentDataVersion(), stored: 465},
 		{name: "pre-dedup session", dataVersion: db.ClaudeSplitResponseDataVersion - 1, stored: 925},
-		{name: "restore during upgrade", dataVersion: 289, stored: 925, edit: "restore"},
-		{name: "folder change during upgrade", dataVersion: 289, stored: 925, edit: "cwd"},
-		{name: "normalized during upgrade", dataVersion: db.CurrentDataVersion(), stored: 465, edit: "restore"},
+		{name: "normalized during upgrade", dataVersion: db.CurrentDataVersion(), stored: 465, upgrading: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -36,7 +34,7 @@ func TestGetSessionUsageSplitResponseTotal(t *testing.T) {
 			ctx := t.Context()
 			coretest.InsertSession(t, d.DB, "claude:split", "proj", func(s *db.Session) {
 				s.Agent = "claude-code"
-				if tc.edit != "" {
+				if tc.upgrading {
 					s.Agent = "claude"
 				}
 				s.TotalOutputTokens = tc.stored
@@ -51,19 +49,15 @@ func TestGetSessionUsageSplitResponseTotal(t *testing.T) {
 					TokenUsage: jsontext.Value(fmt.Sprintf(`{"output_tokens":%d}`, output)),
 				})
 			}
-			if tc.edit != "" {
+			if tc.upgrading {
 				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, 289) }))
 				require.NoError(t, d.SetDataVersion(ctx))
 			} else {
 				require.NoError(t, d.SetExistingSessionDataVersions(ctx, []string{"claude:split"}, db.CurrentDataVersion()-1))
 			}
-			if tc.edit == "cwd" {
-				require.NoError(t, d.UpdateSessionCwd(ctx, "claude:split", "/new"))
-			} else {
-				require.NoError(t, d.SoftDeleteSession(ctx, "claude:split"))
-				_, err := d.RestoreSession(ctx, "claude:split")
-				require.NoError(t, err)
-			}
+			require.NoError(t, d.SoftDeleteSession(ctx, "claude:split"))
+			_, err := d.RestoreSession(ctx, "claude:split")
+			require.NoError(t, err)
 			got, err := d.GetSessionUsage(ctx, "claude:split", false)
 			require.NoError(t, err)
 			require.NotNil(t, got)

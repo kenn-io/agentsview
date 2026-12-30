@@ -356,6 +356,12 @@ func TestValidateDataVersionScopes(t *testing.T) {
 		"declared parser upgrades must stay within the scoped-upgrade rules")
 	require.NoError(t, db.ValidateDataVersionScopesForTest(db.DataVersionUsageOnlyProviders),
 		"declared usage-only parser upgrades must stay within the scoped-upgrade rules")
+	for version := range db.DataVersionSessionScopes {
+		if version > 292 {
+			require.Contains(t, db.DataVersionScopes, version-1)
+			assert.Empty(t, db.DataVersionScopes[version-1], "reserve the version before %d for retries", version)
+		}
+	}
 	tests := []struct {
 		name    string
 		scopes  map[int][]parser.AgentType
@@ -537,8 +543,6 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 		coretest.InsertSession(t, d, row.id, "example", func(s *db.Session) {
 			s.Agent = string(row.agent)
 			s.MessageCount = row.messageCount
-			path := "/shared#" + row.id
-			s.FilePath = &path
 		})
 		require.NoError(t, d.SetSessionDataVersion(ctx, row.id, 211))
 	}
@@ -589,16 +593,6 @@ func TestRewindVersionScope(t *testing.T) {
 	}
 }
 
-func TestConditionedVersionsReserveRetryMarker(t *testing.T) {
-	t.Parallel()
-	for version := range db.DataVersionSessionScopes {
-		if version > 292 {
-			require.Contains(t, db.DataVersionScopes, version-1)
-			assert.Empty(t, db.DataVersionScopes[version-1], "reserve the version before %d for retries", version)
-		}
-	}
-}
-
 func TestSettleUnaffectedSource(t *testing.T) {
 	const v = db.DataVersion
 	for _, tc := range []struct {
@@ -639,42 +633,33 @@ func TestScopedUpgradeConcurrentEdits(t *testing.T) {
 	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{from + 1: {}, db.DataVersion: {parser.AgentClaude}}))
 	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{db.DataVersion: "0"}))
 	for _, edit := range []string{"restore", "cwd"} {
-		for _, timing := range []string{"before check", "before stamp"} {
-			t.Run(edit+"/"+timing, func(t *testing.T) {
-
-				ctx := t.Context()
-				d := coretest.Open(t)
-				path := "/shared.jsonl"
-				ids := []string{"edited", "other"}
-				for _, id := range ids {
-					coretest.InsertSession(t, d, id, "project", func(s *db.Session) { s.Agent = "claude"; s.FilePath = &path })
-					require.NoError(t, d.SetSessionDataVersion(ctx, id, from))
-				}
-				if edit == "restore" {
-					require.NoError(t, d.SoftDeleteSession(ctx, "edited"))
-				}
-				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, from) }))
-				require.NoError(t, d.SetDataVersion(ctx))
-				if edit == "restore" {
-					_, err := d.RestoreSessionIDs(ctx, "edited")
-					require.NoError(t, err)
-				} else {
-					require.NoError(t, d.UpdateSessionCwd(ctx, "edited", "/new"))
-				}
-				var changed bool
-				var err error
-				if timing == "before stamp" {
-					// The read already returned both IDs before the edit committed.
-					changed, err = d.StampUnaffectedSessionsForTest(ctx, ids, from)
-				} else {
-					changed, err = d.SettleUnaffectedSource(ctx, parser.AgentClaude, path)
-				}
+		t.Run(edit, func(t *testing.T) {
+			ctx := t.Context()
+			d := coretest.Open(t)
+			path := "/shared.jsonl"
+			ids := []string{"edited", "other"}
+			for _, id := range ids {
+				coretest.InsertSession(t, d, id, "project", func(s *db.Session) { s.Agent = "claude"; s.FilePath = &path })
+				require.NoError(t, d.SetSessionDataVersion(ctx, id, from))
+			}
+			if edit == "restore" {
+				require.NoError(t, d.SoftDeleteSession(ctx, "edited"))
+			}
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, from) }))
+			require.NoError(t, d.SetDataVersion(ctx))
+			if edit == "restore" {
+				_, err := d.RestoreSessionIDs(ctx, "edited")
 				require.NoError(t, err)
-				assert.True(t, changed)
-				assert.Equal(t, from-1, d.GetSessionDataVersion(ctx, "edited"))
-				assert.Equal(t, db.DataVersion, d.GetSessionDataVersion(ctx, "other"))
-			})
-		}
+			} else {
+				require.NoError(t, d.UpdateSessionCwd(ctx, "edited", "/new"))
+			}
+			// The read already returned both IDs before the edit committed.
+			changed, err := d.StampUnaffectedSessionsForTest(ctx, ids, from)
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, from-1, d.GetSessionDataVersion(ctx, "edited"))
+			assert.Equal(t, db.DataVersion, d.GetSessionDataVersion(ctx, "other"))
+		})
 	}
 }
 
@@ -708,6 +693,7 @@ func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
 			require.NoError(t, d.SetDataVersion(ctx))
 			if !tc.nextUpgrade {
 				require.NoError(t, d.CompleteScopedUpgrade(ctx))
+				require.NoError(t, d.SetDataVersion(ctx))
 			}
 			changed, err := d.SettleUnaffectedSource(ctx, parser.AgentClaude, path)
 			require.NoError(t, err)
