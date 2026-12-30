@@ -144,7 +144,7 @@ describe("HourOfWeekHeatmap", () => {
   // At the 480px fallback width: 29px of row labels, then 24 columns; 24px of
   // even hour labels, seven 24px rows, then 24px of odd hour labels.
   const at = (row: number, hour: number) => ({
-    clientX: hour < 0 ? 10 : 29 + (hour + 0.5) * ((480 - 29 - 4) / 24),
+    clientX: hour === -1 ? 10 : 29 + (hour + 0.5) * ((480 - 29 - 4) / 24),
     clientY: 24 + (row + 0.5) * 24,
   });
 
@@ -217,10 +217,20 @@ describe("HourOfWeekHeatmap", () => {
     await tick();
     stubFetches();
 
-    // Tuesday, then the odd label nearest to column 8.6.
+    // Tuesday, then the odd label below columns 8 and 9.
     await drag([2, -1], [2, -1]);
-    await drag([7, 8.6], [7, 8.6]);
+    await drag([7, 7.6], [7, 7.6]);
     expect(selected()).toEqual([24 + 9]);
+
+    // Small movements on the outermost labels still pick one hour.
+    for (const [row, from, to, hour] of [
+      [7, -0.4, 0.4, 1],
+      [-1, 22.6, 23.4, 22],
+    ] as const) {
+      analytics.selectedWeekHours = new Set([...Array(24).keys()]);
+      await drag([row, from], [row, to]);
+      expect(selected()).toEqual([hour]);
+    }
 
     // An hour label replaces a single hour; a day label then crosses it.
     await drag([-1, 10.9], [-1, 10.9]);

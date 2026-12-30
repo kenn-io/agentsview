@@ -153,13 +153,12 @@
     commitDraft();
   }
 
-  // Even hours are labeled above the grid and odd hours below it, so each label
-  // is two columns wide. A press picks the nearest label. Once a drag leaves
-  // that label, it follows the columns.
+  // Even hours are labeled above the grid and odd hours below it, so every
+  // label gets a pair of columns. Once a drag leaves the pressed label's pair,
+  // it follows single columns.
   function labelHour(column: number, below: boolean): number {
-    const first = below ? 1 : 0;
-    const nearest = Math.round((column - 0.5 - first) / 2) * 2 + first;
-    return Math.min(22 + first, Math.max(first, nearest));
+    const pair = Math.min(11, Math.max(0, Math.floor(column / 2)));
+    return pair * 2 + (below ? 1 : 0);
   }
 
   function locate(event: PointerEvent): { zone: Zone | null; point: GridPoint } {
@@ -174,7 +173,7 @@
     const point = { row: clamp(y / ROW_STEP, 6), hour: clamp(x / cellStep, 23) };
     const pressed = draft?.zone === "hour" ? draft.from.hour : null;
     if (pressed !== null) {
-      if (Math.abs(x / cellStep - 0.5 - pressed) <= 1) point.hour = pressed;
+      if (labelHour(x / cellStep, pressed % 2 === 1) === pressed) point.hour = pressed;
     } else if (zone === "hour" && !draft) {
       point.hour = labelHour(x / cellStep, y >= 0);
     }
@@ -424,7 +423,11 @@
 
   /* Vertical touch swipes still scroll the page. */
   .how-chart {
-    width: 100%;
+    /* 321px gives each pair of columns 24px. A narrower card lends its 12px
+       side padding. */
+    --chart-width: max(100%, min(321px, 100% + 24px));
+    width: var(--chart-width);
+    margin-inline: calc((100% - var(--chart-width)) / 2);
     min-width: 0;
     touch-action: pan-y;
     user-select: none;
