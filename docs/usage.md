@@ -1508,6 +1508,9 @@ file and reuses it for future publishes.
     Secret gists are unlisted, not access-controlled: they don't appear in your
     public gist list or in search, but anyone who has the URL can read them.
 
+The dialog stays open while a request runs, so you see the result. If there is no
+answer after 35 seconds, you can close it.
+
 After publishing, the modal displays two URLs:
 
 - **View URL.** Rendered view of the gist.

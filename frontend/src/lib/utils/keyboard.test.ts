@@ -217,6 +217,21 @@ describe("registerShortcuts", () => {
       expect(ui.activeModal).toBe("commandPalette");
     });
 
+    it("leaves a running publish request on screen", () => {
+      ui.activeModal = "publish";
+      ui.publishPending = true;
+      try {
+        for (const init of [{ metaKey: true }, { ctrlKey: true }]) {
+          expect(fireCancelableKey("k", init).defaultPrevented).toBe(true);
+          expect(ui.activeModal).toBe("publish");
+        }
+      } finally {
+        ui.publishPending = false;
+      }
+      fireKey("k", { metaKey: true });
+      expect(ui.activeModal).toBe("commandPalette");
+    });
+
     it("should work with Ctrl+K", () => {
       fireKey("k", { ctrlKey: true });
       expect(ui.activeModal).toBe("commandPalette");

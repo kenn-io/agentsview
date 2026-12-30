@@ -306,6 +306,9 @@ class UIStore {
   }
   /** Whether the next gist publish should be secret instead of public. */
   publishSecret: boolean = $state(false);
+  /** A publish request can still answer; closing its dialog would hide the
+   * link or error. */
+  publishPending: boolean = $state(false);
   publishTarget: PublishTarget = $state(null);
   selectedOrdinal: number | null = $state(null);
   linkedMessage: { sessionId: string; ordinal: number } | null = $state(null);
