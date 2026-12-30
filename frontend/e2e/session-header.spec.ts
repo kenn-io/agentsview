@@ -989,10 +989,13 @@ test.describe("Escape in the session actions", () => {
     await header.getByRole("button", { name: "Rename" }).click();
     await input.fill("Unsaved name");
     await input.press("Enter");
-    await expect(input).toHaveAttribute("readonly", "");
-    await escapePalette();
-
-    failSave();
+    try {
+      await expect(input).toHaveAttribute("readonly", "");
+      await escapePalette();
+    } finally {
+      // The cleanup waits for the held request, also after a failure here.
+      failSave();
+    }
     await expect(header.getByRole("alert")).toHaveText("Synthetic rename failure");
     await escapePalette();
   });
