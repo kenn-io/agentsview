@@ -25,6 +25,7 @@ func TestCheckDeploymentSessionAccess(t *testing.T) {
 	}
 	const claude, readme, memory = "agents/claude", "agents/claude/README.md", "agents/claude/a/memory/MEMORY.md"
 	const one, two = "agents/claude/a/one.jsonl", "agents/claude/b/two.jsonl"
+	const cline = "cline/data/sessions/1700000000000_abc/1700000000000_abc"
 	claudeEnv := map[string]string{"CLAUDE_PROJECTS_DIR": claude}
 	for _, tc := range []struct {
 		name    string
@@ -49,9 +50,11 @@ func TestCheckDeploymentSessionAccess(t *testing.T) {
 		{name: "default directory", files: []string{".claude/projects/a/one.jsonl"}, denied: []string{".claude/projects/a"}, wantErr: "claude sessions in .claude/projects"},
 		{name: "database denied", env: map[string]string{"OPENCODE_DIR": "opencode"}, files: []string{"opencode/opencode.db"}, denied: []string{"opencode/opencode.db"}, wantErr: "opencode sessions in opencode"},
 		{name: "unlistable database directory", env: map[string]string{"OPENCODE_DIR": "opencode"}, files: []string{"opencode/opencode.db"}, denied: []string{"opencode"}, wantErr: "opencode sessions in opencode"},
+		{name: "agent hides locked sessions", env: map[string]string{"CLINE_DIR": "cline"}, files: []string{cline + ".json"}, denied: []string{filepath.Dir(cline)}, wantErr: "cline sessions in cline"},
+		{name: "agent stops at a locked project", env: map[string]string{"CURSOR_PROJECTS_DIR": "cursor"}, files: []string{"cursor/a/agent-transcripts/1.jsonl", "cursor/b/agent-transcripts/2.jsonl"}, denied: []string{"cursor/a"}},
 		// Docker sets HOME=/ for a user without a passwd entry, which makes the
 		// image's parent directory for mounts, /agents, a default directory.
-		{name: "another agent's default holds the mounts", env: claudeEnv, files: []string{one, two}, denied: []string{one}},
+		{name: "another agent's default holds the mounts", env: claudeEnv, files: []string{one, two}, denied: []string{claude + "/a"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateDeploymentEnv(t)
