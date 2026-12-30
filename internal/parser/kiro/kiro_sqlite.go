@@ -538,7 +538,8 @@ func kiroToolResult(id string, result gjson.Result) parser.ParsedToolResult {
 		} else if value.Exists() {
 			stdout, stderr := value.Get("stdout"), value.Get("stderr")
 			if exit := value.Get("exit_status"); exit.Exists() && stdout.Type == gjson.String && stderr.Type == gjson.String {
-				// SQLite holds the code, JSONL a phrase such as "exit status: 1".
+				// SQLite holds the code. JSONL holds Rust's text for it, such as
+				// "exit status: 1", or "exit code: 1" on Windows.
 				code := exit.String()
 				shellFailed = shellFailed || code[strings.LastIndexByte(code, ' ')+1:] != "0"
 				output := stdout.Str
@@ -557,15 +558,12 @@ func kiroToolResult(id string, result gjson.Result) parser.ParsedToolResult {
 		ToolUseID: id, Source: "tool_result",
 		ContentText: output, ContentLength: len(output),
 	}
-	switch result.Get("status").Str {
-	case "Success", "success":
-		tr.Status = "completed"
-	case "Error", "error":
-		tr.Status = "errored"
-	}
 	// Kiro calls a command that ran a success, whatever its exit status.
-	if shellFailed {
+	switch status := result.Get("status").Str; {
+	case shellFailed, status == "Error", status == "error":
 		tr.Status = "errored"
+	case status == "Success", status == "success":
+		tr.Status = "completed"
 	}
 	return tr
 }

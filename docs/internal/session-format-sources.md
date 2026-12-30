@@ -6252,16 +6252,13 @@ schemas keep their existing ordering behavior.
   Agentsview uses as the session name; the SQLite generation carries none. The
   first message falls back to the title only when there is no user message.
 
-    A legacy JSONL `toolResult` with `status: "error"` is stored as `errored`, and
-    so is one whose `exit_status` is not `exit status: 0`. Kiro writes
-    `status: "success"` for a command that ran and failed: checked 2026-12-30 in
-    the 28 `transcript.jsonl` recordings of the pinned Irrlicht commit, where
-    every result had `status: "success"` and
-    [the one for `false`](https://github.com/ingo-eichhorst/Irrlicht/tree/12375a273a289c131a45b4fd3eb1ad6483b4e9d4/replaydata/agents/kiro-cli/scenarios/2-4_self-correction-iteration/recordings)
-    had `exit status: 1`. The recordings hold no `error` status; that value
-    follows Amazon Q Developer CLI's `Success` and `Error`. One reader handles
-    these results and the SQLite ones. Data version 294 reparses Kiro sources in
-    place.
+    A legacy JSONL `toolResult` is stored as `errored` when its `status` is
+    `error` or its command exited with a code other than 0. Kiro writes
+    `status: "success"` for a command that ran and failed, such as
+    [`false`](https://github.com/ingo-eichhorst/Irrlicht/tree/12375a273a289c131a45b4fd3eb1ad6483b4e9d4/replaydata/agents/kiro-cli/scenarios/2-4_self-correction-iteration/recordings)
+    (checked 2026-12-30 in the 28 recordings of the pinned Irrlicht commit).
+    They hold no `error`; that value follows Amazon Q Developer CLI's `Error`.
+    Data version 294 reparses Kiro sources in place.
 
     Each sub-executions file is its own source; only regular `<id>.jsonl` files
     directly inside `sub-executions` count. A `subSessionId` shaped like a
@@ -6688,9 +6685,9 @@ schemas keep their existing ordering behavior.
   identities. Hosted groups and public base aliases include the capture source;
   fork groups also include the parsed member ID because forks share their
   parent chat's `SourceSessionID`. Original parser IDs remain available for
-  source-owned links. A tool call with text in `tool_error` is stored as
-  `errored`. The pinned analyzer does not read that column, so this follows
-  the column name and
+  source-owned links. A tool call without a `tool_result` whose `tool_error`
+  has text is stored as `errored`. The pinned analyzer does not read that
+  column, so this follows the column name and
   [agentsview#4856](https://github.com/kenn-io/agentsview/issues/4856), not a
   producer source. Data version 294 reparses Piebald sources in place.
 

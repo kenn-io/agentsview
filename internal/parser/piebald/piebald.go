@@ -682,9 +682,11 @@ func loadPiebaldToolCall(
 	if t.subAgentChatID.Valid {
 		call.SubagentSessionID = fmt.Sprintf("piebald:%d", t.subAgentChatID.Int64)
 	}
-	resultText := t.toolResult.String
-	if resultText == "" {
-		resultText = t.toolError.String
+	resultText, source, status := "", "", ""
+	if t.toolResult.Valid {
+		resultText = t.toolResult.String
+	} else if t.toolError.String != "" {
+		resultText, source, status = t.toolError.String, "tool_result", "errored"
 	}
 	if resultText == "" && t.toolState != "" && t.toolState != "completed" {
 		resultText = "[" + t.toolState + "]"
@@ -692,15 +694,13 @@ func loadPiebaldToolCall(
 	if resultText == "" {
 		return call, parser.ParsedToolResult{}, nil
 	}
-	result := parser.ParsedToolResult{
+	return call, parser.ParsedToolResult{
 		ToolUseID:     t.providerToolUseID,
+		Source:        source,
+		Status:        status,
 		ContentLength: len(resultText),
 		ContentRaw:    stringutil.QuoteJSON(resultText),
-	}
-	if t.toolError.String != "" {
-		result.Source, result.Status = "tool_result", "errored"
-	}
-	return call, result, nil
+	}, nil
 }
 
 func applyPiebaldTokenUsage(msg *parser.ParsedMessage, mr piebaldMessageRow) {
