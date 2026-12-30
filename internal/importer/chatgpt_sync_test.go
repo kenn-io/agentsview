@@ -83,9 +83,18 @@ func TestChatGPTRecoverToolRequests(t *testing.T) {
 	}
 }
 
-// The transcripts policy drops tool inputs, so an archived request stays as text.
 func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
 	t.Parallel()
+	checkChatGPTArchivedRequest(t, config.ArchiveContentTranscripts, 0)
+}
+
+func TestChatGPTToolPayloadRetentionKeepsArchivedRequest(t *testing.T) {
+	t.Parallel()
+	checkChatGPTArchivedRequest(t, config.ArchiveContentFull, 30)
+}
+
+func checkChatGPTArchivedRequest(t *testing.T, policy config.ArchiveContent, days int) {
+	t.Helper()
 	const id = "chatgpt:" + chatGPTSyncID
 	for _, tc := range []struct {
 		name, recipient, input string
@@ -117,7 +126,8 @@ func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
 				t.Parallel()
 				f := newChatGPTReplaceFixture(t, conv(tc.archivedCall))
-				f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+				f.d.SetArchiveContent(policy)
+				f.d.ToolPayloadRetentionDays = days
 				before, err := f.d.GetAllMessages(t.Context(), id)
 				require.NoError(t, err)
 				require.Len(t, before, 2)

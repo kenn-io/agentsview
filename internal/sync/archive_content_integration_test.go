@@ -700,7 +700,7 @@ func TestToolPayloadRetentionResync(t *testing.T) {
 		messages, err := database.GetAllMessages(ctx, id)
 		require.NoError(t, err)
 		assert.Contains(t, joinedContent(messages), "the build tool is missing")
-		assert.NotContains(t, joinedContent(messages), "make test")
+		assert.Equal(t, joinedContent(before), joinedContent(messages))
 		calls := toolCallsOf(messages)
 		require.Len(t, calls, 1)
 		assert.Empty(t, calls[0].InputJSON)

@@ -67,7 +67,7 @@ func (w *Writer) RecomputeSignalsFromDBWithHook(
 			)
 		}
 		// Honor an explicit archive restriction immediately. Age alone
-		// must not shift offsets before the sweep changes the stored text.
+		// must not hide findings in tool results still in the archive.
 		projectedSession, msgs := db.ProjectSessionForStoragePolicy(*sess, msgs, w.DB.ArchiveContent())
 		update, findings := ComputeSignalsAndSecrets(projectedSession, msgs)
 		heapBytes := recomputeHeapBytes(msgs, findings)

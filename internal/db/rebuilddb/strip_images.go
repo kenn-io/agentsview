@@ -273,11 +273,6 @@ func rewriteImagesTx(ctx context.Context, tx *sql.Tx, sessionID string, project 
 		}
 	}
 	for _, update := range prompts {
-		// Removing an image can shift later byte offsets in the prompt.
-		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET rendering_start = NULL, rendering_end = NULL
-			WHERE message_id = ? AND rendering_end > 0`, update.id); err != nil {
-			return false, err
-		}
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ?, dialogue_text = ? WHERE id = ?`, update.message.Content, update.message.ContentLength, update.message.DialogueText, update.id); err != nil {
 			return false, err
 		}
@@ -307,19 +302,17 @@ func rewriteImagesTx(ctx context.Context, tx *sql.Tx, sessionID string, project 
 		}
 	}
 	if len(prompts) > 0 {
-		if err := refreshStoredConversation(ctx, tx, sessionID); err != nil {
+		active, err := db.ConversationExportActiveTx(db.ContextTransaction{Ctx: ctx, Tx: tx})
+		if err != nil {
 			return false, err
+		}
+		if active {
+			if err := db.RefreshConversationMessagesFromArchiveTx(ctx, tx, "session_id = ?", sessionID); err != nil {
+				return false, err
+			}
 		}
 	}
 	return true, nil
-}
-
-func refreshStoredConversation(ctx context.Context, tx *sql.Tx, sessionID string) error {
-	active, err := db.ConversationExportActiveTx(db.ContextTransaction{Ctx: ctx, Tx: tx})
-	if err != nil || !active {
-		return err
-	}
-	return db.RefreshConversationMessagesFromArchiveTx(ctx, tx, "session_id = ?", sessionID)
 }
 
 // Publish all consequences of a tool content change with the content itself.

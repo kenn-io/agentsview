@@ -2806,7 +2806,7 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 	}
 	toolCallCols = append(toolCallCols, "call_index")
 	toolCallSelect = append(toolCallSelect, callIndex)
-	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches", "rendering_start", "rendering_end"} {
+	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches", "payload_stripped"} {
 		toolCallCols = append(toolCallCols, column)
 		if db.OldDBHasColumn(ctx, tx, "tool_calls", column) {
 			toolCallSelect = append(toolCallSelect, "otc."+column)

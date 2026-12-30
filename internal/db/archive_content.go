@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -130,22 +129,11 @@ func (db *DB) sessionAndMessagesForStorage(
 	)
 }
 
-// ToolPayloadStripped reports whether a stored message has a cleared
-// rendering or an empty standalone tool output.
+// ToolPayloadStripped distinguishes discarded payloads from edits during later syncs.
 func (m Message) ToolPayloadStripped() bool {
 	return (m.Content == "" && isToolOutputRow(m)) || slices.ContainsFunc(m.ToolCalls, func(call ToolCall) bool {
-		return call.span.end.Valid && call.span.end.V == 0
+		return call.payloadStripped
 	})
-}
-
-// HistoryComparisonPolicy limits comparison keys to the evidence still
-// available in the archive. Expiry can outlive the setting that applied it.
-// Keep the original source messages for ingestion and attribution.
-func HistoryComparisonPolicy(policy config.ArchiveContent, archived []Message) config.ArchiveContent {
-	if !policy.OmitsToolContent() && slices.ContainsFunc(archived, Message.ToolPayloadStripped) {
-		return config.ArchiveContentTranscripts
-	}
-	return policy
 }
 
 // ProjectSessionForStoragePolicy applies an explicit storage policy without a
@@ -288,12 +276,35 @@ func ToolPayloadExpired(timestamp string, cutoff time.Time) bool {
 	return ok && isPlausibleTime(t) && t.Before(cutoff)
 }
 
-// ProjectToolPayloads applies the transcript projection to expired messages only.
+// ProjectToolPayloads clears structured inputs and results without rewriting conversation text.
 func (db *DB) ProjectToolPayloads(messages []Message, cutoff time.Time) []Message {
 	if cutoff.IsZero() || db.ArchiveContent().OmitsToolContent() {
 		return messages
 	}
-	return projectToolPayloads(messages, cutoff)
+	var stored []Message
+	for i, m := range messages {
+		output := m.Role == "tool" || m.SourceSubtype == parser.SourceSubtypeToolResult
+		if !output && len(m.ToolCalls) == 0 && len(m.ToolResults) == 0 {
+			continue
+		}
+		if !ToolPayloadExpired(m.Timestamp, cutoff) {
+			continue
+		}
+		if stored == nil {
+			stored = slices.Clone(messages)
+		}
+		if output {
+			stored[i].Content = ""
+			stored[i].DialogueText = nil
+			stored[i].ContentLength = 0
+		}
+		stored[i].ToolResults = nil
+		stored[i].ToolCalls = strippedToolCalls(m.ToolCalls)
+	}
+	if stored == nil {
+		return messages
+	}
+	return stored
 }
 
 // transcriptMessages keeps every message row and tool call while dropping
@@ -304,35 +315,11 @@ func (db *DB) ProjectToolPayloads(messages []Message, cutoff time.Time) []Messag
 // Providers such as Devin and Omnigent emit tool output as standalone
 // tool-role messages, so those rows lose their text as well.
 func transcriptMessages(messages []Message) []Message {
-	return projectToolPayloads(messages, time.Time{})
-}
-
-func setRedactedContent(m *Message, content string) {
-	if content == m.Content {
-		return
+	if messages == nil {
+		return nil
 	}
-	// A parser's length may count separate reasoning or exclude wrappers.
-	// Only infer it from the displayed text when no length was supplied.
-	m.ContentLength = cmp.Or(m.ContentLength, len(m.Content))
-	SubtractRemovedBytes(&m.ContentLength, len(m.Content)-len(content))
-	m.Content = content
-}
-
-// A zero cutoff here means the transcripts policy applies to every message.
-func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
-	var stored []Message
-	for i, m := range messages {
-		if !cutoff.IsZero() {
-			if len(m.ToolCalls) == 0 && len(m.ToolResults) == 0 && !isToolOutputRow(m) {
-				continue
-			}
-			if !ToolPayloadExpired(m.Timestamp, cutoff) {
-				continue
-			}
-		}
-		if stored == nil {
-			stored = slices.Clone(messages)
-		}
+	stored := slices.Clone(messages)
+	for i := range stored {
 		if isToolOutputRow(stored[i]) {
 			stored[i].Content = ""
 			stored[i].DialogueText = nil
@@ -342,54 +329,46 @@ func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 		if len(stored[i].ToolCalls) == 0 {
 			continue
 		}
-		if redacted, changed := RedactToolUseRenderings(
+		if redacted, changed := redactToolUseRenderings(
 			stored[i].Content, stored[i].ToolCalls,
 		); changed {
-			setRedactedContent(&stored[i], redacted)
+			stored[i].Content = redacted
+			stored[i].ContentLength = len(redacted)
 		}
 		if stored[i].DialogueText != nil {
-			if redacted, changed := RedactToolUseRenderings(
+			if redacted, changed := redactToolUseRenderings(
 				*stored[i].DialogueText, stored[i].ToolCalls,
 			); changed {
 				stored[i].DialogueText = &redacted
 			}
 		}
-		calls := slices.Clone(stored[i].ToolCalls)
-		for j := range calls {
-			calls[j].Rendering = ""
-			calls[j].span = knownToolRendering(0, 0)
-			if !cutoff.IsZero() {
-				calls[j].ResultContentLength = ResolveResultContentLength(calls[j].ResultContent, calls[j].ResultContentLength)
-			}
-			calls[j].InputJSON = ""
-			calls[j].ResultContent = ""
-			if len(calls[j].ResultEvents) == 0 {
-				continue
-			}
-			events := slices.Clone(calls[j].ResultEvents)
-			for k := range events {
-				if !cutoff.IsZero() {
-					// Only the parser knows raw identity. Archived events may
-					// already have sanitized or missing content.
-					events[k].ContentLength = ResolveResultContentLength(events[k].Content, events[k].ContentLength)
-				}
-				events[k].Content = ""
-			}
-			calls[j].ResultEvents = events
-		}
-		stored[i].ToolCalls = calls
-	}
-	if stored == nil {
-		return messages
+		stored[i].ToolCalls = strippedToolCalls(stored[i].ToolCalls)
 	}
 	return stored
 }
 
-// RedactToolUseRenderings rewrites the tool call summaries that parsers
+func strippedToolCalls(calls []ToolCall) []ToolCall {
+	calls = slices.Clone(calls)
+	for i := range calls {
+		call := &calls[i]
+		call.ResultContentLength = ResolveResultContentLength(call.ResultContent, call.ResultContentLength)
+		call.InputJSON, call.ResultContent, call.Rendering = "", "", ""
+		call.payloadStripped = true
+		call.ResultEvents = slices.Clone(call.ResultEvents)
+		for j := range call.ResultEvents {
+			event := &call.ResultEvents[j]
+			event.ContentLength = ResolveResultContentLength(event.Content, event.ContentLength)
+			event.Content = ""
+		}
+	}
+	return calls
+}
+
+// redactToolUseRenderings rewrites the tool call summaries that parsers
 // inline into assistant text so they keep the tool label and target path but
 // lose every other argument. Only exact renderings are replaced; the rest of
 // the message stays as written.
-func RedactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
+func redactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 	var pairs []parser.ToolUseRenderingPair
 	for _, call := range calls {
 		full, redacted := ToolUseRenderingToReplace(content, call)
@@ -418,8 +397,8 @@ func RedactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
 }
 
 // ToolUseRenderingToReplace finds the text a parser inlined for call inside
-// content. Parsed and stored calls can supply the exact text. Legacy rows
-// may only have the name and input, so every renderer's output is tried.
+// content. A freshly parsed call carries the exact text; a copied row only
+// has the call's name and input, so every renderer's output is tried.
 func ToolUseRenderingToReplace(content string, call ToolCall) (string, string) {
 	if call.Rendering != "" && strings.Contains(content, call.Rendering) {
 		return call.Rendering, parser.RedactToolUseRendering(
@@ -817,6 +796,25 @@ func dropCopiedToolContentTx(
 		label string
 		sql   string
 	}{
+		{"tool payloads", `
+			UPDATE tool_calls SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL, payload_stripped = 1, input_json = NULL, result_content = NULL
+			WHERE session_id` + inCopied},
+		{"tool result coordinates", `DELETE FROM tool_call_occurrence_agent_state WHERE session_id` + inCopied},
+		{"tool result events", `
+			UPDATE tool_result_events SET content = ''
+			WHERE session_id` + inCopied},
+		{"tool-role message text", `
+			UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
+			WHERE (role = 'tool' OR source_subtype = '` +
+			parser.SourceSubtypeToolResult + `')
+			  AND session_id` + inCopied},
+		// RooCode and Kilo Legacy stored unpaired tool output as system-flagged
+		// user or system rows.
+		{"unmarked RooCode and Kilo Legacy tool output", `
+			UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
+			WHERE is_system = 1 AND session_id` +
+			inUnmarked(`'`+string(parser.AgentRooCode)+`', '`+
+				string(parser.AgentKiloLegacy)+`'`)},
 		// Zencoder stored system blocks embedded in tool results as
 		// system-flagged user rows, just like ordinary system notices.
 		{"unmarked Zencoder tool output", `
@@ -832,8 +830,8 @@ func dropCopiedToolContentTx(
 			inUnmarked(`'`+string(parser.AgentCodex)+`', '`+
 				string(parser.AgentTraeX)+`', '`+
 				string(parser.AgentAugureCode)+`'`)},
-		// Older gptme output and ordinary replies can both lack a model.
-		// Only transcript-only copies use this broader fallback.
+		// gptme stored tool output as assistant rows without a model, while
+		// model replies carry the model name.
 		{"unmarked gptme tool output", `
 			UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
 			WHERE role = 'assistant' AND model = '' AND session_id` +
@@ -852,7 +850,9 @@ func dropCopiedToolContentTx(
 			WHERE role = 'assistant' AND session_id` +
 			inUnmarked(`'`+string(parser.AgentAider)+`'`)},
 	}
-	if err := dropStoredToolContentTx(ctx, tx, "session_id"+inCopied, time.Time{}); err != nil {
+	// Tool call summaries inside assistant text need the copied inputs to
+	// regenerate, so they are rewritten before the inputs are dropped.
+	if err := redactCopiedToolUseRenderingsTx(ctx, tx, tempIDsTable); err != nil {
 		return err
 	}
 	for _, statement := range statements {
@@ -975,7 +975,7 @@ func compactCopiedSessionsForUsageTx(
 			SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL,
 			    tool_name = CASE WHEN COALESCE(subagent_session_id, '') != '' OR category = 'Task' OR tool_name LIKE '%subagent%' THEN 'subagent' ELSE '' END,
 			    category = CASE WHEN COALESCE(subagent_session_id, '') != '' OR category = 'Task' OR tool_name LIKE '%subagent%' THEN 'Task' ELSE '' END,
-			    input_json = NULL, skill_name = NULL, rendering_start = 0, rendering_end = 0,
+			    input_json = NULL, skill_name = NULL,
 			    result_content_length = NULL, result_content = NULL,
 			    file_path = NULL
 			WHERE session_id` + inCopied},
@@ -1051,24 +1051,22 @@ func ScanStrings(rows *sql.Rows) ([]string, error) {
 	return values, rows.Err()
 }
 
-func redactStoredToolUseRenderingsTx(
-	ctx context.Context, tx *sql.Tx, where string, args ...any,
+func redactCopiedToolUseRenderingsTx(
+	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT m.id, s.agent, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
-		       COALESCE(tc.input_json, ''), COALESCE(tc.file_path, ''), tc.rendering_start, tc.rendering_end
+		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
+		       COALESCE(tc.input_json, '')
 		  FROM messages m
-		  JOIN sessions s ON s.id = m.session_id
 		  JOIN tool_calls tc ON tc.message_id = m.id
-		 WHERE `+where+`
-		 ORDER BY m.id, tc.call_index`, args...)
+		 WHERE m.session_id IN (SELECT id FROM `+tempIDsTable+`)
+		 ORDER BY m.id, tc.call_index`)
 	if err != nil {
 		return fmt.Errorf("listing copied tool renderings: %w", err)
 	}
 	defer rows.Close()
 	type pending struct {
 		id       int64
-		agent    parser.AgentType
 		content  string
 		thinking string
 		dialogue sql.NullString
@@ -1079,21 +1077,19 @@ func redactStoredToolUseRenderingsTx(
 	var entries []pending
 	for rows.Next() {
 		var id int64
-		var agent parser.AgentType
 		var content, thinking string
 		var dialogue sql.NullString
 		var call ToolCall
 		if err := rows.Scan(
-			&id, &agent, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON, &call.FilePath, &call.span.start, &call.span.end,
+			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON,
 		); err != nil {
 			rows.Close()
 			return fmt.Errorf("scanning copied tool rendering: %w", err)
 		}
 		if len(entries) == 0 || entries[len(entries)-1].id != id {
-			entries = append(entries, pending{id: id, agent: agent, content: content, thinking: thinking, dialogue: dialogue})
+			entries = append(entries, pending{id: id, content: content, thinking: thinking, dialogue: dialogue})
 		}
 		last := &entries[len(entries)-1]
-		call.Rendering = call.span.text(last.content)
 		last.calls = append(last.calls, call)
 	}
 	if err := rows.Err(); err != nil {
@@ -1102,11 +1098,12 @@ func redactStoredToolUseRenderingsTx(
 	}
 	rows.Close()
 	for _, entry := range entries {
+		content := redactCopiedUnrecoverableToolRenderings(entry.content, entry.calls)
+		redacted, _ := redactToolUseRenderings(content, entry.calls)
 		dialogue := entry.dialogue
-		content, text := redactCopiedToolSummaries(entry.content, dialogue.String, entry.calls, entry.agent)
-		redacted, _ := RedactToolUseRenderings(content, entry.calls)
 		if dialogue.Valid {
-			dialogue.String, _ = RedactToolUseRenderings(text, entry.calls)
+			dialogue.String = redactCopiedUnrecoverableToolRenderings(dialogue.String, entry.calls)
+			dialogue.String, _ = redactToolUseRenderings(dialogue.String, entry.calls)
 		}
 		if redacted == entry.content && dialogue == entry.dialogue {
 			continue
@@ -1128,82 +1125,28 @@ func redactStoredToolUseRenderingsTx(
 	return nil
 }
 
-func redactCopiedToolSummaries(content, dialogue string, calls []ToolCall, agent parser.AgentType) (string, string) {
-	// ExtractTextContentWith joins Claude blocks with newlines and records
-	// text blocks separately. A distinct dialogue projection identifies
-	// quoted labels even at the start of a line. The exact replacement
-	// pass still removes quoted commands from both fields.
-	var prose []string
-	if agent == parser.AgentClaude || agent == parser.AgentOpenClaude ||
-		agent == parser.AgentCowork || agent == parser.AgentClaudeAI {
-		prose = []string{}
-		if dialogue != "" && dialogue != content {
-			prose = strings.Split(dialogue, "\n")
-		}
-	}
-	clean := redactCopiedUnrecoverableToolRenderings(content, calls, agent, prose)
-	if dialogue == content {
-		return clean, clean
-	}
-	if prose == nil && dialogue != "" {
-		dialogue = redactCopiedUnrecoverableToolRenderings(dialogue, calls, agent, nil)
-	}
-	return clean, dialogue
-}
-
-// Legacy rows and imported sessions lack exact rendering boundaries.
-// Some providers store event summaries outside the arguments.
+// Copied rows lack exact rendering boundaries. Event summaries (for example
+// Codex and OpenHands) are not part of input_json and cannot be regenerated.
 // Keep exact renderings on the normal replacement path; for an unrecognized
-// rendering, retain the label and any subsequent classified dialogue.
-func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType, prose []string) string {
+// rendering, retain preceding prose and the tool label, discarding the tail
+// because arguments and subsequent prose cannot be separated reliably.
+func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) string {
 	type knownRendering struct {
 		full     string
 		complete bool
-		question bool
-	}
-	if !slices.ContainsFunc(calls, func(c ToolCall) bool { return c.Rendering == "" }) {
-		return content
 	}
 	var known []knownRendering
-	// Codex can follow even a path-only header with an argument preview.
-	headerComplete := !parser.IsCodexFormatAgent(agent)
 	labels := make(map[string]bool)
 	for _, call := range calls {
-		if call.Rendering != "" {
-			known = append(known, knownRendering{full: call.Rendering, complete: true})
-			continue
-		}
 		if call.Category == "Read" {
-			known = append(known, knownRendering{full: "[Read: ]", complete: headerComplete})
-		}
-		// Legacy transcript copies have no input. Recognize only the
-		// headers that can be reproduced from retained path metadata.
-		if call.InputJSON == "" {
-			if call.FilePath != "" {
-				known = append(known, knownRendering{full: "[" + call.Category + ": " + call.FilePath + "]", complete: headerComplete})
-			}
-			// The displayed label can differ from the stored category.
-			// For example, delete_file renders as Delete.
-			input, err := json.Marshal(map[string]string{"file_path": call.FilePath, "path": call.FilePath})
-			if err == nil {
-				for _, name := range []string{call.ToolName, call.Category} {
-					header := parser.RedactedToolUseRendering(name, string(input))
-					if strings.Contains(header, ": ") {
-						known = append(known, knownRendering{
-							full: header, complete: headerComplete,
-							question: name == "AskUserQuestion",
-						})
-					}
-				}
-			}
+			known = append(known, knownRendering{full: "[Read: ]", complete: true})
 		}
 		full, redacted := ToolUseRenderingToReplace(content, call)
 		if full != "" {
 			path := parser.ResolveFilePathFromJSON(call.InputJSON)
 			known = append(known, knownRendering{
-				full: full,
-				complete: full != redacted || headerComplete && (full == "[Tool: "+call.ToolName+"]" ||
-					path != "" && strings.Contains(full, path)),
+				full:     full,
+				complete: full != redacted || path != "" && strings.Contains(full, path),
 			})
 		}
 		labels[call.Category], labels[call.ToolName] = true, true
@@ -1219,43 +1162,20 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 		return cmp.Compare(len(b.full), len(a.full))
 	})
 	for offset := 0; offset < len(content); {
-		index := offset
-		if prose != nil {
-			// Claude dialogue is an ordered subset of the content lines.
-			// A quoted header only covers a command or question if the
-			// continuation is also part of that dialogue.
-			line, next, _ := strings.Cut(content[index:], "\n")
-			offset += len(line) + 1
-			continuation := strings.HasPrefix(line, "[Bash") && strings.HasPrefix(next, "$ ") ||
-				strings.HasPrefix(line, "[Question:") && strings.HasPrefix(next, "  ")
-			second, _, _ := strings.Cut(next, "\n")
-			if len(prose) > 0 && line == prose[0] && (!continuation || len(prose) > 1 && second == prose[1]) {
-				prose = prose[1:]
-				continue
-			}
-			if !strings.HasPrefix(line, "[") {
-				continue
-			}
-		} else {
-			i := strings.IndexByte(content[offset:], '[')
-			if i < 0 {
-				break
-			}
-			index += i
-			offset = index + 1
+		index := strings.IndexByte(content[offset:], '[')
+		if index < 0 {
+			break
 		}
+		index += offset
 		tail := content[index:]
 		matched := false
 		for _, rendering := range known {
 			// A bare header can be a prefix of an unknown rendering.
 			// A command prefix is not a complete rendering either.
-			rest, ok := strings.CutPrefix(tail, rendering.full)
-			// AskUserQuestion indents its questions and options under the header.
-			if !ok || rendering.question && strings.HasPrefix(rest, "\n  ") {
-				continue
-			}
-			if rest == "" || rendering.complete && rest[0] == '\n' {
-				offset, matched = index+len(rendering.full)+1, true
+			end := len(rendering.full)
+			if strings.HasPrefix(tail, rendering.full) &&
+				(len(tail) == end || rendering.complete && tail[end] == '\n') {
+				offset, matched = index+end, true
 				break
 			}
 		}
@@ -1266,13 +1186,10 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 			if label != "" && (strings.HasPrefix(tail, "["+label+":") ||
 				strings.HasPrefix(tail, "["+label+"]\n$ ") ||
 				strings.HasPrefix(tail, "["+label+"] ")) {
-				redacted := content[:index] + "[" + label + "]"
-				if len(prose) > 0 {
-					redacted += "\n" + strings.Join(prose, "\n")
-				}
-				return redacted
+				return content[:index] + "[" + label + "]"
 			}
 		}
+		offset = index + 1
 	}
 	return content
 }

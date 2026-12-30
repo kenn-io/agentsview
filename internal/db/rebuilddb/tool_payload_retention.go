@@ -90,17 +90,6 @@ func (store *Rebuild) expireToolPayloads(ctx context.Context, now time.Time, pag
 	if err := store.RequireWritable(); err != nil {
 		return 0, err
 	}
-	// Checkpoints predate retention and can contain a source fragment
-	// even when all visible payloads have already been removed. Resume
-	// re-reads the final partial block from the original source.
-	store.Mu.Lock()
-	_, err := store.Writer().Exec(ctx, `UPDATE parser_checkpoint_blobs
-		SET hash_state = agentsview_aligned_checkpoint(hash_state)
-		WHERE hash_state IS NOT NULL AND hash_state IS NOT agentsview_aligned_checkpoint(hash_state)`)
-	store.Mu.Unlock()
-	if err != nil {
-		return 0, err
-	}
 	if store.ArchiveContent().OmitsToolContent() {
 		return 0, nil
 	}
@@ -113,11 +102,7 @@ func (store *Rebuild) expireToolPayloads(ctx context.Context, now time.Time, pag
 		}
 		for _, id := range ids {
 			updated, err := store.rewriteSessionToolContent(ctx, id, func(tx *sql.Tx) (bool, error) {
-				ok, err := db.ExpireToolPayloadsTx(ctx, tx, id, cutoff)
-				if err != nil || !ok {
-					return false, err
-				}
-				return true, refreshStoredConversation(ctx, tx, id)
+				return db.ExpireToolPayloadsTx(ctx, tx, id, cutoff)
 			})
 			if err != nil {
 				return changed, err

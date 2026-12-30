@@ -211,7 +211,21 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	byOrigin := make(map[parser.CodexMessageOrigin][]int)
 	byContent := make(map[[32]byte][]int)
 	contentKeys := make([][32]byte, len(incoming))
-	policy := db.HistoryComparisonPolicy(w.DB.ArchiveContent(), prior)
+	policy := w.DB.ArchiveContent()
+	// Ignore only inputs missing from previously stripped calls. Recent
+	// calls, including reused IDs at other timestamps, still compare inputs.
+	type callKey struct{ timestamp, id string }
+	stripped := make(map[callKey]bool)
+	for _, m := range prior {
+		if !m.ToolPayloadStripped() {
+			continue
+		}
+		for _, call := range m.ToolCalls {
+			if call.InputJSON == "" {
+				stripped[callKey{m.Timestamp, call.ToolUseID}] = true
+			}
+		}
+	}
 	for i, item := range incoming {
 		byOrigin[item.provenance.Origin] = append(byOrigin[item.provenance.Origin], i)
 		_, projected := db.ProjectSessionForStoragePolicy(c.Session, []db.Message{item.message}, policy)
@@ -219,7 +233,16 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			continue
 		}
 		db.SanitizeMessage(&projected[0])
-		key, err := w.codexForkComparisonKey(projected[0])
+		m := projected[0]
+		if len(stripped) > 0 {
+			m.ToolCalls = slices.Clone(m.ToolCalls)
+			for j, call := range m.ToolCalls {
+				if stripped[callKey{m.Timestamp, call.ToolUseID}] {
+					m.ToolCalls[j].InputJSON = ""
+				}
+			}
+		}
+		key, err := w.codexForkComparisonKey(m)
 		if err != nil {
 			return c, nil, nil, err
 		}

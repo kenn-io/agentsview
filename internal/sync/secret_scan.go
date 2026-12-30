@@ -151,7 +151,7 @@ func (e *Engine) scanOneSession(
 	if err != nil {
 		return 0, 0, false
 	}
-	// Age-based expiry changes the stored offsets only at publication.
+	// Scan the stored bodies until the sweep actually clears them.
 	projectedSession, msgs := db.ProjectSessionForStoragePolicy(*sess, msgs, e.writer.DB.ArchiveContent())
 	findings, leak := sessionwrite.ScanSecretsFromMessages(projectedSession, msgs, secrets.Scan)
 	saved, err := e.writer.DB.ReplaceSessionSecretFindingsAtRevision(

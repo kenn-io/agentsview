@@ -594,8 +594,8 @@ func TestIncrementalSignalMaintainerExpiredToolPayloads(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	appended := testjsonl.JoinJSONL(
-		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{"cmd":"echo AKIA7QHWN2DKR4FYPLJM"}`, ts),
-		testjsonl.CodexFunctionCallOutputJSON("call", "command not found", ts))
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{"cmd":"make check"}`, ts),
+		testjsonl.CodexFunctionCallOutputJSON("call", "command not found AKIA7QHWN2DKR4FYPLJM", ts))
 	require.NoError(t, os.WriteFile(path, []byte(initial+appended), 0o600))
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	engine.FlushSignals()

@@ -485,9 +485,11 @@ func checkTruncatedClaudeToolHistory(t *testing.T, policy config.ArchiveContent,
 	msgs, err := env.DB.GetAllMessages(t.Context(), "transcripts-tools")
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
-	assert.NotContains(t, msgs[1].Content, "secretarg")
 	if days > 0 {
+		assert.Contains(t, msgs[1].Content, "secretarg")
 		assert.Contains(t, msgs[1].Content, "[Read: /example/file]")
+	} else {
+		assert.NotContains(t, msgs[1].Content, "secretarg")
 	}
 	assert.Equal(t, "later reply kept", msgs[3].Content)
 
@@ -641,12 +643,11 @@ func TestClaudeTruncatedReturnAfterExpiredOrphanCopy(t *testing.T) {
 		assert.Empty(t, ms[1].ToolCalls[0].InputJSON)
 		assert.Empty(t, ms[1].ToolCalls[0].ResultContent)
 		assert.Contains(t, ms[1].Content, "Following explanation.")
-		assert.NotContains(t, ms[1].Content, "private-")
+		assert.Contains(t, ms[1].Content, "private-*.go")
 		assert.Equal(t, "tail reply", ms[3].Content)
 	}
 	inspect("initial")
 	require.NoError(t, os.Rename(path, filepath.Join(t.TempDir(), "saved.jsonl")))
-	env.DB.SetArchiveContent(config.ArchiveContentTranscripts)
 	stats := env.Engine.ResyncAll(ctx, nil)
 	require.True(t, stats.ArchiveRebuilt, "%v", stats.Warnings)
 	inspect("copy")

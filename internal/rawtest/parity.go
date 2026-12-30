@@ -144,10 +144,8 @@ func normalizeMessages(t *testing.T, messages []db.Message) []db.Message {
 		for j := range m.ToolCalls {
 			c := &m.ToolCalls[j]
 			c.MessageID = 0
-			// SQLite reconstructs this local cleanup hint from offsets.
-			// The displayed message and actual tool input stay in the comparison.
+			// SQLite alone tracks whether the local retention policy cleared the payload.
 			*c = exportedFields(*c)
-			c.Rendering = ""
 			for k := range c.ResultEvents {
 				e := &c.ResultEvents[k]
 				e.Timestamp = normalizeTime(e.Timestamp)

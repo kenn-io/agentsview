@@ -65,7 +65,6 @@ func reconcileCompactedArchive(
 	} else {
 		// Compare what the archive would store, so that a changed content
 		// policy does not make every message look new.
-		options.ArchiveContent = db.HistoryComparisonPolicy(options.ArchiveContent, archived)
 		stored := compactionKeys(candidate.Session, archived, options, copiesInFront)
 		source := compactionKeys(candidate.Session, fresh, options, copiesInFront)
 		kept, keptKeys := fresh[last+1:], source[last+1:]
@@ -511,12 +510,11 @@ func restoreCopiedToolCalls(archived, copies []db.Message) {
 		fresh := copies[positions[len(positions)-1]]
 		byID[id] = positions[:len(positions)-1]
 		if !m.ToolPayloadStripped() || m.Role != fresh.Role || !holdsArchived(m, fresh) ||
-			len(m.ToolCalls) != len(fresh.ToolCalls) || !toolCallsCoverStored(fresh.ToolCalls, m.ToolCalls) {
+			len(m.ToolCalls) != len(fresh.ToolCalls) || !openClawToolCallsCoverStored(fresh.ToolCalls, m.ToolCalls) {
 			continue
 		}
-		if text, _ := db.RedactToolUseRenderings(fresh.Content, fresh.ToolCalls); db.SanitizeUTF8(text) == m.Content {
-			archived[i].Content, archived[i].ContentLength = fresh.Content, fresh.ContentLength
-			archived[i].DialogueText, archived[i].ToolCalls = fresh.DialogueText, fresh.ToolCalls
+		if db.SanitizeUTF8(fresh.Content) == m.Content {
+			archived[i].ToolCalls = fresh.ToolCalls
 		}
 	}
 }

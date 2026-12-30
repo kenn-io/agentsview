@@ -695,7 +695,7 @@ func replaceSessionMessagesTxStaged(
 		}
 		for callIdx := range m.ToolCalls {
 			tc := ToolCall{
-				span:              m.ToolCalls[callIdx].renderingSpan(m.Content),
+				payloadStripped:   m.ToolCalls[callIdx].payloadStripped,
 				MessageID:         ids[i],
 				SessionID:         m.SessionID,
 				ToolName:          m.ToolCalls[callIdx].ToolName,

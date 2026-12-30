@@ -124,28 +124,9 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time
 
 func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
 	cutoff := db.ToolPayloadCutoff(time.Now())
-	expired := false
-	if !cutoff.IsZero() && !db.UsageOnlyStorage() {
-		// Push and artifact formats omit the parser's rendering spans. Use
-		// the same fallback as a sweep before the projection clears inputs.
-		agent := parser.AgentType(write.Session.Agent)
-		for i := range write.Messages {
-			m := &write.Messages[i]
-			if len(m.ToolCalls) == 0 || !ToolPayloadExpired(m.Timestamp, cutoff) {
-				continue
-			}
-			expired = true
-			var dialogue string
-			if m.DialogueText != nil {
-				dialogue = *m.DialogueText
-			}
-			content, text := redactCopiedToolSummaries(m.Content, dialogue, m.ToolCalls, agent)
-			setRedactedContent(m, content)
-			if m.DialogueText != nil {
-				m.DialogueText = &text
-			}
-		}
-	}
+	expired := !cutoff.IsZero() && slices.ContainsFunc(write.Messages, func(m Message) bool {
+		return (len(m.ToolCalls) > 0 || isToolOutputRow(m)) && ToolPayloadExpired(m.Timestamp, cutoff)
+	})
 	write = db.storageSessionBatchWrite(write, cutoff)
 	if !db.UsageOnlyStorage() && (db.ArchiveContent().OmitsToolContent() || expired) {
 		// The sender's signals were computed from content this archive discards.
@@ -1128,17 +1109,7 @@ func completeStoredMessagesTx(
 			contextTokens, outputTokens = max(contextTokens, m.ContextTokens), max(outputTokens, m.OutputTokens)
 			hasContext, hasOutput = hasContext || m.HasContextTokens, hasOutput || m.HasOutputTokens
 		}
-		// Resolve new calls against the bytes that will own them. Replaced
-		// text can also move existing calls or omit them altogether.
-		if !replaceText {
-			m.Content = stored
-		} else if hasToolUse {
-			if _, err := tx.Exec(`UPDATE tool_calls SET rendering_start = NULL, rendering_end = NULL
-				WHERE message_id = ? AND rendering_end > 0`, id); err != nil {
-				return 0, err
-			}
-		}
-		added, err := completeStoredCallsTx(tx, id, m, replaceText)
+		added, err := completeStoredCallsTx(tx, id, m)
 		if err != nil {
 			return 0, fmt.Errorf("completing calls for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
@@ -1186,7 +1157,7 @@ func completeStoredMessagesTx(
 	return completed, nil
 }
 
-func completeStoredCallsTx(tx transactionQueries, id int64, m Message, replaceText bool) (bool, error) {
+func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, error) {
 	var missing, withEvents []ToolCall
 	var filledInput bool
 	for i, call := range m.ToolCalls {
@@ -1200,13 +1171,6 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message, replaceTe
 		}
 		if err == nil && storedID != call.ToolUseID {
 			continue
-		}
-		if err == nil && replaceText {
-			span := call.renderingSpan(m.Content)
-			if _, err := tx.Exec(`UPDATE tool_calls SET rendering_start = ?, rendering_end = ?
-				WHERE message_id = ? AND call_index = ?`, span.start, span.end, id, call.CallIndex); err != nil {
-				return false, err
-			}
 		}
 		if err == nil && strings.HasPrefix(m.SessionID, "chatgpt:") && call.InputJSON != "" {
 			res, err := tx.Exec(`UPDATE tool_calls SET input_json = ?

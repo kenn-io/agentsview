@@ -27,7 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestToolRenderingMigrationPreservesLegacyCalls(t *testing.T) {
+func TestToolPayloadMigrationPreservesLegacyCalls(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -41,8 +41,7 @@ func TestToolRenderingMigrationPreservesLegacyCalls(t *testing.T) {
 	require.NoError(t, d.Close())
 	legacy, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	_, err = legacy.ExecContext(ctx, `ALTER TABLE tool_calls DROP COLUMN rendering_start;
-		ALTER TABLE tool_calls DROP COLUMN rendering_end`)
+	_, err = legacy.ExecContext(ctx, `ALTER TABLE tool_calls DROP COLUMN payload_stripped`)
 	require.NoError(t, err)
 	require.NoError(t, legacy.Close())
 
@@ -55,10 +54,7 @@ func TestToolRenderingMigrationPreservesLegacyCalls(t *testing.T) {
 	require.Len(t, messages[0].ToolCalls, 1)
 	call := messages[0].ToolCalls[0]
 	assert.Equal(t, `{"command":"echo old"}`, call.InputJSON)
-	assert.Empty(t, call.Rendering)
-	redacted, changed := db.RedactToolUseRenderings(messages[0].Content, messages[0].ToolCalls)
-	require.True(t, changed)
-	assert.Equal(t, "[Bash]", redacted)
+	assert.False(t, messages[0].ToolPayloadStripped())
 }
 
 func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {

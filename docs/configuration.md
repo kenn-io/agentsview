@@ -172,8 +172,7 @@ Keep these limits in mind when you use the narrower policies:
 
 ### Tool payload retention
 
-To keep recent tool inputs and results while reducing the size of older
-transcripts, set this top-level option in `config.toml` and restart the daemon.
+To clear old tool inputs and results, set this top-level option in `config.toml` and restart the daemon.
 
 ```toml
 tool_payload_retention_days = 30
@@ -191,15 +190,15 @@ statuses, result lengths and links. The next push carries the changes to
 PostgreSQL, CockroachDB and ClickHouse mirrors. SQLite reuses freed space.
 To shrink the file, see [storage maintenance](/docs/data/#storage-maintenance).
 
-Expiry removes offloaded tool images only when no remaining message or tool
-result references them. Some older archives stored tool output as ordinary
-prompts or replies. If the archive cannot distinguish those rows from
-conversation text, age-based expiry keeps them.
+Expiry clears structured inputs, results, result events and standalone messages
+marked as tool output. Prompts, replies and thinking stay intact, including any
+inline commands or output. This also preserves older messages whose role does
+not distinguish tool output from conversation. Offloaded tool images are
+removed only when no remaining message or tool result references them.
 
 Back up the archive before enabling expiry. Increasing the window or disabling
 it cannot restore removed content on its own. Original agent files, raw
-archives and backups are unchanged. As with `"transcripts"`, ordinary message
-text and saved insights can still quote tool output.
+archives, backups and saved insights are unchanged.
 
 ### Ingest-time image offload
 

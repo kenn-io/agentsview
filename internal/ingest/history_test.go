@@ -911,24 +911,6 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 	)
 	require.NotEqual(t, a1Tool.Content, priorTranscriptsMsgs[1].Content)
 
-	// An older projection collapsed the path in the displayed tool label,
-	// while the separately stored dialogue still identifies the conversation.
-	glob := msg(1, "assistant", "a1", "u1", "m1", a1.Timestamp, "[Glob: *.go in /example]\nExplanation", 10)
-	glob.DialogueText = new("Explanation")
-	glob.ToolCalls = []db.ToolCall{{
-		ToolUseID: "glob", ToolName: "Glob", Category: "Glob",
-		InputJSON: `{"pattern":"*.go","path":"/example"}`, Rendering: "[Glob: *.go in /example]",
-	}}
-	storedGlob := glob
-	storedGlob.Content = "[Glob]\nExplanation"
-	storedGlob.ContentLength = len(storedGlob.Content)
-	storedGlob.ToolCalls = []db.ToolCall{{ToolUseID: "glob", ToolName: "Glob", Category: "Glob"}}
-	priorGlob := &ingest.PriorSession{Session: priorFour.Session, Messages: []db.Message{u1, storedGlob, u2, a2}}
-	changedGlob := glob
-	changedGlob.Content = "[Glob: *.go in /example]\nChanged"
-	changedGlob.ContentLength = len(changedGlob.Content)
-	changedGlob.DialogueText = new("Changed")
-
 	output := msg(1, "tool", "stdout", "u1", "", a1.Timestamp, "shell output", 0)
 	strippedOutput := projectFor(config.ArchiveContentTranscripts, []db.Message{u1, output, u2, a2})
 	require.Empty(t, strippedOutput[1].Content)
@@ -1107,16 +1089,6 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			prior:     &ingest.PriorSession{Session: priorFour.Session, Messages: strippedOutput},
 			candidate: []db.Message{u1, output, u2}, fileSize: 420, truncated: true,
 			wantAction: ingest.HistoryPreserve, wantPrior: true,
-		},
-		{
-			name:  "preserves the tail across different tool renderings",
-			prior: priorGlob, candidate: []db.Message{u1, glob, u2},
-			fileSize: 420, truncated: true, wantAction: ingest.HistoryPreserve, wantPrior: true,
-		},
-		{
-			name:  "accepts different dialogue around the same tool",
-			prior: priorGlob, candidate: []db.Message{u1, changedGlob, u2},
-			fileSize: 420, truncated: true, wantAction: ingest.HistoryReplace,
 		},
 		{
 			name: "preserves truncated prefix in transcripts archive with redacted tool args",
@@ -1316,11 +1288,14 @@ func TestQwenPawMergesCompactedMessageText(t *testing.T) {
 	t.Parallel()
 	prior := &ingest.PriorSession{Messages: []db.Message{{
 		SourceUUID: "reply", Role: "assistant", Content: "start\nmiddle", ThinkingText: "plan\ncheck", HasThinking: true,
-		ToolCalls: []db.ToolCall{{ToolUseID: "read", ResultContent: "saved output"}},
+		ToolCalls: []db.ToolCall{{ToolUseID: "read", ResultContent: "saved output"}, {ToolUseID: "expired", ResultContentLength: 30}},
 	}}}
 	candidate := ingest.Candidate{
-		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
-		Messages: []db.Message{{SourceUUID: "reply", Role: "assistant", Content: "middle\nend", ContentLength: len("middle\nend")}},
+		Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Messages: []db.Message{{
+			SourceUUID: "reply", Role: "assistant", Content: "middle\nend", ContentLength: len("middle\nend"),
+			ToolCalls: []db.ToolCall{{ToolUseID: "expired", ResultContent: "fresh", ResultContentLength: 5}},
+		}},
 	}
 	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
@@ -1330,8 +1305,9 @@ func TestQwenPawMergesCompactedMessageText(t *testing.T) {
 	assert.Equal(t, len("start\nmiddle\nend"), msg.ContentLength)
 	assert.Equal(t, "plan\ncheck", msg.ThinkingText)
 	assert.True(t, msg.HasThinking)
-	require.Len(t, msg.ToolCalls, 1)
+	require.Len(t, msg.ToolCalls, 2)
 	assert.Equal(t, "saved output", msg.ToolCalls[0].ResultContent)
+	assert.Equal(t, "fresh", msg.ToolCalls[1].ResultContent)
 }
 
 func TestQwenPawReplacesGrownMessageText(t *testing.T) {
@@ -1476,8 +1452,10 @@ func TestHistoryAfterToolPayloadExpiry(t *testing.T) {
 			InputJSON: `{"command":"make check","description":"run checks"}`,
 		}},
 	}
-	_, stored := db.ProjectSessionForStoragePolicy(db.Session{}, []db.Message{prompt, turn}, config.ArchiveContentTranscripts)
-	require.Equal(t, "[Bash]", stored[1].Content)
+	archive := &db.DB{ToolPayloadRetentionDays: 30}
+	stored := archive.ProjectToolPayloads([]db.Message{prompt, turn}, time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC))
+	require.Equal(t, rendering, stored[1].Content)
+	require.Empty(t, stored[1].ToolCalls[0].InputJSON)
 	next := db.Message{Role: "user", Content: "next"}
 	summary := db.Message{Role: "assistant", Content: "summary", IsSystem: true, IsCompactBoundary: true, SourceUUID: "summary"}
 	for _, agent := range []parser.AgentType{parser.AgentGrok, parser.AgentDeepSeekTUI, parser.AgentOpenClaw} {
@@ -1497,9 +1475,6 @@ func TestHistoryAfterToolPayloadExpiry(t *testing.T) {
 			require.Len(t, got.Candidate.Messages, len(c.Messages))
 			assert.Equal(t, "next", got.Candidate.Messages[len(c.Messages)-1].Content)
 			require.Equal(t, turn.ToolCalls, got.Candidate.Messages[1].ToolCalls)
-			if agent == parser.AgentGrok {
-				assert.Equal(t, "[Bash]", got.Candidate.Messages[1].PriorContent)
-			}
 			assert.NotEmpty(t, c.Messages[1].ToolCalls[0].InputJSON)
 		})
 	}

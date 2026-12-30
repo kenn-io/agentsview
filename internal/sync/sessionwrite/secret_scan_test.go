@@ -24,7 +24,7 @@ func TestToolPayloadWriteCutoff(t *testing.T) {
 	const secret = "AKIA7QHWN2DKR4FYPLJM"
 	const output = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"` + secret + `"}]`
 	// The call is exactly on the boundary when the batch begins. Any
-	// later clock read would strip it and shift the finding's offsets.
+	// later clock read would discard the event containing the second finding.
 	start := time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)
 	ctx := d.WithToolPayloadCutoff(t.Context(), start)
 	write := PendingWrite{
