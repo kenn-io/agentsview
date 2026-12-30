@@ -356,6 +356,7 @@ var plainTranscripts = map[parser.AgentType][]string{
 	parser.AgentCodex:       {".jsonl"},
 	parser.AgentPi:          {".jsonl"},
 	parser.AgentClaude:      {".jsonl"},
+	parser.AgentIcodemate:   {".jsonl"},
 	parser.AgentPoolside:    {".ndjson"},
 	parser.AgentGemini:      {".json", ".jsonl"},
 	parser.AgentAmp:         {".json"},

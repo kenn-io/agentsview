@@ -434,16 +434,16 @@ func TestSplitResponseUpgradeScope(t *testing.T) {
 	ctx := t.Context()
 	const path = "/source.jsonl"
 	for _, tc := range []struct {
-		id, path, second string
-		version          int
+		id, agent, path, second string
+		version                 int
 	}{
-		{"split", path, "m", 289},
-		{"distinct", path, "other", 289},
-		{"gone", "/gone.jsonl", "m", 289},
-		{"older", "/older.jsonl", "m", 288},
+		{"split", "claude", path, "m", 289},
+		{"distinct", "claude", path, "other", 289},
+		{"gone", "icodemate", "/saved#gone.jsonl", "m", 289},
+		{"older", "claude", "/older.jsonl", "m", 288},
 	} {
 		coretest.InsertSession(t, d, tc.id, "project", func(s *db.Session) {
-			s.Agent, s.FilePath = "claude", &tc.path
+			s.Agent, s.FilePath = tc.agent, &tc.path
 			s.TotalOutputTokens, s.HasTotalOutputTokens = 20, true
 		})
 		require.NoError(t, d.SetSessionDataVersion(ctx, tc.id, tc.version))
