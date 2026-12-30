@@ -237,6 +237,25 @@ func TestLocalImageTextDisconnect(t *testing.T) {
 	require.Equal(t, 1, strings.Count(logs.String(), "local reader disconnected"))
 }
 
+func TestLocalImageTextSwitchAfterTruncation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := localArchive(t, pngHeader+"dense")
+	glm, glmCalls := readerServer(t, embedlocal.OCRModel, 200, "length")
+	m := Manager{DB: d, Client: testReader(t, glm.URL, embedlocal.OCRModel)}
+	require.NoError(t, m.Run(ctx))
+	require.NoError(t, m.Run(ctx))
+	require.EqualValues(t, 1, glmCalls.Load())
+
+	tiny, tinyCalls := readerServer(t, embedlocal.TinyOCRModel, 200, "stop")
+	m.Client = testReader(t, tiny.URL, embedlocal.TinyOCRModel)
+	require.NoError(t, m.Run(ctx))
+	require.EqualValues(t, 1, tinyCalls.Load())
+	page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: "connection refused"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+}
+
 func TestLocalImageTextFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, image        string
