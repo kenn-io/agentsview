@@ -57,16 +57,37 @@ type ImageTextRow struct {
 	Text           string `json:"text"`
 }
 
-// PendingImageText lists hashes never attempted before due retries, oldest
-// retry first, preferring the most recent session among equally eligible images.
-func (db *DB) PendingImageText(ctx context.Context, processor string, now time.Time, limit int) ([]string, error) {
-	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash FROM image_text_occurrences o JOIN sessions s ON s.id=o.session_id LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
+// PendingImageText returns pending hashes and the number at the front seen in
+// the last 24 hours. Within each group, untried images precede due retries,
+// oldest retry first, with the most recent session breaking ties.
+func (db *DB) PendingImageText(ctx context.Context, processor string, now time.Time, limit int) (hashes []string, recent int, err error) {
+	// Read timestamp from idx_messages_velocity. It follows content in the
+	// message row, so reading it by message ID would load every inline image.
+	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash,
+ COALESCE(MAX(julianday(COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at))>=julianday(?,'-1 day')),0) AS recent
+ FROM image_text_occurrences o
+ JOIN sessions s ON s.id=o.session_id
+ LEFT JOIN tool_result_events e ON e.id=o.event_id
+ LEFT JOIN tool_calls tc ON tc.id=o.call_id
+ LEFT JOIN messages src ON src.id=COALESCE(o.message_id,tc.message_id)
+ LEFT JOIN messages m INDEXED BY idx_messages_velocity ON m.session_id=o.session_id AND m.ordinal=COALESCE(e.tool_call_message_ordinal,src.ordinal)
+ LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
  WHERE c.image_hash IS NULL OR (c.succeeded=0 AND c.retry_at<=?)
- GROUP BY o.image_hash ORDER BY MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, processor, now.UTC().Format(time.RFC3339), limit)
+ GROUP BY o.image_hash ORDER BY recent DESC, MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, now.UTC().Format(time.RFC3339Nano), processor, now.UTC().Format(time.RFC3339), limit)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return ScanStrings(rows)
+	defer rows.Close()
+	for rows.Next() {
+		var hash string
+		var isRecent int
+		if err := rows.Scan(&hash, &isRecent); err != nil {
+			return nil, 0, err
+		}
+		hashes = append(hashes, hash)
+		recent += isRecent
+	}
+	return hashes, recent, rows.Err()
 }
 
 // ImageTextSources lists the row of every retained copy of an image in the order to try them.
