@@ -968,6 +968,40 @@ test.describe("Escape in the session actions", () => {
     await expect(header).toBeVisible();
   });
 
+  test("closes the Resume menu, then the session", async ({ page }) => {
+    const header = page.locator(".session-breadcrumb");
+    const trigger = header.locator(".resume-btn");
+    const menu = header.locator(".open-menu");
+    await trigger.click();
+    await menu.locator(".open-menu-item").first().focus();
+
+    await holdEscape(page);
+    await expect(menu).toBeHidden();
+    await expect(header).toBeVisible();
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(header).toBeHidden();
+  });
+
+  test("closes the command palette before the Resume menu beneath it", async ({ page }) => {
+    const header = page.locator(".session-breadcrumb");
+    const menu = header.locator(".open-menu");
+    await header.locator(".resume-btn").click();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog");
+    await expect(palette).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(palette).toBeHidden();
+    await expect(menu).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(header).toBeVisible();
+  });
+
   test("closes the command palette before a rename beneath it", async ({ page }) => {
     let failSave = () => {};
     const held = new Promise<void>((resolve) => (failSave = resolve));
