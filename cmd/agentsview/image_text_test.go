@@ -156,9 +156,9 @@ func TestImageTextPauseBetweenPasses(t *testing.T) {
 		r.manager.Client = slowImageReader{r.manager.Client, 20 * time.Second}
 		job := r.job(nil)
 		require.NoError(t, job.Run(ctx))
-		require.NoError(t, r.SetPaused(true))
+		require.NoError(t, r.SetPaused(ctx, true))
 		time.Sleep(24 * time.Hour)
-		require.NoError(t, r.SetPaused(false))
+		require.NoError(t, r.SetPaused(ctx, false))
 		require.NoError(t, job.Run(ctx))
 		status, err := r.Status(ctx)
 		require.NoError(t, err)
@@ -176,7 +176,7 @@ func TestImageTextTurnOnBeforeCleanup(t *testing.T) {
 	_, err := d.Writer().ExecContext(ctx, "CREATE TRIGGER block_cleanup BEFORE DELETE ON image_text_occurrences BEGIN SELECT RAISE(ABORT, 'cleanup blocked'); END")
 	require.NoError(t, err)
 	job := r.job(nil)
-	require.NoError(t, r.SetPaused(false))
+	require.NoError(t, r.SetPaused(ctx, false))
 	r.manager.OnBattery = func() bool { return false }
 	r.manager.Client = slowImageReader{r.manager.Client, 0}
 	require.ErrorContains(t, job.Run(ctx), "cleanup blocked")
@@ -252,7 +252,7 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 	status, err := r.Status(ctx)
 	require.NoError(t, err)
 	require.Equal(t, imagetext.ImageTextStatus{Configured: true}, status)
-	require.NoError(t, r.SetPaused(true))
+	require.NoError(t, r.SetPaused(ctx, true))
 	require.Nil(t, r.manager)
 	start := func(r *imageTextRuntime) func() {
 		ctx, cancel := context.WithCancel(ctx)
@@ -264,7 +264,7 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 		return stop
 	}
 	stop := start(r)
-	require.NoError(t, r.SetPaused(false))
+	require.NoError(t, r.SetPaused(ctx, false))
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
@@ -273,7 +273,7 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 	status, err = r.Status(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, status.Left)
-	require.NoError(t, r.SetPaused(true))
+	require.NoError(t, r.SetPaused(ctx, true))
 	select {
 	case <-canceled:
 	case <-time.After(10 * time.Second):
@@ -293,7 +293,7 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	start(r)
-	require.NoError(t, r.SetPaused(false))
+	require.NoError(t, r.SetPaused(ctx, false))
 	require.Eventually(t, func() bool {
 		status, err := r.Status(ctx)
 		return err == nil && !status.Paused && status.Left == 0
@@ -327,7 +327,7 @@ func TestImageTextSavedReader(t *testing.T) {
 			status, err := r.Status(ctx)
 			require.NoError(t, err)
 			require.Equal(t, tc.saved != "", status.Configured)
-			require.NoError(t, r.SetPaused(false))
+			require.NoError(t, r.SetPaused(ctx, false))
 			if tc.saved == "" {
 				require.Same(t, r.offer, r.manager.Client)
 			} else {

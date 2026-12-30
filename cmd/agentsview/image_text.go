@@ -107,12 +107,13 @@ func (r *imageTextRuntime) Status(ctx context.Context) (imagetext.ImageTextStatu
 	s, err := manager.Status(ctx)
 	if paused {
 		s.Paused = true
+		s.LastFailure = nil
 		s.ETAMilliseconds = 0
 	}
 	return s, err
 }
 
-func (r *imageTextRuntime) SetPaused(paused bool) error {
+func (r *imageTextRuntime) SetPaused(ctx context.Context, paused bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	turnOn := r.manager == nil
@@ -134,7 +135,7 @@ func (r *imageTextRuntime) SetPaused(paused bool) error {
 	r.paused = paused
 	if paused {
 		r.cancel()
-		r.manager.Pause()
+		return r.manager.Pause(ctx)
 	} else if r.scheduler != nil {
 		// TriggerNow waits for the pass, which belongs to the daemon scheduler.
 		go func() { _ = r.scheduler.TriggerNow("image-text") }()

@@ -17,7 +17,7 @@ func (f *fakeImageText) Status(context.Context) (imagetext.ImageTextStatus, erro
 	return imagetext.ImageTextStatus{Enabled: true, Paused: f.paused}, nil
 }
 
-func (f *fakeImageText) SetPaused(paused bool) error {
+func (f *fakeImageText) SetPaused(_ context.Context, paused bool) error {
 	f.paused = paused
 	return nil
 }
