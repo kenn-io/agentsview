@@ -298,3 +298,25 @@ test.describe("Session list", () => {
     await expect(page.locator(".kit-date-range-picker__trigger")).toContainText("2026-05-07");
   });
 });
+
+test("Escape clears selected sessions before it closes the open one", async ({ page }) => {
+  const sp = new SessionsPage(page);
+  await sp.goto();
+  await sp.selectFirstSession();
+  const header = page.locator(".session-breadcrumb");
+  await page.getByRole("button", { name: "Multi-select", exact: true }).click();
+  const checked = page.locator(".select-checkbox.checked");
+  await page.getByRole("button", { name: "Select session" }).first().click();
+  await expect(checked).toHaveCount(1);
+
+  // Without a key up in between, the second press is a held key's repeat.
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(page.locator(".batch-toolbar")).toBeHidden();
+  await expect(checked).toHaveCount(0);
+  await expect(header).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(header).toBeHidden();
+});
