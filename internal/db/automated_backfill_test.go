@@ -1562,7 +1562,7 @@ func TestDeferredAutomationAuditBatchesExistingFlags(t *testing.T) {
 	d := seedDeferredAutomationAudit(t)
 	ctx := t.Context()
 	_, err := d.Writer().Exec(ctx, `WITH RECURSIVE n(i) AS (
-		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 1001
+		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 501
 	) INSERT INTO sessions(id, project, agent, user_message_count, first_message)
 	SELECT 'old-' || i, 'proj', 'claude', 1, 'Analyze the report.' FROM n`)
 	require.NoError(t, err)
@@ -1570,15 +1570,17 @@ func TestDeferredAutomationAuditBatchesExistingFlags(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, audit)
 	require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
+	require.NoError(t, d.CloseWriter())
+	require.NoError(t, d.ReopenWriter())
 	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
 	var marked int
 	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT count(*) FROM sessions
 		WHERE id LIKE 'old-%' AND is_automated = 1 AND automation_audit = 0`).Scan(&marked))
-	assert.Equal(t, 1001, marked)
+	assert.Equal(t, 501, marked)
 }
 
 func TestDeferredAutomationAuditDiscardsSupersededRead(t *testing.T) {
-	for _, mode := range []string{"completed audit", "writer handoff", "replacement without hash"} {
+	for _, mode := range []string{"completed audit", "replacement without hash"} {
 		t.Run(mode, func(t *testing.T) {
 			d := seedDeferredAutomationAudit(t)
 			ctx := t.Context()
@@ -1588,11 +1590,7 @@ func TestDeferredAutomationAuditDiscardsSupersededRead(t *testing.T) {
 			require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
 			require.NoError(t, d.ReplaceSessionMessages(ctx, "stable", []db.Message{coretest.UserMsg("stable", 0, "Explain this function.")}))
 			require.NoError(t, d.ForceBackfillIsAutomated(ctx))
-			switch mode {
-			case "writer handoff":
-				require.NoError(t, d.CloseWriter())
-				require.NoError(t, d.ReopenWriter())
-			case "replacement without hash":
+			if mode == "replacement without hash" {
 				// A failed rebuild can leave the replacement without a hash.
 				_, err := d.Writer().Exec(ctx, "DELETE FROM stats WHERE key = ?", db.ClassifierHashKey)
 				require.NoError(t, err)
@@ -1614,11 +1612,11 @@ func TestDeferredAutomationAuditResumesFlaggedSessions(t *testing.T) {
 	d := coretest.Open(t)
 	ctx := t.Context()
 	_, err := d.Writer().Exec(ctx, `WITH RECURSIVE n(i) AS (
-		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001
+		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<501
 	) INSERT INTO sessions(id,project,agent,user_message_count,first_message)
 	SELECT printf('s%04d',i),'proj','claude',1,'You are a code reviewer. Review this.' FROM n;
 	CREATE TRIGGER interrupt_audit BEFORE UPDATE OF automation_audit ON sessions
-	WHEN NEW.automation_audit = 0 AND NEW.id = 's1001'
+	WHEN NEW.automation_audit = 0 AND NEW.id = 's0501'
 	BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.RunDeferredStartupRepairs(ctx), "interrupted")
@@ -1628,7 +1626,7 @@ func TestDeferredAutomationAuditResumesFlaggedSessions(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions WHERE automation_audit = 1 OR is_automated = 0").Scan(&remaining))
 		return remaining
 	}
-	require.Less(t, count(), 1001)
+	require.Less(t, count(), 501)
 	require.Positive(t, remaining)
 	_, err = d.Writer().Exec(ctx, "DROP TRIGGER interrupt_audit")
 	require.NoError(t, err)

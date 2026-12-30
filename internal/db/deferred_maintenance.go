@@ -364,16 +364,16 @@ func (db *DB) startDeferredAutomationAudit(ctx context.Context) (*deferredAutoma
 }
 
 type deferredAutomationAudit struct {
-	writer           *sql.DB
+	reader           *sql.DB
 	hash             string
 	patterns         automationPatternSnapshot
 	setIDs, clearIDs []string
 }
 
 // A replacement archive can also lack a hash if its own backfill failed.
-// Both swaps and worker handoffs replace the writer pool.
+// An archive swap replaces the reader pool. A writer handoff keeps it.
 func (audit *deferredAutomationAudit) current(ctx context.Context, w *WriteHandle) (bool, error) {
-	if audit == nil || audit.writer != w.owner.RawWriter() {
+	if audit == nil || audit.reader != w.owner.RawReader() {
 		return false, nil
 	}
 	var exists bool
@@ -394,7 +394,7 @@ func (db *DB) prepareDeferredAutomationAudit(ctx context.Context) (*deferredAuto
 			return err
 		}
 		// A partial pass must force a full audit even if the old rules return.
-		audit = &deferredAutomationAudit{writer: db.RawWriter(), hash: hash, patterns: patterns}
+		audit = &deferredAutomationAudit{reader: db.RawReader(), hash: hash, patterns: patterns}
 		return clearClassifierHash(ctx, w)
 	})
 	if err != nil || audit == nil {
@@ -485,7 +485,7 @@ func (db *DB) finishDeferredAutomationAudit(ctx context.Context, audit *deferred
 	}
 }
 
-// A handoff can invalidate the read at any step. Restart on the current
+// An archive swap can invalidate the read at any step. Restart on the current
 // archive rather than running a full synchronous backfill under the lock.
 func (db *DB) completeAutomationPass(ctx context.Context, audit *deferredAutomationAudit) (bool, error) {
 	patterns := snapshotAutomationPatterns()
