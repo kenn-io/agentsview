@@ -149,8 +149,11 @@ A writable open stamps sessions from unaffected agents and checks members of
 shared databases. For individual transcripts, sync checks the condition when it
 reaches each file and stamps unaffected sessions without reparsing them. The
 `scoped_upgrade_from` key in `stats` preserves the starting version across
-restarts until the pending pass finishes. Provider-wide scopes delete their
-providers' skip and failure cache entries. A session condition deletes skip
+restarts at the same data version. A later data version replaces that starting
+point, so sync rereads sessions the earlier pass hadn't reached.
+
+Provider-wide scopes delete their providers' skip and failure cache entries.
+A session condition deletes skip
 entries for sources holding stale sessions and retries failed sources. Skipped
 files with no stored session remain skipped; use a provider-wide scope when a
 parser change can create a session from one. Rows already below the archive
