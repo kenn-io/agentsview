@@ -5665,13 +5665,13 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 		require.NoError(t, err)
 		_, args := f.BuildWhereWithoutDate()
 		assert.Contains(t, coretest.QueryPlanOf(t, d.DB, direct, args...), "idx_messages_direct_skills")
-		_, windowArgs := f.ToolSessionWindowSQL("COALESCE(NULLIF(started_at, ''), created_at)", "sessions.id")
-		args = append(args, windowArgs...)
 		from, to := f.MessageWindowBoundsUTC()
-		_, windowArgs = db.AnalyticsMessageWindowPred("m.timestamp", from, to)
+		_, windowArgs := db.AnalyticsMessageWindowPred("m.timestamp", from, to)
 		args = append(args, windowArgs...)
 		plan := coretest.QueryPlanOf(t, d.DB, query, args...)
 		assert.Contains(t, plan, "SEARCH m USING")
+		assert.NotContains(t, plan, "CORRELATED SCALAR SUBQUERY",
+			"skill calls should only look up their own message, even for short date ranges")
 		assert.NotContains(t, plan, "USE TEMP B-TREE FOR ORDER BY")
 		if f.Project != "" {
 			require.Contains(t, plan, "SEARCH sessions")
