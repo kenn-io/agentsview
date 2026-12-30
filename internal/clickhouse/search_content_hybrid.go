@@ -154,11 +154,11 @@ func (s *Store) queryHybridKeywords(
 ) ([]hybridDisplay, error) {
 	k, offset := kf.Limit+1, kf.Cursor
 	var args []any
-	contentPred := couldHold(lookup, "COALESCE(m.dialogue_text, m.content)") + " AND " + contentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, &args)
+	contentPred := couldHold(lookup, chDialogueText) + " AND " + contentSearchPredicate(chDialogueText, kf, &args)
 	args = append(args, scopeArgs...)
 	args = append(args, k, offset)
 	query := `
-		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), 0
+		SELECT m.session_id, m.ordinal, ` + chDialogueText + `, 0
 		FROM messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE ` + contentPred + `
@@ -170,7 +170,7 @@ func (s *Store) queryHybridKeywords(
 		LIMIT ? OFFSET ?` + systemPrefixSettings
 	if matched != "" {
 		// Natural queries rank by matched words, counted once per candidate.
-		column := "COALESCE(m.dialogue_text, m.content)"
+		column := chDialogueText
 		filter := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 		count := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 		query = `WITH candidates AS MATERIALIZED (

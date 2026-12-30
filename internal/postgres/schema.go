@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 const (
@@ -1484,9 +1485,9 @@ func createPartialIndexesPG(ctx context.Context, db pgSessionExecer) error {
 	return nil
 }
 
-type toolSearchIndexPG struct{ name, table, expression string }
+type trigramIndexPG struct{ name, table, column string }
 
-var toolSearchIndexesPG = []toolSearchIndexPG{
+var toolSearchIndexesPG = []trigramIndexPG{
 	{"idx_tool_calls_input_trgm", "tool_calls", "input_json"},
 	{"idx_tool_calls_result_trgm", "tool_calls", "result_content"},
 	{"idx_tool_result_events_content_trgm", "tool_result_events", "content"},
@@ -1501,10 +1502,10 @@ func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
 	return quoteIdentifier(schema)
 }
 
-var contentSearchIndexesPG = []struct{ name, expression string }{
-	{"idx_messages_content_trgm", "content"},
-	{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
-	{"idx_messages_thinking_trgm", "thinking_text"},
+var contentSearchIndexesPG = []trigramIndexPG{
+	{"idx_messages_content_trgm", "messages", "content"},
+	{"idx_messages_dialogue_trgm", "messages", "COALESCE(dialogue_text, content)"},
+	{"idx_messages_thinking_trgm", "messages", "thinking_text"},
 }
 
 // createContentSearchIndexesPG accelerates content, dialogue, and thinking
@@ -1524,7 +1525,7 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	}
 	// Disable the pending list so continuous ingest cannot grow it unbounded.
 	for _, index := range contentSearchIndexesPG {
-		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.expression, quotedExt)); err != nil {
+		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, searchtext.PostgresText(index.column), quotedExt)); err != nil {
 			return err
 		}
 	}
@@ -1604,28 +1605,35 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 			}
 		}
 	}()
-	for _, index := range toolSearchIndexesPG {
-		ready, err := toolSearchIndexReady(ctx, conn, schema, index)
+	if err := ensureTrigramIndexesPG(ctx, conn, schema, quotedSchema, ext, toolSearchIndexesPG); err != nil {
+		return false, err
+	}
+	return toolSearchIndexesReady(ctx, conn, schema)
+}
+
+func ensureTrigramIndexesPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema, ext string, indexes []trigramIndexPG) error {
+	for _, index := range indexes {
+		ready, err := trigramIndexReady(ctx, conn, schema, index)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if ready {
 			continue
 		}
 		if _, err = conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.`+index.name); err != nil {
-			return false, err
+			return err
 		}
-		if _, err = conn.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.%s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, quotedSchema, index.table, index.expression, ext)); err != nil {
-			return false, err
+		if _, err = conn.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.%s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, quotedSchema, index.table, searchtext.PostgresText(index.column), ext)); err != nil {
+			return err
 		}
 	}
-	return toolSearchIndexesReady(ctx, conn, schema)
+	return nil
 }
 
 func toolSearchIndexesReady(ctx context.Context, db hostedQuerier, schema string) (bool, error) {
 	ready := true
 	for _, index := range toolSearchIndexesPG {
-		valid, err := toolSearchIndexReady(ctx, db, schema, index)
+		valid, err := trigramIndexReady(ctx, db, schema, index)
 		if err != nil {
 			return false, err
 		}
@@ -1634,26 +1642,32 @@ func toolSearchIndexesReady(ctx context.Context, db hostedQuerier, schema string
 	return ready, nil
 }
 
-func toolSearchIndexReady(ctx context.Context, db hostedQuerier, schema string, index toolSearchIndexPG) (bool, error) {
+func trigramIndexReady(ctx context.Context, db hostedQuerier, schema string, index trigramIndexPG) (bool, error) {
 	var valid, matches bool
+	var expression string
 	err := db.QueryRowContext(ctx, `SELECT i.indisvalid,
-		COALESCE(am.amname = 'gin' AND tbl.relname = $3 AND a.attname = $4
+		COALESCE(am.amname = 'gin' AND tbl.relname = $3
 		AND i.indnkeyatts = 1 AND i.indnatts = 1 AND i.indpred IS NULL
-		AND i.indexprs IS NULL AND opc.opcname = 'gin_trgm_ops', FALSE)
+		AND opc.opcname = 'gin_trgm_ops', FALSE),
+		COALESCE(pg_get_expr(i.indexprs, i.indrelid), a.attname::text, '')
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_index i ON i.indexrelid = c.oid
 		JOIN pg_class tbl ON tbl.oid = i.indrelid
 		JOIN pg_am am ON am.oid = c.relam
 		LEFT JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = i.indkey[0]
 		LEFT JOIN pg_opclass opc ON opc.oid = i.indclass[0]
-		WHERE n.nspname = $1 AND c.relname = $2`, schema, index.name, index.table, index.expression).Scan(&valid, &matches)
+		WHERE n.nspname = $1 AND c.relname = $2`, schema, index.name, index.table).Scan(&valid, &matches, &expression)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !matches {
+	// Only replace a recognized legacy index or an interrupted build.
+	if matches && expression == index.column {
+		return false, nil
+	}
+	if !matches || expression != searchtext.PostgresText(index.column) {
 		return false, fmt.Errorf("index %s has a different definition", index.name)
 	}
 	return valid, nil

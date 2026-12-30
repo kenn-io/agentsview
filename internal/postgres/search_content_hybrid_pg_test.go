@@ -360,11 +360,14 @@ func TestPGHybridLongKeywordPreview(t *testing.T) {
 	store := wireHybrid(t, &hybridFakeSearcher{})
 	insertCSSession(t, store, "preview", "proj", "claude", hybridStart, hybridEnd)
 	prefix := "startmarker " + strings.Repeat("padding ", 80)
-	body := prefix + "needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 50)
+	body := prefix + "caption (" + image + ") needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
 	insertCSUnitMessage(t, store, "preview", 0, "user", body, false, false)
 	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid"})
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "caption")
+	assert.NotContains(t, page.Matches[0].Snippet, "payloadA")
 	assert.Contains(t, page.Matches[0].Snippet, "needle")
 	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
 	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")

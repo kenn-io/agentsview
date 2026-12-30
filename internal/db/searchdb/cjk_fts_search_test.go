@@ -140,6 +140,21 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 	content, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: phrase, Mode: "fts"})
 	require.NoError(t, err)
 	assert.Empty(t, content.Matches)
+
+	// Session search uses rendered text. Content search omits image URLs.
+	body := "data:image/png;base64," + strings.Repeat("A", 200) + " 修复登录页面"
+	coretest.SeedSearchSession(t, d.DB, "rendered", "proj", [][2]string{{"assistant", body}})
+	for _, query := range []string{"png 登录", "png 登录页"} {
+		for _, sort := range []string{"relevance", "recency"} {
+			page, err := d.Search(ctx, db.SearchFilter{Query: query, Sort: sort})
+			require.NoError(t, err)
+			require.Len(t, page.Results, 1, query)
+			assert.Equal(t, "rendered", page.Results[0].SessionID)
+		}
+		content, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: query, Mode: "fts"})
+		require.NoError(t, err)
+		assert.Empty(t, content.Matches)
+	}
 }
 
 func TestCJKSearchImage(t *testing.T) {

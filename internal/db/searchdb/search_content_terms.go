@@ -106,8 +106,8 @@ type termsSQLFragments struct {
 var termsSQLByDialect = map[string]termsSQLFragments{
 	"sqlite": {
 		systemPrefix:  db.SystemPrefixSQL,
-		messageText:   "COALESCE(m.dialogue_text, m.content)",
-		prefilterText: "COALESCE(dialogue_text, content)",
+		messageText:   "agentsview_search_text(COALESCE(m.dialogue_text, m.content))",
+		prefilterText: "agentsview_search_text(COALESCE(dialogue_text, content))",
 		bodyAgg:       "GROUP_CONCAT(content, char(10) ORDER BY ordinal)",
 		timestamp:     "COALESCE(m.timestamp,'')",
 		sessionSort:   "COALESCE(s.ended_at, s.started_at, s.created_at)",

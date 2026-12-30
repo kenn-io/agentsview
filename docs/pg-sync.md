@@ -202,10 +202,20 @@ agentsview replica pg index-tool-search
 
 Add a target name to select a non-default connection. The command builds three
 indexes without blocking writes. It can take several minutes and use hundreds
-of MiB on a large archive. If it is interrupted, run it again. Push, serve, and
-hosted provisioning do not build these indexes. Very short searches can still
-scan. Very common terms can be slower after indexing, especially when paging
-through many matches that PostgreSQL must recheck.
+of MiB on a large archive. If it is interrupted, run it again. The first
+installation is optional. Very short searches can still scan. Very common
+terms can be slower after indexing, especially when paging through many
+matches that PostgreSQL must recheck.
+
+When you start `pg serve` as the schema owner, background maintenance upgrades
+the message indexes and any previously installed tool search indexes
+concurrently. Searches can scan while the indexes rebuild. If you serve with
+a read-only role, run maintenance as the schema owner to upgrade the indexes.
+
+Trigram searches skip inline image data URLs with at least 200 base64
+characters in messages, reasoning, tool inputs, result summaries, and result
+events. Text around each image stays searchable. The transcript keeps the
+original image.
 
 To keep PostgreSQL current automatically, run the foreground watcher:
 
