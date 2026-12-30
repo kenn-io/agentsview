@@ -246,6 +246,54 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 	}
 }
 
+func TestMessageFTSUpgradeFiltersInlineImagesBetweenBatches(t *testing.T) {
+	t.Cleanup(db.SetToolSubstringBatchRowsForTest(1))
+	// v0.53.0 used corpus 2. Corpus 3 folded text but still indexed inline images.
+	for _, version := range []string{"2", "3"} {
+		t.Run(version, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "archive.db")
+			d := coretest.OpenAt(t, path)
+			body := "caption data:image/png;base64," + strings.Repeat("a", 256) + " after"
+			coretest.SeedSearchSession(t, d, "old", "project", [][2]string{{"user", body}, {"assistant", body}})
+			_, err := d.Writer().Exec(ctx, `DROP VIEW message_search_content;
+ CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered, content FROM messages;
+ INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+ UPDATE stats SET value=? WHERE key='message_search_corpus_version'`, version)
+			require.NoError(t, err)
+			require.NoError(t, d.Close())
+
+			d = coretest.OpenDaemonArchive(t, path)
+			require.False(t, d.HasFTS(ctx))
+			var pages int
+			require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages_fts_retired_data").Scan(&pages))
+			require.Positive(t, pages)
+			saved := false
+			d.SetRepairBatchHookForTest(func() {
+				if saved || !d.MessageFTSRepairPending.Load() {
+					return
+				}
+				var building bool
+				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='messages_fts_build')").Scan(&building))
+				if building {
+					coretest.SeedSearchSession(t, d, "new", "project", [][2]string{{"user", body}})
+					saved = true
+				}
+			})
+			require.NoError(t, d.RepairMessageFTS(ctx))
+			require.True(t, saved)
+			var marker string
+			require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.SearchCorpusVersionStatsKey).Scan(&marker))
+			require.Equal(t, db.SearchCorpusVersion, marker)
+			for query, want := range map[string]int{"content:png": 0, "rendered:png": 3, "content:after": 3} {
+				var hits int
+				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?", query).Scan(&hits))
+				require.Equal(t, want, hits, query)
+			}
+		})
+	}
+}
+
 func TestRepairMessageFTSResumesRetiredIndexCleanup(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
