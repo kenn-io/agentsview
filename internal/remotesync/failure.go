@@ -27,6 +27,25 @@ type failureSummaryError interface {
 	FailureSummary() string
 }
 
+type timeLimitError string
+
+func (e timeLimitError) Error() string          { return string(e) }
+func (e timeLimitError) FailureSummary() string { return string(e) }
+func (timeLimitError) HostUnavailable() bool    { return false }
+
+// A lock wait can return Canceled at the sync deadline. Expose only the
+// deadline so recordOutcome doesn't discard it as a shutdown.
+func (timeLimitError) Unwrap() error { return context.DeadlineExceeded }
+
+func syncLimitError(ctx context.Context, err error, summary timeLimitError) error {
+	if ctx.Err() == context.DeadlineExceeded &&
+		(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) &&
+		len(cleanupRetriers(err)) == 0 {
+		return summary
+	}
+	return err
+}
+
 type remoteRefusalError interface {
 	error
 	RemoteRefused() bool

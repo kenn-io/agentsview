@@ -94,6 +94,7 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 	}
 	prepared, prepareErr := prepare(ctx)
 	if prepareErr != nil {
+		prepareErr = syncLimitError(ctx, prepareErr, "remote sync ran out of time before it started importing sessions; the next sync will try again")
 		if prepared == nil {
 			return SyncStats{}, prepareErr
 		}
@@ -112,7 +113,8 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 			}
 		}
 	}()
-	return prepared.ImportActive(ctx)
+	stats, err = prepared.ImportActive(ctx)
+	return stats, syncLimitError(ctx, err, "remote sync ran out of time while importing sessions; the next sync will continue")
 }
 
 func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
