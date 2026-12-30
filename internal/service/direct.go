@@ -629,18 +629,35 @@ func clampAroundSpan(before, after int) (int, int) {
 // several files is stored as one row per file with the same ID and input. The
 // row with the result stands for the call.
 func ProviderToolCalls(rows []db.ToolCall) []db.ToolCall {
-	calls := make([]db.ToolCall, 0, len(rows))
+	return joinPatchRows(rows, func(row db.ToolCall) (patchRowKey, bool) {
+		return patchRowKey{name: row.ToolName, id: row.ToolUseID, input: row.InputJSON}, row.ResultContentLength > 0 || len(row.ResultEvents) > 0
+	})
+}
+
+// JoinListedPatches applies the rule of ProviderToolCalls to a list from a
+// server before API version 94, which repeats a patch for each file.
+func JoinListedPatches(rows []ToolCall) []ToolCall {
+	return joinPatchRows(rows, func(row ToolCall) (patchRowKey, bool) {
+		return patchRowKey{row.Ordinal, row.ToolName, row.ToolUseID, row.InputJSON}, row.ResultLength > 0
+	})
+}
+
+type patchRowKey struct {
+	ordinal         int
+	name, id, input string
+}
+
+func joinPatchRows[T any](rows []T, describe func(T) (key patchRowKey, hasResult bool)) []T {
+	calls := make([]T, 0, len(rows))
+	var last patchRowKey
+	var lastHasResult bool
 	for _, row := range rows {
-		if len(calls) > 0 && signals.PatchID(row.ToolName, row.ToolUseID) != "" {
-			last := &calls[len(calls)-1]
-			if last.ToolName == row.ToolName && last.ToolUseID == row.ToolUseID && last.InputJSON == row.InputJSON {
-				if last.ResultContentLength == 0 && len(last.ResultEvents) == 0 {
-					*last = row
-				}
-				continue
-			}
+		key, hasResult := describe(row)
+		if len(calls) == 0 || key != last || signals.PatchID(key.name, key.id) == "" {
+			calls, last, lastHasResult = append(calls, row), key, hasResult
+		} else if !lastHasResult {
+			calls[len(calls)-1], lastHasResult = row, hasResult
 		}
-		calls = append(calls, row)
 	}
 	return calls
 }

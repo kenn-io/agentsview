@@ -764,6 +764,23 @@ func TestHTTPBackend_ToolCalls_Empty(t *testing.T) {
 	assert.Empty(t, list.ToolCalls)
 }
 
+// Servers before API version 94 list a patch once per file.
+func TestHTTPBackend_ToolCalls_JoinsPatchFromOlderServer(t *testing.T) {
+	t.Parallel()
+	patch := service.ToolCall{Ordinal: 1, ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files"}
+	patchResult := patch
+	patchResult.ResultLength = 12
+	bash := service.ToolCall{Ordinal: 1, ToolName: "Bash", ToolUseID: "bash"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.MarshalWrite(w, service.ToolCallList{ToolCalls: []service.ToolCall{patch, patchResult, bash}, Count: 3}))
+	}))
+	t.Cleanup(srv.Close)
+	list, err := servicehttp.NewHTTPBackend(srv.URL, "", false, "").ToolCalls(t.Context(), "session")
+	require.NoError(t, err)
+	assert.Equal(t, &service.ToolCallList{ToolCalls: []service.ToolCall{patchResult, bash}, Count: 2}, list)
+}
+
 func TestProviderToolCalls(t *testing.T) {
 	t.Parallel()
 	patch := db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files", FilePath: "a.go"}
