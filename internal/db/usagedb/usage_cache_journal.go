@@ -118,9 +118,9 @@ func (cache *UsageCache) claimUsageZone(ctx context.Context, identity usageTimez
 		zone.installRevision == zone.installSeq && zone.pricing == catalog {
 		return verifyUsageResetEpoch(ctx, cache.DB, zone.resetEpoch)
 	}
-	stamps := make([][2]int64, 0, len(installs))
-	for _, install := range installs {
-		stamps = append(stamps, [2]int64{install.ID, install.InstallRevision})
+	stamps := make([][2]any, 0, len(installs))
+	for sessionID, install := range installs {
+		stamps = append(stamps, [2]any{sessionID, install.InstallRevision})
 	}
 	encoded, err := json.Marshal(stamps)
 	if err != nil {
@@ -143,10 +143,13 @@ func (cache *UsageCache) claimUsageZone(ctx context.Context, identity usageTimez
 			SELECT 1 FROM usage_rollup_installs WHERE timezone_id = (
 				SELECT id FROM usage_rollup_timezones WHERE timezone_key = ?)
 			AND install_revision >= ? AND source_pricing <> ?)
-		-- Every checked install must survive unchanged, including after rowid reuse.
-		AND (SELECT COUNT(*) FROM json_each(?) expected
-			JOIN usage_rollup_installs i ON i.id = json_extract(expected.value, '$[0]')
-			AND i.install_revision = json_extract(expected.value, '$[1]')) = ?
+		-- A newer install for the same session also counts. Exclude the revision
+		-- from index selection so each lookup seeks by timezone and session.
+		AND (SELECT COUNT(*) FROM json_each(?) expected WHERE EXISTS (
+			SELECT 1 FROM usage_rollup_installs i
+			WHERE i.timezone_id = (SELECT id FROM usage_rollup_timezones WHERE timezone_key = ?)
+			AND i.session_id = json_extract(expected.value, '$[0]')
+			AND +i.install_revision >= json_extract(expected.value, '$[1]'))) = ?
 		-- Advance an existing claim with the captured revision, sequence, and catalog.
 		ON CONFLICT(timezone_key) DO UPDATE SET
 			change_revision = excluded.change_revision,
@@ -156,7 +159,7 @@ func (cache *UsageCache) claimUsageZone(ctx context.Context, identity usageTimez
 		WHERE usage_rollup_timezones.change_revision IS ?
 			AND usage_rollup_timezones.change_install_revision = ?`,
 		identity.Key, identity.Name, identity.IntervalFingerprint, revision, identity.Key, zone.installSeq, revision, zone.installSeq, catalog,
-		zone.resetEpoch, identity.Key, zone.installSeq, catalog, string(encoded), len(stamps), zone.revision, zone.installRevision)
+		zone.resetEpoch, identity.Key, zone.installSeq, catalog, string(encoded), identity.Key, len(stamps), zone.revision, zone.installRevision)
 	return err
 }
 

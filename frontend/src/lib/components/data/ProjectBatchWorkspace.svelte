@@ -87,7 +87,9 @@
     flex-wrap: wrap;
   }
 
-  .title-line { gap: 8px; }
+  .title-line {
+    gap: 8px;
+  }
   .project-facts {
     gap: var(--space-6);
     margin-top: 7px;

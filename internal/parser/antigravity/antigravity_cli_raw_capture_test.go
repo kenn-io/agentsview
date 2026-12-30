@@ -134,22 +134,35 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 }
 
 func TestAntigravityCLIRawCaptureSkipsUnreadableCompanions(t *testing.T) {
-	root := t.TempDir()
-	const locked, healthy = "11111111-2222-3333-4444-555555555551", "11111111-2222-3333-4444-555555555552"
-	writeAntigravityCLIProviderFixture(t, root, locked)
-	testkit.LockDir(t, filepath.Join(root, "brain", locked))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "conversations", healthy+".pb"), []byte("synthetic"), 0o600))
-	provider, ok := newTestProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
-	assert.True(t, parser.OnlyRawCaptureOmissions(err), "%v", err)
-	assert.False(t, discovery.Complete)
-	var names []string
-	for _, source := range discovery.Sources {
-		names = append(names, filepath.Base(source.Key))
+	for _, tt := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{name: "no access to the artifact folder", mode: 0},
+		{name: "artifact folder that cannot be listed", mode: 0o300},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			const locked, healthy = "11111111-2222-3333-4444-555555555551", "11111111-2222-3333-4444-555555555552"
+			writeAntigravityCLIProviderFixture(t, root, locked)
+			brain := filepath.Join(root, "brain", locked)
+			require.NoError(t, os.WriteFile(filepath.Join(brain, "note.md"), []byte("note"), 0o600))
+			testkit.LockDir(t, brain)
+			require.NoError(t, os.Chmod(brain, tt.mode))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "conversations", healthy+".pb"), []byte("synthetic"), 0o600))
+			provider, ok := newTestProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+			assert.True(t, parser.OnlyRawCaptureOmissions(err), "%v", err)
+			assert.False(t, discovery.Complete)
+			var names []string
+			for _, source := range discovery.Sources {
+				names = append(names, filepath.Base(source.Key))
+			}
+			assert.Contains(t, names, healthy+".pb")
+			assert.NotContains(t, strings.Join(names, " "), locked)
+		})
 	}
-	assert.Contains(t, names, healthy+".pb")
-	assert.NotContains(t, strings.Join(names, " "), locked)
 }
 
 func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {

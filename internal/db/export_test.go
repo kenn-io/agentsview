@@ -205,3 +205,7 @@ func (t *WALStallTrackerForTest) Observe(p WALProgressForTest) (WALStallForTest,
 	stall, ok := t.tracker.observe(p.progress)
 	return WALStallForTest{stall.attempts, stall.logPages, stall.unmovedPages}, ok
 }
+
+func (db *DB) StampUnaffectedSessionsForTest(ctx context.Context, ids []string, from int) (bool, error) {
+	return db.stampUnaffectedSessions(ctx, ids, from)
+}

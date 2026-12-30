@@ -59,8 +59,7 @@
   }
 
   const insightGenerationAvailable = $derived(
-    sync.serverVersion?.insight_generation_available ??
-      (sync.serverVersion?.read_only !== true),
+    sync.serverVersion?.insight_generation_available ?? sync.serverVersion?.read_only !== true,
   );
   const generationUnavailable = $derived(
     sync.serverVersion === null || !insightGenerationAvailable,
@@ -95,11 +94,14 @@
     // A run that just finished has already listed its report in the store.
     insight = untrack(() => insights.items.find(isExact) ?? insight);
 
-    InsightsService.getApiV1Insights({
+    InsightsService.getApiV1Insights(
+      {
         type: "daily_activity",
         date_from: from,
         date_to: to,
-      }, { signal })
+      },
+      { signal },
+    )
       .then((res) => {
         if (v !== fetchVersion || !insightListRead.isCurrent(signal)) return;
         // The list endpoint treats date_from/date_to as range BOUNDS, so a
@@ -302,7 +304,10 @@
     background: var(--accent-blue);
     color: var(--accent-blue-foreground);
     letter-spacing: 0.01em;
-    transition: opacity 0.12s, transform 0.1s, box-shadow 0.12s;
+    transition:
+      opacity 0.12s,
+      transform 0.1s,
+      box-shadow 0.12s;
     box-shadow: 0 1px 2px color-mix(in srgb, var(--accent-blue) 20%, transparent);
   }
 
@@ -399,11 +404,7 @@
     padding: 6px 14px;
     border-left: 3px solid var(--accent-blue);
     color: var(--text-secondary);
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 4%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 4%, transparent);
     border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   }
 

@@ -65,9 +65,7 @@
   .boundary-line {
     flex: 1;
     height: 1px;
-    background: color-mix(
-      in srgb, var(--accent-amber) 35%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-amber) 35%, transparent);
   }
   .boundary-label {
     display: inline-flex;
@@ -89,16 +87,12 @@
   :global(.boundary-details) {
     margin: 4px 12px 6px;
     padding: 6px 10px;
-    background: color-mix(
-      in srgb, var(--accent-amber) 8%, transparent
-    );
-    border-left: 2px solid
-      color-mix(in srgb, var(--accent-amber) 50%, transparent);
+    background: color-mix(in srgb, var(--accent-amber) 8%, transparent);
+    border-left: 2px solid color-mix(in srgb, var(--accent-amber) 50%, transparent);
     color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.5;
-    border-radius: 0 var(--radius-sm, 4px)
-      var(--radius-sm, 4px) 0;
+    border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
   }
   /* Match the short preview's text in the shared toggle row. */
   .boundary-summary {

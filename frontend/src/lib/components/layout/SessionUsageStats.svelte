@@ -19,15 +19,13 @@
 
   function formatBreakdownContext(entry: SessionUsageBreakdownEntry): string {
     const context =
-      entry.input_tokens +
-      entry.cache_creation_input_tokens +
-      entry.cache_read_input_tokens;
+      entry.input_tokens + entry.cache_creation_input_tokens + entry.cache_read_input_tokens;
     return formatCount(Math.max(0, context));
   }
 
   function formatBreakdownTitle(entry: SessionUsageBreakdownEntry): string {
     const parts = [
-      (entry.model ? modelAliases.name(entry.model) : entry.source),
+      entry.model ? modelAliases.name(entry.model) : entry.source,
       `${formatBreakdownContext(entry)} ctx`,
       `${formatCount(Math.max(0, entry.output_tokens))} out`,
     ];
@@ -41,10 +39,7 @@
 {#if usage.breakdownCount > 0}
   <!-- kit-ui-check-ignore: usage statistics open in a floating panel; kit-ui Disclosure expands inline and has no click popover equivalent. -->
   <details class="usage-breakdown" bind:open={usage.breakdownOpen}>
-    <summary
-      class="usage-breakdown-trigger"
-      title={m.session_breadcrumb_usage_breakdown_title()}
-    >
+    <summary class="usage-breakdown-trigger" title={m.session_breadcrumb_usage_breakdown_title()}>
       {m.session_breadcrumb_usage_breakdown_steps({
         count: usage.breakdownCount,
         countLabel: formatCount(usage.breakdownCount),
@@ -65,26 +60,26 @@
             {m.session_breadcrumb_failed()}
           </div>
         {:else}
-        {#each usage.breakdown as row (row.ordinal)}
-          <div class="usage-breakdown-row" title={formatBreakdownTitle(row)}>
-            <span class="usage-breakdown-label">
-              {row.label}
-            </span>
-            <span class="usage-breakdown-model">
-              {row.model ? modelAliases.name(row.model) : row.source}
-            </span>
-            <span class="usage-breakdown-tokens">
-              {formatBreakdownContext(row)} ctx
-              <span aria-hidden="true">/</span>
-              {formatCount(Math.max(0, row.output_tokens))} out
-            </span>
-            {#if row.has_cost}
-              <span class="usage-breakdown-cost">
-                {formatCost(row.cost)}
+          {#each usage.breakdown as row (row.ordinal)}
+            <div class="usage-breakdown-row" title={formatBreakdownTitle(row)}>
+              <span class="usage-breakdown-label">
+                {row.label}
               </span>
-            {/if}
-          </div>
-        {/each}
+              <span class="usage-breakdown-model">
+                {row.model ? modelAliases.name(row.model) : row.source}
+              </span>
+              <span class="usage-breakdown-tokens">
+                {formatBreakdownContext(row)} ctx
+                <span aria-hidden="true">/</span>
+                {formatCount(Math.max(0, row.output_tokens))} out
+              </span>
+              {#if row.has_cost}
+                <span class="usage-breakdown-cost">
+                  {formatCost(row.cost)}
+                </span>
+              {/if}
+            </div>
+          {/each}
         {/if}
       </div>
     {/if}
@@ -94,10 +89,7 @@
   <span class="token-badge token-badge--desktop">
     {usage.tokenSummary}
   </span>
-  <span
-    class="token-badge token-badge--mobile"
-    title={usage.tokenSummary}
-  >
+  <span class="token-badge token-badge--mobile" title={usage.tokenSummary}>
     {usage.tokenSummary}
   </span>
 {/if}
@@ -160,7 +152,8 @@
           </ul>
         {/if}
         {#if usage.planUsageDisplay.groups.length > 0}
-          <Table unsorted
+          <Table
+            unsorted
             class="plan-usage-groups"
             stickyHeader={false}
             aria-label={m.plan_usage_title()}
@@ -400,7 +393,6 @@
   .usage-breakdown-cost {
     color: var(--text-muted);
   }
-
 
   @media (min-width: 641px) {
     /* The metadata row's figures share the chips' 16px line, so the

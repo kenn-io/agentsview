@@ -1842,7 +1842,9 @@ func (c *UsageFillCoordinator) runCoveragePass(ctx context.Context) {
 		}
 	}
 	ctx = context.WithValue(ctx, usageCoverageWorkKey{}, c.Ctx.Done())
-	c.Archive.advanceUsageCoverage(ctx, c.cache)
+	if _, err := c.Archive.advanceUsageCoverage(ctx, c.cache, false); err != nil && ctx.Err() == nil && !errors.Is(err, errUsageCacheSourceChanged) {
+		log.Printf("usage cache notification coverage: %v", err)
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) && c.Ctx.Err() == nil {
 		log.Printf("usage cache coverage: %v", ctx.Err())
 	}

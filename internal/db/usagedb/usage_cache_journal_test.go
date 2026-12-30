@@ -1114,7 +1114,7 @@ func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
 				done := make(chan error, 1)
 				t.Cleanup(func() { unblock(); <-done })
 				go func() {
-					done <- database.runUsageCacheBackfillWithCoverage(t.Context(), time.Now(), delayed, zone.installSeq, locations, zones, false)
+					done <- database.runUsageCacheBackfillWithCoverage(t.Context(), time.Now(), delayed, zone.installSeq, locations, zones)
 					close(done)
 				}()
 				<-held

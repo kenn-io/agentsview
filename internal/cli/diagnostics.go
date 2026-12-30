@@ -306,6 +306,10 @@ func ApplyCLIRecovery(cmd *cobra.Command, err error, d *DiagnosticError) {
 		d.Hint = configRecoveryHint
 		return
 	}
+	if hint := DeploymentPermissionHint(err); hint != "" {
+		d.Hint = hint
+		return
+	}
 	if errors.Is(err, db.ErrWALCheckpointBusy) {
 		d.Display = "another connection holds a read transaction on the archive, " +
 			"so its WAL checkpoint could not finish: " + err.Error()

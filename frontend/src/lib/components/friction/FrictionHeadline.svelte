@@ -106,8 +106,8 @@
                 <span class="row-meta">
                   <span>
                     {m.friction_pattern_occurrences({ count: p.occurrence_count })}
-                    · {m.friction_pattern_sessions({ count: p.session_count })}
-                    · {m.friction_pattern_first_seen({ date: p.first_seen_date })}
+                    · {m.friction_pattern_sessions({ count: p.session_count })} ·
+                    {m.friction_pattern_first_seen({ date: p.first_seen_date })}
                   </span>
                   {#if p.anchor}
                     <FrictionSessionRef

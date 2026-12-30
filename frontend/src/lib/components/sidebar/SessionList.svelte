@@ -51,7 +51,10 @@
   let scrollRaf: number | null = $state(null);
 
   const groupSetting = desktopSetting<GroupMode>(
-    "groupMode", STORAGE_KEY_GROUP, getLegacyGroupMode(), oneOf(["none", "agent", "project"]),
+    "groupMode",
+    STORAGE_KEY_GROUP,
+    getLegacyGroupMode(),
+    oneOf(["none", "agent", "project"]),
   );
   let groupMode: GroupMode = $state(groupSetting.value);
   let manualExpanded: Set<string> = $state(new Set());
@@ -64,11 +67,7 @@
 
   function navigateVisibleSession(delta: number) {
     listNavigationEpoch++;
-    const id = adjacentVisibleSessionId(
-      displayItems,
-      sessions.activeSessionId,
-      delta,
-    );
+    const id = adjacentVisibleSessionId(displayItems, sessions.activeSessionId, delta);
     if (id) sessions.selectSession(id);
   }
 
@@ -88,15 +87,11 @@
     if (!starred.filterOnly) return all;
     return all
       .map((g) => {
-        const filtered = g.sessions.filter((s) =>
-          starred.isStarred(s.id),
-        );
+        const filtered = g.sessions.filter((s) => starred.isStarred(s.id));
         // Recompute primarySessionId so it points to a
         // session that survived the filter, using the same
         // recency rule as buildSessionGroups.
-        const primaryStillPresent = filtered.some(
-          (s) => s.id === g.primarySessionId,
-        );
+        const primaryStillPresent = filtered.some((s) => s.id === g.primarySessionId);
         return {
           ...g,
           sessions: filtered,
@@ -112,9 +107,7 @@
   });
 
   // Build grouped structure when groupMode is not "none".
-  let groupSections = $derived.by(() =>
-    buildGroupSections(groups, groupMode),
-  );
+  let groupSections = $derived.by(() => buildGroupSections(groups, groupMode));
 
   // Derive effective collapsed set synchronously so the first
   // render is already collapsed (no flicker).
@@ -131,16 +124,21 @@
 
   // Build flat display items for virtual scrolling.
   let displayItems = $derived.by(() =>
-    buildDisplayItems(groups, groupSections, groupMode, collapsed, expandedGroups, ui.alwaysShowYear),
+    buildDisplayItems(
+      groups,
+      groupSections,
+      groupMode,
+      collapsed,
+      expandedGroups,
+      ui.alwaysShowYear,
+    ),
   );
 
   // When include_children is enabled the API total includes
   // child/subagent sessions.  The header should show the count of
   // root-level groups the user actually sees in the sidebar.
   let totalCount = $derived(
-    starred.filterOnly
-      ? groups.reduce((n, g) => n + g.sessions.length, 0)
-      : sessions.total,
+    starred.filterOnly ? groups.reduce((n, g) => n + g.sessions.length, 0) : sessions.total,
   );
   let totalSize = $derived(computeTotalSize(displayItems));
   let visibleItems = $derived.by(() => {
@@ -208,9 +206,10 @@
   function sessionForItem(item: DisplayItem) {
     if (item.type !== "session") return undefined;
     if (item.isChild) return item.session;
-    return item.group?.sessions.find(
-      (s) => s.id === item.group!.primarySessionId,
-    ) ?? item.group?.sessions[0];
+    return (
+      item.group?.sessions.find((s) => s.id === item.group!.primarySessionId) ??
+      item.group?.sessions[0]
+    );
   }
 
   function needsVisibleHydration(item: DisplayItem): boolean {
@@ -233,12 +232,8 @@
   }
 
   let pendingHydrationIds = $derived(hydrationIdsForItems(visibleItems));
-  let sidebarLoaded = $derived(
-    sessions.sidebarIndexVersion > 0 && !sessions.loading,
-  );
-  let visibleHydrated = $derived(
-    sidebarLoaded && pendingHydrationIds.length === 0,
-  );
+  let sidebarLoaded = $derived(sessions.sidebarIndexVersion > 0 && !sessions.loading);
+  let visibleHydrated = $derived(sidebarLoaded && pendingHydrationIds.length === 0);
 
   function requestHydration(ids: string[], version: number) {
     if (ids.length === 0) return;
@@ -292,10 +287,7 @@
     const items = displayItems;
     // Try to find the exact child row first (when expanded).
     let item = items.find(
-      (it) =>
-        it.type === "session" &&
-        it.isChild &&
-        it.session?.id === activeId,
+      (it) => it.type === "session" && it.isChild && it.session?.id === activeId,
     );
     // Fall back to the parent row only if the active session
     // IS the primary (visible as the root row). If it's a
@@ -303,10 +295,7 @@
     // the auto-expand path below instead.
     if (!item) {
       item = items.find(
-        (it) =>
-          it.type === "session" &&
-          !it.isChild &&
-          it.group?.primarySessionId === activeId,
+        (it) => it.type === "session" && !it.isChild && it.group?.primarySessionId === activeId,
       );
     }
     if (!item) {
@@ -316,9 +305,7 @@
       // second pass will proceed to scroll.
       if (groupMode !== "none") {
         for (const section of groupSections) {
-          const owns = section.groups.some((g) =>
-            g.sessions.some((s) => s.id === activeId),
-          );
+          const owns = section.groups.some((g) => g.sessions.some((s) => s.id === activeId));
           if (owns && collapsed.has(section.label)) {
             toggleGroup(section.label);
             return;
@@ -353,10 +340,7 @@
       return;
     }
     const maxTop = Math.max(0, totalSize - clientHeight);
-    const nextTop = Math.min(
-      maxTop,
-      Math.max(0, item.top - clientHeight / 2 + item.height / 2),
-    );
+    const nextTop = Math.min(maxTop, Math.max(0, item.top - clientHeight / 2 + item.height / 2));
     containerRef.scrollTop = nextTop;
     const landedTop = containerRef.scrollTop;
     revealScrollTop = holdRevealScroll ? landedTop : null;
@@ -375,10 +359,7 @@
       lastListNavigationEpoch = listEpoch;
       return;
     }
-    if (
-      storeEpoch !== lastNavigationEpoch ||
-      listEpoch !== lastListNavigationEpoch
-    ) {
+    if (storeEpoch !== lastNavigationEpoch || listEpoch !== lastListNavigationEpoch) {
       lastNavigationEpoch = storeEpoch;
       lastListNavigationEpoch = listEpoch;
       clearRevealScrollHold();
@@ -411,10 +392,7 @@
   // Clamp stale scrollTop when count shrinks.
   $effect(() => {
     if (!containerRef) return;
-    const maxTop = Math.max(
-      0,
-      totalSize - containerRef.clientHeight,
-    );
+    const maxTop = Math.max(0, totalSize - containerRef.clientHeight);
     if (scrollTop > maxTop) {
       scrollTop = maxTop;
       containerRef.scrollTop = maxTop;
@@ -438,7 +416,7 @@
 
   let allSelected = $derived(
     allVisibleSessionIds.length > 0 &&
-    allVisibleSessionIds.every((id) => sessions.selectedIds.has(id)),
+      allVisibleSessionIds.every((id) => sessions.selectedIds.has(id)),
   );
   let visibleSelectedSessionIds = $derived(
     allVisibleSessionIds.filter((id) => sessions.selectedIds.has(id)),
@@ -517,9 +495,7 @@
   });
 
   function groupToggleLabel(expanded: boolean, name: string): string {
-    return expanded
-      ? m.sidebar_collapse_group({ name })
-      : m.sidebar_expand_group({ name });
+    return expanded ? m.sidebar_collapse_group({ name }) : m.sidebar_expand_group({ name });
   }
 </script>
 
@@ -641,129 +617,153 @@
 {/if}
 
 <div class="session-list-frame" bind:this={listFrameRef}>
-<div
-  class="session-list-scroll"
-  bind:this={containerRef}
-  data-sidebar-loaded={sidebarLoaded}
-  data-visible-hydrated={visibleHydrated}
-  onscroll={handleScroll}
-  {@attach overlayScrollbars({ axis: "y", host: listFrameRef })}
->
   <div
-    style="height: {totalSize}px; width: 100%; position: relative;"
+    class="session-list-scroll"
+    bind:this={containerRef}
+    data-sidebar-loaded={sidebarLoaded}
+    data-visible-hydrated={visibleHydrated}
+    onscroll={handleScroll}
+    {@attach overlayScrollbars({ axis: "y", host: listFrameRef })}
   >
-    {#each visibleItems as item (item.id)}
-      <div
-        style="position: absolute; top: 0; left: 0; width: 100%; height: {item.height}px; transform: translateY({item.top}px);"
-      >
-        {#if item.type === "header"}
-          <button
-            class="group-header"
-            onclick={() => toggleGroup(item.label)}
-            title={groupToggleLabel(!collapsed.has(item.label), item.label)}
-            aria-label={groupToggleLabel(!collapsed.has(item.label), item.label)}
-          >
-            {#if collapsed.has(item.label)}
-              <ChevronRightIcon class="chevron" size="10" strokeWidth="2.5" aria-hidden="true" />
-            {:else}
-              <ChevronDownIcon class="chevron" size="10" strokeWidth="2.5" aria-hidden="true" />
-            {/if}
-            {#if groupMode === "agent"}
-              <span
-                class="group-dot"
-                style:background={agentColor(item.label)}
-              ></span>
-            {:else}
-              <FolderIcon class="project-icon" size="11" strokeWidth="1.8" aria-hidden="true" />
-            {/if}
-            <span class="group-name">{item.label}</span>
-            <span class="group-count">{formatCount(item.count)}</span>
-          </button>
-        {:else if item.type === "subagent-group" && item.group}
-          {@const subKey = `subagent:${item.group.key}`}
-          {@const subExpanded = expandedGroups.has(subKey)}
-          <button
-            class="sub-group-header"
-            style:padding-left="{8 + (item.depth ?? 1) * 16}px"
-            onclick={() => toggleChainExpand(subKey)}
-            title={groupToggleLabel(subExpanded, m.sidebar_subagents())}
-            aria-label={groupToggleLabel(subExpanded, m.sidebar_subagents())}
-          >
-            {#if subExpanded}
-              <ChevronDownIcon class="sub-group-arrow" size="10" strokeWidth="2.5" aria-hidden="true" />
-            {:else}
-              <ChevronRightIcon class="sub-group-arrow" size="10" strokeWidth="2.5" aria-hidden="true" />
-            {/if}
-            <UserRoundIcon class="sub-group-icon" size="10" strokeWidth="2" aria-hidden="true" />
-            <span class="sub-group-label">{m.sidebar_subagents()}</span>
-            <span class="sub-group-count">({formatCount(item.count)})</span>
-          </button>
-        {:else if item.type === "team-group" && item.group}
-          {@const teamKey = `team:${item.group.key}`}
-          {@const teamExpanded = expandedGroups.has(teamKey)}
-          <button
-            class="sub-group-header"
-            style:padding-left="{8 + (item.depth ?? 1) * 16}px"
-            onclick={() => toggleChainExpand(teamKey)}
-            title={groupToggleLabel(teamExpanded, m.sidebar_team())}
-            aria-label={groupToggleLabel(teamExpanded, m.sidebar_team())}
-          >
-            {#if teamExpanded}
-              <ChevronDownIcon class="sub-group-arrow" size="10" strokeWidth="2.5" aria-hidden="true" />
-            {:else}
-              <ChevronRightIcon class="sub-group-arrow" size="10" strokeWidth="2.5" aria-hidden="true" />
-            {/if}
-            <UsersRoundIcon class="sub-group-icon" size="12" strokeWidth="2" aria-hidden="true" />
-            <span class="sub-group-label">{m.sidebar_team()}</span>
-            <span class="sub-group-count">({formatCount(item.count)})</span>
-          </button>
-        {:else if item.isChild && item.session}
-          <SessionItem
-            session={item.session}
-            continuationCount={1}
-            sectionAgent={groupMode === "agent" && item.group
-              ? groupPrimary(item.group)?.agent
-              : undefined}
-            hideProject={groupMode === "project"}
-            compact
-            depth={item.depth ?? 1}
-            isLastChild={item.isLastChild ?? false}
-            selectMode={sessions.selectMode}
-            selected={sessions.selectedIds.has(item.session.id)}
-          />
-        {:else if item.group}
-          {@const primary = groupPrimary(item.group)}
-          {@const children = item.group.sessions.filter((s) => s.id !== item.group!.primarySessionId)}
-          {@const groupHasSubagents = children.some(subagentDescendantMatcher(item.group!.sessions))}
-          {@const groupHasTeammates = children.some((s) => s.is_teammate ?? sessions.view(s).first_message?.includes("<teammate-message") ?? false)}
-          {#if primary}
+    <div style="height: {totalSize}px; width: 100%; position: relative;">
+      {#each visibleItems as item (item.id)}
+        <div
+          style="position: absolute; top: 0; left: 0; width: 100%; height: {item.height}px; transform: translateY({item.top}px);"
+        >
+          {#if item.type === "header"}
+            <button
+              class="group-header"
+              onclick={() => toggleGroup(item.label)}
+              title={groupToggleLabel(!collapsed.has(item.label), item.label)}
+              aria-label={groupToggleLabel(!collapsed.has(item.label), item.label)}
+            >
+              {#if collapsed.has(item.label)}
+                <ChevronRightIcon class="chevron" size="10" strokeWidth="2.5" aria-hidden="true" />
+              {:else}
+                <ChevronDownIcon class="chevron" size="10" strokeWidth="2.5" aria-hidden="true" />
+              {/if}
+              {#if groupMode === "agent"}
+                <span class="group-dot" style:background={agentColor(item.label)}></span>
+              {:else}
+                <FolderIcon class="project-icon" size="11" strokeWidth="1.8" aria-hidden="true" />
+              {/if}
+              <span class="group-name">{item.label}</span>
+              <span class="group-count">{formatCount(item.count)}</span>
+            </button>
+          {:else if item.type === "subagent-group" && item.group}
+            {@const subKey = `subagent:${item.group.key}`}
+            {@const subExpanded = expandedGroups.has(subKey)}
+            <button
+              class="sub-group-header"
+              style:padding-left="{8 + (item.depth ?? 1) * 16}px"
+              onclick={() => toggleChainExpand(subKey)}
+              title={groupToggleLabel(subExpanded, m.sidebar_subagents())}
+              aria-label={groupToggleLabel(subExpanded, m.sidebar_subagents())}
+            >
+              {#if subExpanded}
+                <ChevronDownIcon
+                  class="sub-group-arrow"
+                  size="10"
+                  strokeWidth="2.5"
+                  aria-hidden="true"
+                />
+              {:else}
+                <ChevronRightIcon
+                  class="sub-group-arrow"
+                  size="10"
+                  strokeWidth="2.5"
+                  aria-hidden="true"
+                />
+              {/if}
+              <UserRoundIcon class="sub-group-icon" size="10" strokeWidth="2" aria-hidden="true" />
+              <span class="sub-group-label">{m.sidebar_subagents()}</span>
+              <span class="sub-group-count">({formatCount(item.count)})</span>
+            </button>
+          {:else if item.type === "team-group" && item.group}
+            {@const teamKey = `team:${item.group.key}`}
+            {@const teamExpanded = expandedGroups.has(teamKey)}
+            <button
+              class="sub-group-header"
+              style:padding-left="{8 + (item.depth ?? 1) * 16}px"
+              onclick={() => toggleChainExpand(teamKey)}
+              title={groupToggleLabel(teamExpanded, m.sidebar_team())}
+              aria-label={groupToggleLabel(teamExpanded, m.sidebar_team())}
+            >
+              {#if teamExpanded}
+                <ChevronDownIcon
+                  class="sub-group-arrow"
+                  size="10"
+                  strokeWidth="2.5"
+                  aria-hidden="true"
+                />
+              {:else}
+                <ChevronRightIcon
+                  class="sub-group-arrow"
+                  size="10"
+                  strokeWidth="2.5"
+                  aria-hidden="true"
+                />
+              {/if}
+              <UsersRoundIcon class="sub-group-icon" size="12" strokeWidth="2" aria-hidden="true" />
+              <span class="sub-group-label">{m.sidebar_team()}</span>
+              <span class="sub-group-count">({formatCount(item.count)})</span>
+            </button>
+          {:else if item.isChild && item.session}
             <SessionItem
-              session={primary}
-              continuationCount={item.group.sessions.length}
-              groupSessionIds={item.group.sessions.length > 1
-                ? item.group.sessions.map((s) => s.id)
-                : undefined}
-              groupSessions={item.group.sessions.length > 1
-                ? item.group.sessions
-                : undefined}
-              sectionAgent={groupMode === "agent" ? primary.agent : undefined}
+              session={item.session}
+              continuationCount={1}
+              sectionAgent={
+                groupMode === "agent" && item.group ? groupPrimary(item.group)?.agent : undefined
+              }
               hideProject={groupMode === "project"}
-              expanded={expandedGroups.has(item.group.key)}
-              onToggleExpand={item.group.sessions.length > 1
-                ? () => toggleChainExpand(item.group!.key)
-                : undefined}
-              depth={0}
-              hasSubagents={groupHasSubagents}
-              hasTeammates={groupHasTeammates}
+              compact
+              depth={item.depth ?? 1}
+              isLastChild={item.isLastChild ?? false}
               selectMode={sessions.selectMode}
-              selected={primary ? sessions.selectedIds.has(primary.id) : false}
+              selected={sessions.selectedIds.has(item.session.id)}
             />
+          {:else if item.group}
+            {@const primary = groupPrimary(item.group)}
+            {@const children = item.group.sessions.filter(
+              (s) => s.id !== item.group!.primarySessionId,
+            )}
+            {@const groupHasSubagents = children.some(
+              subagentDescendantMatcher(item.group!.sessions),
+            )}
+            {@const groupHasTeammates = children.some(
+              (s) =>
+                s.is_teammate ??
+                sessions.view(s).first_message?.includes("<teammate-message") ??
+                false,
+            )}
+            {#if primary}
+              <SessionItem
+                session={primary}
+                continuationCount={item.group.sessions.length}
+                groupSessionIds={
+                  item.group.sessions.length > 1 ? item.group.sessions.map((s) => s.id) : undefined
+                }
+                groupSessions={item.group.sessions.length > 1 ? item.group.sessions : undefined}
+                sectionAgent={groupMode === "agent" ? primary.agent : undefined}
+                hideProject={groupMode === "project"}
+                expanded={expandedGroups.has(item.group.key)}
+                onToggleExpand={
+                  item.group.sessions.length > 1
+                    ? () => toggleChainExpand(item.group!.key)
+                    : undefined
+                }
+                depth={0}
+                hasSubagents={groupHasSubagents}
+                hasTeammates={groupHasTeammates}
+                selectMode={sessions.selectMode}
+                selected={primary ? sessions.selectedIds.has(primary.id) : false}
+              />
+            {/if}
           {/if}
-        {/if}
-      </div>
-    {/each}
+        </div>
+      {/each}
+    </div>
   </div>
-</div>
 </div>
 
 <style>
@@ -950,12 +950,18 @@
     background: var(--bg-inset);
     border-bottom: 1px solid var(--border-muted);
     cursor: pointer;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
     user-select: none;
   }
 
   :global(:root.dark[data-kit-theme][data-kit-host]) .group-header:not(:hover) {
-    background: color-mix(in srgb, var(--bg-sidebar, var(--bg-surface)) 85%, var(--bg-surface-hover));
+    background: color-mix(
+      in srgb,
+      var(--bg-sidebar, var(--bg-surface)) 85%,
+      var(--bg-surface-hover)
+    );
   }
 
   .group-header:hover {
@@ -1053,7 +1059,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-muted);
     cursor: pointer;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .select-toggle-btn:hover {
@@ -1137,5 +1145,4 @@
     background: var(--bg-surface-hover);
     color: var(--text-primary);
   }
-
 </style>

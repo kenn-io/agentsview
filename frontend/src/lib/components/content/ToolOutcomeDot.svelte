@@ -4,7 +4,12 @@
   let { outcome }: { outcome: ToolOutcome } = $props();
 </script>
 
-<i class="dot" class:hollow={outcome === "unknown"} data-kit-tone={OUTCOME_TONES[outcome]} aria-hidden="true"></i>
+<i
+  class="dot"
+  class:hollow={outcome === "unknown"}
+  data-kit-tone={OUTCOME_TONES[outcome]}
+  aria-hidden="true"
+></i>
 
 <style>
   .dot {
