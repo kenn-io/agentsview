@@ -679,13 +679,17 @@ func TestScopedUpgradeConcurrentEdits(t *testing.T) {
 }
 
 func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
-	for _, worker := range []bool{false, true} {
-		name := "next upgrade"
-		if worker {
-			name = "worker completed"
-		}
-		t.Run(name, func(t *testing.T) {
-			const v = db.DataVersion
+	const v = db.DataVersion
+	for _, tc := range []struct {
+		name                string
+		nextUpgrade, worker bool
+		want                int
+	}{
+		{"next upgrade", true, false, v - 4},
+		{"provider disabled during sync", false, false, v},
+		{"provider disabled during worker sync", false, true, v},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{v - 3: {}, v - 2: {parser.AgentClaude}, v - 1: {}, v: {parser.AgentClaude}}))
 			t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{v - 2: "0", v: "0"}))
 			ctx := t.Context()
@@ -697,13 +701,13 @@ func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
 				if err := db.WriteUserVersion(ctx, tx, v-4); err != nil {
 					return err
 				}
-				if worker {
+				if !tc.nextUpgrade {
 					return nil
 				}
 				return db.AdvanceDataVersion(ctx, tx, v-2)
 			}))
 			require.NoError(t, d.SetDataVersion(ctx))
-			if worker {
+			if tc.worker {
 				require.NoError(t, d.CloseWriter())
 				other, err := db.OpenIsolated(ctx, d.Path())
 				require.NoError(t, err)
@@ -711,11 +715,13 @@ func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
 				require.NoError(t, other.CompleteScopedUpgrade(ctx))
 				require.NoError(t, other.Close())
 				require.NoError(t, d.ReopenWriter())
+			} else if !tc.nextUpgrade {
+				require.NoError(t, d.CompleteScopedUpgrade(ctx))
 			}
 			changed, err := d.SettleUnaffectedSource(ctx, parser.AgentClaude, path)
 			require.NoError(t, err)
-			assert.False(t, changed)
-			assert.Equal(t, v-4, d.GetSessionDataVersion(ctx, "old"))
+			assert.Equal(t, tc.want == v, changed)
+			assert.Equal(t, tc.want, d.GetSessionDataVersion(ctx, "old"))
 		})
 	}
 }

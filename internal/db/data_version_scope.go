@@ -508,8 +508,8 @@ func validateDataVersionScopes(scopes map[int][]parser.AgentType) error {
 	return nil
 }
 
-// CompleteScopedUpgrade records that a full sync pass reparsed the sources of
-// every scoped upgrade up to the running parser version.
+// CompleteScopedUpgrade clears the pending marker after a full pass. Keep the
+// starting version for sources whose providers were disabled during that pass.
 func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 	var pending bool
 	if err := db.Update(ctx, func(tx *sql.Tx) error {
@@ -521,15 +521,11 @@ func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 		if err != nil || cleared == 0 {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", scopedUpgradeFromKey); err != nil {
-			return err
-		}
 		pending, err = prepareToolSubstringIndexTx(ctx, tx)
 		return err
 	}); err != nil {
 		return err
 	}
-	db.scopedUpgradeFrom.Store(0)
 	if pending {
 		db.queueToolIndexRepair()
 		if db.deferToolIndex {

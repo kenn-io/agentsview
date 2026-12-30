@@ -151,9 +151,10 @@ shared databases. When the archive is at least two versions behind, sync checks
 each transcript as it reaches the file and stamps unaffected sessions without
 reparsing them.
 
-The `scoped_upgrade_from` key in `stats` preserves the starting version across
-restarts at the same data version. A later data version replaces that starting
-point, so sync rereads sessions the earlier pass hadn't reached.
+Keep `scoped_upgrade_from` in `stats` after a full sync and across restarts.
+When a disabled provider returns, sync can still check its sessions without
+reparsing unaffected ones. A later data version replaces the starting point,
+so sync rereads sessions the earlier pass hadn't reached.
 
 Provider-wide scopes delete their providers' skip and failure cache entries.
 A session condition deletes skip
