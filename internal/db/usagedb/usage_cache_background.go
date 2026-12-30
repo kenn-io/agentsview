@@ -202,11 +202,9 @@ func (store *Usage) StopUsageCacheBackfill() {
 	}
 }
 
-// runUsageCacheBackfill runs one coverage pass. Facts are filled per session
-// from their own archive read snapshot and rollups aggregate only committed
-// facts, so a pass no longer has to be restarted because the archive was
-// written while it ran. Sessions written during the pass are picked up by
-// their own mutation notification.
+// runUsageCacheBackfill checks the journal twice because refreshing a session
+// can invalidate totals for another session that shares a response with it.
+// Mutation notifications handle writes during the pass.
 func (store *Usage) runUsageCacheBackfill(ctx context.Context) error {
 	databaseID, err := store.GetDatabaseID(ctx)
 	if err != nil {
@@ -217,14 +215,14 @@ func (store *Usage) runUsageCacheBackfill(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	if covered, err := store.advanceUsageCoverage(ctx, cache, true); err != nil || covered {
+	if covered, err := store.advanceUsageCoverage(ctx, cache, true); err != nil {
+		return err
+	} else if covered {
+		_, err = store.advanceUsageCoverage(ctx, cache, true)
 		return err
 	}
 	var installSeq int64
-	err = cache.DB.QueryRowContext(ctx, `
-		SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`,
-		usageCacheMetadataNextRollupRevision).Scan(&installSeq)
-	if err != nil {
+	if err := cache.DB.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`, usageCacheMetadataNextRollupRevision).Scan(&installSeq); err != nil {
 		return err
 	}
 	snapshot, locations, zones, err := store.captureUsageBackfill(ctx, cache, databaseID, installSeq)

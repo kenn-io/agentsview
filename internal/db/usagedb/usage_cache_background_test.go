@@ -944,6 +944,9 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 	require.NoError(t, database.InsertMessages(ctx, []db.Message{{
 		SessionID: "one", Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T09:00:00Z", Model: "model",
 		TokenUsage: json.RawMessage(`{"input_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "request",
+	}, {
+		SessionID: "one", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-10T09:00:30Z", Model: "model",
+		TokenUsage: json.RawMessage(`{"input_tokens":1000}`), ClaudeMessageID: "own", ClaudeRequestID: "own-request",
 	}}))
 	require.NoError(t, database.runUsageCacheBackfill(ctx))
 	id, err := database.GetDatabaseID(ctx)
@@ -954,20 +957,18 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 	require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT r.input_tokens
 		FROM usage_daily_rollups r JOIN usage_rollup_installs i ON i.id = r.rollup_install_id
 		WHERE i.session_id = 'one'`).Scan(&originalTokens))
-	require.Equal(t, 10, originalTokens)
+	require.Equal(t, 1010, originalTokens)
 	require.NoError(t, database.InsertMessages(ctx, []db.Message{{
 		SessionID: "two", Ordinal: 0, Role: "assistant", Timestamp: "2026-08-10T09:01:00Z", Model: "model",
 		TokenUsage: json.RawMessage(`{"input_tokens":20}`), ClaudeMessageID: "shared", ClaudeRequestID: "request",
 	}}))
-	// With notifications disabled, the next journal check repairs the peer.
 	check := func(shared bool, tokens int) {
 		t.Helper()
 		require.NoError(t, database.runUsageCacheBackfill(ctx))
-		require.NoError(t, database.runUsageCacheBackfill(ctx))
 		assert.Zero(t, usageCacheCount(t, cache, "usage_rollup_invalidations"))
+		assert.Equal(t, 1, usageCacheCount(t, cache, "usage_daily_rollups"))
 		if shared {
 			assert.Equal(t, 2, usageCacheCount(t, cache, "usage_cached_sessions"))
-			assert.Zero(t, usageCacheCount(t, cache, "usage_daily_rollups"))
 			assert.Equal(t, 2, usageCacheCount(t, cache, "usage_rollup_exceptions"))
 			var first, second int
 			require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT
@@ -979,23 +980,23 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 			assert.Equal(t, 20, second)
 		} else {
 			assert.Equal(t, 1, usageCacheCount(t, cache, "usage_cached_sessions"))
-			assert.Equal(t, 1, usageCacheCount(t, cache, "usage_daily_rollups"))
 			assert.Zero(t, usageCacheCount(t, cache, "usage_rollup_exceptions"))
 		}
-		got, err := database.GetDailyUsage(ctx, UsageFilter{})
+		got, err := database.GetDailyUsage(ctx, UsageFilter{Partial: true})
 		require.NoError(t, err)
+		assert.False(t, got.CatchingUp)
 		assert.Equal(t, tokens, got.Totals.InputTokens)
 	}
-	check(true, 20)
+	check(true, 1020)
 	require.NoError(t, database.SoftDeleteSession(ctx, "two"))
 	require.NoError(t, database.CloseConnections(ctx))
 	require.NoError(t, database.Reopen())
 	cache, err = database.UsageCache.Generation(ctx, id)
 	require.NoError(t, err)
-	check(false, 10)
+	check(false, 1010)
 	_, err = database.RestoreSession(ctx, "two")
 	require.NoError(t, err)
-	check(true, 20)
+	check(true, 1020)
 }
 
 func TestUsageBackfillClaimsNewerInstallAfterPriceChange(t *testing.T) {
