@@ -629,45 +629,23 @@ func clampAroundSpan(before, after int) (int, int) {
 // several files is stored as one row per file with the same ID and input, and
 // its result can be on any of them.
 func ProviderToolCalls(rows []db.ToolCall) []db.ToolCall {
-	return joinPatchRows(rows, func(row db.ToolCall) patchRowKey {
-		return patchRowKey{name: row.ToolName, id: row.ToolUseID, input: row.InputJSON}
-	}, func(call *db.ToolCall, row db.ToolCall) {
-		if call.ResultContentLength == 0 {
-			call.ResultContent, call.ResultContentLength = row.ResultContent, row.ResultContentLength
-		}
-		if len(call.ResultEvents) == 0 {
-			call.ResultEvents = row.ResultEvents
-		}
-	})
-}
-
-// JoinListedPatches applies the rule of ProviderToolCalls to a list from a
-// server before API version 94, which repeats a patch for each file.
-func JoinListedPatches(rows []ToolCall) []ToolCall {
-	return joinPatchRows(rows, func(row ToolCall) patchRowKey {
-		return patchRowKey{row.Ordinal, row.ToolName, row.ToolUseID, row.InputJSON}
-	}, func(call *ToolCall, row ToolCall) {
-		if call.ResultLength == 0 {
-			call.ResultLength = row.ResultLength
-		}
-	})
-}
-
-type patchRowKey struct {
-	ordinal         int
-	name, id, input string
-}
-
-func joinPatchRows[T any](rows []T, key func(T) patchRowKey, addResult func(call *T, row T)) []T {
-	calls := make([]T, 0, len(rows))
-	var last patchRowKey
+	calls := make([]db.ToolCall, 0, len(rows))
 	for _, row := range rows {
-		next := key(row)
-		if len(calls) > 0 && next == last && signals.PatchID(next.name, next.id) != "" {
-			addResult(&calls[len(calls)-1], row)
+		if len(calls) == 0 || signals.PatchID(row.ToolName, row.ToolUseID) == "" {
+			calls = append(calls, row)
 			continue
 		}
-		calls, last = append(calls, row), next
+		last := &calls[len(calls)-1]
+		if last.ToolName != row.ToolName || last.ToolUseID != row.ToolUseID || last.InputJSON != row.InputJSON {
+			calls = append(calls, row)
+			continue
+		}
+		if last.ResultContentLength == 0 {
+			last.ResultContent, last.ResultContentLength = row.ResultContent, row.ResultContentLength
+		}
+		if len(last.ResultEvents) == 0 {
+			last.ResultEvents = row.ResultEvents
+		}
 	}
 	return calls
 }

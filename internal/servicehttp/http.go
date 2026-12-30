@@ -665,10 +665,6 @@ func (b *httpBackend) ToolCalls(
 	if err != nil {
 		return nil, err
 	}
-	if out != nil {
-		out.ToolCalls = service.JoinListedPatches(out.ToolCalls)
-		out.Count = len(out.ToolCalls)
-	}
 	return out, nil
 }
 

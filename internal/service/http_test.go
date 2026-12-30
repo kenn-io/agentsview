@@ -764,51 +764,6 @@ func TestHTTPBackend_ToolCalls_Empty(t *testing.T) {
 	assert.Empty(t, list.ToolCalls)
 }
 
-// Servers before API version 94 list a patch once per file.
-func TestHTTPBackend_ToolCalls_JoinsPatchFromOlderServer(t *testing.T) {
-	t.Parallel()
-	patch := service.ToolCall{Ordinal: 1, ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files"}
-	patchResult := patch
-	patchResult.ResultLength = 12
-	bash := service.ToolCall{Ordinal: 1, ToolName: "Bash", ToolUseID: "bash"}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(t, json.MarshalWrite(w, service.ToolCallList{ToolCalls: []service.ToolCall{patch, patchResult, bash}, Count: 3}))
-	}))
-	t.Cleanup(srv.Close)
-	list, err := servicehttp.NewHTTPBackend(srv.URL, "", false, "").ToolCalls(t.Context(), "session")
-	require.NoError(t, err)
-	assert.Equal(t, &service.ToolCallList{ToolCalls: []service.ToolCall{patchResult, bash}, Count: 2}, list)
-}
-
-func TestProviderToolCalls(t *testing.T) {
-	t.Parallel()
-	row := func(change func(*db.ToolCall)) db.ToolCall {
-		patch := db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files"}
-		change(&patch)
-		return patch
-	}
-	empty := row(func(*db.ToolCall) {})
-	status := row(func(call *db.ToolCall) { call.ResultEvents = []db.ToolResultEvent{{Status: "errored"}} })
-	output := row(func(call *db.ToolCall) { call.ResultContent, call.ResultContentLength = "failed", 6 })
-	both := row(func(call *db.ToolCall) {
-		call.ResultEvents, call.ResultContent, call.ResultContentLength = status.ResultEvents, "failed", 6
-	})
-	rest := []db.ToolCall{
-		// Each numbered row names its own file.
-		{ToolName: "apply_patch", ToolUseID: "event#1", InputJSON: "a.go"},
-		{ToolName: "apply_patch", ToolUseID: "event#2", InputJSON: "b.go"},
-		// Other tools can repeat an ID for separate calls.
-		{ToolName: "exec_command", ToolUseID: "exec", InputJSON: "ls", ResultContentLength: 1},
-		{ToolName: "exec_command", ToolUseID: "exec", InputJSON: "ls", ResultContentLength: 2},
-		{ToolName: "Read"},
-		{ToolName: "Read"},
-	}
-	for _, rows := range [][]db.ToolCall{{both, empty}, {empty, both}, {status, output}, {output, status}} {
-		assert.Equal(t, append([]db.ToolCall{both}, rest...), service.ProviderToolCalls(append(rows, rest...)))
-	}
-}
-
 func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
 	t.Parallel()
 	env := newHTTPBackendEnv(t)

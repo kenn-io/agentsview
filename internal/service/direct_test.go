@@ -2063,6 +2063,29 @@ func TestToolCallsOmitWithdrawnTurns(t *testing.T) {
 	assert.Zero(t, list.Count)
 }
 
+func TestProviderToolCalls(t *testing.T) {
+	t.Parallel()
+	empty := db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files"}
+	status, output := empty, empty
+	status.ResultEvents = []db.ToolResultEvent{{Status: "errored"}}
+	output.ResultContent, output.ResultContentLength = "failed", 6
+	both := output
+	both.ResultEvents = status.ResultEvents
+	for _, rows := range [][]db.ToolCall{{both, empty}, {empty, both}, {status, output}, {output, status}} {
+		assert.Equal(t, []db.ToolCall{both}, service.ProviderToolCalls(rows))
+	}
+
+	separate := []db.ToolCall{
+		// Each numbered row names its own file.
+		{ToolName: "apply_patch", ToolUseID: "event#1", InputJSON: "a.go"},
+		{ToolName: "apply_patch", ToolUseID: "event#2", InputJSON: "b.go"},
+		// Other tools can repeat an ID for separate calls.
+		{ToolName: "exec_command", ToolUseID: "exec", InputJSON: "ls"},
+		{ToolName: "exec_command", ToolUseID: "exec", InputJSON: "ls"},
+	}
+	assert.Equal(t, separate, service.ProviderToolCalls(separate))
+}
+
 func TestDirectBackendSyncDamagedTranscript(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
