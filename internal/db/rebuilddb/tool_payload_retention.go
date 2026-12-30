@@ -11,6 +11,10 @@ import (
 // ExpireToolPayloads maintains the archive one session per transaction. The
 // ordinary transcript publication path also marks each replica for refresh.
 func (store *Rebuild) ExpireToolPayloads(ctx context.Context, now time.Time) (int, error) {
+	return store.expireToolPayloads(ctx, now, 128)
+}
+
+func (store *Rebuild) expireToolPayloads(ctx context.Context, now time.Time, pageSize int) (int, error) {
 	cutoff := store.ToolPayloadCutoff(now)
 	if cutoff.IsZero() {
 		return 0, nil
@@ -35,7 +39,7 @@ func (store *Rebuild) ExpireToolPayloads(ctx context.Context, now time.Time) (in
 	changed := 0
 	after := ""
 	for {
-		ids, err := store.ToolPayloadExpiryPage(ctx, cutoff, after)
+		ids, err := store.ToolPayloadExpiryPage(ctx, cutoff, after, pageSize)
 		if err != nil || len(ids) == 0 {
 			return changed, err
 		}

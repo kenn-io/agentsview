@@ -20,7 +20,7 @@ const expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_tool_payload_
 )`
 
 // ToolPayloadExpiryPage releases the read snapshot before any writes.
-func (db *DB) ToolPayloadExpiryPage(ctx context.Context, cutoff time.Time, after string) ([]string, error) {
+func (db *DB) ToolPayloadExpiryPage(ctx context.Context, cutoff time.Time, after string, limit int) ([]string, error) {
 	release, err := db.AcquireBulkRead(ctx)
 	if err != nil {
 		return nil, err
@@ -28,7 +28,7 @@ func (db *DB) ToolPayloadExpiryPage(ctx context.Context, cutoff time.Time, after
 	defer release()
 	rows, err := db.Reader().QueryContext(ctx, `SELECT s.id FROM sessions s
 		WHERE s.id > ? AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id=s.id AND `+expiredToolMessage+`)
-		ORDER BY s.id LIMIT 128`, after, cutoff.UnixMicro())
+		ORDER BY s.id LIMIT ?`, after, cutoff.UnixMicro(), limit)
 	if err != nil {
 		return nil, err
 	}

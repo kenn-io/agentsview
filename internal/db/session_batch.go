@@ -123,8 +123,27 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time
 }
 
 func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
-	write = db.storageSessionBatchWrite(write, db.ToolPayloadCutoff(time.Now()))
-	if !db.UsageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
+	cutoff := db.ToolPayloadCutoff(time.Now())
+	expired := false
+	if !cutoff.IsZero() && !db.UsageOnlyStorage() {
+		// Push and artifact formats omit the parser's rendering spans. Use
+		// the same fallback as a sweep before the projection clears inputs.
+		agent := parser.AgentType(write.Session.Agent)
+		for i := range write.Messages {
+			m := &write.Messages[i]
+			if len(m.ToolCalls) == 0 || !ToolPayloadExpired(m.Timestamp, cutoff) {
+				continue
+			}
+			expired = true
+			m.Content = redactCopiedUnrecoverableToolRenderings(m.Content, m.ToolCalls, agent)
+			m.ContentLength = len(m.Content)
+			if m.DialogueText != nil {
+				m.DialogueText = new(redactCopiedUnrecoverableToolRenderings(*m.DialogueText, m.ToolCalls, agent))
+			}
+		}
+	}
+	write = db.storageSessionBatchWrite(write, cutoff)
+	if !db.UsageOnlyStorage() && (db.ArchiveContent().OmitsToolContent() || expired) {
 		// The sender's signals were computed from content this archive discards.
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil

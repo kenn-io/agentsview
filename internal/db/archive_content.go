@@ -1126,8 +1126,8 @@ func redactStoredToolUseRenderingsTx(
 	return nil
 }
 
-// Legacy rows lack exact rendering boundaries. Event summaries (for example
-// Codex and OpenHands) are not part of input_json and cannot be regenerated.
+// Legacy rows and imported sessions lack exact rendering boundaries.
+// Some providers store event summaries outside the arguments.
 // Keep exact renderings on the normal replacement path; for an unrecognized
 // rendering, retain preceding prose and the tool label, discarding the tail
 // because arguments and subsequent prose cannot be separated reliably.
@@ -1141,6 +1141,8 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 		return content
 	}
 	var known []knownRendering
+	// Codex can follow even a path-only header with an argument preview.
+	headerComplete := !parser.IsCodexFormatAgent(agent)
 	labels := make(map[string]bool)
 	for _, call := range calls {
 		if call.Rendering != "" {
@@ -1148,13 +1150,13 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 			continue
 		}
 		if call.Category == "Read" {
-			known = append(known, knownRendering{full: "[Read: ]", complete: true})
+			known = append(known, knownRendering{full: "[Read: ]", complete: headerComplete})
 		}
 		// Legacy transcript copies have no input. Recognize only the
 		// headers that can be reproduced from retained path metadata.
 		if call.InputJSON == "" {
 			if call.FilePath != "" {
-				known = append(known, knownRendering{full: "[" + call.Category + ": " + call.FilePath + "]", complete: true})
+				known = append(known, knownRendering{full: "[" + call.Category + ": " + call.FilePath + "]", complete: headerComplete})
 			}
 			// The displayed label can differ from the stored category.
 			// For example, delete_file renders as Delete.
@@ -1163,9 +1165,8 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 				for _, name := range []string{call.ToolName, call.Category} {
 					header := parser.RedactedToolUseRendering(name, string(input))
 					if strings.Contains(header, ": ") {
-						// Codex can append a summary even with no arguments.
 						known = append(known, knownRendering{
-							full: header, complete: !parser.IsCodexFormatAgent(agent),
+							full: header, complete: headerComplete,
 							question: name == "AskUserQuestion",
 						})
 					}
@@ -1177,7 +1178,7 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 			path := parser.ResolveFilePathFromJSON(call.InputJSON)
 			known = append(known, knownRendering{
 				full:     full,
-				complete: full != redacted || path != "" && strings.Contains(full, path),
+				complete: full != redacted || headerComplete && path != "" && strings.Contains(full, path),
 			})
 		}
 		labels[call.Category], labels[call.ToolName] = true, true

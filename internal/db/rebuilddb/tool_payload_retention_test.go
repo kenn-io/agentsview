@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/db/searchdb"
@@ -174,13 +176,14 @@ func TestToolPayloadRetentionPages(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	// 129 eligible sessions span two pages, with three recent sessions interleaved.
-	var before [132]int
+	// Three eligible sessions span two pages, with recent sessions interleaved.
+	const pageSize = 2
+	var before [5]int
 	for i := range before {
 		id := fmt.Sprintf("session-%03d", i)
 		coretest.InsertSession(t, d.DB, id, "project")
 		stamp := "2021-01-01T00:00:00Z"
-		if i%64 == 0 {
+		if i%2 == 1 {
 			stamp = "2021-07-01T00:00:00Z"
 		}
 		coretest.InsertMessages(t, d.DB, db.Message{SessionID: id, Role: "tool", Timestamp: stamp, Content: "result"})
@@ -191,10 +194,10 @@ func TestToolPayloadRetentionPages(t *testing.T) {
 	}
 	d.ToolPayloadRetentionDays = 30
 	now := time.Date(2021, 7, 2, 0, 0, 0, 0, time.UTC)
-	n, err := d.ExpireToolPayloads(ctx, now)
+	n, err := d.expireToolPayloads(ctx, now, pageSize)
 	require.NoError(t, err)
-	require.Equal(t, 129, n)
-	n, err = d.ExpireToolPayloads(ctx, now)
+	require.Equal(t, 3, n)
+	n, err = d.expireToolPayloads(ctx, now, pageSize)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	for i := range before {
@@ -204,7 +207,7 @@ func TestToolPayloadRetentionPages(t *testing.T) {
 		require.Len(t, msgs, 1)
 		rev, err := d.TranscriptRevision(ctx, id)
 		require.NoError(t, err)
-		if i%64 == 0 {
+		if i%2 == 1 {
 			assert.Equal(t, "result", msgs[0].Content)
 			assert.Equal(t, strconv.Itoa(before[i]), rev)
 		} else {
@@ -337,6 +340,10 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 		SessionID: "codex", Role: "assistant", Timestamp: coretest.TsZero, HasToolUse: true,
 		Content: "[Tool: inspect]\nprivate summary", DialogueText: new(""),
 		ToolCalls: []db.ToolCall{{ToolName: "inspect", Category: "Other"}},
+	}, db.Message{
+		SessionID: "codex", Ordinal: 1, Role: "assistant", Timestamp: coretest.TsZero, HasToolUse: true,
+		Content:   "[Read: /example]\n" + `{"path":"/example","private_argument":"detail"}`,
+		ToolCalls: []db.ToolCall{{ToolName: "read_file", Category: "Read", FilePath: "/example"}},
 	})
 	const prose = "\nKeep this."
 	cases := []struct{ name, category, path, text, want string }{
@@ -366,8 +373,10 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 		}
 		got, err = store.GetAllMessages(t.Context(), "codex")
 		require.NoError(t, err)
-		require.Len(t, got, 1)
+		require.Len(t, got, 2)
 		assert.Equal(t, "[Tool]", got[0].Content)
+		assert.Equal(t, "[Read]", got[1].Content)
+		assert.Equal(t, "/example", got[1].ToolCalls[0].FilePath)
 	}
 	dest := testDB(t)
 	dest.SetArchiveContent(config.ArchiveContentTranscripts)
@@ -379,4 +388,74 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
 	check(d)
+}
+
+func TestToolPayloadRetentionImports(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"codex", "openhands"} {
+		t.Run(agent, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := testDB(t)
+			d.ToolPayloadRetentionDays = 30
+			const origin = "peer-a1b2c3"
+			const id = origin + "~example"
+			receipt, write := coretest.SessionPushFixture(id)
+			write.Session.Agent, write.Session.Machine, write.Session.UserMessageCount = agent, origin, 0
+			write.Session.MessageCount = 3
+			content := "Before.\n[Bash: private summary]\n$ echo private"
+			tool := "exec_command"
+			if agent == "openhands" {
+				tool = "terminal"
+			}
+			write.Messages = []db.Message{{
+				SessionID: id, Role: "assistant", Timestamp: coretest.TsZero, HasToolUse: true,
+				Content: content, DialogueText: &content, ContentLength: len(content),
+				ToolCalls: []db.ToolCall{{
+					ToolName: tool, Category: "Bash", ToolUseID: "call",
+					InputJSON: `{"command":"echo private"}`, ResultContent: "private result",
+				}},
+			}, {
+				SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: coretest.TsZero, HasToolUse: true,
+				Content:   "Before.\n[Bash]\n$ echo test\nAfter.",
+				ToolCalls: []db.ToolCall{{ToolName: tool, Category: "Bash", ToolUseID: "known", InputJSON: `{"command":"echo test"}`}},
+			}, {
+				SessionID: id, Ordinal: 2, Role: "assistant", Timestamp: time.Now().UTC().Format(time.RFC3339), HasToolUse: true,
+				Content: content, ToolCalls: []db.ToolCall{{ToolName: tool, Category: "Bash", ToolUseID: "recent", InputJSON: `{"command":"echo private"}`}},
+			}}
+			if agent == "codex" {
+				created, err := d.ApplySessionPush(ctx, receipt, write)
+				require.NoError(t, err)
+				require.True(t, created)
+			} else {
+				result, err := artifactdb.New(d.DB).ApplyArtifactImportedSession(ctx, artifactdb.ArtifactImportedSession{
+					Origin: origin, GID: id, ImportedSessionID: id, ManifestHash: strings.Repeat("a", 64),
+				}, write)
+				require.NoError(t, err)
+				require.True(t, result.Written)
+			}
+			check := func() {
+				t.Helper()
+				msgs, err := d.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, msgs, 3)
+				assert.Equal(t, "Before.\n[Bash]", msgs[0].Content)
+				assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
+				assert.Equal(t, new("Before.\n[Bash]"), msgs[0].DialogueText)
+				assert.Equal(t, "Before.\n[Bash]\nAfter.", msgs[1].Content)
+				assert.Equal(t, content, msgs[2].Content)
+				require.Len(t, msgs[0].ToolCalls, 1)
+				call := msgs[0].ToolCalls[0]
+				assert.Equal(t, "call", call.ToolUseID)
+				assert.Empty(t, call.InputJSON)
+				assert.Empty(t, call.ResultContent)
+				assert.Equal(t, len("private result"), call.ResultContentLength)
+			}
+			check()
+			n, err := d.ExpireToolPayloads(ctx, time.Now())
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			check()
+		})
+	}
 }
