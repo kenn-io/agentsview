@@ -2,7 +2,7 @@
   import { formatCount } from "../../utils/format.js";
   import {
     Button,
-    Modal,
+    ConfirmDialog,
     SegmentedControl,
     TableHeaderCell,
     TableSort,
@@ -429,22 +429,14 @@
 {/if}
 
 {#if phase === "confirming"}
-  {#snippet confirmActions()}
-    <Button label={m.settings_image_cleanup_cancel()} onclick={cancelConfirm} />
-    <Button
-      label={m.settings_image_cleanup_confirm_action()}
-      tone="danger"
-      surface="solid"
-      onclick={apply}
-    />
-  {/snippet}
-  <Modal
+  <ConfirmDialog
+    open
     title={m.settings_image_cleanup_confirm_title()}
-    closeLabel={m.settings_image_cleanup_confirm_close()}
-    tone="danger"
-    width="440px"
-    onclose={cancelConfirm}
-    footer={confirmActions}
+    hint={m.settings_image_cleanup_compact_note()}
+    confirmLabel={m.settings_image_cleanup_confirm_action()}
+    cancelLabel={m.settings_image_cleanup_cancel()}
+    onconfirm={apply}
+    oncancel={cancelConfirm}
   >
     {#if frozenFilter}
       <dl class="confirm-filter">
@@ -456,8 +448,7 @@
     {/if}
     <p class="confirm-scope">{m.settings_image_cleanup_confirm_scope()}</p>
     <p class="confirm-body">{m.settings_image_cleanup_confirm_body()}</p>
-    <p class="confirm-compact muted">{m.settings_image_cleanup_compact_note()}</p>
-  </Modal>
+  </ConfirmDialog>
 {/if}
 
 <style>
@@ -656,7 +647,7 @@
   .confirm-scope {
     font-size: 12px;
     color: var(--text-secondary);
-    margin: 0 0 8px;
+    margin: 0;
   }
 
   .confirm-body {
@@ -670,7 +661,7 @@
     grid-template-columns: auto 1fr;
     gap: 2px 12px;
     font-size: 12px;
-    margin: 0 0 8px;
+    margin: 0;
   }
 
   .confirm-filter dt {
@@ -681,11 +672,5 @@
     color: var(--text-primary);
     margin: 0;
     overflow-wrap: anywhere;
-  }
-
-  .confirm-compact {
-    font-size: 11px;
-    color: var(--text-secondary);
-    margin: 8px 0 0;
   }
 </style>

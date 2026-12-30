@@ -1,11 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    Popover,
     StatusBar,
     Tooltip,
-    autoReposition,
-    dismissable,
-    floatingPopoverStyle,
   } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -89,50 +87,6 @@
         ? m.status_bar_remote_sync_failed({ host: host.host, reason: host.last_error, time: formatRelativeTime(host.last_sync) })
         : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }),
     }));
-  });
-
-  // A remote failure opens its full text on click, tap or Enter and stays
-  // open until dismissed; a hover tooltip closes right after a touch tap.
-  const REMOTE_PANEL_ID = "remote-sync-detail";
-  let openRemoteHost = $state<string | null>(null);
-  let remotePanelEl = $state<HTMLElement>();
-  let remotePanelStyle = $state("");
-  const remoteTriggers: Record<string, HTMLButtonElement | undefined> = {};
-  let openRemote = $derived(
-    failedRemoteHosts.find((host) => host.host === openRemoteHost) ?? null,
-  );
-  $effect(() => {
-    if (openRemoteHost && !openRemote) openRemoteHost = null;
-  });
-
-  $effect(() => {
-    const host = openRemote?.host;
-    const panel = remotePanelEl;
-    const trigger = host ? remoteTriggers[host] : undefined;
-    if (!host || !panel || !trigger) return;
-    const place = () => {
-      remotePanelStyle = floatingPopoverStyle({
-        trigger: trigger.getBoundingClientRect(),
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        popoverWidth: panel.offsetWidth,
-        popoverHeight: panel.offsetHeight,
-        align: "end",
-        placement: "above",
-        triggerGap: 8,
-      });
-    };
-    place();
-    const stopRepositioning = autoReposition(() => [panel, trigger], place);
-    const stopDismiss = dismissable({
-      owners: () => [panel, trigger],
-      dismiss: () => (openRemoteHost = null),
-      escapeFocus: () => trigger,
-    });
-    return () => {
-      stopRepositioning();
-      stopDismiss();
-    };
   });
 
   let showSyncError = $derived(!sync.syncing && sync.lastSyncError !== null);
@@ -320,30 +274,26 @@
     {/if}
     {#each failedRemoteHosts as host, index (host.host)}
       {#if sync.versionMismatch || showArchiveNotice || showSyncError || index > 0}<span class="sep">&middot;</span>{/if}
-      <button
-        class="remote-sync-trigger"
-        bind:this={remoteTriggers[host.host]}
-        aria-expanded={openRemote?.host === host.host}
-        aria-controls={openRemote?.host === host.host ? REMOTE_PANEL_ID : undefined}
-        onclick={() => (openRemoteHost = openRemoteHost === host.host ? null : host.host)}
+      <!-- Opens on click, tap or Enter and stays open until dismissed; a hover
+           tooltip closes right after a touch tap. The tooltip class opts the
+           panel into the overlay zoom compensation in app.css. -->
+      <Popover
+        ariaLabel={m.status_bar_sync_failed()}
+        align="end"
+        placement="above"
+        maxWidth="min(24rem, calc(100vw - 16px))"
+        class="tooltip remote-sync-detail"
       >
-        <span class="sync-error remote-sync-label">{m.status_bar_sync_failed()}</span>
-        <span class="sep remote-sync-label">&middot;</span>
-        <span class="sync-error remote-sync-error">{host.text}</span>
-      </button>
+        {#snippet trigger({ toggle })}
+          <button class="remote-sync-trigger" onclick={toggle}>
+            <span class="sync-error remote-sync-label">{m.status_bar_sync_failed()}</span>
+            <span class="sep remote-sync-label">&middot;</span>
+            <span class="sync-error remote-sync-error">{host.text}</span>
+          </button>
+        {/snippet}
+          <span>{host.text}</span>
+      </Popover>
     {/each}
-    {#if openRemote}
-      <!-- Fixed, so the scrolling right group does not clip it; the tooltip
-           class opts it into the overlay zoom compensation in app.css. -->
-      <div
-        id={REMOTE_PANEL_ID}
-        class="kit-popover-card tooltip remote-sync-detail"
-        style={remotePanelStyle}
-        bind:this={remotePanelEl}
-      >
-        <span>{openRemote.text}</span>
-      </div>
-    {/if}
     {#if progressText}
       {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
       <span class="sync-progress" title={progressTitle ?? undefined}>
@@ -451,18 +401,10 @@
     }
   }
 
-  .remote-sync-detail {
-    position: fixed;
-    z-index: var(--z-popover);
-    width: max-content;
-    max-width: min(24rem, calc(100vw - 16px));
-    box-shadow: var(--shadow-sm);
-    padding: var(--space-4) var(--space-5);
-    color: var(--text-primary);
-    font-size: var(--font-size-sm);
+  /* The bar sets a small, single-line type that the panel must not inherit. */
+  :global(.kit-status-bar .remote-sync-detail) {
     line-height: 1.45;
     white-space: normal;
-    overflow-wrap: anywhere;
   }
 
   .remote-sync-error {
