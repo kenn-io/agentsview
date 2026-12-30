@@ -1343,6 +1343,7 @@ type Config struct {
 	AcceptSessionPush    bool                        `json:"-" toml:"accept_session_push"`
 	NoBrowser            bool                        `json:"no_browser" toml:"no_browser"`
 	DisableUpdateCheck   bool                        `json:"disable_update_check" toml:"disable_update_check"`
+	DisablePromo         bool                        `json:"-" toml:"disable_promo"`
 	PersistentDaemon     bool                        `json:"-" toml:"-"`
 	NoSync               bool                        `json:"-" toml:"-"`
 	SkipInitialSync      bool                        `json:"-" toml:"-"`
@@ -2205,6 +2206,10 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v == "1" || v == "true" {
 		c.DisableUpdateCheck = true
 	}
+	// KENN_NO_PROMO is shared by Kenn tools and also only opts out.
+	if v := c.env.Get("KENN_NO_PROMO"); v == "1" || v == "true" {
+		c.DisablePromo = true
+	}
 	return nil
 }
 
@@ -2340,6 +2345,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		AcceptSessionPush              bool                   `toml:"accept_session_push"`
 		RemoteAccess                   bool                   `toml:"remote_access"`
 		DisableUpdateCheck             bool                   `toml:"disable_update_check"`
+		DisablePromo                   bool                   `toml:"disable_promo"`
 		ArchiveContent                 string                 `toml:"archive_content"`
 		DefaultPG                      string                 `toml:"default_pg"`
 		PG                             PGConfig               `toml:"pg"`
@@ -2530,6 +2536,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
 	c.AcceptSessionPush = file.AcceptSessionPush
 	c.DisableUpdateCheck = file.DisableUpdateCheck
+	c.DisablePromo = file.DisablePromo
 	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
 		policy, err := ParseArchiveContent(file.ArchiveContent)

@@ -927,6 +927,7 @@ func (s *Server) routes() {
 	s.registerTypedAPIRoutes()
 	s.registerMemoryRefreshRoute()
 	s.registerTelemetryCaptureRoute()
+	s.registerDesktopBetaNoticeRoute()
 
 	if s.pprofEnabled {
 		s.handleHTTP(&huma.Operation{Method: http.MethodGet, Path: "/debug/pprof/", Hidden: true}, httppprof.Index)

@@ -169,6 +169,10 @@ The latest release is
   and shows a session copied into both once. See
   [Rovo CLI](/docs/configuration/#session-discovery).
 
+- `agentsview serve`, `agentsview daemon start`, or the web UI now mentions the
+  Kenn desktop private beta once per data directory. Set `KENN_NO_PROMO=1` or
+  `disable_promo = true` to never see it.
+
 **Bug fixes**
 
 - The Friction Log now reviews your longest sessions. It skips a session only

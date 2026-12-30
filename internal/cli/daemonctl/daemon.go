@@ -329,6 +329,7 @@ func runDaemonStart(ctx context.Context, w io.Writer, deps DaemonCommandDeps) er
 	// the child identity; keep the completion output to the result line.
 	result.LogPath = ""
 	writeDaemonStartResult(w, result, false)
+	cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, w, os.Stderr)
 	return nil
 }
 

@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import { flushSync, mount, unmount } from "svelte";
+import DesktopBetaNotice from "./DesktopBetaNotice.svelte";
+
+let component: ReturnType<typeof mount> | undefined;
+
+async function render(respond: () => Promise<Response>) {
+  const fetchMock = vi.fn(respond);
+  vi.stubGlobal("fetch", fetchMock);
+  component = mount(DesktopBetaNotice, { target: document.body });
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  // Let the component settle on the response before asserting that it is empty.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushSync();
+}
+
+afterEach(async () => {
+  if (component) await unmount(component);
+  component = undefined;
+  vi.unstubAllGlobals();
+});
+
+it("shows the claimed notice until it is dismissed", async () => {
+  await render(async () =>
+    Response.json({ text: "Join the beta:", url: "https://example.com/beta" }),
+  );
+  expect(document.body.textContent).toContain("Join the beta:");
+  expect(document.querySelector("a")?.href).toBe("https://example.com/beta");
+
+  document.querySelector("button")!.click();
+  flushSync();
+  expect(document.querySelector(".desktop-beta-notice")).toBeNull();
+});
+
+it.each([
+  ["the notice was already seen", async () => new Response(null, { status: 204 })],
+  ["the server has no such route", async () => new Response("not found", { status: 404 })],
+  ["the request fails", () => Promise.reject(new TypeError("offline"))],
+])("shows nothing when %s", async (_name, respond) => {
+  await render(respond);
+  expect(document.querySelector(".desktop-beta-notice")).toBeNull();
+});

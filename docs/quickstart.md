@@ -8,6 +8,10 @@ the legacy names in the [command migration](commands.md#command-migration).
 
 ## Install
 
+AgentsView works on its own, and even better with Kenn desktop, a free app that
+adds persistent tasks, background commit review, and PR triage to your coding
+agents. [Join the private beta](https://kenn.io/#waitlist).
+
 ### Desktop app
 
 On macOS, the easiest way to install the desktop app is with Homebrew Cask:

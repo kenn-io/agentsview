@@ -107,6 +107,10 @@ Or install the CLI from [PyPI](https://pypi.org/project/agentsview/):
 uv tool install agentsview   # or: pip install agentsview
 ```
 
+AgentsView works on its own, and even better with Kenn desktop, a free app that
+adds persistent tasks, background commit review, and PR triage to your coding
+agents. [Join the private beta](https://kenn.io/#waitlist).
+
 ## Quick Start
 
 ```bash
