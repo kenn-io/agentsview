@@ -81,12 +81,12 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 
 type slowImageReader struct {
 	ocr.Processor
-	ready <-chan time.Time
+	delay time.Duration
 }
 
 func (r slowImageReader) Process(_ context.Context, source ocr.Source) (ocr.Result, error) {
 	defer source.Content.Close()
-	<-r.ready
+	time.Sleep(r.delay)
 	return ocr.Result{}, nil
 }
 
@@ -105,7 +105,7 @@ func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 		manager, err := setupImageText(t.Context(), config.Config{ImageText: config.ImageTextConfig{Enabled: true, Endpoint: "http://127.0.0.1:1234/glmocr/parse"}}, d)
 		require.NoError(t, err)
 		manager.OnBattery = func() bool { return false }
-		manager.Client = slowImageReader{manager.Client, time.After(2 * time.Second)}
+		manager.Client = slowImageReader{manager.Client, 2 * time.Second}
 		idled := make(chan time.Time, 1)
 		tracker := server.NewIdleTracker(time.Second, func() { idled <- time.Now() })
 		go tracker.Run(ctx)
@@ -124,6 +124,71 @@ func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT processor FROM image_text_cache`).Scan(&processor))
 		require.Equal(t, policy.Fingerprint(), processor)
 	})
+}
+
+func imageTextJobFixture(t *testing.T, enabled bool, images int) *imageTextRuntime {
+	t.Helper()
+	ctx := t.Context()
+	dir := t.TempDir()
+	d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(dir, "archive.db")))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test", MessageCount: images}))
+	for i := range images {
+		image := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\n%d", i))
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Ordinal: i, Role: "user", Content: "![image](data:image/png;base64," + image + ")\nquestion"}}))
+	}
+	data := fmt.Appendf(nil, "[image_text]\nenabled = %t\nendpoint = 'http://127.0.0.1:1234/glmocr/parse'\n", enabled)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), data, 0o600))
+	cfg, err := config.LoadReadOnlyAt(dir)
+	require.NoError(t, err)
+	r, err := newImageTextRuntime(cfg, d)
+	require.NoError(t, err)
+	return r
+}
+
+func TestImageTextPauseBetweenPasses(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		r := imageTextJobFixture(t, true, 18)
+		r.manager.OnBattery = func() bool { return false }
+		r.manager.Client = slowImageReader{r.manager.Client, 20 * time.Second}
+		job := r.job(nil)
+		require.NoError(t, job.Run(ctx))
+		require.NoError(t, r.SetPaused(true))
+		time.Sleep(24 * time.Hour)
+		require.NoError(t, r.SetPaused(false))
+		require.NoError(t, job.Run(ctx))
+		status, err := r.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 6, status.Left)
+		require.Equal(t, (2 * time.Minute).Milliseconds(), status.ETAMilliseconds)
+	})
+}
+
+func TestImageTextTurnOnBeforeCleanup(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := imageTextJobFixture(t, false, 1)
+	d := r.database
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	_, err := d.Writer().ExecContext(ctx, "CREATE TRIGGER block_cleanup BEFORE DELETE ON image_text_occurrences BEGIN SELECT RAISE(ABORT, 'cleanup blocked'); END")
+	require.NoError(t, err)
+	job := r.job(nil)
+	require.NoError(t, r.SetPaused(false))
+	r.manager.OnBattery = func() bool { return false }
+	r.manager.Client = slowImageReader{r.manager.Client, 0}
+	assert.ErrorContains(t, job.Run(ctx), "cleanup blocked")
+	status, err := r.Status(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, status.Left)
+	_, err = d.Writer().ExecContext(ctx, "DROP TRIGGER block_cleanup")
+	require.NoError(t, err)
+	require.NoError(t, job.Run(ctx))
+	status, err = r.Status(ctx)
+	require.NoError(t, err)
+	require.Zero(t, status.Left)
 }
 
 func TestImageTextReaderSelection(t *testing.T) {
