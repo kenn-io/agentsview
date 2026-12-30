@@ -560,7 +560,7 @@ the file.
 The image runs as UID and GID 1000, the first user account on most Linux hosts.
 That user must be able to read every mounted session directory and write `/data`.
 AgentsView stops with an error if it cannot use `/data`, or if it can read none
-of the files in a mounted session directory.
+of the sessions in a session directory.
 
 **Upgrade from an image that ran as root.** The image ran as root through
 version 0.52.0, so root owns the files in an existing data volume. Stop the

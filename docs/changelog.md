@@ -31,10 +31,13 @@ The latest release is
   stop the container and run this once, with your volume name in place of
   `agentsview-data`:
   `docker run --rm -v agentsview-data:/data debian:stable-slim chown -R 1000:1000 /data`.
-  If your sessions belong to another UID, start the container with
-  `--user "$(id -u):$(id -g)"` and use that owner in the command. If you use SSH
-  hosts, mount the key directory at `/home/agentsview/.ssh`, owned by the same
-  user. `--user 0:0` keeps the old behavior. See
+  Docker Compose puts the project name in front of the volume name;
+  `docker volume ls` prints it. If your sessions belong to another UID, start the
+  container with `--user "$(id -u):$(id -g)"`, or set `user:` in Docker Compose,
+  and use that owner in the command. If you use SSH hosts, mount the key directory
+  at `/home/agentsview/.ssh`, owned by the same user. A UID other than 1000 also
+  needs a [passwd entry for SSH](/docs/configuration/#ssh-hosts-from-a-container).
+  `--user 0:0` keeps the old behavior. See
   [Container user](/docs/configuration/#container-user).
 - The container image is now distroless: it has no package manager and no tools
   such as `grep` or `apt-get`. Read the generated token with

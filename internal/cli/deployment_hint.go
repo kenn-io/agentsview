@@ -27,8 +27,9 @@ func DeploymentPermissionHint(err error) string {
 	if dataDir != "" && strings.HasPrefix(pathErr.Path+"/", filepath.Clean(dataDir)+"/") {
 		return fmt.Sprintf("this container runs as %[1]d:%[2]d and cannot use a data volume that another user owns; "+
 			"stop it and run `docker run --rm -v VOLUME:/data debian:stable-slim chown -R %[1]d:%[2]d /data` "+
-			"with your volume name or host directory as VOLUME; %[3]s", uid, gid, docs)
+			"with your volume name (see `docker volume ls`) or host directory as VOLUME; %[3]s", uid, gid, docs)
 	}
 	return fmt.Sprintf("this container runs as %d:%d; start it with `--user UID:GID` of the account "+
-		"that owns the file, or let this user read it; %s", uid, gid, docs)
+		"that owns the file (`user:` in Docker Compose) and make that account own /data, "+
+		"or let this user read the file; %s", uid, gid, docs)
 }

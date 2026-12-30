@@ -60,6 +60,11 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client
 
+# Kennembed is not in the image, so nothing else notices if the base loses the
+# C++ library that it needs.
+RUN --mount=type=bind,from=runtime-base,target=/base \
+    test -e /base/usr/lib/*/libstdc++.so.6
+
 # OpenSSH runs ProxyJump, ProxyCommand, and "Match exec" from a user's config
 # through /bin/sh, so dash comes along. Skip libraries that the base has.
 RUN --mount=type=bind,from=runtime-base,target=/base \

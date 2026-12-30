@@ -200,10 +200,10 @@ variable.
 A containerized AgentsView sees only agent sessions from directories you
 explicitly bind-mount into the container. Mount each agent's session root
 read-only and point the matching
-[directory env var](/docs/configuration/#session-discovery) at it. Because root
-owns the data volume (`/data`) inside the container, prefer a named Docker
-volume over a host bind mount, or pre-create the host directory with the
-ownership you want.
+[directory env var](/docs/configuration/#session-discovery) at it. The
+container runs as UID and GID 1000, so prefer a named Docker volume for `/data`,
+or create a host directory that this user can write to. See
+[Container user](/docs/configuration/#container-user).
 
 A production-style Compose example lives in the repo at
 [`docker-compose.prod.yaml`](https://github.com/kenn-io/agentsview/blob/main/docker-compose.prod.yaml).
