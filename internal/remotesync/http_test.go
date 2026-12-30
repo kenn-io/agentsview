@@ -256,7 +256,7 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 			switch stage {
 			case "download":
 				want = before
-				remote.onArchive = func(ArchiveRequest) { expire() }
+				remote.serveArchive = func(http.ResponseWriter, *http.Request) { expire() }
 			case "import":
 				hs.Progress = func(p syncpkg.Progress) {
 					if p.SessionsTotal > 0 {
