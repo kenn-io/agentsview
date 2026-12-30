@@ -95,14 +95,18 @@ func TestLocalImageTextReader(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := localArchive(t, pngHeader+"read", pngHeader+"blank", pngHeader+"failed", pngHeader+"new")
-	glm, glmCalls := readerServer(t, embedlocal.OCRModel, 200, "stop")
-	full := testReader(t, glm.URL, embedlocal.OCRModel)
+	limited, limitedCalls := readerServer(t, embedlocal.OCRModel, 200, "length")
+	full := testReader(t, limited.URL, embedlocal.OCRModel)
 	require.NoError(t, full.choose(ctx))
 	for i, text := range []string{"original error", "", ""} {
 		var hash string
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT image_hash FROM image_text_occurrences WHERE session_id=?", fmt.Sprintf("session%d", i)).Scan(&hash))
 		require.NoError(t, d.SaveImageText(ctx, hash, full.Identity(), text, i == 2))
 	}
+	m := Manager{DB: d, Client: full}
+	require.NoError(t, m.Run(ctx))
+	require.NoError(t, m.Run(ctx))
+	require.EqualValues(t, 1, limitedCalls.Load())
 
 	tiny, tinyCalls := readerServer(t, embedlocal.TinyOCRModel, 200, "stop")
 	reader := testReader(t, tiny.URL, embedlocal.TinyOCRModel)
@@ -111,7 +115,7 @@ func TestLocalImageTextReader(t *testing.T) {
 		probes++
 		return embedlocal.TinyOCRModel, nil
 	}
-	m := Manager{DB: d, Client: reader}
+	m.Client = reader
 	require.NoError(t, m.Run(ctx))
 	require.NoError(t, m.Run(ctx))
 	require.Equal(t, 1, probes)
@@ -129,10 +133,8 @@ func TestLocalImageTextReader(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, page.Results, count)
 	}
-	m.Client = testReader(t, tiny.URL, embedlocal.TinyOCRModel)
-	require.NoError(t, m.Run(ctx))
-	require.EqualValues(t, 2, tinyCalls.Load())
-	m.Client = full
+	glm, glmCalls := readerServer(t, embedlocal.OCRModel, 200, "stop")
+	m.Client = testReader(t, glm.URL, embedlocal.OCRModel)
 	require.NoError(t, m.Run(ctx))
 	require.EqualValues(t, 2, glmCalls.Load())
 }
@@ -235,25 +237,6 @@ func TestLocalImageTextDisconnect(t *testing.T) {
 		require.Equal(t, i, count)
 	}
 	require.Equal(t, 1, strings.Count(logs.String(), "local reader disconnected"))
-}
-
-func TestLocalImageTextSwitchAfterTruncation(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := localArchive(t, pngHeader+"dense")
-	glm, glmCalls := readerServer(t, embedlocal.OCRModel, 200, "length")
-	m := Manager{DB: d, Client: testReader(t, glm.URL, embedlocal.OCRModel)}
-	require.NoError(t, m.Run(ctx))
-	require.NoError(t, m.Run(ctx))
-	require.EqualValues(t, 1, glmCalls.Load())
-
-	tiny, tinyCalls := readerServer(t, embedlocal.TinyOCRModel, 200, "stop")
-	m.Client = testReader(t, tiny.URL, embedlocal.TinyOCRModel)
-	require.NoError(t, m.Run(ctx))
-	require.EqualValues(t, 1, tinyCalls.Load())
-	page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: "connection refused"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
 }
 
 func TestLocalImageTextFailures(t *testing.T) {
