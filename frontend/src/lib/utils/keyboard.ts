@@ -309,9 +309,6 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
   // preventDefault; that layer, not the session, is what this press closes.
   function escapeHandler(e: KeyboardEvent) {
     if (e.key !== "Escape" || ignoreShortcut(e)) return;
-    // The palette handles Escape after its nested popovers have had a
-    // chance to claim it.
-    if (ui.activeModal === "commandPalette") return;
     // A held key's repeats belong to the press that closed the first layer.
     if (e.repeat) return;
     handleEscape();
