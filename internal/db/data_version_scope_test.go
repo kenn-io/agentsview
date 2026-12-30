@@ -672,7 +672,7 @@ func TestScopedUpgradeConcurrentEdits(t *testing.T) {
 				}
 				require.NoError(t, err)
 				assert.True(t, changed)
-				assert.Equal(t, db.DataVersion-1, d.GetSessionDataVersion(ctx, "edited"))
+				assert.Equal(t, from-1, d.GetSessionDataVersion(ctx, "edited"))
 				assert.Equal(t, db.DataVersion, d.GetSessionDataVersion(ctx, "other"))
 			})
 		}

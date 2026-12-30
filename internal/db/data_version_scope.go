@@ -375,10 +375,11 @@ const firstScopedDataVersion = 131
 const scopedUpgradePendingKey = "scoped_upgrade_pending"
 const scopedUpgradeFromKey = "scoped_upgrade_from"
 
-// RetryDataVersionSQL keeps unchecked rows out of the upgrade's promotion range
-// after a restore or folder change. Bind the retry version twice.
-const RetryDataVersionSQL = `CASE WHEN data_version >= (SELECT value FROM stats WHERE key = '` + scopedUpgradeFromKey + `')
- THEN ? ELSE MIN(data_version, ?) END`
+// RetryDataVersionSQL keeps restored or moved rows outside the promotion range.
+// Never raise an old version: usage still needs it to interpret token totals.
+// Bind the retry version twice.
+const RetryDataVersionSQL = `MIN(data_version, COALESCE(
+    (SELECT value - 1 FROM stats WHERE key = '` + scopedUpgradeFromKey + `' AND sessions.data_version < ?), ?))`
 
 func (db *DB) loadScopedUpgradeFrom(ctx context.Context, conn interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row

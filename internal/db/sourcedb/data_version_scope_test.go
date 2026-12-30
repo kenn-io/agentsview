@@ -111,7 +111,7 @@ func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
 	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "windows"))
 	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "unmatched"))
 	require.NoError(t, d.UpdateCwdByAgentPath(ctx, "/other", string(parser.AgentFreebuff), "/new"))
-	assert.Equal(t, db.DataVersion-1, d.GetSessionDataVersion(ctx, "file-unmatched"))
+	assert.Equal(t, 129, d.GetSessionDataVersion(ctx, "file-unmatched"))
 	delete(skips, "/codex?agent=codex")
 	for key := range failures {
 		if strings.Contains(key, "?agent=cursor-ide") || strings.Contains(key, "?agent=codebuff") || strings.Contains(key, "?agent=codex") {
