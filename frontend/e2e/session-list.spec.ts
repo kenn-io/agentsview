@@ -93,7 +93,7 @@ for (const showYear of [false, true]) {
     const sp = new SessionsPage(page);
     await sp.goto();
     await sp.sessionItems.first().locator(".session-name").dblclick();
-    await expect(sp.sessionItems.first().locator(".rename-input")).toBeFocused();
+    await expect(sp.sessionItems.first().locator(".kit-inline-rename input")).toBeFocused();
   });
 }
 
@@ -297,4 +297,56 @@ test.describe("Session list", () => {
     await expect(page.locator(".kit-date-range-picker__trigger")).toContainText("2026-05-01");
     await expect(page.locator(".kit-date-range-picker__trigger")).toContainText("2026-05-07");
   });
+});
+
+test("Escape in the branch filter closes only the filter's list", async ({ page }) => {
+  const sp = new SessionsPage(page);
+  await sp.goto();
+  await sp.selectFirstSession();
+  const header = page.locator(".session-breadcrumb");
+  await page.locator("#session-sidebar").getByRole("button", { name: "Filters" }).click();
+  const trigger = page.locator("#session-sidebar .branch-picker-trigger");
+  const list = page.locator(".branch-picker-panel [role=listbox]");
+
+  // Focus on the trigger is outside the list's panel.
+  await trigger.click();
+  await expect(list).toBeVisible();
+  await trigger.focus();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(header).toBeVisible();
+
+  // The palette takes focus as it opens, so nothing stays open beneath it.
+  await trigger.click();
+  await expect(list).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog");
+  await expect(palette).toBeVisible();
+  await expect(list).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+  await expect(header).toBeVisible();
+});
+
+test("Escape clears selected sessions before it closes the open one", async ({ page }) => {
+  const sp = new SessionsPage(page);
+  await sp.goto();
+  await sp.selectFirstSession();
+  const header = page.locator(".session-breadcrumb");
+  await page.getByRole("button", { name: "Multi-select", exact: true }).click();
+  const checked = page.locator(".select-checkbox.checked");
+  await page.getByRole("button", { name: "Select session" }).first().click();
+  await expect(checked).toHaveCount(1);
+
+  // Without a key up in between, the second press is a held key's repeat.
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(page.locator(".batch-toolbar")).toBeHidden();
+  await expect(checked).toHaveCount(0);
+  await expect(header).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(header).toBeHidden();
 });

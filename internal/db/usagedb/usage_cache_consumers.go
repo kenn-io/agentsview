@@ -50,9 +50,27 @@ func (timings usageRollupRequestTimings) logIfSlow(started time.Time) {
 var ErrUsageCacheWarming = errors.New("usage cache is not ready for this report")
 
 // usageDeferredRefreshLimit bounds the changed sessions a deferring read
-// refreshes itself. Larger refreshes cost more than the direct read they
-// would replace.
+// refreshes itself for activity and short usage windows.
 const usageDeferredRefreshLimit = 64
+
+const usageLongRefreshLimit = 2 * UsageFillShardMinSessions
+
+// Long reports can spend more time scanning history than refreshing a
+// small fraction of it. Check the volume of these sessions before filling.
+func usageJournalRefreshLimit(filter UsageFilter) int {
+	if filter.From == "" {
+		return usageLongRefreshLimit
+	}
+	from, err := time.Parse(time.DateOnly, filter.From)
+	if err != nil {
+		return usageDeferredRefreshLimit
+	}
+	to, err := time.Parse(time.DateOnly, filter.To)
+	if err != nil || to.AddDate(0, 0, 1).Before(from.AddDate(1, 0, 0)) {
+		return usageDeferredRefreshLimit
+	}
+	return usageLongRefreshLimit
+}
 
 type usageWorkDeferredKey struct{}
 
@@ -280,15 +298,9 @@ func (cache *UsageCache) usageActivityWindowReady(
 	return pending <= usageDeferredRefreshLimit, nil
 }
 
-// usageRefreshReady reports whether a journaled read can refresh its changed
-// sessions and account rows itself. A changed account generation rebuilds
-// every account row, so a deferring read leaves it to the warm pass.
-func (cache *UsageCache) usageRefreshReady(
-	ctx context.Context, zoneID int64, refreshIDs []string, cursorHighWater int64,
-) (bool, error) {
-	if len(refreshIDs) > usageDeferredRefreshLimit {
-		return false, nil
-	}
+// A changed account generation rebuilds every account row, so a
+// deferring read leaves it to the warm pass.
+func (cache *UsageCache) usageAccountRefreshReady(ctx context.Context, zoneID, cursorHighWater int64) (bool, error) {
 	if cursorHighWater == 0 {
 		return true, nil
 	}

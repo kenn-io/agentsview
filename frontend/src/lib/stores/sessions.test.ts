@@ -515,7 +515,7 @@ describe("SessionsStore", () => {
 
     it("queries a heatmap day without saving it, until the dates change", async () => {
       sessions.applyPanelDateFilters({ date_from: "2026-01-01", date_to: "2026-01-31" }, null);
-      sessions.listDay = "2026-01-15";
+      sessions.listDays = { from: "2026-01-15", to: "2026-01-15" };
       await sessions.load();
 
       expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
@@ -527,9 +527,9 @@ describe("SessionsStore", () => {
       expect(sessions.hasSessionListOnlyFilters).toBe(true);
 
       sessions.initFromParams({ date_from: "2026-01-01", date_to: "2026-01-31" });
-      expect(sessions.listDay).toBe("2026-01-15");
+      expect(sessions.listDays?.from).toBe("2026-01-15");
       sessions.initFromParams({ date_from: "2026-02-01", date_to: "2026-02-28" });
-      expect(sessions.listDay).toBeNull();
+      expect(sessions.listDays).toBeNull();
     });
 
     it("persists rolling bounds as windowDays intent, not dates", async () => {
@@ -665,9 +665,9 @@ describe("SessionsStore", () => {
         // After midnight, clicking the oldest heatmap day from the prior range
         // keeps that day selected without advancing the underlying range.
         vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
-        sessions.listDay = "2026-06-04";
+        sessions.listDays = { from: "2026-06-04", to: "2026-06-04" };
         await sessions.load();
-        expect(sessions.listDay).toBe("2026-06-04");
+        expect(sessions.listDays?.from).toBe("2026-06-04");
         expect(sessions.filters.dateFrom).toBe("2026-06-04");
         expect(sessions.filters.dateTo).toBe("2026-06-10");
         expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
@@ -676,7 +676,7 @@ describe("SessionsStore", () => {
         );
 
         // Once the selected day is cleared, the rolling range catches up.
-        sessions.listDay = null;
+        sessions.listDays = null;
         await sessions.load();
         expect(sessions.filters.dateFrom).toBe("2026-06-05");
         expect(sessions.filters.dateTo).toBe("2026-06-11");

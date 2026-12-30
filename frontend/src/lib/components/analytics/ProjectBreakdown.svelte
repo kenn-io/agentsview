@@ -14,9 +14,7 @@
     const projects = analytics.projects?.projects;
     if (!projects || projects.length === 0) return [];
 
-    const sorted = [...projects].sort(
-      (a, b) => b.messages - a.messages,
-    );
+    const sorted = [...projects].sort((a, b) => b.messages - a.messages);
 
     if (sorted.length <= MAX_PROJECTS) return sorted;
 
@@ -36,11 +34,7 @@
     return [...top, other];
   });
 
-  const maxMessages = $derived(
-    rows.length > 0
-      ? Math.max(...rows.map((r) => r.messages), 1)
-      : 1,
-  );
+  const maxMessages = $derived(rows.length > 0 ? Math.max(...rows.map((r) => r.messages), 1) : 1);
 
   function barWidth(messages: number): number {
     return (messages / maxMessages) * 100;
@@ -101,10 +95,7 @@
     {truncate(project.name, 24)}
   </span>
   <span class="bar-track" aria-hidden="true">
-    <span
-      class="bar-fill"
-      style="width: {barWidth(project.messages)}%"
-    ></span>
+    <span class="bar-fill" style="width: {barWidth(project.messages)}%"></span>
   </span>
   <span class="bar-value" aria-hidden="true">
     {formatCount(project.messages)}
@@ -139,10 +130,7 @@
           onmouseleave={handleLeave}
         >
           {#if isOther(project)}
-            <div
-              class="bar-row"
-              class:dimmed={analytics.project !== ""}
-            >
+            <div class="bar-row" class:dimmed={analytics.project !== ""}>
               {@render rowContent(project)}
             </div>
           {:else}
@@ -164,10 +152,7 @@
     </div>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}
@@ -226,9 +211,7 @@
   }
 
   .bar-row.selected {
-    background: color-mix(
-      in srgb, var(--accent-blue) 12%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
   }
 
   .bar-row.dimmed {

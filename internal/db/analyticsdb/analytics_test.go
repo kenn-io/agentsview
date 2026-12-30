@@ -4338,6 +4338,41 @@ func TestTimeFilter(t *testing.T) {
 		assert.Equal(t, 1, s.TotalSessions, "TotalSessions")
 	})
 
+	t.Run("FilterByWeekHours", func(t *testing.T) {
+		ff := f
+		var err error
+		// Saturday 14:00 and Monday 09:00: tf2 and tf3, but not tf1,
+		// which is on Saturday at 09:00.
+		ff.WeekHours, err = db.ParseWeekHours("134,9")
+		require.NoError(t, err)
+		assert.Equal(t, 2, mustSummary(t, d, ctx, ff).TotalSessions, "UTC")
+
+		// The same hours in New York are four hours later in UTC.
+		ff.Timezone = "America/New_York"
+		assert.Equal(t, 0, mustSummary(t, d, ctx, ff).TotalSessions, "New York")
+		ff.WeekHours, err = db.ParseWeekHours("130")
+		require.NoError(t, err)
+		assert.Equal(t, 1, mustSummary(t, d, ctx, ff).TotalSessions, "Saturday 10:00 New York")
+
+		// Top sessions apply the filter in SQL rather than in Go.
+		top := func(tz, hours string) []string {
+			ff := f
+			ff.Timezone = tz
+			ff.WeekHours, err = db.ParseWeekHours(hours)
+			require.NoError(t, err)
+			resp, err := d.GetAnalyticsTopSessions(ctx, ff, "messages")
+			require.NoError(t, err)
+			ids := []string{}
+			for _, session := range resp.Sessions {
+				ids = append(ids, session.ID)
+			}
+			return ids
+		}
+		assert.ElementsMatch(t, []string{"tf2", "tf3"}, top("UTC", "134,9"))
+		assert.Empty(t, top("America/New_York", "134,9"))
+		assert.Equal(t, []string{"tf2"}, top("America/New_York", "130"))
+	})
+
 	t.Run("NoTimeFilter", func(t *testing.T) {
 		s := mustSummary(t, d, ctx, f)
 		// All 3 sessions
@@ -5669,13 +5704,13 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 		require.NoError(t, err)
 		_, args := f.BuildWhereWithoutDate()
 		assert.Contains(t, coretest.QueryPlanOf(t, d.DB, direct, args...), "idx_messages_direct_skills")
-		_, windowArgs := f.ToolSessionWindowSQL("COALESCE(NULLIF(started_at, ''), created_at)", "sessions.id")
-		args = append(args, windowArgs...)
 		from, to := f.MessageWindowBoundsUTC()
-		_, windowArgs = db.AnalyticsMessageWindowPred("m.timestamp", from, to)
+		_, windowArgs := db.AnalyticsMessageWindowPred("m.timestamp", from, to)
 		args = append(args, windowArgs...)
 		plan := coretest.QueryPlanOf(t, d.DB, query, args...)
 		assert.Contains(t, plan, "SEARCH m USING")
+		assert.NotContains(t, plan, "CORRELATED SCALAR SUBQUERY",
+			"skill calls should only look up their own message, even for short date ranges")
 		assert.NotContains(t, plan, "USE TEMP B-TREE FOR ORDER BY")
 		if f.Project != "" {
 			require.Contains(t, plan, "SEARCH sessions")

@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 // pgHybridDisplay carries what one fused unit needs for presentation: the
@@ -202,7 +203,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	if err != nil {
 		return nil, err
 	}
-	contentPred, err := pgContentSearchPredicate(dialogueColumn, kf, escapeLike(f.Pattern), pb, op)
+	contentPred, err := pgContentSearchPredicate(pgDialogueText, kf, escapeLike(f.Pattern), pb, op)
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +405,7 @@ func (s *Store) enrichHybridMatchesPG(
 		}
 		content := info.content
 		if _, keyword := kwDisplay[m.Unit.Key]; keyword {
-			content = info.dialogueContent
+			content = searchtext.WithoutInlineImages(info.dialogueContent)
 			d.snippet = pgKeywordApproxSnippet(content, f.Pattern, words)
 		}
 		score := m.Score

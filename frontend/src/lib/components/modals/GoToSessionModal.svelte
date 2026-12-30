@@ -75,9 +75,9 @@
     const signal = lookup.begin();
     try {
       const response = await SessionsService.getApiV1SessionIdsResolve(
-            { partial: sessionLookupPartial(value), limit: SESSION_ID_LIMIT },
-            { signal },
-          );
+        { partial: sessionLookupPartial(value), limit: SESSION_ID_LIMIT },
+        { signal },
+      );
       if (!isOpen() || !lookup.isCurrent(signal)) return;
 
       let resolution = resolveSessionId(
@@ -167,7 +167,12 @@
       />
     </div>
     {#if errorKind}
-      <p id="go-to-session-error" class="go-to-session-error" role="alert" {@attach errorTelemetry(errorKind === "failed" ? "session" : undefined)}>
+      <p
+        id="go-to-session-error"
+        class="go-to-session-error"
+        role="alert"
+        {@attach errorTelemetry(errorKind === "failed" ? "session" : undefined)}
+      >
         {messageFor(errorKind)}
       </p>
     {/if}

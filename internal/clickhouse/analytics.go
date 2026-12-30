@@ -93,7 +93,7 @@ func chBuildAnalyticsWhere(f db.AnalyticsFilter, dateCol, tablePrefix string, in
 		localDate, localDateArgs = chAnalyticsLocalDateExpr(dateCol, f)
 	}
 	where, args := readbase.AnalyticsWhere(f, dateCol, tablePrefix, includeDate, chTimestampSQL, localDate, localDateArgs, db.ClickHouseQueryDialect())
-	if includeTime && (f.DayOfWeek != nil || f.Hour != nil) {
+	if includeTime && f.HasTimeFilter() {
 		pred, pargs := chAnalyticsMessageTimeExists(f, tablePrefix+"id")
 		where += " AND " + pred
 		args = append(args, pargs...)
@@ -146,6 +146,17 @@ func chAnalyticsMessageTimeExists(
 		expr, exprArgs := chAnalyticsHourExpr("m.timestamp", f)
 		preds = append(preds, expr+" = ?")
 		args = append(args, append(exprArgs, *f.Hour)...)
+	}
+	if f.WeekHours.Active() {
+		dowExpr, dowArgs := chAnalyticsDayOfWeekExpr("m.timestamp", f)
+		hourExpr, hourArgs := chAnalyticsHourExpr("m.timestamp", f)
+		indexes := f.WeekHours.Indexes()
+		preds = append(preds, dowExpr+" * 24 + "+hourExpr+
+			" IN (?"+strings.Repeat(", ?", len(indexes)-1)+")")
+		args = append(append(args, dowArgs...), hourArgs...)
+		for _, index := range indexes {
+			args = append(args, index)
+		}
 	}
 	return sessionIDExpr + " IN (SELECT m.session_id FROM messages m WHERE " +
 		strings.Join(preds, " AND ") + ")", args

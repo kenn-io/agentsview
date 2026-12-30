@@ -329,7 +329,7 @@ func TestDarwinWatcherFileLifecycleAndNativeLatency(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)
-	result := watcher.WatchRecursiveBudgeted(root, 1)
+	result := watcher.backend.AddRecursive(root, 1)
 	require.NoError(t, result.Err)
 	require.Equal(t, 1, result.Watched)
 	watcher.Start()
@@ -676,7 +676,7 @@ func TestDarwinWatcherExcludedDirectoryRenameIsFiltered(t *testing.T) {
 	backend, err := newDarwinWatchBackend([]string{".git"}, 50*time.Millisecond)
 	require.NoError(t, err)
 	watcher, batches := newDarwinTestWatcherWithBackend(t, backend)
-	result := watcher.WatchRecursiveBudgeted(root, 1)
+	result := watcher.backend.AddRecursive(root, 1)
 	require.NoError(t, result.Err)
 	watcher.Start()
 
@@ -3099,7 +3099,7 @@ func newDarwinTestWatcher(
 	backend, err := newDarwinWatchBackend(excludes, latency)
 	require.NoError(t, err)
 	watcher, batches := newDarwinTestWatcherWithBackend(t, backend)
-	result := watcher.WatchRecursiveBudgeted(root, 1)
+	result := watcher.backend.AddRecursive(root, 1)
 	require.NoError(t, result.Err)
 	require.Equal(t, 1, result.Watched)
 	return watcher, batches

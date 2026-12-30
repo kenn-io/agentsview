@@ -990,7 +990,9 @@ func TestExportToStoreFullRepairsMissingDependencyWithoutNewCheckpoint(t *testin
 	segments, err := firstStoreEntryPage(t.Context(), filesystem, contractOrigin, KindSegments, 10)
 	require.NoError(t, err)
 	require.Len(t, segments.Items, 1)
-	require.NoError(t, filesystem.Trash(t.Context(), segments.Items[0].Ref))
+	require.NoError(t, filesystem.Quarantine(
+		t.Context(), segments.Items[0].Ref, "simulated loss",
+	))
 	_, err = filesystem.Stat(t.Context(), segments.Items[0].Ref)
 	require.ErrorIs(t, err, ErrArtifactNotFound)
 	headBefore, ok, err := database.GetArtifactCheckpointHead(t.Context(), contractOrigin)

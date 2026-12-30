@@ -2157,7 +2157,7 @@ fixtures retain this field; missing identities remain source-local.
   [interruption fixture](../../internal/parser/testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T12-00-00-0198c0de-0000-7000-8000-000000004714.jsonl)
   record an explicit cancellation as `turn_aborted` with `reason` set to
   `interrupted` and no `error`. AgentsView classifies that ending as clean and
-  keeps pending call metadata for late results. Data version 293 reparses
+  keeps pending call metadata for late results. Data version 295 reparses
   Codex-format sessions marked `tool_call_pending` that may contain an abort.
 
 - **Pending calls reverified 2026-09-07:** the pinned upstream

@@ -71,7 +71,7 @@ func TestAntigravityBrainToolOutputUpgradeReparsesInPlace(t *testing.T) {
 
 			// Reproduce version 198 rows, whose calls had no paired output,
 			// without changing the source.
-			archive, err := sql.Open("sqlite3", archivePath)
+			archive, err := sql.Open(db.SQLiteArchiveDriverName, archivePath)
 			require.NoError(t, err)
 			_, err = archive.ExecContext(t.Context(),
 				`UPDATE tool_calls SET result_content = NULL, result_content_length = NULL WHERE session_id = ?`,

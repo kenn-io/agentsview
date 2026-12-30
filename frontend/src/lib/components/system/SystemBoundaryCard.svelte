@@ -42,14 +42,20 @@
   }
   let { subtype, content, timestamp, ordinal }: Props = $props();
   let searchable = $derived(SEARCHABLE_CARD_SUBTYPES.has(subtype));
-  let searchKey = $derived(searchable && ordinal !== undefined ? blockKey(ordinal, "system", 0) : undefined);
+  let searchKey = $derived(
+    searchable && ordinal !== undefined ? blockKey(ordinal, "system", 0) : undefined,
+  );
   let parts = $derived(searchable ? splitHarnessFolds(content) : { blocks: [], text: content });
   let userCollapsed = $state(true);
   let overrideSeq = $state(-1);
-  let collapsed = $derived(searchCollapsed(
-    userCollapsed, inSessionSearch.isCurrentBlock(searchKey),
-    inSessionSearch.navigationRevision, overrideSeq,
-  ));
+  let collapsed = $derived(
+    searchCollapsed(
+      userCollapsed,
+      inSessionSearch.isCurrentBlock(searchKey),
+      inSessionSearch.navigationRevision,
+      overrideSeq,
+    ),
+  );
 
   let label = $derived(systemBoundaryLabel(subtype));
   let preview = $derived.by(() => {
@@ -60,22 +66,23 @@
   });
 </script>
 
-<div
-  class="system-boundary"
-  title={m.system_boundary_title({ subtype })}
->
+<div class="system-boundary" title={m.system_boundary_title({ subtype })}>
   <span class="label">{label}</span>
   {#if timestamp}
-    <span class="timestamp">
-      &middot; {formatTimestamp(timestamp, ui.alwaysShowYear)}
-    </span>
+    <span class="timestamp">&middot; {formatTimestamp(timestamp, ui.alwaysShowYear)}</span>
   {/if}
   {#if preview}
-    <Disclosure variant="plain" open={!collapsed} summaryAttributes={{ onclick: (event) => {
-      event.preventDefault();
-      userCollapsed = !collapsed;
-      overrideSeq = inSessionSearch.navigationRevision;
-    } }}>
+    <Disclosure
+      variant="plain"
+      open={!collapsed}
+      summaryAttributes={{
+        onclick: (event) => {
+          event.preventDefault();
+          userCollapsed = !collapsed;
+          overrideSeq = inSessionSearch.navigationRevision;
+        },
+      }}
+    >
       {#snippet summary()}
         <span class="show-content">{m.system_boundary_show_content()}</span>
       {/snippet}
@@ -86,7 +93,9 @@
           {/each}
         </div>
       {/if}
-      <pre {@attach searchBlock(searchKey)} {@attach overlayScrollbars({ axis: "x" })}>{parts.text}</pre>
+      <pre {@attach searchBlock(searchKey)} {@attach overlayScrollbars({ axis: "x" })}>{
+        parts.text
+      }</pre>
     </Disclosure>
   {/if}
 </div>
@@ -95,13 +104,9 @@
   .system-boundary {
     padding: 6px 12px;
     margin: 4px 12px;
-    background: color-mix(
-      in srgb, var(--text-muted) 6%, transparent
-    );
-    border-left: 3px solid
-      color-mix(in srgb, var(--text-muted) 40%, transparent);
-    border-radius: 0 var(--radius-sm, 4px)
-      var(--radius-sm, 4px) 0;
+    background: color-mix(in srgb, var(--text-muted) 6%, transparent);
+    border-left: 3px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+    border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
     font-size: 12px;
     color: var(--text-secondary);
     display: flex;

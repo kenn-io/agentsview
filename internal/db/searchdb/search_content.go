@@ -377,7 +377,7 @@ func substringUnion(
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()),
-			contains("COALESCE(m.dialogue_text, m.content)"), candidates.Message.SQL, rows+" AND "+sysPred))
+			contains("agentsview_search_text(COALESCE(m.dialogue_text, m.content))"), candidates.Message.SQL, rows+" AND "+sysPred))
 		b.AddArgs(candidates.Message.Args...)
 	}
 	if db.HasSource(f, "thinking") && !candidates.Thinking.Empty {
@@ -393,7 +393,7 @@ func substringUnion(
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR NOT (%s)) AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()),
-			!db.HasSource(f, "messages"), contains("m.content"), contains("m.thinking_text"), candidates.Thinking.SQL, sysPred))
+			!db.HasSource(f, "messages"), contains("agentsview_search_text(m.content)"), contains("agentsview_search_text(m.thinking_text)"), candidates.Thinking.SQL, sysPred))
 		b.AddArgs(candidates.Thinking.Args...)
 	}
 	if db.HasSource(f, "tool_input") && !candidates.ToolInput.Empty {
@@ -411,7 +411,7 @@ func substringUnion(
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND %s%s`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolInput.SQL, contains("tc.input_json"), callSQL))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolInput.SQL, contains("agentsview_search_text(tc.input_json)"), callSQL))
 		b.AddArgs(callArgs...)
 	}
 	if db.HasSource(f, "tool_result") {
@@ -431,7 +431,7 @@ func substringUnion(
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND %s
 			  AND `+db.NoToolResultEventsSQL+`%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolResult.SQL, contains("tc.result_content"), callSQL))
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", db.SQLiteQueryDialect()), candidates.ToolResult.SQL, contains("agentsview_search_text(tc.result_content)"), callSQL))
 			b.AddArgs(callArgs...)
 		}
 		if !candidates.ToolEvent.Empty {
@@ -450,7 +450,7 @@ func substringUnion(
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
 			WHERE tre.%s%s AND %s%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), candidates.ToolEvent.SQL, contains("tre.content"), eventSQL))
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), candidates.ToolEvent.SQL, contains("agentsview_search_text(tre.content)"), eventSQL))
 			b.AddArgs(eventArgs...)
 		}
 	}
@@ -1049,9 +1049,9 @@ func regexCandidateRows(
 ) (*sql.Rows, error) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL() + toolEventCallJoin
 	callSQL, callArgs := toolCallFilterSQL(f)
-	body := "tc.input_json"
+	body := "agentsview_search_text(tc.input_json)"
 	if f.Operation != "" {
-		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
+		body = "json_object('input', agentsview_search_text(tc.input_json), 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
 	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
@@ -1110,7 +1110,7 @@ func regexCandidateRows(
 	}
 	if rows := f.MessageRowPredicate(); rows != "" && !candidates.Message.Empty {
 		args = append(args, scopeArgs...)
-		w := prefilterClause("COALESCE(m.dialogue_text, m.content)") + candidates.Message.SQL
+		w := prefilterClause("agentsview_search_text(COALESCE(m.dialogue_text, m.content))") + candidates.Message.SQL
 		args = append(args, candidates.Message.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id AS session_id, s.project AS project,
@@ -1125,11 +1125,11 @@ func regexCandidateRows(
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s AND %s`,
-			"COALESCE(m.dialogue_text, m.content)", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), w, rows+" AND "+sysPred))
+			"agentsview_search_text(COALESCE(m.dialogue_text, m.content))", scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), w, rows+" AND "+sysPred))
 	}
 	if db.HasSource(f, "thinking") && !candidates.Thinking.Empty {
 		args = append(args, scopeArgs...)
-		w := prefilterClause("m.thinking_text") + candidates.Thinking.SQL
+		w := prefilterClause("agentsview_search_text(m.thinking_text)") + candidates.Thinking.SQL
 		args = append(args, candidates.Thinking.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id AS session_id, s.project AS project,
@@ -1138,14 +1138,14 @@ func regexCandidateRows(
 				'thinking' AS location,
 				m.role AS role, '' AS tool_name,
 				m.ordinal AS ordinal, COALESCE(m.timestamp,'') AS ts,
-				m.thinking_text AS body,
+				agentsview_search_text(m.thinking_text) AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				4 AS src, m.id AS row_id, m.dialogue_text IS NULL AS legacy_thinking
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", db.SQLiteQueryDialect()), w, sysPred))
 	}
 	if db.HasSource(f, "tool_input") && !candidates.ToolInput.Empty {
-		w := prefilterClause("tc.input_json") + candidates.ToolInput.SQL
+		w := prefilterClause("agentsview_search_text(tc.input_json)") + candidates.ToolInput.SQL
 		args = append(args, candidates.ToolInput.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1164,7 +1164,7 @@ func regexCandidateRows(
 		args = append(args, callArgs...)
 	}
 	if db.HasSource(f, "tool_result") && !candidates.ToolResult.Empty && f.ToolResultLegacyBranches() {
-		w := prefilterClause("tc.result_content") + candidates.ToolResult.SQL
+		w := prefilterClause("agentsview_search_text(tc.result_content)") + candidates.ToolResult.SQL
 		args = append(args, candidates.ToolResult.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1173,7 +1173,7 @@ func regexCandidateRows(
 				'tool_result' AS location,
 				'assistant' AS role, tc.tool_name AS tool_name,
 				mm.ordinal AS ordinal, COALESCE(mm.timestamp,'') AS ts,
-				tc.result_content AS body,
+				agentsview_search_text(tc.result_content) AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				2 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
@@ -1183,7 +1183,7 @@ func regexCandidateRows(
 		args = append(args, callArgs...)
 	}
 	if db.HasSource(f, "tool_result") && !candidates.ToolEvent.Empty {
-		wEv := prefilterClause("tre.content") + candidates.ToolEvent.SQL
+		wEv := prefilterClause("agentsview_search_text(tre.content)") + candidates.ToolEvent.SQL
 		args = append(args, candidates.ToolEvent.Args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id AS session_id, s.project AS project,
@@ -1193,7 +1193,7 @@ func regexCandidateRows(
 				'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
 				COALESCE(tre.timestamp,'') AS ts,
-				tre.content AS body,
+				agentsview_search_text(tre.content) AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				3 AS src, tre.id AS row_id, 0 AS legacy_thinking
 			FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
@@ -1471,7 +1471,7 @@ func (store *Searcher) FTSUnavailableError(fallback error) error {
 func (q messageFTSQuery) contentSQL(ctx context.Context, store *Searcher) (from, predicate, order string, args []any) {
 	if len(q.literals) != 0 {
 		words := "SELECT rowid FROM " + q.table + " WHERE " + q.table + ".content MATCH ?"
-		predicate, args = q.where("COALESCE(m.dialogue_text, m.content)", "m.id", words)
+		predicate, args = q.where("agentsview_search_text(COALESCE(m.dialogue_text, m.content))", "m.id", words)
 		if match := q.trigramQuery(); match != "" && store.HasSubstringIndex(ctx, store.Reader()) {
 			predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ? UNION ALL " + words + ")"
 			args = append(args, match, q.match)
@@ -1534,7 +1534,7 @@ func (store *Searcher) searchContentFTS(
 	query := fmt.Sprintf(`
 		SELECT m.session_id, s.project, s.agent,
 			s.transcript_revision, 'message', m.role, '',
-			m.ordinal, COALESCE(m.timestamp,'') AS ts, COALESCE(m.dialogue_text, m.content) AS snippet,
+			m.ordinal, COALESCE(m.timestamp,'') AS ts, agentsview_search_text(COALESCE(m.dialogue_text, m.content)) AS snippet,
 			%s AS term_hits, 0
 		FROM %s JOIN sessions s ON s.id = m.session_id
 		WHERE %s AND %s AND m.%s
@@ -2355,7 +2355,7 @@ func (store *Searcher) enrichHybridMatches(
 		}
 		content := info.content
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
-			content = info.dialogueContent
+			content = searchtext.WithoutInlineImages(info.dialogueContent)
 			stemQuery := d.stemQuery
 			if d.matchedWords > 0 {
 				if start, end, found := wordSnippetSpan(content, f.Pattern, targets); found {

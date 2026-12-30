@@ -176,6 +176,10 @@ func (db *DB) LoadSessionMirrorSnapshotForTest(ctx context.Context, id string, a
 
 func (db *DB) LogOpenReadsForTest() { db.reads.logOpenReads() }
 
+func SetToolSubstringSmallBatchBytesForTest(n int64) (restore func()) {
+	return swapForTest(&toolSubstringSmallBatchBytes, n)
+}
+
 func SetToolSubstringLargeBatchBytesForTest(n int64) (restore func()) {
 	return swapForTest(&toolSubstringLargeBatchBytes, n)
 }
@@ -204,4 +208,8 @@ type WALStallTrackerForTest struct{ tracker walStallTracker }
 func (t *WALStallTrackerForTest) Observe(p WALProgressForTest) (WALStallForTest, bool) {
 	stall, ok := t.tracker.observe(p.progress)
 	return WALStallForTest{stall.attempts, stall.logPages, stall.unmovedPages}, ok
+}
+
+func (db *DB) StampUnaffectedSessionsForTest(ctx context.Context, ids []string, from int) (bool, error) {
+	return db.stampUnaffectedSessions(ctx, ids, from)
 }

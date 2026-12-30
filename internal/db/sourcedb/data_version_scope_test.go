@@ -82,15 +82,15 @@ func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
 	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{131: "id IN ('matched', 'file-matched', 'lookalike')"}))
 	ctx := t.Context()
 	d := testDB(t)
-	for id, path := range map[string]string{"matched": "/a/state.vscdb#match", "unmatched": "/b/state.vscdb#other", "lookalike": "/boundary/state.vscdb2/state.vscdb#x"} {
+	for id, path := range map[string]string{"matched": "/a/state.vscdb#match", "unmatched": "/b#2/state.vscdb#other", "lookalike": "/boundary/state.vscdb2/state.vscdb#x"} {
 		coretest.InsertSession(t, d.DB, id, "example", func(s *db.Session) { s.Agent = string(parser.AgentCursorIDE); s.FilePath = &path })
 		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
 	}
-	for id, path := range map[string]string{"file-matched": "/transcript", "file-unmatched": "/other"} {
+	for id, path := range map[string]string{"file-matched": "/transcript", "file-unmatched": "/other", "windows": `C:\project#2\session.jsonl`} {
 		coretest.InsertSession(t, d.DB, id, "example", func(s *db.Session) { s.Agent = string(parser.AgentFreebuff); s.FilePath = &path })
 		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
 	}
-	skips := map[string]int64{"/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1": 1, "/b/state.vscdb?agent=cursor-ide?source_hash=def&data_version=1": 1, "/transcript?agent=codebuff": 1, "/other?agent=codebuff": 1, "/codex?agent=codex": 1, "/boundary/state.vscdb?agent=cursor-ide": 1}
+	skips := map[string]int64{"/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1": 1, "/b#2/state.vscdb?agent=cursor-ide?source_hash=def&data_version=1": 1, "/transcript?agent=codebuff": 1, "/other?agent=codebuff": 1, "/codex?agent=codex": 1, "/boundary/state.vscdb?agent=cursor-ide": 1}
 	failures := make(map[string]db.SourceFailure)
 	for key := range skips {
 		failures[key] = db.SourceFailure{MTimeNS: 1}
@@ -106,6 +106,12 @@ func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
 	}))
 	delete(skips, "/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1")
 	delete(skips, "/transcript?agent=codebuff")
+	delete(skips, "/other?agent=codebuff")
+	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "file-unmatched"))
+	assert.Equal(t, 130, d.GetSessionDataVersion(ctx, "windows"))
+	assert.Equal(t, 132, d.GetSessionDataVersion(ctx, "unmatched"))
+	require.NoError(t, d.UpdateCwdByAgentPath(ctx, "/other", string(parser.AgentFreebuff), "/new"))
+	assert.Equal(t, 129, d.GetSessionDataVersion(ctx, "file-unmatched"))
 	delete(skips, "/codex?agent=codex")
 	for key := range failures {
 		if strings.Contains(key, "?agent=cursor-ide") || strings.Contains(key, "?agent=codebuff") || strings.Contains(key, "?agent=codex") {

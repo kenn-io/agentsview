@@ -904,6 +904,27 @@ describe("live event payloads", () => {
     source.close();
   });
 
+  it("sends desktop subscriptions directly to the tab broadcast when SharedWorker is available", async () => {
+    setServerUrl("https://desktop.example");
+    vi.stubGlobal("__TAURI__", { core: { invoke: vi.fn() } });
+    const postMessage = vi.fn();
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        postMessage = postMessage;
+      },
+    );
+    const { watchSession } = await import("./client.js");
+    const source = watchSession("a", vi.fn());
+    try {
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ requests: { "0": expect.objectContaining({ session: "a" }) } }),
+      );
+    } finally {
+      source.close();
+    }
+  });
+
   it("moves a stream to the tab broadcast and manages its heartbeat when SharedWorker fails", async () => {
     vi.useFakeTimers();
     const states: Record<string, { session?: string }>[] = [];

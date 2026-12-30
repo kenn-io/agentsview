@@ -46,9 +46,7 @@
   // kit-ui substitutes "{days}" into this template itself, so render the app
   // message with a sentinel count and swap it for kit-ui's placeholder. The
   // plural "other" form is used for every non-preset day count.
-  const lastDaysLabel = $derived(
-    m.shared_range_last_days({ count: 0 }).replace("0", "{days}"),
-  );
+  const lastDaysLabel = $derived(m.shared_range_last_days({ count: 0 }).replace("0", "{days}"));
 
   // kit-ui substitutes "{date}" into this template itself, so pass the app
   // message through with its slot intact — date-first locales (zh,

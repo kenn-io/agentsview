@@ -3355,11 +3355,11 @@ func (db *DB) updateSessionCwd(ctx context.Context,
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	staleVersion := max(CurrentDataVersion()-1, 0)
-	args := append([]any{cwd, staleVersion}, identityArgs...)
+	args := append([]any{cwd, staleVersion, staleVersion}, identityArgs...)
 	result, err := db.Writer().Exec(ctx,
 		`UPDATE sessions SET
 			cwd = ?,
-			data_version = MIN(data_version, ?),
+			data_version = `+RetryDataVersionSQL+`,
 			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		`+identityWhere+` AND cwd IS NOT ?
 		 AND deleted_at IS NULL`,
@@ -4394,14 +4394,15 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
+	staleVersion := max(CurrentDataVersion()-1, 0)
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET deleted_at = NULL,
-				 data_version = MIN(data_version, ?),
+				 data_version = `+RetryDataVersionSQL+`,
 				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE id = ?`,
-			max(CurrentDataVersion()-1, 0), id,
+			staleVersion, staleVersion, id,
 		); err != nil {
 			return nil, err
 		}

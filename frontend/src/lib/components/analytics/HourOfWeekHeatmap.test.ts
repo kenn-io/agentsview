@@ -11,8 +11,7 @@ const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototyp
 describe("HourOfWeekHeatmap", () => {
   afterEach(() => {
     analytics.hourOfWeek = null;
-    analytics.selectedDow = null;
-    analytics.selectedHour = null;
+    analytics.selectedWeekHours = new Set();
     // @ts-ignore
     analytics.errors = {
       ...analytics.errors,
@@ -77,8 +76,7 @@ describe("HourOfWeekHeatmap", () => {
     firstCell!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await tick();
 
-    expect(analytics.selectedDow).toBe(6);
-    expect(analytics.selectedHour).toBe(0);
+    expect([...analytics.selectedWeekHours]).toEqual([144]);
     for (const spy of fetchSpies) {
       expect(spy).toHaveBeenCalledOnce();
     }
@@ -129,8 +127,7 @@ describe("HourOfWeekHeatmap", () => {
 
     mondayOne.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
-    expect(analytics.selectedDow).toBe(0);
-    expect(analytics.selectedHour).toBe(1);
+    expect([...analytics.selectedWeekHours]).toEqual([1]);
     expect(mondayOne.getAttribute("aria-selected")).toBe("true");
 
     mondayOne.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
@@ -144,52 +141,146 @@ describe("HourOfWeekHeatmap", () => {
     unmount(component);
   });
 
-  it("lets full-size day and hour pickers select and combine any day/hour pair", async () => {
+  // At the 480px fallback width: 29px of row labels, then 24 columns; 24px of
+  // even hour labels, seven 24px rows, then 24px of odd hour labels.
+  const at = (row: number, hour: number) => ({
+    clientX: hour === -1 ? 10 : 29 + (hour + 0.5) * ((480 - 29 - 4) / 24),
+    clientY: 24 + (row + 0.5) * 24,
+  });
+
+  async function drag(
+    from: [number, number],
+    to: [number, number],
+    options: {
+      add?: boolean;
+      end?: "pointerup" | "pointercancel";
+      via?: [number, number][];
+    } = {},
+  ) {
+    const chart = document.querySelector(".how-chart")!;
+    const send = (type: string, point: [number, number]) =>
+      chart.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          isPrimary: true,
+          pointerId: 1,
+          ctrlKey: options.add,
+          ...at(...point),
+        }),
+      );
+    send("pointerdown", from);
+    for (const point of options.via ?? []) send("pointermove", point);
+    send("pointermove", to);
+    await tick();
+    send(options.end ?? "pointerup", to);
+    await tick();
+  }
+
+  const selected = () => [...analytics.selectedWeekHours].sort((a, b) => a - b);
+
+  it("selects a dragged block in one load, in any direction, and clears it on repeat", async () => {
+    const component = mountWithData();
+    await tick();
+    const fetches = stubFetches();
+
+    await drag([2, 11], [1, 9]);
+    expect(selected()).toEqual([9, 10, 11, 33, 34, 35]);
+    for (const fetch of fetches) expect(fetch).toHaveBeenCalledOnce();
+
+    await drag([1, 9], [2, 11]);
+    expect(selected()).toEqual([]);
+
+    await drag([1, 9], [2, 11], { end: "pointercancel" });
+    expect(selected()).toEqual([]);
+    unmount(component);
+  });
+
+  it("adds and removes blocks with Ctrl, and selects days and hours from labels", async () => {
     const component = mountWithData();
     await tick();
     stubFetches();
 
-    const triggers = () =>
-      Array.from(
-        document.querySelectorAll<HTMLButtonElement>(".how-controls .kit-typeahead__trigger"),
-      );
-    // The trigger also holds hidden sizer text; the label span is what shows.
-    const triggerLabel = (button: HTMLElement) =>
-      button.querySelector(".kit-typeahead__value-label")?.textContent?.trim();
-    expect(triggers().map((button) => triggerLabel(button))).toEqual(["All days", "All hours"]);
+    await drag([0, -1], [0, -1]);
+    await drag([6, -1], [6, -1], { add: true });
+    // Saturday and Sunday are the last 48 hours of a Monday-first week.
+    expect(selected()).toEqual(Array.from({ length: 48 }, (_, i) => 120 + i));
 
-    async function pickOption(triggerIndex: number, label: string) {
-      triggers()[triggerIndex]!.click();
-      await tick();
-      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
-        (el) => el.textContent?.trim() === label,
+    await drag([0, 0], [0, 23], { add: true });
+    expect(selected()).toEqual(Array.from({ length: 24 }, (_, i) => 120 + i));
+
+    analytics.selectedWeekHours = new Set();
+    await drag([7, 9], [7, 12]);
+    expect(selected()).toEqual(
+      [0, 1, 2, 3, 4, 5, 6].flatMap((d) => [9, 10, 11, 12].map((h) => d * 24 + h)),
+    );
+    unmount(component);
+  });
+
+  it("picks one hour from a day label and an hour label, in either order", async () => {
+    const component = mountWithData();
+    await tick();
+    stubFetches();
+
+    // Tuesday, then the odd label below columns 8 and 9.
+    await drag([2, -1], [2, -1]);
+    await drag([7, 7.6], [7, 7.6]);
+    expect(selected()).toEqual([24 + 9]);
+
+    // Once a drag leaves its label, it can end on the hour beside it, whichever
+    // way it left and whatever it crossed on the way back.
+    for (const [row, from, via, to, hours] of [
+      [7, 0, [], -2, [0, 1]],
+      [-1, 0, [4, 0], 1, [0, 1]],
+      [-1, 0, [-2], 1, [0, 1]],
+      [-1, 10, [7, 10], 11, [10, 11]],
+      [7, 23, [25], 22, [22, 23]],
+    ] as const) {
+      analytics.selectedWeekHours = new Set();
+      await drag([row, from], [row, to], { via: via.map((hour) => [row, hour]) });
+      expect(selected(), `${from} via ${via} to ${to}`).toEqual(
+        [0, 1, 2, 3, 4, 5, 6].flatMap((d) => hours.map((h) => d * 24 + h)),
       );
-      expect(option, `option ${label} should exist`).toBeDefined();
-      option!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-      await tick();
     }
 
-    // Picking a day then an hour combines both dimensions.
-    await pickOption(0, "Mon");
-    expect(analytics.selectedDow).toBe(0);
-    expect(analytics.selectedHour).toBeNull();
+    // Small movements on the outermost labels still pick one hour.
+    for (const [row, from, to, hour] of [
+      [7, -0.4, 0.4, 1],
+      [-1, 22.6, 23.4, 22],
+    ] as const) {
+      analytics.selectedWeekHours = new Set([...Array(24).keys()]);
+      await drag([row, from], [row, to]);
+      expect(selected()).toEqual([hour]);
+    }
 
-    await pickOption(1, "09:00");
-    expect(analytics.selectedDow).toBe(0);
-    expect(analytics.selectedHour).toBe(9);
-    expect(triggers().map((button) => triggerLabel(button))).toEqual(["Mon", "09:00"]);
+    // An hour label replaces a single hour; a day label then crosses it.
+    await drag([-1, 10.9], [-1, 10.9]);
+    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => d * 24 + 10));
+    await drag([2, -1], [2, -1]);
+    expect(selected()).toEqual([24 + 10]);
+    unmount(component);
+  });
 
-    // Re-selecting the active day keeps the combined selection intact instead of toggling it off.
-    await pickOption(0, "Mon");
-    expect(analytics.selectedDow).toBe(0);
-    expect(analytics.selectedHour).toBe(9);
+  it("extends with Shift+arrows, applies on Shift release, and clears on Escape", async () => {
+    const component = mountWithData();
+    await tick();
+    const fetches = stubFetches();
+    const press = async (key: string, shiftKey = false, type = "keydown") => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent(type, { key, shiftKey, bubbles: true }),
+      );
+      await tick();
+    };
+    document.querySelector<SVGElement>('[data-how-row="1"][data-how-hour="0"]')!.focus();
+    await press("ArrowRight", true);
+    await press("ArrowDown", true);
+    expect(fetches[0]).not.toHaveBeenCalled();
+    await press("Shift", false, "keyup");
+    expect(selected()).toEqual([0, 1, 24, 25]);
+    expect(fetches[0]).toHaveBeenCalledOnce();
 
-    // Clearing the day keeps the hour filter.
-    await pickOption(0, "All days");
-    expect(analytics.selectedDow).toBeNull();
-    expect(analytics.selectedHour).toBe(9);
-    expect(triggers().map((button) => triggerLabel(button))).toEqual(["All days", "09:00"]);
-
+    await press("Escape");
+    expect(selected()).toEqual([]);
     unmount(component);
   });
 

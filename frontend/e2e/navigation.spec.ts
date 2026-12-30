@@ -571,6 +571,33 @@ test.describe("Project picker", () => {
     return { field, rows };
   }
 
+  test("the picker returns to its closed width however it closes", async ({ page }) => {
+    const long = "an-unusually-long-project-name-from-a-deeply-nested-monorepo";
+    const { field } = await openWith(page, [
+      { name: "api", session_count: 3 },
+      { name: long, session_count: 12 },
+    ]);
+    expect(field.width).toBe(340);
+    const picker = page.locator(".project-picker .kit-typeahead");
+    const trigger = picker.locator(".kit-typeahead__trigger");
+    const options = page.locator(".kit-typeahead__option");
+    const expectClosed = async (label: string) => {
+      await expect(options).toHaveCount(0);
+      // The trigger also holds hidden sizers with every option's name.
+      await expect(trigger.locator(".kit-typeahead__value-label")).toHaveText(label);
+      expect((await picker.boundingBox())!.width).toBe(128);
+      expect((await trigger.boundingBox())!.width).toBe(128);
+    };
+    for (const pick of ["api", long, "All Projects"]) {
+      await options.filter({ hasText: pick }).click();
+      await expectClosed(pick);
+      await trigger.click();
+      await expect(options).toHaveCount(3);
+    }
+    await page.keyboard.press("Escape");
+    await expectClosed("All Projects");
+  });
+
   test("the open field fits short project names", async ({ page }) => {
     const { field, rows } = await openWith(page, [
       { name: "api", session_count: 3 },

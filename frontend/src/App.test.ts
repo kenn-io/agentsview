@@ -122,6 +122,26 @@ it("opens a copied message link with its target hidden by saved filters", async 
   expect(scroll).toHaveBeenCalledWith(1, "session-1", { index: 0, toolUseId: "call-1" });
 });
 
+it("keeps a running publish on screen when the desktop menu asks for About", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  onTestFinished(() => {
+    ui.publishPending = false;
+    ui.activeModal = null;
+  });
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  ui.activeModal = "publish";
+  await flushEffects();
+  ui.publishPending = true;
+  window.dispatchEvent(new Event("show-about"));
+  expect(ui.activeModal).toBe("publish");
+
+  ui.publishPending = false;
+  window.dispatchEvent(new Event("show-about"));
+  expect(ui.activeModal).toBe("about");
+});
+
 it("selects the final ordinal for msg=last only after the target session loads", async () => {
   stubAppDependencies();
   vi.spyOn(sessions, "load").mockResolvedValue();
@@ -1738,7 +1758,7 @@ describe("App root Sessions landing", () => {
       expect(yokedDates.range).toEqual(shared);
       expect([analytics.from, analytics.to]).toEqual(range);
       expect(analytics.selectedDate).toBe("2026-04-10");
-      expect(sessions.listDay).toBe("2026-04-10");
+      expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-10" });
 
       sessions.activeSessionId = "session-1";
       await flushEffects();
@@ -1747,9 +1767,30 @@ describe("App root Sessions landing", () => {
       await flushEffects();
 
       expect(analytics.selectedDate).toBe("2026-04-10");
-      expect(sessions.listDay).toBe("2026-04-10");
+      expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-10" });
     },
   );
+
+  it("returns to the page's period after a selected date range is cleared", async () => {
+    stubAppDependencies();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    mockAnalyticsPanels();
+    setRootUrl();
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    const period = [analytics.from, analytics.to];
+    const location = window.location.pathname + window.location.search;
+
+    analytics.setActivitySelection("2026-04-10", "2026-04-12");
+    await flushEffects();
+    expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-12" });
+    expect(analytics.selectedActivityRange).toEqual({ from: "2026-04-10", to: "2026-04-12" });
+
+    analytics.clearActivitySelection();
+    await flushEffects();
+    expect([analytics.from, analytics.to]).toEqual(period);
+    expect(window.location.pathname + window.location.search).toBe(location);
+  });
 
   it("loads the session list once when the range changes with a heatmap day selected", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -1797,7 +1838,7 @@ describe("App root Sessions landing", () => {
     router.navigate("usage");
     await flushEffects();
 
-    expect(sessions.listDay).toBe("2026-04-10");
+    expect(sessions.listDays).toEqual({ from: "2026-04-10", to: "2026-04-10" });
     expect(document.querySelector(".usage-page")).not.toBeNull();
     expect(document.querySelector(".active-filters")).toBeNull();
   });

@@ -180,12 +180,12 @@ func (store *Source) UpdateCwdByAgentPathCount(ctx context.Context, path, agent,
 	result, err := store.Writer().Exec(ctx,
 		`UPDATE sessions SET
 			cwd = ?,
-			data_version = MIN(data_version, ?),
+			data_version = `+db.RetryDataVersionSQL+`,
 			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		 WHERE file_path = ? AND agent = ?
 		 AND cwd IS NOT ?
 		 AND deleted_at IS NULL`,
-		cwd, staleVersion, path, agent, cwd,
+		cwd, staleVersion, staleVersion, path, agent, cwd,
 	)
 	if err != nil {
 		return 0, fmt.Errorf(

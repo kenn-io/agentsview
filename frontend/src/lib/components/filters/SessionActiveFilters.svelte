@@ -4,11 +4,11 @@
   import { branchTokenLabel } from "../../branchFilters.js";
   import { router } from "../../stores/router.svelte.js";
   import { hasSessionRouteDateIntent } from "../../stores/sessionRouteParams.js";
+  import { agentColor, agentLabel } from "../../utils/agents.js";
   import {
-    agentColor,
-    agentLabel,
-  } from "../../utils/agents.js";
-  import { parseTerminationStatuses, terminationStatusLabel } from "../../utils/terminationStatus.js";
+    parseTerminationStatuses,
+    terminationStatusLabel,
+  } from "../../utils/terminationStatus.js";
   import RemovableFilterChip from "./RemovableFilterChip.svelte";
 
   interface Props {
@@ -27,23 +27,15 @@
     onRemoveModel,
   }: Props = $props();
 
-  const selectedAgents = $derived(
-    sessions.filters.agent
-      ? sessions.filters.agent.split(",")
-      : [],
-  );
-  const selectedMachines = $derived(
-    sessions.selectedMachines,
-  );
+  const selectedAgents = $derived(sessions.filters.agent ? sessions.filters.agent.split(",") : []);
+  const selectedMachines = $derived(sessions.selectedMachines);
   const selectedBranches = $derived(
     sessions.selectedBranches.map((token) => ({
       token,
       label: branchTokenLabel(token, m.shared_no_branch()),
     })),
   );
-  const selectedStatuses = $derived(
-    parseTerminationStatuses(sessions.filters.termination),
-  );
+  const selectedStatuses = $derived(parseTerminationStatuses(sessions.filters.termination));
 
   // Label, pull request, and message count filters narrow only the session
   // list, so this bar (shown on the usage page) neither lists nor counts them.
@@ -51,7 +43,7 @@
     !!sessions.filters.project ||
       sessions.hasSharedFilters ||
       projectFilters.length > 0 ||
-    modelFilters.length > 0,
+      modelFilters.length > 0,
   );
 
   function removeMachineTitle(machine: string): string {
@@ -108,10 +100,7 @@
     sessions.filters.project = "";
     sessions.clearSessionFilters({
       preserveLabelsAndPR: true,
-      clearDateYoke: hasSessionRouteDateIntent(
-        router.route,
-        router.params,
-      ),
+      clearDateYoke: hasSessionRouteDateIntent(router.route, router.params),
     });
     onClearProjects?.();
   }
@@ -122,10 +111,7 @@
     <span class="filters-label">{m.shared_active_filters_label()}</span>
 
     {#if sessions.filters.project}
-      <RemovableFilterChip
-        onclick={clearProject}
-        title={m.shared_active_filters_clear_project()}
-      >
+      <RemovableFilterChip onclick={clearProject} title={m.shared_active_filters_clear_project()}>
         {sessions.filters.project}
       </RemovableFilterChip>
     {/if}
@@ -149,14 +135,8 @@
     {/each}
 
     {#each selectedAgents as agent (agent)}
-      <RemovableFilterChip
-        onclick={() => removeAgent(agent)}
-        title={removeAgentTitle(agent)}
-      >
-        <span
-          class="agent-chip-dot"
-          style:background={agentColor(agent)}
-        ></span>
+      <RemovableFilterChip onclick={() => removeAgent(agent)} title={removeAgentTitle(agent)}>
+        <span class="agent-chip-dot" style:background={agentColor(agent)}></span>
         {agentLabel(agent)}
       </RemovableFilterChip>
     {/each}
@@ -225,19 +205,12 @@
     {/if}
 
     {#each modelFilters as model (model)}
-      <RemovableFilterChip
-        onclick={() => onRemoveModel?.(model)}
-        title={removeModelTitle(model)}
-      >
+      <RemovableFilterChip onclick={() => onRemoveModel?.(model)} title={removeModelTitle(model)}>
         {model}
       </RemovableFilterChip>
     {/each}
 
-    <button
-      class="clear-all"
-      onclick={clearAll}
-      title={m.shared_active_filters_clear_all()}
-    >
+    <button class="clear-all" onclick={clearAll} title={m.shared_active_filters_clear_all()}>
       {m.shared_active_filters_clear_all_label()}
     </button>
   </div>

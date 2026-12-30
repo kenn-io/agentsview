@@ -186,11 +186,14 @@ showing the full date range. The selected cell gets a highlighted border, and an
 active filter chip appears in the toolbar. Click the same cell again or dismiss
 the filter chip to clear the filter.
 
+Drag from one day to another to select every date between them. The activity
+timeline highlights the same dates, and the hour of week heatmap shows only
+those days. Select the same dates again or press `Esc` to clear them.
+
 The session list shows every session active on that day, while the dashboard
 counts a session on the day it started.
 
-While a day is selected, [Export CSV](#csv-export) downloads only that day's
-data.
+While days are selected, [Export CSV](#csv-export) downloads only their data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
@@ -198,6 +201,13 @@ data.
 
 This 7x24 grid shows when you use agents most. Rows represent days of the week,
 columns represent hours, and color intensity reflects message volume.
+
+Drag across cells to filter the dashboard to those hours. Drag across day or
+hour labels to select whole days or hours. Select a day label and then an hour
+label, in either order, to pick the hour where they cross. Hold `Ctrl` or `Cmd` while you select
+to add or remove a block. Select the same block again to clear the filter. From
+the keyboard, hold `Shift` with the arrow keys to select a block and press `Esc`
+to clear it.
 
 ![Hour of week heatmap](/docs/assets/generated/screenshots/hour-of-week.png)
 
@@ -1187,7 +1197,7 @@ one page.
 Select a result to open that session and scroll straight to the matching
 message. Reopening `Cmd+K` before reloading the page restores your previous
 query and filters and highlights your pick if results had finished loading;
-click the clear button or press `Esc` after clearing to start a fresh search.
+click the clear button or press `Esc` to start a fresh search.
 
 ### Project and date filters
 
@@ -1204,7 +1214,7 @@ to Full text, Semantic, and Hybrid searches.
 
 - **`↑` / `↓`.** Navigate results.
 - **`Enter`.** Select the current result.
-- **`Esc`.** Close the palette.
+- **`Esc`.** Clear the search. With nothing typed, close the palette.
 
 ______________________________________________________________________
 
@@ -1246,8 +1256,8 @@ Click the **Multi-select** toggle in the sidebar header to enter selection mode.
 A checkbox appears beside each session. Click sessions to check them, click
 **All** to select every visible session, or click **Clear** to deselect. The
 batch toolbar shows how many sessions are selected and provides a **Delete**
-action that moves the entire selection to the trash at once. Turn off
-**Multi-select** to return to normal browsing.
+action that moves the entire selection to the trash at once. Press `Esc` or
+turn off **Multi-select** to clear the selection and return to normal browsing.
 
 ### Pinned messages
 
@@ -1508,6 +1518,9 @@ file and reuses it for future publishes.
     Secret gists are unlisted, not access-controlled: they don't appear in your
     public gist list or in search, but anyone who has the URL can read them.
 
+The dialog stays open while a request runs, so you see the result. If there is no
+answer after 35 seconds, you can close it.
+
 After publishing, the modal displays two URLs:
 
 - **View URL.** Rendered view of the gist.
@@ -1557,7 +1570,7 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Cmd+K`   | Open command palette              |
 | `Cmd+G`   | Open a session by ID or UUID       |
 | `Cmd+F`   | Search within current session     |
-| `Esc`     | Close modal / deselect session    |
+| `Esc`     | Close modal / clear selection / deselect session |
 | `j` / `↓` | Next message                      |
 | `k` / `↑` | Previous message                  |
 | `Shift+J` | Next user prompt                  |

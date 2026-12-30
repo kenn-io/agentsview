@@ -594,6 +594,17 @@ func (fp *Processor) ProviderFreshDigestSourceCurrentInDB(ctx context.Context,
 	return rowFound
 }
 
+// StatDigestCurrent checks the last confirmed source digest without reading
+// the force-parse settings of a concurrent sync.
+func (fp *Processor) StatDigestCurrent(ctx context.Context, agent parser.AgentType, path string) bool {
+	hash := fp.capturePendingProviderStatHash(ctx, agent, path)
+	if hash == nil || hash.Digest == 0 {
+		return false
+	}
+	stored, ok, err := fp.Writer.DB.GetProviderStatHash(ctx, agent, hash.TargetKey)
+	return err == nil && ok && stored == hash.Digest
+}
+
 func (fp *Processor) providerSourceFreshBeforeFingerprint(
 	ctx context.Context,
 	source parser.SourceRef,

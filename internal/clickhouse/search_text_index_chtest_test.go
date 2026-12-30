@@ -28,8 +28,11 @@ func TestTextIndexSearch(t *testing.T) {
 				require.NoError(t, err)
 			}
 			if state != "indexed" {
-				exec("ALTER TABLE messages DROP INDEX dialogue_pieces, DROP INDEX thinking_pieces")
+				exec("ALTER TABLE messages DROP INDEX dialogue_pieces_v2, DROP INDEX thinking_pieces_v2")
 				exec("SYSTEM STOP MERGES messages")
+			}
+			if state == "being indexed" {
+				exec("ALTER TABLE messages ADD INDEX dialogue_pieces lowerUTF8(COALESCE(dialogue_text, content)) TYPE text(tokenizer = ngrams(3)) GRANULARITY 1")
 			}
 			addMessage := func(session, body string, version int) {
 				exec(`INSERT INTO messages (id, session_id, ordinal, role, content, is_system, push_version)
@@ -50,20 +53,32 @@ func TestTextIndexSearch(t *testing.T) {
 				`it\'s ? $1 @p \\ done`,        // s12
 				"qz and zq go",                 // s13
 				"0% only off_s",                // s14 has every piece of "0% off_s" and matches it as a wildcard
+				"caption (data:image/png;base64," + strings.Repeat("payloadA", 50) + ") closingword",
 			} {
 				id, ended := fmt.Sprintf("s%d", i+1), time.Date(2026, 1, 2, -i, 0, 0, 0, time.UTC)
 				exec(`INSERT INTO sessions (id, project, machine, agent, ended_at, created_at, message_count, user_message_count, push_version)
 					VALUES (?, 'project', 'machine', 'claude', ?, ?, 2, 2, 1)`, id, ended, ended)
 				addMessage(id, body, 1)
 			}
+			toolBody := "toolcaption (data:image/png;base64," + strings.Repeat("payloadA", 50) + ") tooltail"
+			exec("INSERT INTO messages (id, session_id, ordinal, role, thinking_text) VALUES (2, 's1', 1, 'assistant', ?)", toolBody)
+			exec("INSERT INTO tool_calls (session_id, input_json, result_content) VALUES ('s2', ?, ''), ('s4', '', ?)", toolBody, toolBody)
+			exec("INSERT INTO tool_result_events (session_id, content) VALUES ('s5', ?)", toolBody)
 			switch state {
 			case "indexed":
-				exec("INSERT INTO tool_calls (session_id, input_json, result_content) VALUES ('s1', 'x', 'x')")
-				exec("INSERT INTO tool_result_events (session_id, content) VALUES ('s1', 'x')")
 				exec("INSERT INTO image_text (session_id, text) VALUES ('s1', 'x')")
 				assertLookupsUseIndexes(t, store)
 			case "being indexed":
+				// Before maintenance the old index has bytes but cannot
+				// answer lookups on filtered text.
+				page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "closingword"})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
 				require.NoError(t, EnsureSchemaOn(t.Context(), store.conn))
+				indexes, err := readSkipIndexes(t.Context(), store.conn)
+				require.NoError(t, err)
+				require.NotContains(t, indexes["messages"], "dialogue_pieces")
+				require.Contains(t, indexes["messages"], "dialogue_pieces_v2")
 			}
 			addMessage("s3", "nothing here", 2)
 
@@ -72,6 +87,11 @@ func TestTextIndexSearch(t *testing.T) {
 				f    db.ContentSearchFilter
 				want []string
 			}{
+				{"tool and thinking text", db.ContentSearchFilter{Pattern: "tooltail"}, []string{"s1", "s2", "s4", "s5"}},
+				{"tool and thinking regex", db.ContentSearchFilter{Pattern: "toolcaption", Mode: "regex"}, []string{"s1", "s2", "s4", "s5"}},
+				{"image payload", db.ContentSearchFilter{Pattern: "payloadA"}, []string{}},
+				{"image payload regex", db.ContentSearchFilter{Pattern: "payloadA", Mode: "regex"}, []string{}},
+				{"after image", db.ContentSearchFilter{Pattern: "closingword"}, []string{"s15"}},
 				{"widens past false candidates", db.ContentSearchFilter{Pattern: "abcd", Limit: 1}, []string{"s4"}},
 				{"page past the end", db.ContentSearchFilter{Pattern: "abcd", Limit: 1, Cursor: math.MaxInt}, []string{}},
 				{"exact text, then every word, then fewer", db.ContentSearchFilter{Pattern: "alpha beta"}, []string{"s6", "s7", "s8", "s9"}},
@@ -95,6 +115,7 @@ func TestTextIndexSearch(t *testing.T) {
 					require.NoError(t, err)
 					got := []string{}
 					for _, m := range page.Matches {
+						assert.NotContains(t, m.Snippet, "payloadA")
 						got = append(got, m.SessionID)
 					}
 					assert.Equal(t, tc.want, got)
@@ -129,7 +150,7 @@ func assertLookupsUseIndexes(t *testing.T, store *Store) {
 		WHERE current_database = currentDatabase() AND type = 'QueryFinish' AND query LIKE '%GROUP BY session_id SETTINGS final = 0%'`) {
 		plan.WriteString(strings.Join(lines("EXPLAIN indexes = 1 "+lookup), "\n"))
 	}
-	for _, index := range []string{"dialogue_pieces", "thinking_pieces", "input_pieces", "result_pieces", "content_pieces", "text_pieces"} {
+	for _, index := range []string{"dialogue_pieces_v2", "thinking_pieces_v2", "input_pieces_v2", "result_pieces_v2", "content_pieces_v2", "text_pieces_v2"} {
 		assert.Contains(t, plan.String(), "__text_index_"+index+"_")
 	}
 	assert.NotContains(t, plan.String(), "hasAllTokens(", "a lookup reads the text")

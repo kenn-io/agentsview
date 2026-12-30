@@ -18,6 +18,26 @@ import (
 	"go.kenn.io/kit/search/textmatch"
 )
 
+// InlineImagePattern is shared by the SQLite, PostgreSQL and ClickHouse
+// trigram indexes and their exact matches. Keep a separator between the
+// surrounding words without changing the archived source.
+const InlineImagePattern = `data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=_-]{200,}`
+
+var inlineImage = regexp.MustCompile("(?i)" + InlineImagePattern)
+
+// WithoutInlineImages keeps text around large inline images searchable.
+func WithoutInlineImages(text string) string {
+	if len(text) < 200 || !strings.Contains(text, "64,") {
+		return text
+	}
+	return inlineImage.ReplaceAllString(text, " ")
+}
+
+// PostgresText uses explicit casts to match pg_get_expr during index upgrades.
+func PostgresText(column string) string {
+	return "regexp_replace(" + column + ", '" + InlineImagePattern + "'::text, ' '::text, 'gi'::text)"
+}
+
 // ftsOperators matches quoted strings and FTS5's operators, which are
 // recognized only in upper case.
 var ftsOperators = regexp.MustCompile(`"(?:[^"]|"")*"|\b(?:AND|OR|NOT|NEAR)\b`)
