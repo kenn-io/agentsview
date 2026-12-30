@@ -44,6 +44,7 @@ func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
 	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(ctx, fmt.Sprintf(`
+		PRAGMA foreign_keys = ON;
 		DELETE FROM messages WHERE session_id = 'blank' AND ordinal = 1;
 		UPDATE messages SET ordinal = 1 WHERE session_id = 'blank' AND ordinal = 2;
 		UPDATE pinned_messages SET ordinal = 1 WHERE session_id = 'blank';
