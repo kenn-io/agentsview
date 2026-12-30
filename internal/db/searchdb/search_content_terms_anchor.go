@@ -40,7 +40,7 @@ func buildTermsAnchorSQL(
 	b := db.NewQueryBuilder(dialect, 0)
 
 	text := func(alias string) string {
-		return "COALESCE(" + alias + ".dialogue_text, " + alias + ".content)"
+		return "agentsview_search_text(COALESCE(" + alias + ".dialogue_text, " + alias + ".content))"
 	}
 	// member and turn test role first, so rows of other roles are rejected
 	// before SQLite reads the columns stored after the message body.

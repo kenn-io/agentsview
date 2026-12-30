@@ -1103,6 +1103,13 @@ FTS content search and hybrid's keyword leg match `content`. Session-search
 ordering may shift as a result. After upgrading, the first ClickHouse push is a
 full push to populate dialogue.
 
+Substring, literal, and regex content searches skip inline image data URLs
+with at least 200 base64 characters. The search treats each URL as a space,
+so text on either side remains searchable. This applies to messages,
+reasoning, tool inputs, tool result summaries, and individual result events.
+The archive and transcript still contain the original images. Searches may
+run more slowly while the daemon rebuilds its indexes in the background.
+
 PostgreSQL schema setup adds the dialogue column and builds trigram indexes on
 dialogue and reasoning beside the existing `content` index. The dialogue index
 is close to the size of the `content` index, the reasoning index grows with

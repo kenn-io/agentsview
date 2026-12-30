@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/searchtext"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -24,12 +25,25 @@ var contentSearchColumns = map[string][]struct{ table, column string }{
 	"tool_result": {{"tool_calls", "result_content"}, {"tool_result_events", "content"}, {"image_text", "text"}},
 }
 
+func searchText(column string) string {
+	return "replaceRegexpAll(" + column + ", '(?i)" + searchtext.InlineImagePattern + "', ' ')"
+}
+
+var (
+	chDialogueText = searchText("COALESCE(m.dialogue_text, m.content)")
+	chThinkingText = searchText("m.thinking_text")
+	chInputText    = searchText("tc.input_json")
+	chResultText   = searchText("tc.result_content")
+	chEventText    = searchText("tre.content")
+	chImageText    = searchText("it.text")
+)
+
 // textIndex indexes every three-character piece of a lowercased column, which
 // finds the rows that could hold any literal of three characters or more,
 // whatever word boundaries it crosses. lowerUTF8 folds every character ILIKE
 // folds; lower misses some on older servers.
 func textIndex(name, column string) indexSpec {
-	return indexSpec{name: name, expr: "lowerUTF8(" + column + ")", typ: "text(tokenizer = ngrams(3))"}
+	return indexSpec{name: name, expr: "lowerUTF8(" + searchText(column) + ")", typ: "text(tokenizer = ngrams(3))"}
 }
 
 // textLookup returns the condition that the text named by its %[1]s verb could
@@ -87,9 +101,10 @@ func newestMatches[T any](
 	// A lookup misses matches in a table without the index, and costs more than
 	// the scan in a part without it. These tables have only text indexes, and a
 	// part gets them together (addSkipIndexes), so such a part stores no index
-	// data.
+	// data. Scan older mirrors until their raw indexes are retired.
 	var unbuilt uint64
-	if err := s.queryRowContext(ctx, `SELECT count() FROM system.parts
+	if err := s.queryRowContext(ctx, `SELECT (SELECT count() FROM system.data_skipping_indices
+		WHERE database = currentDatabase() AND name IN ('dialogue_pieces','thinking_pieces','input_pieces','result_pieces','content_pieces','text_pieces')) + count() FROM system.parts
 		WHERE database = currentDatabase() AND table IN ('messages', 'tool_calls', 'tool_result_events', 'image_text')
 			AND active AND rows > 0 AND secondary_indices_compressed_bytes = 0 AND NOT startsWith(name, 'patch-')`,
 	).Scan(&unbuilt); err != nil {
@@ -164,7 +179,7 @@ func (s *Store) contentCandidates(
 	var branches []string
 	for _, source := range sources {
 		for _, c := range contentSearchColumns[source] {
-			branches = append(branches, "SELECT session_id FROM "+c.table+" WHERE "+fmt.Sprintf(lookup, c.column))
+			branches = append(branches, "SELECT session_id FROM "+c.table+" WHERE "+couldHold(lookup, searchText(c.column)))
 		}
 	}
 	// final = 0 lets the lookup read only the index. It can name a session

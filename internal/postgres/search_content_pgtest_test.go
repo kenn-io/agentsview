@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -552,27 +553,47 @@ func TestPGToolSearchInlineImages(t *testing.T) {
 	pg := store.DB()
 	insertCSSession(t, store, "images", "project", "codex",
 		"2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
-	insertCSMessage(t, store, "images", 0, "assistant", "running", "2026-05-01T10:00:00Z", false)
-	insertCSToolCall(t, store, "images", 0, 0, "exec", "call", "{}", "")
 	image := "data:image/png;base64," + strings.Repeat("payloadA", 1<<17)
 	content := "before (" + image + ") middle (" + image + ") after"
-	insertCSToolResultEvent(t, store, "images", 0, 0, 0, "call", content)
-	_, err := pg.ExecContext(ctx, `CREATE INDEX idx_tool_result_events_content_trgm
-		ON tool_result_events USING gin (content gin_trgm_ops) WITH (fastupdate = off)`)
+	short := "caption (data:image/png;base64," + strings.Repeat("payloadA", 50) + ")"
+	insertCSMessage(t, store, "images", 0, "assistant", short, "2026-05-01T10:00:00Z", false)
+	_, err := pg.ExecContext(ctx, "UPDATE messages SET thinking_text=$1, dialogue_text=content", short)
 	require.NoError(t, err)
+	insertCSToolCall(t, store, "images", 0, 0, "exec", "call", "{}", "")
+	insertCSToolCall(t, store, "images", 0, 1, "exec", "summary", short, short)
+	insertCSToolResultEvent(t, store, "images", 0, 0, 0, "call", content)
 	search := func(mode, pattern string) []db.ContentMatch {
 		t.Helper()
 		page, err := store.SearchContent(ctx, db.ContentSearchFilter{
-			Pattern: pattern, Mode: mode, Sources: []string{"tool_result"},
+			Pattern: pattern, Mode: mode, Sources: []string{"messages", "thinking", "tool_input", "tool_result"},
 		})
 		require.NoError(t, err)
 		return page.Matches
 	}
-	require.Len(t, search("substring", "payloadA"), 1)
-	require.NoError(t, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
-	require.NoError(t, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
+	require.Empty(t, search("substring", "payloadA"))
+	require.NoError(t, RunServeMaintenance(ctx, pg, contentSearchSchema, serveBaseSchemaResult{}))
+	for _, index := range toolSearchIndexesPG {
+		require.False(t, pgIndexValid(ctx, pg, contentSearchSchema, index.name))
+	}
+	// Reproduce an existing installation, including the expression index
+	// on dialogue. Background maintenance should replace all six in place.
+	indexes := slices.Concat(contentSearchIndexesPG, toolSearchIndexesPG)
+	for _, index := range indexes {
+		_, err := pg.ExecContext(ctx, "DROP INDEX IF EXISTS "+index.name)
+		require.NoError(t, err)
+		_, err = pg.ExecContext(ctx, "CREATE INDEX "+index.name+" ON "+index.table+" USING gin (("+index.column+") gin_trgm_ops)")
+		require.NoError(t, err)
+	}
+	require.NoError(t, RunServeMaintenance(ctx, pg, contentSearchSchema, serveBaseSchemaResult{}))
+	for _, index := range indexes {
+		ready, err := trigramIndexReady(ctx, pg, contentSearchSchema, index)
+		require.NoError(t, err)
+		require.True(t, ready, index.name)
+	}
 	for _, mode := range []string{"substring", "literal", "regex"} {
 		assert.Empty(t, search(mode, "payloadA"), mode)
+		// Message, thinking, tool input, and the separate call summary.
+		require.Len(t, search(mode, "caption"), 4, mode)
 		for _, word := range []string{"before", "middle", "after"} {
 			matches := search(mode, word)
 			require.Len(t, matches, 1, mode)
@@ -1643,21 +1664,15 @@ func BenchmarkPGToolSearchInlineImages(b *testing.B) {
 				FROM generate_series(1,$1::int) n CROSS JOIN
 				(SELECT string_agg(md5(i::text),'') AS payload FROM generate_series(1,65536) i) img`, images)
 			require.NoError(b, err)
-			_, err = pg.ExecContext(ctx, `CREATE INDEX idx_tool_result_events_content_trgm
-				ON tool_result_events USING gin (content gin_trgm_ops) WITH (fastupdate = off);
-				ANALYZE sessions, tool_result_events`)
+			require.NoError(b, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
+			_, err = pg.ExecContext(ctx, `ANALYZE sessions, tool_result_events`)
 			require.NoError(b, err)
 			filter := db.ContentSearchFilter{Pattern: "abcdef9876543210", Mode: "substring", Sources: []string{"tool_result"}}
-			search := func(b *testing.B) {
-				for b.Loop() {
-					page, err := store.SearchContent(b.Context(), filter)
-					require.NoError(b, err)
-					require.Empty(b, page.Matches)
-				}
+			for b.Loop() {
+				page, err := store.SearchContent(ctx, filter)
+				require.NoError(b, err)
+				require.Empty(b, page.Matches)
 			}
-			b.Run("raw", search)
-			require.NoError(b, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
-			b.Run("filtered", search)
 		})
 	}
 }

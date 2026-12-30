@@ -1196,7 +1196,7 @@ func TestToolSubstringUnknownVersionsRemainUntouched(t *testing.T) {
 	coretest.SeedSearchSession(t, d.DB, "s", "project", [][2]string{{"assistant", "running"}})
 	_, err := d.Writer().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4)) INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json) SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'futureword' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`)
 	require.NoError(t, err)
-	for _, state := range []string{"1", "2:ready", "2:0:7"} {
+	for _, state := range []string{"1", "3:ready", "3:0:7"} {
 		t.Run(state, func(t *testing.T) {
 			_, err := d.Writer().ExecContext(ctx, "INSERT OR REPLACE INTO stats(key,value) VALUES(?,?)", db.ToolSubstringStateKey, state)
 			require.NoError(t, err)
@@ -1657,4 +1657,72 @@ func TestLiteralPrefilterCandidateRows(t *testing.T) {
 	err = snapshot.Tx.QueryRowContext(ctx, `SELECT count(*) FROM tool_input_trigram_fts WHERE tool_input_trigram_fts MATCH ?`, "("+query+") OR ("+escapeQuery+") OR ("+codeQuery+")").Scan(&indexed)
 	require.NoError(t, err)
 	assert.Equal(t, 3, indexed)
+}
+
+func TestSubstringInlineImages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := New(coretest.OpenUnmanaged(t, path, "source"))
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 2048)
+	body := "before (" + image + ") after"
+	coretest.SeedSearchSession(t, d.DB, "tools", "proj", [][2]string{{"assistant", body}})
+	countMessagesForSubstringIndex(t, d, "tools")
+	_, err := d.Writer().ExecContext(ctx, "UPDATE messages SET thinking_text=? WHERE session_id='tools'", body)
+	require.NoError(t, err)
+	coretest.SeedToolSubstringRows(t, d.DB, body, body, body)
+	_, err = d.Writer().ExecContext(ctx, "UPDATE sessions SET display_name=?,first_message=? WHERE id='tools'", body, body)
+	require.NoError(t, err)
+	check := func() {
+		t.Helper()
+		for _, table := range []string{db.SessionNameIndexTable, "message_trigram_fts", "thinking_trigram_fts", "tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts"} {
+			for trigram, want := range map[string]int{"pay": 0, "aft": 1} {
+				n, err := db.SubstringIndexHits(ctx, d.Reader(), table, trigram, 10)
+				require.NoError(t, err)
+				assert.Equal(t, want, n, table)
+			}
+		}
+	}
+	check()
+	for _, mode := range []string{"substring", "regex", "literal"} {
+		for _, session := range []string{"", "tools"} {
+			filter := db.ContentSearchFilter{Mode: mode, SessionID: session, Pattern: "payloadA"}
+			page, err := d.SearchContent(ctx, filter)
+			require.NoError(t, err)
+			assert.Empty(t, page.Matches, mode)
+			filter.Pattern = "after"
+			page, err = d.SearchContent(ctx, filter)
+			require.NoError(t, err)
+			require.NotEmpty(t, page.Matches, mode)
+			for _, hit := range page.Matches {
+				assert.NotContains(t, hit.Snippet, "payloadA")
+			}
+		}
+	}
+	// Start the daemon with the previous raw message view and version markers.
+	_, err = d.Writer().ExecContext(ctx, `
+		DROP VIEW message_trigram_source;
+		CREATE VIEW message_trigram_source AS SELECT id, session_id,
+			COALESCE(dialogue_text, content) AS content, thinking_text AS thinking FROM messages;
+		INSERT INTO message_trigram_fts(message_trigram_fts) VALUES('rebuild');
+		UPDATE stats SET value='1:ready' WHERE key='tool_substring_index_ready';
+		UPDATE stats SET value='2:ready' WHERE key='session_name_index_ready';`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	reopened, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	d = New(reopened)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	require.False(t, d.HasSubstringIndex(ctx, d.Reader()))
+	require.False(t, db.HasToolSubstringIndex(ctx, d.Reader()))
+	require.False(t, db.HasSessionNameIndex(ctx, d.Reader()))
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	require.True(t, d.HasSubstringIndex(ctx, d.Reader()))
+	require.True(t, db.HasToolSubstringIndex(ctx, d.Reader()))
+	require.True(t, db.HasSessionNameIndex(ctx, d.Reader()))
+	check()
+	requireSubstringIndexIntact(t, d)
+	var stored string
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT content FROM messages WHERE session_id='tools'").Scan(&stored))
+	require.Equal(t, body, stored)
 }

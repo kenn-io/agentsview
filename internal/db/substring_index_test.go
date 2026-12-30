@@ -189,12 +189,12 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.False(t, done)
 		var cursor string
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
-		assert.Equal(t, "1:0:1", cursor)
+		assert.Equal(t, "2:0:1", cursor)
 		done, err = db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
 		require.NoError(t, err)
 		require.False(t, done)
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
-		assert.Equal(t, "1:0:2", cursor)
+		assert.Equal(t, "2:0:2", cursor)
 	})
 	t.Run("large rows packed byte bound", func(t *testing.T) {
 		t.Cleanup(db.SetToolSubstringPackedBatchBytesForTest(128 << 10))
@@ -222,7 +222,7 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.True(t, pending)
 		builder := db.NewToolSubstringBuilder()
 		var cursor string
-		for _, want := range []string{"1:0:16", "1:0:20"} {
+		for _, want := range []string{"2:0:16", "2:0:20"} {
 			done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), builder)
 			require.NoError(t, err)
 			require.False(t, done)
@@ -249,12 +249,12 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.False(t, done)
 		var cursor string
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
-		assert.Equal(t, "1:0:256", cursor)
+		assert.Equal(t, "2:0:256", cursor)
 		done, err = db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
 		require.NoError(t, err)
 		require.False(t, done)
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
-		assert.Equal(t, "1:0:257", cursor)
+		assert.Equal(t, "2:0:257", cursor)
 	})
 	t.Run("empty rows", func(t *testing.T) {
 		d := coretest.Open(t)
@@ -273,12 +273,12 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.False(t, done)
 		var cursor string
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
-		assert.Equal(t, fmt.Sprintf("1:0:%d", db.ToolSubstringBatchRows), cursor)
+		assert.Equal(t, fmt.Sprintf("2:0:%d", db.ToolSubstringBatchRows), cursor)
 		done, err = db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
 		require.NoError(t, err)
 		require.False(t, done)
 		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
-		assert.Equal(t, fmt.Sprintf("1:0:%d", db.ToolSubstringBatchRows+1), cursor)
+		assert.Equal(t, fmt.Sprintf("2:0:%d", db.ToolSubstringBatchRows+1), cursor)
 	})
 }
 
@@ -288,7 +288,7 @@ func TestToolSubstringUpgradeRetry(t *testing.T) {
 		pending, repairPending     bool
 	}{
 		{"preparation", `CREATE TRIGGER fail_tool_state BEFORE INSERT ON stats WHEN new.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`, "fail_tool_state", true, false},
-		{"repair", `CREATE TRIGGER fail_tool_ready BEFORE UPDATE ON stats WHEN new.key='tool_substring_index_ready' AND new.value='1:ready' BEGIN SELECT RAISE(FAIL,'injected'); END`, "fail_tool_ready", false, true},
+		{"repair", `CREATE TRIGGER fail_tool_ready BEFORE UPDATE ON stats WHEN new.key='tool_substring_index_ready' AND new.value='2:ready' BEGIN SELECT RAISE(FAIL,'injected'); END`, "fail_tool_ready", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()

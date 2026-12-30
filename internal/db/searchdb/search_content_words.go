@@ -2002,7 +2002,7 @@ func (store *Searcher) searchContentWords(
 				return nil, err
 			}
 			b := db.NewQueryBuilder(db.SQLiteQueryDialect(), 0)
-			filter.where += " AND NOT (" + substringContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
+			filter.where += " AND NOT (" + substringContainsPredicate(b, "agentsview_search_text(COALESCE(m.dialogue_text, m.content))", f.Pattern) + ")"
 			filter.args = append(filter.args, b.Args()...)
 		}
 		if len(matches) > f.Limit {
@@ -2104,11 +2104,11 @@ func substringBatchRows(
 	// Keep source IDs and body columns aligned with substringUnion.
 	query := `SELECT session_id, project, agent, transcript_revision, location, role, tool_name,
 			ordinal, ts, CASE WHEN rn > ? AND rn < ? THEN CASE src
-			WHEN 0 THEN (SELECT COALESCE(dialogue_text, content) FROM messages WHERE id = row_id)
-			WHEN 1 THEN (SELECT input_json FROM tool_calls WHERE id = row_id)
-			WHEN 2 THEN (SELECT result_content FROM tool_calls WHERE id = row_id)
-			WHEN 3 THEN (SELECT content FROM tool_result_events WHERE id = row_id)
-			WHEN 4 THEN (SELECT thinking_text FROM messages WHERE id = row_id)
+			WHEN 0 THEN (SELECT agentsview_search_text(COALESCE(dialogue_text, content)) FROM messages WHERE id = row_id)
+			WHEN 1 THEN (SELECT agentsview_search_text(input_json) FROM tool_calls WHERE id = row_id)
+			WHEN 2 THEN (SELECT agentsview_search_text(result_content) FROM tool_calls WHERE id = row_id)
+			WHEN 3 THEN (SELECT agentsview_search_text(content) FROM tool_result_events WHERE id = row_id)
+			WHEN 4 THEN (SELECT agentsview_search_text(thinking_text) FROM messages WHERE id = row_id)
 			ELSE snippet END ELSE '' END, '', ?, total FROM (
 			SELECT u.*, row_number() OVER (ORDER BY ` + substringOrder + `) AS rn, count(*) OVER () AS total
 			FROM (` + union + `) u)

@@ -398,7 +398,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			defer conn.Close()
 			var state string
 			require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-			require.Equal(t, "1:ready", state)
+			require.Equal(t, "2:ready", state)
 			require.Contains(t, restartUntimedGet(t, base+"/api/v1/sessions/sidebar-index?limit=500"), "before-restart")
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)

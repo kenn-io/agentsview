@@ -393,8 +393,8 @@ var mirrorTables = []tableSpec{
 			col("is_compact_boundary", tBool),
 		},
 		indexes: []indexSpec{
-			textIndex("dialogue_pieces", "COALESCE(dialogue_text, content)"),
-			textIndex("thinking_pieces", "thinking_text"),
+			textIndex("dialogue_pieces_v2", "COALESCE(dialogue_text, content)"),
+			textIndex("thinking_pieces_v2", "thinking_text"),
 		},
 		orderBy: []string{"session_id", "ordinal"},
 	},
@@ -642,7 +642,7 @@ var mirrorTables = []tableSpec{
 			col("message_model", tLowString),
 			col("message_facts", tBool),
 		},
-		indexes: []indexSpec{textIndex("input_pieces", "input_json"), textIndex("result_pieces", "result_content")},
+		indexes: []indexSpec{textIndex("input_pieces_v2", "input_json"), textIndex("result_pieces_v2", "result_content")},
 		orderBy: []string{"session_id", "message_ordinal", "call_index"},
 	},
 	{
@@ -661,7 +661,7 @@ var mirrorTables = []tableSpec{
 			col("timestamp", tNullTime),
 			col("event_index", tInt),
 		},
-		indexes: []indexSpec{textIndex("content_pieces", "content")},
+		indexes: []indexSpec{textIndex("content_pieces_v2", "content")},
 		orderBy: []string{"session_id", "tool_call_message_ordinal", "call_index", "event_index"},
 	},
 	// SHA leads the sparse primary index; the pair identifies one session link.
@@ -688,7 +688,7 @@ var mirrorTables = []tableSpec{
 			col("provider", tString), col("model", tString),
 			col("revision", tString), col("text", tString),
 		},
-		indexes: []indexSpec{textIndex("text_pieces", "text")},
+		indexes: []indexSpec{textIndex("text_pieces_v2", "text")},
 		orderBy: []string{"session_id", "source_kind", "message_ordinal", "call_index", "event_index", "image_index", "processor"},
 	},
 	{
@@ -1076,6 +1076,13 @@ func execIndexDDL(ctx context.Context, conn *sql.DB, query string) error {
 // retiredSkipIndexes lists skipping indexes that an older release created
 // and schema setup now removes.
 var retiredSkipIndexes = []struct{ table, name string }{
+	// These indexed raw base64 image data along with the searchable text.
+	{"messages", "dialogue_pieces"},
+	{"messages", "thinking_pieces"},
+	{"tool_calls", "input_pieces"},
+	{"tool_calls", "result_pieces"},
+	{"tool_result_events", "content_pieces"},
+	{"image_text", "text_pieces"},
 	// A minmax on usage_messages.timestamp. Under final = 1 the exact-mode
 	// expansion re-selected almost every granule it skipped, so the
 	// Activity report's usage read ran 1.2x to 3.4x slower with it.
@@ -1085,10 +1092,11 @@ var retiredSkipIndexes = []struct{ table, name string }{
 // dropSkipIndex removes a skipping index. Callers check that the index
 // exists first: ClickHouse queues a mutation for DROP INDEX IF EXISTS even
 // when there is nothing to drop. IF EXISTS still covers two schema setups
-// racing to drop it.
+// racing to drop it. Without alter_sync=0, DROP waits for preceding
+// materializations and can hold up a push for the whole text index build.
 func dropSkipIndex(ctx context.Context, conn *sql.DB, table, name string) error {
 	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" DROP INDEX IF EXISTS "+name); err != nil {
+		"ALTER TABLE "+table+" DROP INDEX IF EXISTS "+name+" SETTINGS alter_sync=0"); err != nil {
 		return fmt.Errorf("dropping clickhouse index %s.%s: %w", table, name, err)
 	}
 	return nil

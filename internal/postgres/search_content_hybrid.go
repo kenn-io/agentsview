@@ -202,7 +202,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	if err != nil {
 		return nil, err
 	}
-	contentPred, err := pgContentSearchPredicate(dialogueColumn, kf, escapeLike(f.Pattern), pb, op)
+	contentPred, err := pgContentSearchPredicate(pgDialogueText, kf, escapeLike(f.Pattern), pb, op)
 	if err != nil {
 		return nil, err
 	}
