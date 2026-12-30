@@ -583,7 +583,8 @@ test.describe("Project picker", () => {
     const options = page.locator(".kit-typeahead__option");
     const expectClosed = async (label: string) => {
       await expect(options).toHaveCount(0);
-      await expect(trigger).toContainText(label);
+      // The trigger also holds hidden sizers with every option's name.
+      await expect(trigger.locator(".kit-typeahead__value-label")).toHaveText(label);
       expect((await picker.boundingBox())!.width).toBe(128);
       expect((await trigger.boundingBox())!.width).toBe(128);
     };
