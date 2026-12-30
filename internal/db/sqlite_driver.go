@@ -93,7 +93,9 @@ func openArchiveWriter(path string) *sql.DB {
 }
 
 func openArchiveWriterDSN(dsn string) *sql.DB {
-	writer := sql.OpenDB(&archiveWriterConnector{dsn: dsn})
+	// Reserve the writer lock before transaction reads. A deferred upgrade can
+	// fail immediately while a reader briefly locks the WAL to reread its header.
+	writer := sql.OpenDB(&archiveWriterConnector{dsn: dsn + "&_txlock=immediate"})
 	writer.SetMaxOpenConns(1)
 	return writer
 }
