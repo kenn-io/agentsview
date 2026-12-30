@@ -18,6 +18,20 @@ func (store *Rebuild) ExpireToolPayloads(ctx context.Context, now time.Time) (in
 	if err := store.RequireWritable(); err != nil {
 		return 0, err
 	}
+	// Checkpoints predate retention and can contain a source fragment
+	// even when all visible payloads have already been removed. Resume
+	// re-reads the final partial block from the original source.
+	store.Mu.Lock()
+	_, err := store.Writer().Exec(ctx, `UPDATE parser_checkpoint_blobs
+		SET hash_state = agentsview_aligned_checkpoint(hash_state)
+		WHERE hash_state IS NOT NULL AND hash_state IS NOT agentsview_aligned_checkpoint(hash_state)`)
+	store.Mu.Unlock()
+	if err != nil {
+		return 0, err
+	}
+	if store.ArchiveContent().OmitsToolContent() {
+		return 0, nil
+	}
 	changed := 0
 	after := ""
 	for {

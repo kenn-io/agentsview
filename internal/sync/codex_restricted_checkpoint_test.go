@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,21 +103,27 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 				assert.Equal(t, actual, cp.Hash, "append %d", i)
 				assert.Equal(t, before, engine.files.ContentCheckBytes.Load(), "append %d", i)
 				assert.LessOrEqual(t, hashed, grown.Size()-info.Size()+sha256.BlockSize, "append %d", i)
-				if i > 0 {
-					continue
-				}
-				require.Equal(t, int64(sha256.BlockSize-1), grown.Size()%sha256.BlockSize)
 				blobs, ok, err := database.GetParserCheckpointBlobs(t.Context(), sessionID)
 				require.NoError(t, err)
 				require.True(t, ok)
 				assert.NotEmpty(t, blobs.Cursor)
 				assert.NotContains(t, string(blobs.Cursor), marker)
-				if content == config.ArchiveContentFull {
-					assert.Contains(t, string(blobs.HashState), marker)
-				} else {
-					assert.NotContains(t, string(blobs.HashState), marker)
-					requireBlockAlignedState(t, path, blobs.HashState)
+				if i == 0 {
+					require.Equal(t, int64(sha256.BlockSize-1), grown.Size()%sha256.BlockSize)
+					if content == config.ArchiveContentFull {
+						require.Contains(t, string(blobs.HashState), marker)
+						// Enabling expiry must clean even a checkpoint whose
+						// transcript has no outstanding payloads to remove.
+						database.ToolPayloadRetentionDays = 30
+						_, err = database.ExpireToolPayloads(t.Context(), time.Now())
+						require.NoError(t, err)
+						blobs, ok, err = database.GetParserCheckpointBlobs(t.Context(), sessionID)
+						require.NoError(t, err)
+						require.True(t, ok)
+					}
 				}
+				assert.NotContains(t, string(blobs.HashState), marker)
+				requireBlockAlignedState(t, path, blobs.HashState)
 			}
 			if content != config.ArchiveContentTranscripts {
 				return

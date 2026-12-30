@@ -2,12 +2,55 @@ package sessionwrite
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 )
+
+func TestToolPayloadWriteCutoff(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	d.ToolPayloadRetentionDays = 30
+	w := newTestWriter(t, d, &Writer{Machine: "local"})
+	const rendering = "[Bash]\n$ make check"
+	const secret = "AKIA7QHWN2DKR4FYPLJM"
+	// The call is exactly on the boundary when the batch begins. Any
+	// later clock read would strip it and shift the finding's offsets.
+	start := time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)
+	ctx := d.WithToolPayloadCutoff(t.Context(), start)
+	write := PendingWrite{
+		Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "example"},
+		Msgs: []parser.ParsedMessage{{
+			Timestamp: start.AddDate(0, 0, -30), Role: parser.RoleAssistant,
+			Content: rendering + "\n" + secret, HasToolUse: true,
+			ToolCalls: []parser.ParsedToolCall{{
+				ToolUseID: "call", ToolName: "Bash", Category: "Bash",
+				Rendering: rendering, InputJSON: `{"command":"make check"}`,
+			}},
+		}},
+	}
+	result := w.WriteBatchContext(ctx, []PendingWrite{write}, ModeBulk, true)
+	require.NoError(t, result.Err)
+	require.Equal(t, 1, result.WrittenSessions)
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Equal(t, rendering+"\n"+secret, msgs[0].Content)
+	findings, err := d.SessionSecretFindings(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	f := findings[0]
+	require.LessOrEqual(t, f.MatchEnd, len(msgs[0].Content))
+	assert.Equal(t, secret, msgs[0].Content[f.MatchStart:f.MatchEnd])
+	n, err := d.ExpireToolPayloads(t.Context(), start.Add(time.Second))
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+}
 
 func TestScanSecretsFromMessages(t *testing.T) {
 	t.Parallel()

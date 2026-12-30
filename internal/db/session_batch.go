@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
@@ -107,12 +108,12 @@ func (db *DB) FilterBlockedResults(messages []Message) []Message {
 }
 
 // storageSessionBatchWrite applies the archive's image, content, and usage-only policies to a sanitized write before the transaction writes it.
-func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
+func (db *DB) storageSessionBatchWrite(write SessionBatchWrite, cutoff time.Time) SessionBatchWrite {
 	write.Messages = db.projectSessionBatchMessages(write)
 	if db.ArchiveContent().OmitsToolContent() {
 		write.Signals.ToolObservations = []ToolObservation{}
 	}
-	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages)
+	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages, cutoff)
 	if db.UsageOnlyStorage() {
 		write.Signals = usageOnlySignalUpdate()
 		write.Findings = nil
@@ -122,7 +123,7 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 }
 
 func (db *DB) StorageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
-	write = db.storageSessionBatchWrite(write)
+	write = db.storageSessionBatchWrite(write, db.ToolPayloadCutoff(time.Now()))
 	if !db.UsageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
 		// The sender's signals were computed from content this archive discards.
 		write.Signals = SessionSignalUpdate{}
@@ -292,6 +293,7 @@ func (db *DB) WriteSessionBatchContext(
 	if len(writes) == 0 {
 		return result, nil
 	}
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -310,7 +312,7 @@ func (db *DB) WriteSessionBatchContext(
 		if err != nil {
 			return result, err
 		}
-		write = db.storageSessionBatchWrite(write)
+		write = db.storageSessionBatchWrite(write, db.ToolPayloadWriteCutoff(ctx))
 		savepoint := fmt.Sprintf("session_batch_%d", i)
 		if _, err := ctxTx.Exec("SAVEPOINT " + savepoint); err != nil {
 			return result, fmt.Errorf(
@@ -424,6 +426,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	if len(writes) == 0 {
 		return result, nil
 	}
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -450,7 +453,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		var messagesWritten int
 		var copyID string
 		if err == nil {
-			write = db.storageSessionBatchWrite(sanitized)
+			write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
 			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {

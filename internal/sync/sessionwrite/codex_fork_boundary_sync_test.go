@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -163,11 +164,14 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 
 func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"shortened", "disabled", "lost usage after recovery"} {
+	for _, scenario := range []string{"shortened", "usage only", "disabled", "lost usage after recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			e, d, child, parent, meta := syncenv.NewCodexFork(t, 1<<30, parser.AgentCodex)
+			if scenario == "usage only" {
+				d.SetArchiveContent(config.ArchiveContentUsage)
+			}
 			const id = "codex:" + syncenv.CodexForkChild
 			const ts = syncenv.CodexForkTime
 			replay := testjsonl.JoinJSONL(
@@ -185,14 +189,24 @@ func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 			require.Len(t, state.Messages, 2)
 			require.NotNil(t, state.Messages[1].PendingUsage)
 			require.Equal(t, 7, state.Messages[1].PendingUsage.OutputTokens)
+			if scenario == "usage only" {
+				// Usage archives keep anonymous repository access rows.
+				_, err = d.Writer().Exec(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, call_index)
+					SELECT id, session_id, '', '', 0 FROM messages WHERE session_id=? AND ordinal=1`, id)
+				require.NoError(t, err)
+			}
 			d.ToolPayloadRetentionDays = 30
 			n, err := d.ExpireToolPayloads(ctx, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
 			require.NoError(t, err)
-			require.Equal(t, 1, n)
+			if scenario == "usage only" {
+				assert.Zero(t, n)
+			} else {
+				require.Equal(t, 1, n)
+			}
 			switch scenario {
 			case "disabled":
 				d.ToolPayloadRetentionDays = 0
-			case "shortened":
+			case "shortened", "usage only":
 				// Neither call remains in the child file when its parent becomes available.
 				require.NoError(t, os.WriteFile(child, []byte(meta), 0o600))
 			}
@@ -209,6 +223,9 @@ func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 			msgs, err := d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			require.Len(t, msgs, 1)
+			if scenario == "usage only" {
+				return
+			}
 			require.Len(t, msgs[0].ToolCalls, 1)
 			assert.Equal(t, "own", msgs[0].ToolCalls[0].ToolUseID)
 			if scenario == "disabled" {

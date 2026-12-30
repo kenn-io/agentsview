@@ -58,7 +58,7 @@ func (w *Writer) writeStagedFullParse(
 		}
 	}
 	positions := StagedToolCallPositions(msgs)
-	if cutoff := w.DB.ToolPayloadCutoff(time.Now()); !cutoff.IsZero() {
+	if cutoff := w.DB.ToolPayloadWriteCutoff(ctx); !cutoff.IsZero() {
 		expired := make(map[int]bool)
 		for _, m := range msgs {
 			if db.ToolPayloadExpired(m.Timestamp, cutoff) {
@@ -156,6 +156,7 @@ func (w *Writer) WriteBatchBulkWithOutcome(
 func (w *Writer) WriteBatchBulkWithOutcomeContext(
 	ctx context.Context, batch []PendingWrite, forceReplace bool,
 ) BatchOutcome {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	outcome := BatchOutcome{
 		Written:   make([]bool, len(batch)),
 		Resolved:  make([]bool, len(batch)),

@@ -29,6 +29,7 @@ import (
 func (w *Writer) WriteIncremental(ctx context.Context,
 	inc *IncrementalUpdate,
 ) error {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	// The full path vetoes filtered sessions in PrepareSessionWrite;
 	// this is the equivalent veto at the incremental write seam, so
 	// no producer can append to a session outside the cwd allow-list.
@@ -85,7 +86,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 		return err
 	}
 	w.Anomalies.RecordSanitize(sanitizeStats)
-	dbMsgs = w.DB.ProjectToolPayloads(dbMsgs)
+	dbMsgs = w.DB.ProjectToolPayloads(dbMsgs, w.DB.ToolPayloadWriteCutoff(ctx))
 
 	// Adjust counts for blocked-category filtering.
 	newTotal, newUser, err := postFilterCountsContext(ctx, dbMsgs)

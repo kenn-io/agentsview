@@ -332,18 +332,39 @@ func TestToolPayloadRetentionLegacySummary(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	coretest.InsertSession(t, d.DB, "old", "project")
-	for i, text := range []string{"Before\n[Bash: private summary]", "[Glob:  in /example]\nKeep this."} {
-		label := []string{"Bash", "Glob"}[i]
-		path := []string{"", "/example"}[i]
-		coretest.InsertMessages(t, d.DB, db.Message{SessionID: "old", Role: "assistant", Ordinal: i, Content: text, HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: label, Category: label, FilePath: path}}})
+	const prose = "\nKeep this."
+	cases := []struct{ name, category, path, text, want string }{
+		{"Bash", "Bash", "", "Before\n[Bash: private summary]", "Before\n[Bash]"},
+		{"Glob", "Glob", "/example", "[Glob:  in /example]", "[Glob:  in /example]" + prose},
+		{"delete_file", "Edit", "/example", "[Delete: /example]", "[Delete: /example]" + prose},
+		{"apply_patch", "Edit", "/example", "[Patch: /example]", "[Patch: /example]" + prose},
+		{"undo_edit", "Edit", "/example", "[Undo: /example]", "[Undo: /example]" + prose},
+		{"move_file", "Edit", "/example", "[Move: /example]", "[Move: /example]" + prose},
+		{"web_search", "Search", "", "[Tool: web_search]", "[Tool: web_search]" + prose},
+	}
+	for i, tc := range cases {
+		coretest.InsertMessages(t, d.DB, db.Message{
+			SessionID: "old", Role: "assistant", Ordinal: i, Timestamp: coretest.TsZero, HasToolUse: true,
+			Content: tc.text + prose, ToolCalls: []db.ToolCall{{ToolName: tc.name, Category: tc.category, FilePath: tc.path}},
+		})
+	}
+	check := func(store *Rebuild) {
+		t.Helper()
+		got, err := store.GetAllMessages(t.Context(), "old")
+		require.NoError(t, err)
+		require.Len(t, got, len(cases))
+		for i, tc := range cases {
+			assert.Equal(t, tc.want, got[i].Content, tc.name)
+		}
 	}
 	dest := testDB(t)
 	dest.SetArchiveContent(config.ArchiveContentTranscripts)
 	_, err := dest.CopyOrphanedDataFrom(t.Context(), d.Path())
 	require.NoError(t, err)
-	got, err := dest.GetAllMessages(t.Context(), "old")
+	check(dest)
+	d.ToolPayloadRetentionDays = 30
+	n, err := d.ExpireToolPayloads(t.Context(), time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.Len(t, got, 2)
-	assert.Equal(t, "Before\n[Bash]", got[0].Content)
-	assert.Equal(t, "[Glob:  in /example]\nKeep this.", got[1].Content)
+	require.Equal(t, 1, n)
+	check(d)
 }

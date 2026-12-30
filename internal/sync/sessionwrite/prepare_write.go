@@ -193,7 +193,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	// Keep arguments through repository attribution and timestamp validation.
 	// Fork digests and signals must describe the rows that will be stored.
-	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages)
+	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages, w.DB.ToolPayloadWriteCutoff(ctx))
 	prepared := preparedSessionWrite{
 		PreparedSession: rows, codexForkState: forkState,
 		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,

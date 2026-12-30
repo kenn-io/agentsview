@@ -7,6 +7,7 @@ import (
 	"log"
 	"runtime"
 	"slices"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -140,6 +141,7 @@ func (w *Writer) WriteBatchContext(
 	writeMode Mode,
 	forceReplace bool,
 ) BatchOutcome {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	outcome := BatchOutcome{
 		Written:  make([]bool, len(batch)),
 		Resolved: make([]bool, len(batch)),
@@ -574,6 +576,7 @@ func (w *Writer) WriteSessionFullWithResolver(
 	ctx context.Context, pw PendingWrite,
 	resolveWorktreeProject WorktreeProjectResolver,
 ) error {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	normalized, err := w.normalizePendingWriteMachines(
 		ctx, []PendingWrite{pw},
 	)

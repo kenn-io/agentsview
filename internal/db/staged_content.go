@@ -422,7 +422,8 @@ func (db *DB) replaceSessionContentStaged(
 		)
 	}
 
-	msgs = db.ProjectToolPayloads(msgs)
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
+	msgs = db.ProjectToolPayloads(msgs, cutoff)
 	assetsDir := db.AssetsDir()
 	if db.ToolResultImages() == config.ToolResultImagesDrop {
 		assetsDir = ""
@@ -504,7 +505,7 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	// Staging streams results straight from scratch, bypassing the ordinary
 	// message projection. Apply retention before fingerprinting or publishing.
-	if cutoff := db.ToolPayloadCutoff(time.Now()); !cutoff.IsZero() {
+	if !cutoff.IsZero() {
 		if _, err := ExpireToolPayloadsTx(ctx, tx, sessionID, cutoff); err != nil {
 			return err
 		}
@@ -798,7 +799,8 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 	if err != nil {
 		return err
 	}
-	write = db.storageSessionBatchWrite(sanitized)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
 	if err := db.replaceSessionContentStaged(ctx, write.Session.ID, write.Messages, staged, blocked, signals,
 		write.Checkpoint, write.CheckpointBlobs, &write); err != nil {
 		return err

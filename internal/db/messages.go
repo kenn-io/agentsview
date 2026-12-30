@@ -1964,6 +1964,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
 
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
 	update.SubagentLinks = db.subagentLinksForStorage(update.SubagentLinks)
@@ -4238,7 +4239,7 @@ func (db *DB) applyToolCallSubagentLinkTx(ctx context.Context,
 	resultContentLen := ResolveResultContentLength(
 		resultContent, link.ResultContentLen,
 	)
-	if blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadCutoff(time.Now())) {
+	if blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadWriteCutoff(ctx)) {
 		resultContent = ""
 	} else {
 		resultContent = ProjectToolResultImageContent(resultContent, imagePolicy, assetsDir)
@@ -4344,7 +4345,7 @@ func (db *DB) applyToolCallResultUpdateTx(ctx context.Context,
 		}
 	}
 
-	blocked := blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadCutoff(time.Now()))
+	blocked := blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadWriteCutoff(ctx))
 	// Blocked-category content is blanked below and never stored, so it
 	// must skip sanitization: sanitizing first (like the full-parse
 	// pairToolResultEventSummaries path avoids by blanking before its

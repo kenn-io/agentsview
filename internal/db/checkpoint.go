@@ -248,6 +248,10 @@ func (db *DB) upsertParserCheckpointTx(
 	ctx context.Context, tx *sql.Tx, cp ParserCheckpoint, blobs ParserCheckpointBlobs,
 ) error {
 	content := db.ArchiveContent()
+	if db.ToolPayloadRetentionDays > 0 && !content.OmitsToolContent() {
+		// Even a recent checkpoint can outlive the payload that ends it.
+		content = config.ArchiveContentTranscripts
+	}
 	if content.OmitsToolContent() {
 		blobs.HashState = blockAlignedSHA256State(blobs.HashState)
 	}

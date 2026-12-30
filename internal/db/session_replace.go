@@ -25,7 +25,8 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err != nil {
 		return "", err
 	}
-	write = db.storageSessionBatchWrite(sanitized)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
 	id := write.Session.ID
 
 	// Writers hold db.Mu, so the row read here matches the messages the transaction reads.
@@ -149,7 +150,7 @@ func (prior *sessionCopyData) read(ctx context.Context, tx *sql.Tx, id string) (
 
 func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, src Session, prior sessionCopyData, pending *RecallEvidenceRevocationEvents) (string, error) {
 	copyID := replacedSessionCopyID(src.ID, time.Now())
-	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, prior.messages))
+	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, prior.messages), db.ToolPayloadWriteCutoff(ctx))
 	copyWrite.UsageEvents = make([]UsageEvent, len(prior.events))
 	for i, ev := range prior.events {
 		ev.ID, ev.SessionID = 0, copyID

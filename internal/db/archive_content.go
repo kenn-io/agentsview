@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -122,10 +123,10 @@ func (db *DB) SessionForStorage(session Session) Session {
 }
 
 func (db *DB) sessionAndMessagesForStorage(
-	session Session, messages []Message,
+	session Session, messages []Message, cutoff time.Time,
 ) (Session, []Message) {
 	return ProjectSessionForStoragePolicy(
-		session, db.ProjectToolPayloads(messages), db.ArchiveContent(),
+		session, db.ProjectToolPayloads(messages, cutoff), db.ArchiveContent(),
 	)
 }
 
@@ -200,7 +201,7 @@ func sessionForStoragePolicy(
 func (db *DB) ProjectSessionForStorage(
 	session Session, messages []Message,
 ) (Session, []Message) {
-	return db.sessionAndMessagesForStorage(session, messages)
+	return db.sessionAndMessagesForStorage(session, messages, db.ToolPayloadCutoff(time.Now()))
 }
 
 func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Message {
@@ -210,7 +211,7 @@ func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Mess
 	case config.ArchiveContentTranscripts:
 		return transcriptMessages(messages)
 	default:
-		return db.ProjectToolPayloads(messages)
+		return db.ProjectToolPayloads(messages, db.ToolPayloadWriteCutoff(ctx))
 	}
 }
 
@@ -258,6 +259,25 @@ func (db *DB) ToolPayloadCutoff(now time.Time) time.Time {
 	return now.Add(-time.Duration(db.ToolPayloadRetentionDays) * 24 * time.Hour)
 }
 
+type toolPayloadCutoffKey struct{}
+
+// WithToolPayloadCutoff fixes the write's age boundary before deriving
+// findings and usage. Nested publication paths share that boundary.
+func (db *DB) WithToolPayloadCutoff(ctx context.Context, now time.Time) context.Context {
+	if db.ToolPayloadRetentionDays <= 0 || ctx.Value(toolPayloadCutoffKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, toolPayloadCutoffKey{}, db.ToolPayloadCutoff(now))
+}
+
+// ToolPayloadWriteCutoff uses the current time for standalone database writes.
+func (db *DB) ToolPayloadWriteCutoff(ctx context.Context) time.Time {
+	if cutoff, ok := ctx.Value(toolPayloadCutoffKey{}).(time.Time); ok {
+		return cutoff
+	}
+	return db.ToolPayloadCutoff(time.Now())
+}
+
 // ToolPayloadExpired uses the owning message, even for results arriving later.
 // A missing or invalid timestamp is insufficient evidence to discard content.
 func ToolPayloadExpired(timestamp string, cutoff time.Time) bool {
@@ -269,11 +289,11 @@ func ToolPayloadExpired(timestamp string, cutoff time.Time) bool {
 }
 
 // ProjectToolPayloads applies the transcript projection to expired messages only.
-func (db *DB) ProjectToolPayloads(messages []Message) []Message {
-	if db.ToolPayloadRetentionDays <= 0 || db.ArchiveContent().OmitsToolContent() {
+func (db *DB) ProjectToolPayloads(messages []Message, cutoff time.Time) []Message {
+	if cutoff.IsZero() || db.ArchiveContent().OmitsToolContent() {
 		return messages
 	}
-	return projectToolPayloads(messages, db.ToolPayloadCutoff(time.Now()))
+	return projectToolPayloads(messages, cutoff)
 }
 
 // transcriptMessages keeps every message row and tool call while dropping
@@ -1132,8 +1152,16 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 			if call.FilePath != "" {
 				known = append(known, knownRendering{full: "[" + call.Category + ": " + call.FilePath + "]", complete: true})
 			}
-			if call.Category == "Glob" {
-				known = append(known, knownRendering{full: "[Glob:  in " + cmp.Or(call.FilePath, ".") + "]", complete: true})
+			// The displayed label can differ from the stored category.
+			// For example, delete_file renders as Delete.
+			input, err := json.Marshal(map[string]string{"file_path": call.FilePath, "path": call.FilePath})
+			if err == nil {
+				for _, name := range []string{call.ToolName, call.Category} {
+					header := parser.RedactedToolUseRendering(name, string(input))
+					if strings.Contains(header, ": ") {
+						known = append(known, knownRendering{full: header, complete: true})
+					}
+				}
 			}
 		}
 		full, redacted := ToolUseRenderingToReplace(content, call)
