@@ -269,11 +269,14 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 				hs.runPrepare = func(context.Context) (*PreparedRemote, error) { return prepared, nil }
 				ctx = syncpkg.WithWriteTurn(ctx, func(lockCtx context.Context) (func(), error) {
 					if pass.Err() != nil {
+						_, bounded := lockCtx.Deadline()
+						assert.True(t, bounded)
+						assert.NoError(t, lockCtx.Err())
 						return func() {}, nil
 					}
 					expire()
 					<-lockCtx.Done()
-					return nil, ctx.Err()
+					return nil, lockCtx.Err()
 				})
 			}
 			_, err := hs.Run(ctx)
