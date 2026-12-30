@@ -126,7 +126,7 @@ describe("ScreenshotSearchSettings", () => {
     {
       name: "paused during the first scan",
       value: status({ ...on, paused: true, scanning: true }),
-      want: ["Paused", "1,240 screenshots left", "Resume"],
+      want: ["Paused", "", "Resume"],
     },
   ])("shows $name", async ({ value, want: [wantChip, wantLine, wantButton] }) => {
     await show(value);
@@ -199,6 +199,11 @@ describe("ScreenshotSearchSettings", () => {
     { name: "scanning", value: status({ enabled: true, scanning: true }), every: 5000 },
     { name: "downloading", value: status({ enabled: true, download_bytes: 1 }), every: 5000 },
     { name: "paused", value: status({ enabled: true, paused: true, left: 3 }), every: 60_000 },
+    {
+      name: "paused during the first scan",
+      value: status({ enabled: true, paused: true, scanning: true, left: 3 }),
+      every: 60_000,
+    },
     { name: "off", value: status(), every: 60_000 },
   ])("asks again every $every ms while $name", async ({ value, every }) => {
     await show(value);

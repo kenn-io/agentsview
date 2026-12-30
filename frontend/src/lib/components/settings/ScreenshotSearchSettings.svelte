@@ -63,7 +63,8 @@
   }
 
   function onLine(s: ImagetextImageTextStatus): string {
-    if (s.scanning && !s.paused) return m.settings_screenshots_scanning();
+    // A paused scan stops short, so its count is partial.
+    if (s.scanning) return s.paused ? "" : m.settings_screenshots_scanning();
     if (s.left <= 0) return "";
     const left = m.settings_screenshots_left({
       count: s.left,
@@ -111,7 +112,7 @@
     clearTimer();
     if (disposed || saving || unavailableReason !== null || document.hidden) return;
     const active =
-      downloading || !!status?.scanning || (!!status?.enabled && !paused && status.left > 0);
+      downloading || (!!status?.enabled && !paused && (status.scanning || status.left > 0));
     timer = setTimeout(() => void refresh(), active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
   }
 
