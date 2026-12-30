@@ -1,6 +1,7 @@
 package rebuilddb
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"testing"
@@ -10,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestToolPayloadRetention(t *testing.T) {
@@ -228,4 +231,56 @@ func TestToolPayloadRetentionArchiveMetadata(t *testing.T) {
 		assert.Nil(t, e.RawContentDigest)
 		assert.Nil(t, e.SummaryParticipates)
 	}
+}
+
+func TestToolPayloadRetentionPRLinks(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	const id = "pr-links"
+	link, ok := parser.NewPRLink("https://github.com/example/project/pull/1", "example/project", 1)
+	require.True(t, ok)
+	coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.PRLinks = []db.PRLink{link} })
+	messages := coretest.CommitMessages(id, `{"command":"git push --porcelain"}`,
+		"To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")
+	messages[0] = coretest.UserMsg(id, 0, "Review https://github.com/example/project/pull/2")
+	messages = append(messages,
+		db.Message{
+			SessionID: id, Ordinal: 3, Role: "assistant", Timestamp: coretest.TsZero,
+			ToolCalls: []db.ToolCall{{
+				ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"gh pr view 3 -R example/project"}`,
+			}},
+		},
+		db.Message{
+			SessionID: id, Ordinal: 4, Role: "assistant", Timestamp: "2024-03-01T00:00:00Z",
+			ToolCalls: []db.ToolCall{{
+				ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"gh pr view 4 -R example/project"}`,
+			}},
+		},
+	)
+	coretest.InsertMessages(t, d.DB, messages...)
+	require.NoError(t, d.ResolveBranchPushes(ctx, func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+		return []gitlog.HeadBranchPR{{
+			URL: "https://github.com/example/project/pull/5", Repository: "example/project",
+			Number: 5, CreatedAt: "2023-01-01T00:00:00Z",
+		}}, nil
+	}))
+	links := func() []int {
+		t.Helper()
+		session, err := d.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		var numbers []int
+		for _, pr := range session.PRLinks {
+			numbers = append(numbers, pr.Number)
+		}
+		return numbers
+	}
+	require.ElementsMatch(t, []int{1, 2, 3, 4, 5}, links())
+	d.ToolPayloadRetentionDays = 30
+	n, err := d.ExpireToolPayloads(ctx, time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	// Structured metadata, the prompt and the recent call still support these links.
+	assert.ElementsMatch(t, []int{1, 2, 4}, links())
 }

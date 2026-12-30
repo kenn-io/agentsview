@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -684,14 +683,18 @@ func TestToolPayloadRetentionResync(t *testing.T) {
 	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 	original, err := os.ReadFile(source)
 	require.NoError(t, err)
-	before, err := database.GetAllMessages(ctx, "live")
+	require.NoError(t, database.SoftDeleteSession(ctx, "copied"))
+	// Trash bypasses parsing. Leave its payload intact for the rebuild to expire.
+	before, err := database.GetAllMessages(ctx, "copied")
 	require.NoError(t, err)
 	require.Contains(t, joinedContent(before), "make test")
-	require.NoError(t, database.SoftDeleteSession(ctx, "copied"))
+	calls := toolCallsOf(before)
+	require.Len(t, calls, 1)
+	require.Contains(t, calls[0].InputJSON, "make test")
+	require.Equal(t, "make: command not found", calls[0].ResultContent)
 	database.ToolPayloadRetentionDays = 30
-	n, err := database.ExpireToolPayloads(ctx, time.Now())
-	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	stats := engine.ResyncAll(ctx, nil)
+	require.True(t, stats.ArchiveRebuilt, "warnings: %v", stats.Warnings)
 	check := func(id string) {
 		t.Helper()
 		messages, err := database.GetAllMessages(ctx, id)
@@ -704,9 +707,6 @@ func TestToolPayloadRetentionResync(t *testing.T) {
 		assert.Empty(t, calls[0].ResultContent)
 		assert.Equal(t, len("make: command not found"), calls[0].ResultContentLength)
 	}
-	check("live")
-	stats := engine.ResyncAll(ctx, nil)
-	require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
 	check("live")
 	_, err = database.RestoreSession(ctx, "copied")
 	require.NoError(t, err)

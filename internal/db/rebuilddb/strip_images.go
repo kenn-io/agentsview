@@ -351,6 +351,13 @@ func (store *Rebuild) rewriteSessionToolContent(ctx context.Context, sessionID s
 	if err := db.BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 		return false, err
 	}
+	// The revision bump removes obsolete branch pushes. Recompute PR links
+	// from the remaining pushes, tool calls, prompts and structured metadata.
+	if !store.UsageOnlyStorage() {
+		if err := db.RefreshSessionPromptPRLinksTx(ctx, db.ContextTransaction{Ctx: ctx, Tx: tx}, sessionID); err != nil {
+			return false, err
+		}
+	}
 	if err := db.RefreshImageTextOccurrencesTx(tx, sessionID); err != nil {
 		return false, err
 	}
