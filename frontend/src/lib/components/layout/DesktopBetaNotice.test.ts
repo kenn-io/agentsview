@@ -51,3 +51,14 @@ it.each([
   expect(document.querySelector(".desktop-beta-notice")).toBeNull();
   expect(reportTelemetry).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["a middle click", 1, [["beta_notice_shown"], ["beta_notice_clicked"]]],
+  ["a right click", 2, [["beta_notice_shown"]]],
+])("reports %s correctly", async (_name, button, expected) => {
+  await render(async () =>
+    Response.json({ text: "Join the beta:", url: "https://example.com/beta" }),
+  );
+  document.querySelector("a")!.dispatchEvent(new MouseEvent("auxclick", { button, bubbles: true }));
+  expect(reportTelemetry.mock.calls).toEqual(expected);
+});

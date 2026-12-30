@@ -34,6 +34,10 @@
       target="_blank"
       rel="noreferrer"
       onclick={() => reportTelemetry("beta_notice_clicked")}
+      onauxclick={(event) => {
+        // A middle click opens the link without a click event.
+        if (event.button === 1) reportTelemetry("beta_notice_clicked");
+      }}
     >
       {notice.url}
     </a>
