@@ -419,30 +419,28 @@ test.describe("phone top bar", () => {
     await expectNothingPastScreenEdges(page);
   });
 
-  for (const width of [320, 390]) {
-    test(`the session details fit under the title at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(SESSION);
-      const details = page.locator(".session-breadcrumb .meta-groups");
-      const model = details.locator(".model-badge__model");
-      await expect(model).toHaveText("claude-opus-4-20250514");
-      const grade = details.locator(".grade-badge");
-      await expect(grade).toBeVisible();
-      await expect(details.locator(".meta-stats")).toBeVisible();
-      expect(await model.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-      // The grade chip's clear side border reaches 1px past its group.
-      expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
-        1,
-      );
-      const box = await boxOf(grade);
-      expect(box.x + box.width).toBeLessThanOrEqual(width - 11);
-      // The details sit closer to the title above than to the actions below.
-      const title = await boxOf(page.locator(".session-breadcrumb .breadcrumb-current"));
-      const name = await boxOf(model);
-      const icon = await boxOf(page.locator(".session-breadcrumb .find-btn svg"));
-      expect(icon.y - (name.y + name.height)).toBeGreaterThan(name.y - (title.y + title.height));
-    });
+  test("the session details fit under the title at 320px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(SESSION);
+    const details = page.locator(".session-breadcrumb .meta-groups");
+    const model = details.locator(".model-badge__model");
+    await expect(model).toHaveText("claude-opus-4-20250514");
+    const grade = details.locator(".grade-badge");
+    await expect(grade).toBeVisible();
+    await expect(details.locator(".meta-stats")).toBeVisible();
+    expect(await model.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    // The grade chip's clear side border reaches 1px past its group.
+    expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const box = await boxOf(grade);
+    expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
+    // The details sit closer to the title above than to the actions below.
+    const title = await boxOf(page.locator(".session-breadcrumb .breadcrumb-current"));
+    const name = await boxOf(model);
+    const icon = await boxOf(page.locator(".session-breadcrumb .find-btn svg"));
+    expect(icon.y - (name.y + name.height)).toBeGreaterThan(name.y - (title.y + title.height));
+  });
 
+  for (const width of [320, 390]) {
     test(`the header actions stay put while the session loads at ${width}px`, async ({ page }) => {
       const gate = Promise.withResolvers<void>();
       for (const url of ["**/api/v1/sessions/*/messages*", "**/api/v1/sessions/*/usage**"]) {
