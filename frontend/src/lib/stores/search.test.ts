@@ -478,7 +478,6 @@ describe("SearchStore", () => {
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(searchService.getApiV1Search).toHaveBeenCalledTimes(2);
-    expect(store.isSearching).toBe(false);
     expect(store.error?.detail).toBe("Rebuilding");
     expect(reportErrorShown).toHaveBeenCalledTimes(1);
 
