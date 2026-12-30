@@ -1149,6 +1149,8 @@ func TestMarkdownMessageText(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
 		{"quote and command", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`"},
 		{"not HTML", "p99 <5ms, x < y", "p99 <5ms, x < y"},
+		{"call comparison", "Repeat while len(items)<limit && active", "Repeat while len(items)<limit && active"},
+		{"wrapped tag in quote", "> x <span id=\n> \"y\" style=\"display:none\">", "> x &lt;span id=\n> \"y\" style=\"display:none\">"},
 		{"inline tags", "Vec<T> text<b title=\"`x`\">", "Vec&lt;T> text&lt;b title=\"`x`\">"},
 		{"unfinished block", "> - <style", "> - &lt;style"},
 		{"placeholder", "Run `git checkout <branch>` for <name>", "Run `git checkout <branch>` for &lt;name>"},

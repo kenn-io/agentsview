@@ -120,10 +120,11 @@ var (
 	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
 	mdLineEndings  = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 	// A < that starts HTML, and one that starts a tag this export writes.
-	mdHTMLRe      = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
-	mdInlineTagRe = regexp.MustCompile(`^<(?:[!?]|/?[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*\s*/?>)`)
-	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|tool_body|tool_result|arguments)(?:[\s/>]|$))`)
-	mdToolStartRe = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
+	mdHTMLRe       = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
+	mdInlineTagRe  = regexp.MustCompile(`^<(?:[!?]|/?[A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=[\s>]*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*\s*/?>)`)
+	mdBlockStartRe = regexp.MustCompile(`^(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])[ \t]))*[ \t]*$`)
+	mdExportTagRe  = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|tool_body|tool_result|arguments)(?:[\s/>]|$))`)
+	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
 )
 
 func generateExportMarkdown(
@@ -1302,8 +1303,8 @@ func writeMarkdownProse(b *strings.Builder, s string, start, end int) {
 		at := start + match[0]
 		// Block tags can be unfinished after indentation, quotes, or list markers.
 		// Inline tags must be complete, even when an attribute contains backticks.
-		before := strings.TrimRight(s[:at], " \t")
-		blockStart := before == "" || strings.IndexByte("\n>+-*.)", before[len(before)-1]) >= 0
+		lineStart := strings.LastIndexByte(s[:at], '\n') + 1
+		blockStart := mdBlockStartRe.MatchString(s[lineStart:at])
 		if !blockStart && !mdInlineTagRe.MatchString(s[at:]) && !mdExportTagRe.MatchString(s[at:start+match[1]]) {
 			continue
 		}
