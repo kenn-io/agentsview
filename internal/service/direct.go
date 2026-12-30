@@ -626,19 +626,30 @@ func clampAroundSpan(before, after int) (int, int) {
 }
 
 // ProviderToolCalls lists a message's calls as its agent made them. A patch over
-// several files is stored as one row per file with the same ID and input. The
-// row with the result stands for the call.
+// several files is stored as one row per file with the same ID and input, and
+// its result can be on any of them.
 func ProviderToolCalls(rows []db.ToolCall) []db.ToolCall {
-	return joinPatchRows(rows, func(row db.ToolCall) (patchRowKey, bool) {
-		return patchRowKey{name: row.ToolName, id: row.ToolUseID, input: row.InputJSON}, row.ResultContentLength > 0 || len(row.ResultEvents) > 0
+	return joinPatchRows(rows, func(row db.ToolCall) patchRowKey {
+		return patchRowKey{name: row.ToolName, id: row.ToolUseID, input: row.InputJSON}
+	}, func(call *db.ToolCall, row db.ToolCall) {
+		if call.ResultContentLength == 0 {
+			call.ResultContent, call.ResultContentLength = row.ResultContent, row.ResultContentLength
+		}
+		if len(call.ResultEvents) == 0 {
+			call.ResultEvents = row.ResultEvents
+		}
 	})
 }
 
 // JoinListedPatches applies the rule of ProviderToolCalls to a list from a
 // server before API version 94, which repeats a patch for each file.
 func JoinListedPatches(rows []ToolCall) []ToolCall {
-	return joinPatchRows(rows, func(row ToolCall) (patchRowKey, bool) {
-		return patchRowKey{row.Ordinal, row.ToolName, row.ToolUseID, row.InputJSON}, row.ResultLength > 0
+	return joinPatchRows(rows, func(row ToolCall) patchRowKey {
+		return patchRowKey{row.Ordinal, row.ToolName, row.ToolUseID, row.InputJSON}
+	}, func(call *ToolCall, row ToolCall) {
+		if call.ResultLength == 0 {
+			call.ResultLength = row.ResultLength
+		}
 	})
 }
 
@@ -647,17 +658,16 @@ type patchRowKey struct {
 	name, id, input string
 }
 
-func joinPatchRows[T any](rows []T, describe func(T) (key patchRowKey, hasResult bool)) []T {
+func joinPatchRows[T any](rows []T, key func(T) patchRowKey, addResult func(call *T, row T)) []T {
 	calls := make([]T, 0, len(rows))
 	var last patchRowKey
-	var lastHasResult bool
 	for _, row := range rows {
-		key, hasResult := describe(row)
-		if len(calls) == 0 || key != last || signals.PatchID(key.name, key.id) == "" {
-			calls, last, lastHasResult = append(calls, row), key, hasResult
-		} else if !lastHasResult {
-			calls[len(calls)-1], lastHasResult = row, hasResult
+		next := key(row)
+		if len(calls) > 0 && next == last && signals.PatchID(next.name, next.id) != "" {
+			addResult(&calls[len(calls)-1], row)
+			continue
 		}
+		calls, last = append(calls, row), next
 	}
 	return calls
 }

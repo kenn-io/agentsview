@@ -783,9 +783,17 @@ func TestHTTPBackend_ToolCalls_JoinsPatchFromOlderServer(t *testing.T) {
 
 func TestProviderToolCalls(t *testing.T) {
 	t.Parallel()
-	patch := db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files", FilePath: "a.go"}
-	patchResult := patch
-	patchResult.FilePath, patchResult.ResultContentLength = "b.go", 12
+	row := func(change func(*db.ToolCall)) db.ToolCall {
+		patch := db.ToolCall{ToolName: "apply_patch", ToolUseID: "patch", InputJSON: "both files"}
+		change(&patch)
+		return patch
+	}
+	empty := row(func(*db.ToolCall) {})
+	status := row(func(call *db.ToolCall) { call.ResultEvents = []db.ToolResultEvent{{Status: "errored"}} })
+	output := row(func(call *db.ToolCall) { call.ResultContent, call.ResultContentLength = "failed", 6 })
+	both := row(func(call *db.ToolCall) {
+		call.ResultEvents, call.ResultContent, call.ResultContentLength = status.ResultEvents, "failed", 6
+	})
 	rest := []db.ToolCall{
 		// Each numbered row names its own file.
 		{ToolName: "apply_patch", ToolUseID: "event#1", InputJSON: "a.go"},
@@ -796,9 +804,9 @@ func TestProviderToolCalls(t *testing.T) {
 		{ToolName: "Read"},
 		{ToolName: "Read"},
 	}
-	want := append([]db.ToolCall{patchResult}, rest...)
-	assert.Equal(t, want, service.ProviderToolCalls(append([]db.ToolCall{patch, patchResult}, rest...)))
-	assert.Equal(t, want, service.ProviderToolCalls(append([]db.ToolCall{patchResult, patch}, rest...)))
+	for _, rows := range [][]db.ToolCall{{both, empty}, {empty, both}, {status, output}, {output, status}} {
+		assert.Equal(t, append([]db.ToolCall{both}, rest...), service.ProviderToolCalls(append(rows, rest...)))
+	}
 }
 
 func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
