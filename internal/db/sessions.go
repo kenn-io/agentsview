@@ -3136,14 +3136,11 @@ func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int
 		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
 			SELECT MAX(p.output_tokens) FROM messages p
 			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
-			  AND p.claude_message_id = m.claude_message_id
-			  AND p.claude_request_id = m.claude_request_id
-			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''
-		), 0))), 0)
+			  AND p.claude_message_id = m.claude_message_id AND p.claude_request_id = m.claude_request_id
+			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''), 0))), 0)
 		FROM messages m
 		WHERE m.session_id = ? AND m.ordinal >= ?
-		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`,
-		id, from).Scan(&repeated)
+		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`, id, from).Scan(&repeated)
 	return repeated, err
 }
 
