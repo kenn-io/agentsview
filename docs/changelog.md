@@ -71,6 +71,7 @@ The latest release is
 
 **New features**
 
+- Turn on screenshot search in **Settings > Screenshot search**, see the download size and how many screenshots are left, and pause or resume reading without editing `config.toml` or restarting.
 - Local screenshot search uses the faster PP-OCRv6 tiny reader on Windows and Linux computers without a visible NVIDIA card.
 - Screenshot search reads images from the last 24 hours first and waits for AC power to read older ones.
 - Browse and search Pi Roam sessions, including thinking and tool calls, with

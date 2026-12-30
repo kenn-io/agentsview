@@ -3491,19 +3491,33 @@ are reused for one minute. No migration or resync is needed.
 
 ## Image text
 
-To search the text in screenshots without a GPU server, turn on the local
-reader:
+To search the text in screenshots, open **Settings → Screenshot search** and
+select **Turn on**. Settings shows the download size first, then how many
+screenshots are left to read. No restart is needed.
+
+**Pause** cancels the scan or current request. The interrupted screenshot can
+be read later. Reading stays paused across restarts until you select **Resume**.
+Text already read stays searchable.
+
+Settings saves your choice in `config.toml`, which you can also edit:
 
 ```toml
 [image_text]
 enabled = true
 local = true
+paused = false
 ```
 
-Restart the daemon. AgentsView chooses a local reader once per daemon run:
+To turn screenshot search off and delete the text it read, set
+`enabled = false` and restart the daemon. Settings can only pause it. Turning it
+on again starts from scratch.
+
+Without `endpoint`, **Turn on** uses a local reader. AgentsView chooses one once
+per daemon run:
 
 - On Apple silicon or when `nvidia-smi` reports a visible NVIDIA card, it uses
-  GLM-OCR (about 1.4 GB).
+  GLM-OCR. The download is about 1.5 GB on Apple silicon and up to 2.3 GB with
+  an NVIDIA card.
 - On other Windows and Linux computers, it uses PP-OCRv6 tiny on one CPU core
   by default. This includes machines where the NVIDIA check fails or
   `CUDA_VISIBLE_DEVICES` is empty or `-1`. Tiny reads only horizontal text and
@@ -3514,8 +3528,10 @@ copy of Kennembed so you can still search by meaning while it reads images.
 With tiny, the total download is under 100 MB. AgentsView logs the size before
 each download, including any GPU support files.
 
-To use your own vLLM service instead, omit `local`, which can't be combined with
-`endpoint`. This example shows the default endpoint:
+To use your own vLLM service instead, set `endpoint` and omit `local`, which
+can't be combined with it. If you set `endpoint` before selecting **Turn on**,
+Settings uses that service and downloads nothing. This example shows the
+default endpoint:
 
 ```toml
 [image_text]
@@ -3527,14 +3543,12 @@ All readers start with screenshots from messages sent in the last 24 hours.
 On battery, AgentsView finishes the current image, then leaves older
 screenshots until the daemon is running on AC power.
 
-Restart the daemon after changing these settings. Tiny skips images that
+Restart the daemon after editing `config.toml`. Tiny skips images that
 already have text. GLM-OCR rereads images tiny read. The old text stays
 searchable until the new reader finds text to replace it.
 
-Images removed by the `drop` storage policy cannot be indexed. Disabling image
-text clears extracted text. Enabling it again starts from scratch.
-The endpoint must be an
-`http://` URL on a loopback host with an explicit port and the path
+Images removed by the `drop` storage policy cannot be indexed. The
+endpoint must be an `http://` URL on a loopback host with an explicit port and the path
 `/glmocr/parse`. Image text is disabled when `archive_content` is `usage`.
 With `transcripts`, it indexes retained prompt images. See
 [search text in images](commands.md#search-text-in-images) for supported images

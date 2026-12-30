@@ -3441,5 +3441,26 @@
   "settings_recall_test_needed": "테스트를 눌러 이 모델을 확인하세요.",
   "settings_recall_save_failed": "리콜 설정을 저장하지 못했습니다.",
   "settings_recall_restart_notice": "리콜을 변경하면 AgentsView가 다시 시작되고 이 페이지를 다시 불러옵니다. 다른 설정을 먼저 저장하세요.",
-  "recall_page_set_up": "리콜 설정"
+  "recall_page_set_up": "리콜 설정",
+  "settings_screenshots_title": "스크린샷 검색",
+  "settings_screenshots_description": "스크린샷 속 텍스트로 세션을 찾습니다.",
+  "settings_screenshots_paused": "일시 중지됨",
+  "settings_screenshots_resume": "계속",
+  "settings_screenshots_pause": "일시 중지",
+  "settings_screenshots_download": "최대 {size}를 다운로드합니다",
+  "settings_screenshots_download_tiny": "최대 {size}를 다운로드합니다. NVIDIA 카드나 Apple 실리콘이 없으면 더 빠른 리더를 사용합니다. 작은 글자와 ID를 놓칠 수 있습니다.",
+  "settings_screenshots_downloaded_tiny": "이 컴퓨터에 이미 있음. NVIDIA 카드나 Apple 실리콘이 없으면 더 빠른 리더를 사용합니다. 작은 글자와 ID를 놓칠 수 있습니다.",
+  "settings_screenshots_downloading": "다운로드 중, 약 {size}",
+  "settings_screenshots_waiting_for_power": "전원 연결 대기 중",
+  "settings_screenshots_scanning": "스크린샷을 찾는 중",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "스크린샷 {countLabel}개 남음"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "스크린샷 이미지 텍스트 OCR"
 }

@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -22,10 +23,14 @@ import (
 )
 
 type Manager struct {
-	DB        *db.DB
-	Client    ocr.Processor
-	Processor string
-	OnBattery func() bool
+	DB          *db.DB
+	Client      ocr.Processor
+	Processor   string
+	OnBattery   func() bool
+	mu          sync.Mutex
+	first, last time.Time
+	timed       int64
+	result      error
 }
 
 // passBudget bounds when a pass starts requests; the reader's timeout bounds the one in flight.
@@ -33,22 +38,92 @@ var passBudget = 2 * time.Minute
 
 const pageSize = 20
 
-func (m *Manager) Run(ctx context.Context) error {
-	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
-		return err
-	}
+type ImageTextStatus struct {
+	Enabled         bool   `json:"enabled"`
+	Paused          bool   `json:"paused"`
+	Configured      bool   `json:"configured"`
+	Tiny            bool   `json:"tiny"`
+	DownloadBytes   int64  `json:"download_bytes"`
+	Scanning        bool   `json:"scanning"`
+	Left            int    `json:"left"`
+	WaitingForPower bool   `json:"waiting_for_power"`
+	ETAMilliseconds int64  `json:"eta_milliseconds"`
+	Error           string `json:"error"`
+}
+
+func (m *Manager) reader(ctx context.Context) (ocr.Identity, bool, error) {
 	if reader, ok := m.Client.(*LocalReader); ok {
 		if err := reader.choose(ctx); err != nil {
-			return err
+			return ocr.Identity{}, false, err
 		}
 	}
-	deadline := time.Now().Add(passBudget)
 	identity := m.Client.Identity()
 	if m.Processor != "" {
 		identity.Fingerprint = m.Processor
 	}
 	// Tiny is less accurate, so it keeps any text another reader found.
-	skipWithText := identity.Fingerprint == (embedclient.ImageReader{Model: embedassets.TinyOCRModel}).Processor()
+	tiny := identity.Fingerprint == (embedclient.ImageReader{Model: embedassets.TinyOCRModel}).Processor()
+	return identity, tiny, nil
+}
+
+func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
+	identity, tiny, err := m.reader(ctx)
+	if err != nil {
+		return ImageTextStatus{}, err
+	}
+	s := ImageTextStatus{Enabled: true, Tiny: tiny, Configured: m.Processor != ""}
+	if r, ok := m.Client.(*LocalReader); ok {
+		s.DownloadBytes = r.downloading.Load()
+	}
+	s.Left, s.Scanning, err = m.DB.CountPendingImageText(ctx, identity.Fingerprint, tiny)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s.Left > 0 && m.result != nil {
+		if errors.Is(m.result, errBattery) {
+			s.WaitingForPower = true
+		} else {
+			s.Error = m.result.Error()
+		}
+	}
+	if m.timed >= 5 {
+		s.ETAMilliseconds = m.last.Sub(m.first).Milliseconds() * int64(s.Left) / m.timed
+	}
+	return s, err
+}
+
+var errBattery = errors.New("waiting for power")
+var errPassBudget = errors.New("image text pass budget exhausted")
+
+func (m *Manager) Run(ctx context.Context) error {
+	err := m.pass(ctx)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		m.result = nil
+	} else {
+		m.result = err
+	}
+	if err == errPassBudget && ctx.Err() == nil {
+		// Include the gap between budget-limited passes in the estimate.
+		m.result = nil
+		return nil
+	}
+	m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
+	if err == errBattery || errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
+		return nil
+	}
+	return err
+}
+
+func (m *Manager) pass(ctx context.Context) error {
+	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
+		return err
+	}
+	identity, skipWithText, err := m.reader(ctx)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(passBudget)
 	cutoff := time.Now()
 	for {
 		pending, newest, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize, skipWithText)
@@ -57,15 +132,12 @@ func (m *Manager) Run(ctx context.Context) error {
 		}
 		for i, hash := range pending {
 			if time.Since(newest[i]) > 24*time.Hour && m.OnBattery != nil && m.OnBattery() {
-				return nil
+				return errBattery
 			}
 			if !time.Now().Before(deadline) {
-				return nil
+				return errPassBudget
 			}
 			if err := m.processImage(ctx, identity, hash); err != nil {
-				if errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
-					return nil
-				}
 				return err
 			}
 		}
@@ -113,6 +185,9 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			return err
 		}
 		result, err := m.Client.Process(ctx, source)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if errors.Is(err, errReaderNotReady) {
 				return err
@@ -125,6 +200,15 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			}
 			return err
 		}
+		m.mu.Lock()
+		m.result = nil
+		m.last = time.Now()
+		if m.first.IsZero() {
+			m.first = m.last
+		} else {
+			m.timed++
+		}
+		m.mu.Unlock()
 		var parts []string
 		for _, unit := range result.Document.Units {
 			parts = append(parts, unit.Text)

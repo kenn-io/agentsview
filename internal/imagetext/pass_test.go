@@ -520,6 +520,9 @@ func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
 		require.Len(t, requests, 2)
 		require.Contains(t, requests[0], today)
 		require.Contains(t, requests[1], firstOld)
+		status, err := manager.Status(ctx)
+		require.NoError(t, err)
+		require.True(t, status.WaitingForPower)
 
 		// The next read takes the preceding screenshot past the 24-hour mark.
 		aging := add(3, now.Add(-24*time.Hour+time.Second))
@@ -533,5 +536,44 @@ func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
 		require.Len(t, requests, 5)
 		require.Contains(t, requests[3], aging)
 		require.Contains(t, requests[4], last)
+		status, err = manager.Status(ctx)
+		require.NoError(t, err)
+		require.False(t, status.WaitingForPower)
+	})
+}
+
+func TestImageTextProgress(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		images := make([]string, 10)
+		for i := range images {
+			images[i] = fmt.Sprintf("%s%d", pngHeader, i)
+		}
+		m := Manager{DB: localArchive(t, images...), Client: localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(30 * time.Second)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"known"}]]}`, glmocr.DefaultDeploymentFingerprint)
+		})}
+		require.NoError(t, m.Run(ctx))
+		status, err := m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 6, status.Left)
+		require.Zero(t, status.ETAMilliseconds)
+		time.Sleep(time.Minute)
+		require.NoError(t, m.Run(ctx))
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 2, status.Left)
+		require.EqualValues(t, 270_000*2/7, status.ETAMilliseconds)
+
+		m.OnBattery = func() bool { return true }
+		require.NoError(t, m.Run(ctx))
+
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 2, status.Left)
+		require.Zero(t, status.ETAMilliseconds)
 	})
 }

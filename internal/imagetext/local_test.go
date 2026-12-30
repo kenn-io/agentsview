@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -209,12 +210,17 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, ok)
 		}
+		require.EqualValues(t, 1_631_000_000, r.downloading.Load())
 		return embedlocal.Installation{}, errors.New("download failed")
 	}
 	m := Manager{DB: d, Client: r}
 	for range 3 {
 		require.NoError(t, m.Run(ctx))
 	}
+	status, err := m.Status(ctx)
+	require.NoError(t, err)
+	require.Zero(t, status.DownloadBytes)
+	require.Contains(t, status.Error, "download failed")
 	require.Equal(t, 1, strings.Count(logs.String(), "download failed"))
 	var count int
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache").Scan(&count))
@@ -237,6 +243,9 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	require.Equal(t, 1, strings.Count(logs.String(), "PID 1732"))
 	r.endpoint = endpoint
 	require.NoError(t, m.Run(ctx))
+	status, err = m.Status(ctx)
+	require.NoError(t, err)
+	require.Empty(t, status.Error)
 	rows, err := d.SessionImageTextRows(ctx, "session0")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -291,5 +300,58 @@ func TestLocalImageTextFailures(t *testing.T) {
 			require.Equal(t, tc.successes, successes)
 			require.Equal(t, tc.retries, retries)
 		})
+	}
+}
+
+func TestImageTextOffer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	pack, hasPack := embedassets.GPUPackByName(embedassets.PackLlamaCUDA, runtime.GOOS, runtime.GOARCH)
+	for _, model := range []string{embedlocal.TinyOCRModel, embedlocal.OCRModel} {
+		r := testReader(t, "", model)
+		tiny := model == embedlocal.TinyOCRModel
+		for _, size := range []int64{71_000_000, 0} {
+			r.inspect = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+				require.Equal(t, model, opts.Model)
+				return embedlocal.Status{DownloadBytes: size}, nil
+			}
+			got, bytes, err := r.Offer(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, tiny, got)
+			want := size
+			if hasPack && !tiny {
+				want += pack.TotalSize()
+			}
+			require.Equal(t, want, bytes)
+		}
+	}
+}
+
+func TestImageTextDeletedWhileWaiting(t *testing.T) {
+	t.Parallel()
+	for _, battery := range []bool{false, true} {
+		ctx := t.Context()
+		d := localArchive(t, pngHeader+"one")
+		r := testReader(t, "", embedlocal.OCRModel)
+		r.install = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			return embedlocal.Installation{}, errors.New("offline")
+		}
+		m := Manager{DB: d, Client: r, OnBattery: func() bool { return battery }}
+		require.NoError(t, m.Run(ctx))
+		status, err := m.Status(ctx)
+		require.NoError(t, err)
+		if battery {
+			require.True(t, status.WaitingForPower)
+		} else {
+			require.Contains(t, status.Error, "offline")
+		}
+		require.NoError(t, d.DeleteSession(ctx, "session0"))
+		require.NoError(t, m.Run(ctx))
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Zero(t, status.Left)
+		require.False(t, status.WaitingForPower)
+		require.Empty(t, status.Error)
 	}
 }

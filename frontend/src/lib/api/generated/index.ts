@@ -12,6 +12,7 @@ export * as EmbeddingsService from "./embeddings/embeddings.ts";
 export * as ExportService from "./export/export.ts";
 export * as FrictionService from "./friction/friction.ts";
 export * as HealthService from "./health/health.ts";
+export * as ImageTextService from "./image-text/image-text.ts";
 export * as ImportService from "./import/import.ts";
 export * as InsightsService from "./insights/insights.ts";
 export * as KataService from "./kata/kata.ts";

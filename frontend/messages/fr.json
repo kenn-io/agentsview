@@ -3546,5 +3546,27 @@
   "settings_recall_test_needed": "Cliquez sur Tester pour vérifier ce modèle.",
   "settings_recall_save_failed": "Impossible d’enregistrer les réglages du rappel.",
   "settings_recall_restart_notice": "Modifier le rappel redémarre AgentsView et recharge cette page. Enregistrez d’abord les autres réglages.",
-  "recall_page_set_up": "Configurer le rappel"
+  "recall_page_set_up": "Configurer le rappel",
+  "settings_screenshots_title": "Recherche dans les captures",
+  "settings_screenshots_description": "Trouvez des sessions grâce au texte des captures d’écran.",
+  "settings_screenshots_paused": "En pause",
+  "settings_screenshots_resume": "Reprendre",
+  "settings_screenshots_pause": "Mettre en pause",
+  "settings_screenshots_download": "Télécharge jusqu’à {size}",
+  "settings_screenshots_download_tiny": "Télécharge jusqu’à {size}. Sans carte NVIDIA ni puce Apple, un lecteur plus rapide est utilisé. Il peut manquer les petits caractères et les identifiants.",
+  "settings_screenshots_downloaded_tiny": "Déjà sur cet ordinateur. Sans carte NVIDIA ni puce Apple, un lecteur plus rapide est utilisé. Il peut manquer les petits caractères et les identifiants.",
+  "settings_screenshots_downloading": "Téléchargement, environ {size}",
+  "settings_screenshots_waiting_for_power": "En attente du branchement au secteur",
+  "settings_screenshots_scanning": "Recherche des captures d’écran",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} capture restante",
+        "countPlural=other": "{countLabel} captures restantes"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "capture d’écran image texte OCR"
 }

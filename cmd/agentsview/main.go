@@ -406,7 +406,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		emitter = vectors.ExtractTeeEmitter{Primary: emitter, Scheduler: extractSched}
 	}
 
-	imageTextManager, err := setupDaemonImageText(cfg, database)
+	imageText, err := newImageTextRuntime(cfg, database)
 	if err != nil {
 		cli.Fatal("setting up image text: %v", err)
 	}
@@ -628,9 +628,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if job := branchPushLinksJob(cfg, database, idleTracker); job != nil {
 		jobs = append(jobs, *job)
 	}
-	if imageTextManager != nil {
-		imageTextManager.OnBattery = power.OnBattery
-		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
+	clearImageText := imageText != nil && imageText.manager == nil
+	if imageText != nil {
+		jobs = append(jobs, imageText.job(idleTracker))
 	}
 	if !database.ReadOnly() {
 		jobs = append(jobs, conversationPruneJob(database, idleTracker), daemonctl.LaunchParentJob(cfg.DataDir, database, emitter, idleTracker))
@@ -798,6 +798,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if frictionReviews != nil && engine == nil {
 		srvOpts = append(srvOpts, server.WithOnDemandSyncDone(frictionReviews.Notify))
 	}
+	if imageText != nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+		srvOpts = append(srvOpts, server.WithImageTextRuntime(imageText))
+	}
 	srv = server.New(cfg, database, engine, srvOpts...)
 	if !hosted && !database.ReadOnly() && cfg.AssetsMaxMB > 0 {
 		jobs = append(jobs, assetsCapJob(cfg.DataDir, cfg.AssetsMaxMB, database, srv))
@@ -807,6 +810,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	scheduler := poller.Start(ctx, jobs...)
 	codexCloudTrigger.scheduler.Store(scheduler)
+	if imageText != nil {
+		imageText.scheduler = scheduler
+	}
 	defer func() {
 		requestRestart(nil)
 		scheduler.Wait()
@@ -945,13 +951,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer func() { requestRestart(nil); <-maintenanceDone }()
 		prLinksDone := startDeferredArchiveTaskAfter(ctx, startupSyncDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 		defer func() { requestRestart(nil); <-prLinksDone }()
-		if imageTextManager == nil {
-			imageTextClearDone := make(chan struct{})
-			go func() {
-				defer close(imageTextClearDone)
-				runDeferredArchiveTask(ctx, idleTracker, "image text cleanup", database.ClearImageText)
-			}()
-			defer func() { requestRestart(nil); <-imageTextClearDone }()
+		if clearImageText {
+			go scheduler.TriggerNow("image-text")
 		}
 	}
 	if onServePostListenScheduled != nil {

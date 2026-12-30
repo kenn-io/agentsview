@@ -3680,9 +3680,10 @@ AGENTSVIEW_DATA_DIR=/tmp/av-test agentsview serve
 ### Search text in images
 
 AgentsView can find text inside pasted screenshots and retained tool-result
-images. Set `enabled = true` and `local = true` under
-[`[image_text]`](configuration.md#image-text) and restart the daemon. For
-example, this finds a pasted screenshot of a terminal showing that error:
+images. Choose **Settings → Screenshot search → Turn on**, or edit
+[`[image_text]`](configuration.md#image-text) in `config.toml` and restart the
+daemon. For example, this finds a pasted screenshot of a terminal showing that
+error:
 
 ```bash
 agentsview session search 'connection refused' --in messages
@@ -3700,9 +3701,8 @@ which requires an NVIDIA GB10 host. This service reads PNG, JPEG, and WebP
 images up to 64 MiB stored inline or in the asset directory. AgentsView skips and logs
 larger images, and it skips images in other formats.
 
-Indexing starts with the
-daemon and continues in the background, so searches can return partial results
-at first. AgentsView checks for new images every minute and retries missing or
+Indexing starts when you turn on screenshot search and continues in the
+background, so searches can return partial results at first. AgentsView checks for new images every minute and retries missing or
 damaged assets and failed extractions with backoff. You can search image text
 from the web palette or the CLI, for example with
 `agentsview session search 'invoice 42' --in tool_result`. Substring and regex searches include text from tool-result images (`tool_result`) and prompt screenshots (`messages`); `--fts`, `--terms`, and semantic searches don't. Substring searches match image text only as the exact query text; any-order word matching for multiword queries doesn't search image text. Other `--in` sources and

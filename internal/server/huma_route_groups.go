@@ -40,6 +40,7 @@ func (s *Server) registerTypedAPIRoutes() {
 	s.registerChangeStreamRoutes()
 	s.registerAssetRoutes()
 	s.registerEmbeddingsRoutes()
+	s.registerImageTextRoutes()
 }
 
 func configureRouteGroup(group *huma.Group, tag string) {

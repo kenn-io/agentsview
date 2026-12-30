@@ -8,6 +8,9 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/glmocr"
@@ -25,19 +28,24 @@ var (
 
 // LocalReader belongs to one daemon job, which processes images serially.
 type LocalReader struct {
-	model     string
-	recommend func(context.Context) (string, error)
-	install   func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)
-	endpoint  func(context.Context, embedlocal.Options) (string, error)
-	installed *embedlocal.Installation
-	logged    map[string]bool
+	mu          sync.Mutex
+	downloading atomic.Int64
+	inspect     func(context.Context, embedlocal.Options) (embedlocal.Status, error)
+	model       string
+	recommend   func(context.Context) (string, error)
+	install     func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)
+	endpoint    func(context.Context, embedlocal.Options) (string, error)
+	installed   *embedlocal.Installation
+	logged      map[string]bool
 }
 
 func NewLocalReader() *LocalReader {
-	return &LocalReader{recommend: embedlocal.RecommendedOCRModel, install: embedlocal.Install, endpoint: embedlocal.Endpoint, logged: make(map[string]bool)}
+	return &LocalReader{inspect: embedlocal.Inspect, recommend: embedlocal.RecommendedOCRModel, install: embedlocal.Install, endpoint: embedlocal.Endpoint, logged: make(map[string]bool)}
 }
 
 func (r *LocalReader) choose(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.model != "" {
 		return nil
 	}
@@ -78,18 +86,14 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 	}
 	// Give OCR its own server so long reads don't block meaning search.
 	if r.installed == nil {
-		dir, err := embedlocal.DefaultDir()
+		dir, err := r.dir()
 		if err != nil {
 			return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "install", err)
 		}
-		folder := "ocr"
-		// An earlier build's server in "ocr" can still be running without tiny.
-		if r.model == embedassets.TinyOCRModel {
-			folder = "ocr-tiny"
-		}
 		installed, err := r.install(ctx, embedlocal.InstallOptions{
-			DataDir: filepath.Join(dir, folder), Model: r.model,
+			DataDir: dir, Model: r.model,
 			Confirm: func(_ context.Context, size int64) (bool, error) {
+				r.downloading.Add(size)
 				message := fmt.Sprintf("image text: downloading about %d MB for local OCR", size/1_000_000)
 				if !r.logged[message] {
 					log.Print(message)
@@ -98,6 +102,7 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 				return true, nil
 			},
 		})
+		r.downloading.Store(0)
 		if err != nil {
 			return ocr.Result{}, r.unavailable(ctx, errReaderNotReady, "install", err)
 		}
@@ -134,4 +139,36 @@ func (r *LocalReader) Process(ctx context.Context, source ocr.Source) (ocr.Resul
 	}
 	clear(r.logged)
 	return ocr.Result{Identity: r.Identity(), Document: document.NormalizedDocument{Units: []document.NormalizedUnit{{Text: text}}}}, nil
+}
+
+func (r *LocalReader) dir() (string, error) {
+	dir, err := embedlocal.DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	folder := "ocr"
+	// An earlier build's server in "ocr" can still be running without tiny.
+	if r.model == embedassets.TinyOCRModel {
+		folder = "ocr-tiny"
+	}
+	return filepath.Join(dir, folder), nil
+}
+
+func (r *LocalReader) Offer(ctx context.Context) (bool, int64, error) {
+	if err := r.choose(ctx); err != nil {
+		return false, 0, err
+	}
+	dir, err := r.dir()
+	if err != nil {
+		return false, 0, err
+	}
+	status, err := r.inspect(ctx, embedlocal.Options{DataDir: dir, Model: r.model})
+	if err != nil {
+		return false, 0, err
+	}
+	tiny := r.model == embedassets.TinyOCRModel
+	if pack, ok := embedassets.GPUPackByName(embedassets.PackLlamaCUDA, runtime.GOOS, runtime.GOARCH); ok && !tiny {
+		status.DownloadBytes += pack.TotalSize()
+	}
+	return tiny, status.DownloadBytes, nil
 }
