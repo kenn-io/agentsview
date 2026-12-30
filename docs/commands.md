@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-29
+last_edited: 2026-12-30
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -58,18 +58,18 @@ agentsview remote remove
 ```
 
 - `remote configure [--json]` reads one JSON object from stdin, up to 16 KiB
-  including whitespace. Supply `version` (the number `1`), `url` and any
-  [optional settings](/docs/remote-access/#configure-a-remote-client).
-  It replaces the entire `[remote]` table. Omitted settings are cleared.
-  Unknown fields, nulls, blank values and other invalid input exit with
-  code 2 and leave the file unchanged.
+  including whitespace; supply `version` (the number `1`), `url`, and any
+  [optional settings](/docs/remote-access/#configure-a-remote-client). It
+  replaces the entire `[remote]` table and clears any omitted settings. If you
+  pass unknown fields, nulls, blank values, or other invalid input, the command
+  exits with code 2 and leaves the file unchanged.
 - `remote show [--json]` reports the saved settings before environment
-  overrides. It never reads a token file, resolves a token variable or
-  runs a helper. Both commands return the same redacted status with
-  `--json`. Check `configured` for a saved server and `token_set` for
-  an inline token.
-- `remote remove` deletes only `[remote]`. It succeeds if the table is
-  already absent. Environment overrides still apply to subsequent reads.
+  overrides, without reading a token file, resolving a token variable, or
+  running a helper. With `--json`, both `remote configure` and `remote show`
+  return the same redacted status; check `configured` for a saved server and
+  `token_set` for an inline token.
+- `remote remove` deletes only `[remote]` and succeeds if the table is already
+  absent. Environment overrides still apply to later reads.
 
 ## Recover from CLI errors
 
@@ -353,13 +353,15 @@ to a new directory outside the source:
 AGENTSVIEW_DATA_DIR=/source/archive agentsview archive copy /new/archive
 ```
 
-The copy keeps sessions, messages, stars, pins, trash, assets, custom model prices, and
-the newest supported usage cache. Its new auth token is in `/new/archive/config.toml` as `auth_token`. It clears source paths, folder and worktree identity,
-credentials, and replica connections. Machine names and labels remain. Project
-labels containing paths become stable aliases. Archive-only mode disables source
-discovery, sync, and publication. Raw archive and artifact vault data and
-external archive bindings are omitted. Transcript text and tool output remain
-intact, so the copy is not a redacted dataset.
+The copy keeps sessions, messages, stars, pins, trash, assets, custom model
+prices, and the newest supported usage cache, and stores its new auth token in
+`/new/archive/config.toml` as `auth_token`. It clears source paths, folder and
+worktree identity, credentials, and replica connections, and omits raw archive
+data, artifact vault data, and external archive bindings. Machine names and
+labels remain, and project labels that contain paths become stable aliases. In
+the copy, archive-only mode disables source discovery, sync, and publication.
+Transcript text and tool output stay intact, so the copy is not a redacted
+dataset.
 
 Passing `--writers-stopped` records your attestation that source writers were
 stopped; it does not stop them for you. A rolling capture is not a final
@@ -1927,16 +1929,17 @@ agentsview push codex:example --agent codex \
   --to https://agents.example.com --token-env TEAM_TOKEN --json
 ```
 
-Use the exact archive ID; `--agent` verifies it without ID resolution. The
-sender reads its local archive only and never syncs source files or follows
-session references. Select the archive with `AGENTSVIEW_DATA_DIR`. Supply the
-token through `--token-env` (default `AGENTSVIEW_PUSH_TOKEN`) or `--token-file`.
-Success reports `session_id`, `agent`, and `status` (`created` or `unchanged`).
-Use `--json` or `--format json` for this confirmation. Failures return nonzero
-without success output.
+Pass the exact archive ID; `--agent` verifies it without resolving IDs. The
+sender reads only its local archive (selected with `AGENTSVIEW_DATA_DIR`) and
+never syncs source files or follows session references. Supply the token with
+`--token-env` (default `AGENTSVIEW_PUSH_TOKEN`) or `--token-file`. On success,
+the command reports `session_id`, `agent`, and `status` (`created` or
+`unchanged`); pass `--json` or `--format json` for this confirmation. Failures
+return nonzero without writing success output.
 
 The first accepted transcript is immutable: a changed transcript or an existing
-unowned ID conflicts. HTTPS is required except for loopback receivers. See
+unowned ID conflicts. `agentsview push` requires HTTPS except for loopback
+receivers. See
 [receiver setup and transfer limits](/docs/remote-access/#push-one-archived-session).
 
 <a id="agentsview-pg-push"></a>
@@ -2702,19 +2705,21 @@ scratch space for a saved archive database of up to 16 GiB and holds a
 snapshot repository lease; if the repository is busy, retry after the other
 operation finishes.
 
-Archive-only Claude fork sessions cannot be installed; select a session with a
-native Claude UUID. The transcript and companions together are limited to 512
-MiB and are buffered in memory. `--server`, `--server-token-file`, and `--pg`
-are unavailable. Use `--json` for the source, installed paths, checkout,
-command, and installed or unchanged status. Archive recovery reports
+You cannot install archive-only Claude fork sessions; select a session with a
+native Claude UUID instead. The transcript and its companions are buffered in
+memory and limited to 512 MiB in total, and `--server`, `--server-token-file`,
+and `--pg` are unavailable. Pass `--json` to print the source, installed paths,
+checkout, command, and installed or unchanged status; archive recovery reports
 `snapshot:<id>`, `directory:<archive-id>`, or `retained:<archive-id>` as its
-source. Claude's native home and supported environment overrides determine the
-destination, independently of discovery roots. Local companions must resolve
-inside the configured root when the transcript is inside it; an externally
-linked project is confined to that project. Remote mirror files must remain
-inside the mirror root.
-An explicitly set `CLAUDE_CONFIG_DIR` must be an absolute path; the printed
-command preserves its spelling so Claude uses the same credentials.
+source.
+
+When a local transcript is inside the configured root, its companions must
+resolve inside that root; an externally linked project is confined to that
+project, and remote mirror files must stay inside the mirror root. Claude's
+native home and supported environment overrides set the destination,
+independently of discovery roots. If you set `CLAUDE_CONFIG_DIR` explicitly, it
+must be an absolute path, and the printed command preserves its spelling so
+Claude uses the same credentials.
 
 For Pi, the command rewrites only the header `cwd` and a missing, empty, or
 non-string `id`. It installs into `PI_CODING_AGENT_SESSION_DIR`, then Pi's
@@ -3302,12 +3307,11 @@ restricted ingress do not serve error groups. After an upgrade, the writable
 archive backfills from saved transcripts with Friction Log enabled. Run a push
 to publish the new findings to your replica.
 
-Groups keep tool names exact. They ignore source coordinates in recognized
-leading TypeScript diagnostics and measured wall time in Codex's `apply_patch`
-output.
-Other error text matches byte for byte. Failures without readable full text or a
-known tool appear separately. The group keys are independent of the pattern
-fingerprints used by Kata.
+Groups keep tool names exact and ignore source coordinates in recognized leading
+TypeScript diagnostics as well as measured wall time in Codex's `apply_patch`
+output; other error text matches byte for byte. Failures without readable full
+text or a known tool appear separately, and group keys are independent of the
+pattern fingerprints Kata uses.
 
 The read commands use the running daemon, starting one when needed, or an
 explicit `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
