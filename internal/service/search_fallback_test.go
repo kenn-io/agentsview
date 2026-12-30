@@ -60,7 +60,7 @@ func TestDirectBackendHybridKeywordFallback(t *testing.T) {
 			assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
 			// SQLite keyword matches already include messages holding some of
 			// the words, so the note suggests no shorter retry.
-			wantNote := "Search by meaning is unavailable: " + tc.reason + ". Returned hybrid keyword matches only."
+			wantNote := "Search by meaning is unavailable: " + tc.reason + ". Showing word matches only."
 			if tc.wantSetup {
 				wantNote += " To enable search by meaning, run `agentsview index embeddings build` or turn it on in Settings → Embeddings → Turn on."
 			}

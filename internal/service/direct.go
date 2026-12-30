@@ -1560,7 +1560,7 @@ func (b *directBackend) SearchContent(
 	}
 	var effectiveMode, note string
 	if reason, ok := keywordFallbackReason(cmp.Or(err, page.SemanticErr)); ok && req.Mode == "hybrid" && req.KeywordFallback {
-		effectiveMode, note = "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Returned hybrid keyword matches only."
+		effectiveMode, note = "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Showing word matches only."
 		if named, ok := b.db.(db.MemoryBackendNamer); !ok || named.MemoryBackendName() == "cockroach" {
 			note += " Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
 		}
@@ -1576,7 +1576,7 @@ func (b *directBackend) SearchContent(
 		return nil, err
 	}
 	if page.KeywordLate {
-		effectiveMode, note = "hybrid_semantic", "The word lookup took too long. Returned matches by meaning only, so messages with your exact words may be missing. For exact text, retry with a quoted substring search."
+		effectiveMode, note = "hybrid_semantic", "The word lookup took too long. Showing matches by meaning only, so messages with your exact words may be missing."
 	}
 	for i := range page.Matches {
 		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {
