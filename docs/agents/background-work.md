@@ -90,19 +90,19 @@ Codex data-loss bug or a merge blocker.
 - Detached fills and rollup builds hold their own cache-generation lease.
   Retirement cancels their coordinator context and waits for those leases
   before closing SQLite handles.
-- After HTTP readiness, advance trusted timezone claims from the change
-  journal and include new Cursor charges. Run a full pass newest-first if
-  any retained timezone lacks a usable claim. A usage read also starts a pass
-  when its timezone has no trusted claim or its catalog digest differs,
-  unless a pass is already active. Each full pass installs at most 256
-  sessions per cache transaction and yields between batches. The pass
-  fills normalized facts and daily rollups for the
+- A writable daemon starts a newest-usage-first coverage pass after HTTP
+  readiness. It first advances trusted claims from the change journal and
+  scans the archive only if a retained timezone has none.
+  A usage read also starts a pass when its timezone has no trusted
+  claim or its catalog digest differs, unless a pass is already active. Each
+  pass installs at most 256 sessions per cache transaction and yields between
+  batches. The pass fills normalized facts and daily rollups for the
   process-local timezone plus up to eight retained recently requested explicit
   timezones. On completion, it claims each timezone through its captured
-  archive revision, capped by older installs written during the pass.
-  Accept newer installs for the same session and timezone. Reject missing
-  installs, installs from another catalog, or a changed claim revision or
-  install boundary.
+  archive revision, capped by older installs written during the pass. Installs
+  from another catalog prevent the claim. A changed claim revision or install
+  boundary prevents replacement. A claim accepts newer installs of its checked
+  sessions but not missing ones.
 - Served usage requests own timezone recency in
   `usage_rollup_timezones.last_requested_at`, rewriting it at most once a
   minute per zone. Rollup installs stamp only a zone's first row, so
@@ -115,7 +115,7 @@ Codex data-loss bug or a merge blocker.
 - After each notification batch, the daemon rebuilds filled sessions' daily
   rollups and requeues invalidated dedup peers for the same timezones, in
   chunks of 256. A failed rebuild is retried by the next write or usage
-  request. Refresh Cursor rollups at startup and on request.
+  request. Cursor rollups refresh at startup and on request.
 - When background backfill is enabled, the daemon checks the usage change
   journal every 15 seconds and advances coverage for retained timezones. Each
   check times out after 30 seconds, and its lease stays until any shared fill

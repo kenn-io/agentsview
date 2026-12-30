@@ -747,7 +747,7 @@ func (store *Usage) advanceUsageCoverage(ctx context.Context, cache *UsageCache,
 			errs = append(errs, fmt.Errorf("%s: %w", location, err))
 		}
 		if ctx.Err() != nil {
-			return false, errors.Join(ctx.Err(), errors.Join(errs...))
+			return false, ctx.Err()
 		}
 	}
 	return covered, errors.Join(errs...)

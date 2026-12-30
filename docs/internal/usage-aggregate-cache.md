@@ -158,11 +158,11 @@ removed. The next read replays the journal from that revision and repairs it. A
 timezone claim records both an archive revision and an install counter. A
 compare-and-set advances the claim from actual installed stamps; concurrent
 claim losers leave it alone. A completed pass uses the revision and install
-counter captured at its start. Each checked session must still have its install
-or a newer one in the same timezone. A missing install or an intervening
-install from another catalog blocks the claim. An unchanged revision, install
-counter, and catalog need no claim write, so warm reads can proceed while
-another cache writer holds its transaction.
+counter captured at its start. It records its catalog only when no intervening
+install used another catalog and every checked session still has its install or
+a newer one. An unchanged revision, install counter, and catalog need no claim
+write, so warm reads can proceed while another cache writer holds its
+transaction.
 
 A timezone without a completed pass, a new cache generation, a changed pricing
 catalog, or coverage outside the archive's revision range takes the full path.
@@ -245,19 +245,19 @@ generation.
 
 ## Background maintenance
 
-After HTTP readiness, a writable daemon checks the local timezone and up to
-eight recently requested named timezones. It replays journal changes, repairs
-missing rollups, and includes new Cursor charges for each trusted timezone.
-If any timezone lacks a usable claim, it scans the archive newest-first in
-batches of at most 256 sessions. Mutation work is enqueued only after archive
+After HTTP readiness, a writable daemon advances trusted timezone claims from
+the change journal. If a timezone has none, it fills sessions newest-first in
+batches of at most 256. It builds the process-local rollups and up to eight most
+recently requested named timezones. Mutation work is enqueued only after archive
 commit; the cache is never filled inside an archive write transaction.
 
 The worker runs `PRAGMA optimize` between batches, performs bounded incremental
 vacuum when the freelist is large, and runs full `ANALYZE` after generation
 creation and completed backfill. Deletion-journal sweeps are hygiene; aggregate
 reads require current archive candidates and cannot expose orphaned cache rows.
-Writes during a pass reach the cache through notifications and the next
-journal check. They do not restart the pass.
+If source data moves during a pass, the worker recaptures and retries the whole
+snapshot at most three times. Installed fingerprints let unchanged batches be
+reused across attempts.
 
 ## Verification and gates
 
