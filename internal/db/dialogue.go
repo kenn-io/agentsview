@@ -136,6 +136,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			}
 			w := db.Writer()
 			if db.MessageFTSRepairPending.Load() {
+				db.Mu.setStep("message_fts")
 				var exists bool
 				if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts')`).Scan(&exists); err != nil {
 					return false, err
@@ -150,21 +151,25 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				db.MessageFTSRepairPending.Store(false)
 			}
 			if db.SearchIndexRepairPending.Load() {
+				db.Mu.setStep("buildSubstringIndexBatch")
 				if done, err := buildSubstringIndexBatch(ctx, w); err != nil || !done {
 					return false, err
 				}
+				db.Mu.setStep("ensureCJKFTS")
 				if _, err := ensureCJKFTS(ctx, w, false, false); err != nil {
 					return false, err
 				}
 				db.SearchIndexRepairPending.Store(false)
 			}
 			if db.recallFTSRepairPending.Load() {
+				db.Mu.setStep("EnsureRecallFTSLocked")
 				if _, err := EnsureRecallFTSLocked(ctx, w, false); err != nil {
 					return false, err
 				}
 				db.recallFTSRepairPending.Store(false)
 			}
 			if db.toolSubstringRepairPending.Load() {
+				db.Mu.setStep("repairToolSubstringBatch")
 				done, err := repairToolSubstringBatch(ctx, w, &toolBuilder)
 				if err != nil {
 					return false, err
@@ -178,6 +183,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			if searchPending {
 				return false, nil
 			}
+			db.Mu.setStep("fillMessageUsageCounterBatch")
 			done, err := fillMessageUsageCounterBatch(ctx, w)
 			if err != nil {
 				return false, fmt.Errorf("filling message usage counters: %w", err)

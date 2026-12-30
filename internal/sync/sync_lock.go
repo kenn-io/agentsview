@@ -243,10 +243,7 @@ func (l *engineSyncLock) registerOwner() {
 			break
 		}
 		if fn != "" && !helper {
-			if slash := strings.LastIndexByte(fn, '/'); slash >= 0 {
-				fn = fn[slash+1:]
-			}
-			kind = syncOperationKind(fn)
+			kind = functionKind(fn)
 			break
 		}
 		if !more {
@@ -256,4 +253,15 @@ func (l *engineSyncLock) registerOwner() {
 	l.owner.Store(&syncLockOwner{
 		operation: syncOperationSequence.Add(1), kind: kind, acquired: acquired,
 	})
+}
+
+func functionKind(fn string) syncOperationKind {
+	return syncOperationKind(fn[strings.LastIndexByte(fn, '/')+1:])
+}
+
+// Capture the caller of RunExclusiveCtx or RunExclusiveFlushed before
+// lock acquisition can move to a helper goroutine.
+func exclusiveCallerKind() syncOperationKind {
+	pc, _, _, _ := runtime.Caller(2)
+	return functionKind(runtime.FuncForPC(pc).Name())
 }

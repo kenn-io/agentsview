@@ -2941,7 +2941,7 @@ write nothing. These records use the existing logger and require no tracing
 service or extra configuration.
 
 When a write holds the archive lock for five seconds, `archive writer still held`
-lists the callers and, when available, the current index or statistics step.
+lists the callers and, when available, the current maintenance step, such as a search index repair.
 The notice repeats every 30 seconds until the write releases the lock.
 On release, `archive writer held for` gives the total time and names the longest
 step if it has a label, even if no other write was waiting.
@@ -2955,7 +2955,7 @@ to one process and restart from the beginning when that process restarts.
 | `lost_events`, `full` | Whether the request reports lost events or explicitly requests full coverage. |
 | `phase` | The current stage, such as waiting, discovery, processing, persistence or finalization. |
 | `elapsed`, `lock_wait`, `running` | Total elapsed time, time spent waiting for the engine lock, and time holding it. A grouped pass that yields between groups counts each wait to reacquire as lock_wait; running accumulates only the time the lock was held, and includes any post-sync work within the same lock interval. |
-| `active_operation`, `active_kind`, `active_running` | The engine-lock owner observed while this operation waits: its operation ID, kind and time since it acquired the lock. Startup project identity work reports `project_identity_backfill`. Other maintenance without its own records reports its Go function name as the kind, except acquisitions through a context-aware helper goroutine, which report `engine_lock` because that goroutine cannot name its caller. A pass running queued watcher work in place still reports as the pass. `active_operation=0 active_kind=none` means no owner was observed at that instant; the lock can be free or passing between owners. |
+| `active_operation`, `active_kind`, `active_running` | The engine-lock owner observed while this operation waits: its operation ID, kind and time since it acquired the lock. Startup project identity work reports `project_identity_backfill`. Exclusive work without a specific label reports the calling Go function. A lock helper that cannot identify its caller reports `engine_lock`. A pass running queued watcher work in place still reports as the pass. `active_operation=0 active_kind=none` means no owner was observed at that instant; the lock can be free or passing between owners. |
 | `pass`, `pages`, `sources_done`, `sources_total` | Cumulative reconciliation counts within the operation. Source progress does not reset at each processing page. Collected sources are not necessarily committed sessions. |
 | `total_known` | Whether the latest reconciliation pass obtained a source count from its discovery spool. During discovery, or if that diagnostic query fails, the total is unknown. Grouped operations add each pass's total as discovery completes. |
 | `updated`, `unchanged`, `errors`, `deferred` | Session outcomes from completed work. Reconciliation outcomes update after each page and include final pass errors when the pass returns. |

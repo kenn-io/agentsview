@@ -3491,7 +3491,7 @@ func (e *Engine) RunExclusive(work func() error) error {
 // lock when ctx ends, such as a push holding the daemon's push turn. It
 // returns ctx.Err() without running work if ctx ends before the lock is free.
 func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) error {
-	return e.runExclusiveCtx(ctx, "exclusive", work)
+	return e.runExclusiveCtx(ctx, exclusiveCallerKind(), work)
 }
 
 func (e *Engine) runExclusiveCtx(ctx context.Context, kind syncOperationKind, work func() error) (err error) {
@@ -3582,7 +3582,7 @@ func (e *Engine) RunExclusiveFlushed(ctx context.Context, work func() error) (er
 			"RunExclusiveFlushed refused on report-only parse-diff engine",
 		)
 	}
-	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive_flush"})
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: exclusiveCallerKind()})
 	e.syncMu.Lock()
 	op.acquiredLock()
 	defer e.syncMu.Unlock()

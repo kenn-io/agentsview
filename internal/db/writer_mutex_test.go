@@ -34,6 +34,19 @@ func TestMaintenanceStepsThatHoldTheWriter(t *testing.T) {
 	assert.Contains(t, output.String(), "RunDeferredMaintenance")
 }
 
+func TestSearchRepairWriterStep(t *testing.T) {
+	d := coretest.Open(t)
+	require.NoError(t, d.DropFTS(t.Context()))
+	d.MessageFTSRepairPending.Store(true)
+	after := db.WriterHoldLogAfterForTest
+	previous := *after
+	t.Cleanup(func() { *after = previous })
+	output := coretest.CaptureLog(t)
+	*after = 0
+	require.NoError(t, d.RepairMessageFTS(t.Context()))
+	assert.Contains(t, output.String(), "step=message_fts ")
+}
+
 func TestOpenWriterStep(t *testing.T) {
 	after := db.WriterHoldLogAfterForTest
 	previous := *after

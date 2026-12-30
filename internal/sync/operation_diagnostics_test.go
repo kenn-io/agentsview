@@ -591,7 +591,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 			require.NotEmpty(t, records)
 			id := records[0]["operation"]
 			finished := map[string]string{
-				"operation": id, "kind": "exclusive", "agent": "all",
+				"operation": id, "kind": "sync.TestSyncOperationCancellationKeepsExclusiveWorkUnchanged.func1", "agent": "all",
 				"roots": "0", "paths": "0", "lost_events": "false", "full": "false",
 				"state": "finished", "phase": tc.wantPhase, "elapsed": "duration",
 				"lock_wait": "duration", "running": "duration", "canceled": strconv.FormatBool(tc.canceled),
