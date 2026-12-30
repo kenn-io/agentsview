@@ -91,7 +91,7 @@ func (w *Writer) originSessionProject(
 	if !w.hasOriginIdentities(machine) || w.DB == nil {
 		return "", false
 	}
-	proj, ok, err := w.DB.GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)
+	proj, ok, err := w.HistoryDB().GetRemoteSessionOriginSnapshotProject(ctx, storedSessionID)
 	if err != nil {
 		log.Printf("origin snapshot project lookup %s: %v", storedSessionID, err)
 		return "", false
@@ -100,12 +100,40 @@ func (w *Writer) originSessionProject(
 }
 
 func (w *Writer) snapshotProjectForWrite(ctx context.Context, pw PendingWrite, s db.Session) string {
-	if !pw.sourceIdentityUnverified && w.hasOriginIdentities(s.Machine) {
+	if !pw.sourceIdentityUnverified && !pw.Sess.RecordedProject && w.hasOriginIdentities(s.Machine) {
 		if proj, ok := w.originSessionProject(ctx, s.Machine, pw.Sess.ID, s.ID, s.FilePath); ok {
 			return proj
 		}
 	}
 	return pw.Sess.Project
+}
+
+// storedOriginCheckout returns the checkout that the originating machine
+// verified for a session earlier. A reparse here cannot verify it again and
+// would publish the working directory as an unverified folder instead.
+func (w *Writer) storedOriginCheckout(
+	ctx context.Context, pw PendingWrite, s db.Session,
+) (export.ProjectIdentityObservation, bool) {
+	if !w.hasOriginIdentities(s.Machine) || w.DB == nil {
+		return export.ProjectIdentityObservation{}, false
+	}
+	snapshots, err := w.HistoryDB().ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID})
+	if err != nil {
+		log.Printf("stored origin checkout %s: %v", s.ID, err)
+		return export.ProjectIdentityObservation{}, false
+	}
+	obs, ok := snapshots[s.ID]
+	if !ok || obs.WorktreeRelationship != export.WorktreeMain && obs.WorktreeRelationship != export.WorktreeLinked {
+		return export.ProjectIdentityObservation{}, false
+	}
+	root, _, exact := sourceRecordedRoot(pw, s)
+	obs.PathExact = exact && lexicalPathContains(obs.RootPath, root)
+	obs.Project, obs.OriginImported = s.Project, true
+	obs.NormalizedRemote, obs.KeySource, obs.Key = "", "", ""
+	if branch := strings.TrimSpace(s.GitBranch); branch != "" {
+		obs.GitBranch, obs.CheckoutState = branch, export.CheckoutBranch
+	}
+	return export.WithRecordedGitRemote(obs, pw.Sess.GitRemote), true
 }
 
 func (w *Writer) originProjectIdentityObservation(

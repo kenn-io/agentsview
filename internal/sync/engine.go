@@ -1702,9 +1702,9 @@ func (e *Engine) classifyProviderChangedPathWithSummaryFailures(
 				Path:      path,
 				EventKind: eventKind,
 				WatchRoot: watchRoot,
-				// Shared-container providers merge the bounded session-row
-				// listing against the paged stored freshness below and emit
-				// only members whose watermark advanced, instead of a
+				// Shared-container providers merge a bounded listing of
+				// session and finished-reply times against the paged stored
+				// freshness below and emit only members that advanced, not a
 				// whole-container child digest scan.
 				AllowWatermarkOnlySources: true,
 			}
@@ -3335,6 +3335,17 @@ func (e *Engine) FinishStartupReconciled(stats SyncStats) {
 	e.notifyStartupReconciled()
 }
 
+// StartupAttemptFinished lets worker passes retry after a failed startup
+// without taking the writer away from a scoped upgrade still in progress.
+func (e *Engine) StartupAttemptFinished() bool {
+	select {
+	case <-e.startupAttemptReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // StartupReconciled reports whether a startup pass has already completed
 // authoritatively: the startupReconciledReady gate closes only on a successful
 // reconciliation, matching RunStartupSyncFallback's own re-run gate. The
@@ -3410,9 +3421,8 @@ func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *archive
 	})
 }
 
-// RunStartupSyncFallback performs the local sync that a daemon-launching
-// client was expected to request. The caller invokes it after a bounded grace
-// period when that request may have been abandoned.
+// RunStartupSyncFallback runs startup in the daemon unless a foreground
+// client already completed it.
 func (e *Engine) RunStartupSyncFallback(
 	ctx context.Context, onProgress ProgressFunc,
 ) (stats SyncStats, ran bool, err error) {
@@ -5036,7 +5046,7 @@ func (e *Engine) streamReconciliationCandidates(
 			}
 			planRetryRoots = append(planRetryRoots, scope.RetryRoots...)
 		}
-		if agent == parser.AgentKiro {
+		if arbitratesAcrossRoots(agent) {
 			traversalRoots = append([]string(nil), e.writer.Sources().AgentDirs[agent]...)
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
@@ -5066,10 +5076,11 @@ func (e *Engine) streamReconciliationCandidates(
 				groupRetryRoots = append(groupRetryRoots, scope.RetryRoots...)
 			}
 			discoveryRoots := group.roots
-			if agent == parser.AgentKiro {
-				// Kiro source arbitration spans every configured root even when
+			if arbitratesAcrossRoots(agent) {
+				// Source arbitration spans every configured root even when
 				// the proof scope is partial; only the winning candidate inside
-				// that proof is admitted to processing below.
+				// that proof is admitted to processing below. Kiro picks winners
+				// here, after listing; Rovo's provider lists only winners.
 				discoveryRoots = e.writer.Sources().AgentDirs[agent]
 			}
 			scopeProvider := factory.NewProvider(parser.ProviderConfig{
@@ -5089,8 +5100,8 @@ func (e *Engine) streamReconciliationCandidates(
 				groupProofs[i] = sourcefile.StoredSourceDBHintScopes(scope.PhysicalProofScopes)
 			}
 			rankingRoots := traversalRoots
-			if agent == parser.AgentKiro {
-				// Kiro precedence uses configured roots for reordered scoped requests.
+			if arbitratesAcrossRoots(agent) {
+				// Precedence uses configured roots for reordered scoped requests.
 				rankingRoots = e.writer.Sources().AgentDirs[agent]
 			}
 			var kiroWinners map[string]reconciliationCandidate
@@ -6490,18 +6501,15 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Promote pending scoped upgrades (CLI or startup), sole-writer
-	// passes (startup or first import), and forced
-	// full passes, such as the first import from a remote host, to batched
-	// writes. WriteSessionBatchContext isolates per-session SQL errors via
-	// savepoints, and WriteBatchBulkWithOutcomeContext isolates per-session
-	// preparation failures.
+	// Batched writes bypass the pass gate. Keep the daemon's startup pass
+	// interruptible so live watcher changes can take the lock between files.
 	fullPass := since.IsZero() && scope == nil
+	startup := ctx.Value(startupReconciliationKey{}) == true
 	if writeMode == sessionwrite.ModeDefault &&
-		(pendingUpgrade || (fullPass && (e.soleArchiveWriter.Load() || e.files.ForceFullParse))) {
+		((pendingUpgrade && (!startup || e.workerRetryHandoff)) || (fullPass && (e.soleArchiveWriter.Load() || e.files.ForceFullParse))) {
 		writeMode = sessionwrite.ModeBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
+	options := collectAndBatchOptions{skipVanishedSources: startup || pendingUpgrade}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
@@ -6737,6 +6745,15 @@ func (e *Engine) syncAllLocked(
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentFreebuffDesktop, "freebuff desktop",
 			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentFreebuffDesktop],
+		) {
+			stats.Aborted = true
+			return stats
+		}
+	}
+	if scope.includesAny(e.writer.Sources().AgentDirs[parser.AgentAlma]) {
+		if e.syncProviderDBBackedAgent(
+			ctx, parser.AgentAlma, "alma",
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentAlma],
 		) {
 			stats.Aborted = true
 			return stats
@@ -10160,7 +10177,7 @@ func (e *Engine) providerSessionSourceMtime(
 			return 0
 		}
 	}
-	if def.Type == parser.AgentCursorIDE && fingerprint.Hash != "" {
+	if (def.Type == parser.AgentCursorIDE || def.Type == parser.AgentOctop) && fingerprint.Hash != "" {
 		// SourceMtime is an equality-only change token (see the Codebuff
 		// branch): folding the member content digest in lets the watcher's
 		// polling fallback see an edit that leaves lastUpdatedAt untouched.
@@ -10192,6 +10209,9 @@ func providerSourceMtimeNeedsFingerprint(agent parser.AgentType) bool {
 		// because Windsurf's database shares the state.vscdb name; this
 		// entry makes cursor-ide's session-watcher token independent of
 		// that coincidence.
+		return true
+	case parser.AgentOctop:
+		// An "octop.db#<thread>" virtual path cannot be stat'ed either.
 		return true
 	default:
 		// RooCode is deliberately absent: its fingerprint content-hashes
@@ -10538,6 +10558,19 @@ func (e *Engine) RefreshSessionByIDContext(ctx context.Context, sessionID string
 	return e.syncSingleSessionContext(ctx, sessionID, false, true, true)
 }
 
+// preferredRefreshSource lets a labeled Codex run supersede the stored rollout
+// even when the original file is still present.
+func (e *Engine) preferredRefreshSource(ctx context.Context, sessionID string, def parser.AgentDef, path string, exhaustive bool) string {
+	if exhaustive && def.Type == parser.AgentCodex && e.writer.DB.GetSessionFilePath(ctx, sessionID) != "" {
+		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
+		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
+			codex.CodexLabeledSource(e.writer.Sources().AgentDirs[def.Type], found) {
+			return found
+		}
+	}
+	return path
+}
+
 func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string, try, exhaustive, force bool) (err error) {
 	if e.files.SourceSyncErr != nil {
 		return e.files.SourceSyncErr
@@ -10600,14 +10633,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		}
 	}
 
-	path := e.FindSourceFile(ctx, sessionID)
-	if exhaustive && def.Type == parser.AgentCodex && e.writer.DB.GetSessionFilePath(ctx, sessionID) != "" {
-		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
-		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
-			codex.CodexLabeledSource(e.writer.Sources().AgentDirs[def.Type], found) {
-			path = found
-		}
-	}
+	path := e.preferredRefreshSource(ctx, sessionID, def, e.FindSourceFile(ctx, sessionID), exhaustive)
 	if path == "" {
 		return fmt.Errorf("%w for %s", ErrSourceFileNotFound, sessionID)
 	}

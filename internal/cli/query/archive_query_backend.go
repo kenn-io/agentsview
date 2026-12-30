@@ -84,20 +84,19 @@ func resolveArchiveQueryBackend(
 	policy ArchiveQueryPolicy,
 ) (archiveQueryBackend, func(), error) {
 	if cmd := policy.Command; cmd != nil {
-		explicit := cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file")
-		if !policy.Offline || explicit {
+		if !policy.Offline || cmd.Flags().Changed("server") {
 			if err := ApplySavedRemote(cmd); err != nil {
 				return nil, nil, err
 			}
 		} else if local, _ := cmd.Flags().GetBool("local"); !local {
 			NoticeLocalArchive(cmd)
 		}
-		server, token, err := selectedServer(cmd)
+		server, err := SelectedServer(cmd)
 		if err != nil {
 			return nil, nil, err
 		}
-		if server != "" {
-			return DaemonArchiveQueryBackend{Tr: daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: server}, authToken: token}, func() {}, nil
+		if server.URL != "" {
+			return DaemonArchiveQueryBackend{Server: server, NoSync: SavedRemoteSelected(cmd)}, func() {}, nil
 		}
 	}
 
@@ -135,7 +134,7 @@ func ResolveArchiveQueryBackendWithConfig(
 						return nil, nil, fmt.Errorf("waiting for startup sync: %w", err)
 					}
 				}
-				return DaemonArchiveQueryBackend{Tr: tr, authToken: cfg.AuthToken, NoSync: policy.NoSync || hosted, Hosted: hosted},
+				return DaemonArchiveQueryBackend{Tr: tr, Server: servicehttp.Server{URL: tr.URL, Token: cfg.AuthToken}, NoSync: policy.NoSync || hosted, Hosted: hosted},
 					func() {}, nil
 			case policy.ReadOnlyDaemon == archiveQueryRejectReadOnlyDaemon:
 				return nil, nil, readOnlySessionUsageDaemonError(tr.URL)
@@ -241,10 +240,10 @@ func openArchiveQueryDB(
 }
 
 type DaemonArchiveQueryBackend struct {
-	Tr        daemonctl.Transport
-	authToken string
-	NoSync    bool
-	Hosted    bool
+	Tr     daemonctl.Transport
+	Server servicehttp.Server
+	NoSync bool
+	Hosted bool
 }
 
 func (b DaemonArchiveQueryBackend) ActivityReport(
@@ -257,14 +256,14 @@ func (b DaemonArchiveQueryBackend) ActivityReport(
 	if cfg.Preset != "custom" && cfg.From == "" && cfg.Date == "" {
 		cfg.Date = todayIn(cfg.Timezone)
 	}
-	return fetchHTTPActivityReport(ctx, b.Tr, b.authToken, cfg)
+	return fetchHTTPActivityReport(ctx, b.Server, cfg)
 }
 
 func (b DaemonArchiveQueryBackend) DailyUsage(
 	ctx context.Context,
 	query DailyUsageQuery,
 ) (dailyUsageReport, error) {
-	return fetchHTTPDailyUsage(ctx, b.Tr, b.authToken, query)
+	return fetchHTTPDailyUsage(ctx, b.Server, query)
 }
 
 func (b DaemonArchiveQueryBackend) SessionUsage(
@@ -275,7 +274,7 @@ func (b DaemonArchiveQueryBackend) SessionUsage(
 	// A hosted daemon cannot ingest or rebuild locally, so waiting for it
 	// would only run to the deadline.
 	query.Wait = query.Wait && !b.Hosted
-	return HTTPSessionUsageData(ctx, b.Tr.URL, b.authToken, query)
+	return httpSessionUsageData(ctx, b.Server, query)
 }
 
 func (b DaemonArchiveQueryBackend) MachineLabels(
@@ -283,7 +282,7 @@ func (b DaemonArchiveQueryBackend) MachineLabels(
 ) (service.MachineLabelCatalog, error) {
 	return service.MachineLabels(
 		ctx,
-		servicehttp.NewHTTPBackend(b.Tr.URL, b.authToken, b.Tr.ReadOnly, ""),
+		b.Server.Backend(b.Tr.ReadOnly, ""),
 	)
 }
 

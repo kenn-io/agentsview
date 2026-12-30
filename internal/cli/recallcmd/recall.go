@@ -49,7 +49,7 @@ func NewRecallCommand() *cobra.Command {
 	)
 	cmd.PersistentFlags().String(
 		"server-token-file", "",
-		"File containing bearer token for explicit --server requests",
+		"File containing the bearer token for a remote server",
 	)
 	query.AddLocalReadFlag(cmd, cmd.PersistentFlags())
 
@@ -69,21 +69,7 @@ func resolveRecallEntryService(
 	if err := query.ApplySavedRemote(cmd); err != nil {
 		return nil, nil, err
 	}
-	return resolveExplicitRecallEntryService(cmd)
-}
-
-// resolveExplicitRecallEntryService keeps extraction on its explicit/local target.
-func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionService, func(), error) {
-	remote, _ := cmd.Flags().GetString("server")
-	remote = strings.TrimSpace(remote)
-	if remote == "" {
-		return query.ResolveService(cmd)
-	}
-	token, err := query.ExplicitServerToken(cmd)
-	if err != nil {
-		return nil, nil, err
-	}
-	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
+	return query.ResolveService(cmd)
 }
 
 // resolveRecallQueryService resolves the recall service for query/brief reads.
@@ -96,17 +82,15 @@ func resolveRecallQueryService(
 	if err := query.ApplySavedRemote(cmd); err != nil {
 		return nil, nil, err
 	}
-	remote, _ := cmd.Flags().GetString("server")
-	remote = strings.TrimSpace(remote)
-	if remote == "" {
-		return query.ResolveService(cmd)
-	}
-	token, err := query.ExplicitServerToken(cmd)
+	remote, err := query.SelectedServer(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
+	if remote.URL == "" {
+		return query.ResolveService(cmd)
+	}
 	if query.SavedRemoteSelected(cmd) {
-		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), remote, token)
+		caps, err := remote.Probe(cmd.Context())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -114,7 +98,7 @@ func resolveRecallQueryService(
 			return nil, nil, fmt.Errorf("server does not support non-recording recall queries (API version %d)", caps.APIVersion)
 		}
 	}
-	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
+	return remote.Backend(false, ""), func() {}, nil
 }
 
 // resolveWritableRecallEntryService is the write-capable counterpart of

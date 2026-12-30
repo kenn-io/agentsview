@@ -3855,55 +3855,6 @@ func TestSyncWatchBatch(t *testing.T) {
 	})
 }
 
-type stubRetryRootsError struct {
-	paths    []string
-	roots    []string
-	overflow bool
-}
-
-func (e *stubRetryRootsError) Error() string { return "reconciliation incomplete" }
-
-func (e *stubRetryRootsError) ReconciliationRetryRoots() []string { return e.roots }
-func (e *stubRetryRootsError) ReconciliationRetryPaths() []string { return e.paths }
-func (e *stubRetryRootsError) ReconciliationRetryOverflow() bool  { return e.overflow }
-
-// TestGapReconciliationRetryBatch pins the startup-gap classification: a gap
-// reconciliation error carrying retry roots yields a scoped retry batch, and
-// any other failure escalates to an authoritative full sync.
-func TestGapReconciliationRetryBatch(t *testing.T) {
-	scoped := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{roots: []string{"/b", "/a", "/a"}},
-	))
-	assert.Equal(t, filewatch.WatchBatch{
-		ReconcileRoots: []string{"/b", "/a"},
-	}, scoped)
-
-	typed := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{
-			paths: []string{"/sessions/child.jsonl", "/sessions/child.jsonl"},
-			roots: []string{"/sessions/root"},
-		},
-	))
-	assert.Equal(t, filewatch.WatchBatch{
-		Paths:          []string{"/sessions/child.jsonl"},
-		ReconcileRoots: []string{"/sessions/root"},
-	}, typed)
-
-	overflow := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{paths: []string{"/child"}, overflow: true},
-	))
-	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, overflow)
-
-	full := gapReconciliationRetryBatch(errors.New("plain failure"))
-	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, full)
-
-	empty := gapReconciliationRetryBatch(fmt.Errorf(
-		"gap: %w", &stubRetryRootsError{},
-	))
-	assert.Equal(t, filewatch.WatchBatch{FullSync: true}, empty,
-		"an empty retry scope must escalate to a full sync")
-}
-
 func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 	ctx := t.Context()
 	tempDir := t.TempDir()

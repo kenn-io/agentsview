@@ -1187,7 +1187,7 @@ one page.
 Select a result to open that session and scroll straight to the matching
 message. Reopening `Cmd+K` before reloading the page restores your previous
 query and filters and highlights your pick if results had finished loading;
-click the clear button or press `Esc` after clearing to start a fresh search.
+click the clear button or press `Esc` to start a fresh search.
 
 ### Project and date filters
 
@@ -1204,7 +1204,7 @@ to Full text, Semantic, and Hybrid searches.
 
 - **`↑` / `↓`.** Navigate results.
 - **`Enter`.** Select the current result.
-- **`Esc`.** Close the palette.
+- **`Esc`.** Clear the search. With nothing typed, close the palette.
 
 ______________________________________________________________________
 
@@ -1246,8 +1246,8 @@ Click the **Multi-select** toggle in the sidebar header to enter selection mode.
 A checkbox appears beside each session. Click sessions to check them, click
 **All** to select every visible session, or click **Clear** to deselect. The
 batch toolbar shows how many sessions are selected and provides a **Delete**
-action that moves the entire selection to the trash at once. Turn off
-**Multi-select** to return to normal browsing.
+action that moves the entire selection to the trash at once. Press `Esc` or
+turn off **Multi-select** to clear the selection and return to normal browsing.
 
 ### Pinned messages
 
@@ -1470,9 +1470,10 @@ curl "http://127.0.0.1:8080/api/v1/sessions/<session-id>/md?depth=all&reveal=tru
   -o session-context.md
 ```
 
-Only a request made directly from localhost can use `reveal`. A remote or
-proxied request that asks for it receives HTTP 403, the same rule as revealing
-secrets in search and the secrets list.
+Only a direct localhost request can use `reveal=true`. Remote requests and
+requests with [proxy headers](/docs/remote-access/#local-access-behind-a-reverse-proxy)
+such as `Via` or any `X-Forwarded-*` header receive HTTP 403. This rule also
+applies to revealing secrets in search, the secrets list, and Gist publishing.
 
 ______________________________________________________________________
 
@@ -1489,7 +1490,9 @@ contents, with only detected secrets masked.
 For local publishing, AgentsView prefers your existing GitHub CLI login. If no
 token is saved in AgentsView and `AGENTSVIEW_GITHUB_TOKEN` is not set, it runs
 `gh auth token` and uses that token to create the gist. If the GitHub CLI is not
-authenticated yet, run `gh auth login` once.
+authenticated yet, run `gh auth login` once. Publishing uses the new login at
+once. The **Settings** page and the pull request totals in Analytics can take up
+to five minutes to show it.
 
 For remote or proxied AgentsView access, save a GitHub token in AgentsView
 before publishing. Remote requests do not fall back to the server process
@@ -1504,6 +1507,9 @@ file and reuses it for future publishes.
 
     Secret gists are unlisted, not access-controlled: they don't appear in your
     public gist list or in search, but anyone who has the URL can read them.
+
+The dialog stays open while a request runs, so you see the result. If there is no
+answer after 35 seconds, you can close it.
 
 After publishing, the modal displays two URLs:
 
@@ -1554,7 +1560,7 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Cmd+K`   | Open command palette              |
 | `Cmd+G`   | Open a session by ID or UUID       |
 | `Cmd+F`   | Search within current session     |
-| `Esc`     | Close modal / deselect session    |
+| `Esc`     | Close modal / clear selection / deselect session |
 | `j` / `↓` | Next message                      |
 | `k` / `↑` | Previous message                  |
 | `Shift+J` | Next user prompt                  |

@@ -951,7 +951,7 @@ type ChangedPathRequest struct {
 	// AllowWatermarkOnlySources tells providers that fan a shared container
 	// out to per-session virtual sources that the caller's downstream
 	// freshness gate can cheaply skip watermark-only sources, so the provider
-	// may answer with a bounded session-row listing instead of computing
+	// may answer with a bounded timestamp listing instead of computing
 	// every session's full child digest. Callers that consume the returned
 	// sources directly (reconciliation, tombstoning) must leave this unset to
 	// keep full-fidelity fingerprint metadata.
@@ -960,7 +960,7 @@ type ChangedPathRequest struct {
 	// pages the caller's stored freshness for the changed shared container in
 	// ascending virtual-path order. A provider answering with the bounded
 	// watermark listing merges against it during the stream and omits members
-	// whose carried watermark is already covered, so a one-session write
+	// whose listed timestamps are already covered, so a one-session write
 	// emits one source without materializing the container's full membership.
 	// Nil means the caller holds no stored authority and every source must be
 	// returned. Callers gate this on a container capture taken before the
@@ -968,15 +968,13 @@ type ChangedPathRequest struct {
 	StoredMemberFreshnessPage StoredMemberFreshnessPager
 }
 
-// StoredMemberFreshness is one stored virtual member's coverage authority: a
-// listed source at Path whose carried watermark is at or below
-// CoveredThroughNS is provably unchanged and may be omitted from a
-// changed-path listing. Rows the caller cannot vouch for (a stale data
-// version, an unparseable stored identity) are simply not emitted, which
-// keeps their sources listed.
+// StoredMemberFreshness lets a provider compare session metadata against
+// CoveredThroughNS and child updates against MTimeNS. The caller omits
+// rows it cannot vouch for so those sources stay in the listing.
 type StoredMemberFreshness struct {
 	Path             string
 	CoveredThroughNS int64
+	MTimeNS          int64 // Stored fingerprint time, including child updates.
 	// FingerprintHash is the member's committed stored fingerprint hash,
 	// opaque to the caller; providers that compare a change token instead of
 	// a watermark read it. An empty value never vouches for a member.

@@ -19,13 +19,14 @@
   }
 
   let {
-    sessionId, ordinal, toolCalls,
+    sessionId,
+    ordinal,
+    toolCalls,
     callTimingByID,
     isRunning = false,
     searchOrdinal,
     headerActions,
   }: Props = $props();
-
 </script>
 
 <div class="parallel-group">
@@ -41,14 +42,18 @@
     {#each toolCalls as toolCall, i (`${toolCall.tool_use_id ?? ""}:${i}`)}
       {@const ct = callTimingByID?.get(toolCall.tool_use_id ?? "")}
       {@const dur = ct?.duration_ms != null ? formatDuration(ct.duration_ms) : undefined}
-      <ToolBlock {sessionId} {ordinal}
+      <ToolBlock
+        {sessionId}
+        {ordinal}
         {toolCall}
         content=""
         label={displayToolName(toolCall)}
         durationLabel={dur}
         inGroup={true}
         headerActions={i === 0 ? headerActions : undefined}
-        searchScope={searchOrdinal === undefined ? undefined : { ordinal: searchOrdinal, callIdx: i }}
+        searchScope={
+          searchOrdinal === undefined ? undefined : { ordinal: searchOrdinal, callIdx: i }
+        }
       />
     {/each}
   </div>
@@ -76,12 +81,17 @@
     font-size: 12px;
     color: var(--text-muted);
   }
-  .pg-label { color: var(--text-secondary); font-weight: 600; }
+  .pg-label {
+    color: var(--text-secondary);
+    font-weight: 600;
+  }
   .pg-count {
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
-  .pg-spacer { flex: 1; }
+  .pg-spacer {
+    flex: 1;
+  }
   .pg-running {
     color: var(--running-fg);
     font-size: 11px;
@@ -92,9 +102,14 @@
     --tool-row-pad-block: 3px;
     --tool-row-copy-trim: -1px;
   }
-  .pg-members :global(.tool-block) { margin: 0; border-radius: 0; }
+  .pg-members :global(.tool-block) {
+    margin: 0;
+    border-radius: 0;
+  }
   .pg-members :global(.tool-block + .tool-block) {
     border-top: 1px solid color-mix(in srgb, var(--text-primary) 4%, transparent);
   }
-  .pg-members :global(.tool-block:last-child) { border-bottom-right-radius: var(--radius-sm); }
+  .pg-members :global(.tool-block:last-child) {
+    border-bottom-right-radius: var(--radius-sm);
+  }
 </style>

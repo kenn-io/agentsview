@@ -13,7 +13,8 @@
     const server = getServerUrl();
     const href = router.buildMessageHref(sessionId, ordinal);
     // A host app that embeds the page sets this only for the archive on this computer.
-    const hostBase = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown }).__KIT_UI_HOST_APP_LINK_BASE__;
+    const hostBase = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown })
+      .__KIT_UI_HOST_APP_LINK_BASE__;
     return server
       ? server.replace(/\/+$/, "") + href.slice(getBasePath().length)
       : typeof hostBase === "string"
@@ -32,14 +33,19 @@
     if (!(await copyToClipboard(url))) return;
     clearTimeout(copiedTimer);
     copied = true;
-    copiedTimer = setTimeout(() => { copied = false; }, 1500);
+    copiedTimer = setTimeout(() => {
+      copied = false;
+    }, 1500);
   }
   onDestroy(() => clearTimeout(copiedTimer));
 </script>
 
-<IconButton class="message-link-btn" size="sm"
+<IconButton
+  class="message-link-btn"
+  size="sm"
   ariaLabel={copied ? m.message_content_copied() : m.message_content_copy_link()}
-  onclick={copyLink}>
+  onclick={copyLink}
+>
   {#if copied}
     <CheckIcon size="14" strokeWidth="2.4" aria-hidden="true" />
   {:else}
@@ -49,7 +55,16 @@
 
 <style>
   /* Shown while its message or tool row is hovered; the parent reveals it. */
-  :global(.message-link-btn) { opacity: 0; transition: opacity var(--transition-fast) var(--transition-ease, ease); }
-  :global(.message-link-btn:focus-visible) { opacity: 1; }
-  @media (hover: none) { :global(.message-link-btn) { opacity: 1; } }
+  :global(.message-link-btn) {
+    opacity: 0;
+    transition: opacity var(--transition-fast) var(--transition-ease, ease);
+  }
+  :global(.message-link-btn:focus-visible) {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    :global(.message-link-btn) {
+      opacity: 1;
+    }
+  }
 </style>

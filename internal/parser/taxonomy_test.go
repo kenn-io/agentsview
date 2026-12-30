@@ -169,6 +169,18 @@ func TestNormalizeToolCategory(t *testing.T) {
 		{"mcp_features", "Tool"},
 		{"ask_user_question", "Tool"},
 
+		// Rovo CLI tools
+		{"open_files", "Read"},
+		{"expand_code_chunks", "Read"},
+		{"expand_folder", "Read"},
+		{"find_and_replace_code", "Edit"},
+		{"delete_file", "Edit"},
+		{"move_file", "Edit"},
+		{"update_todo", "Tool"},
+		{"get_skill", "Tool"},
+		{"ask_user_questions", "Tool"},
+		{"exit_plan_mode", "Tool"},
+
 		// Unknown
 		{"view_image", "Other"},
 		{"update_plan", "Other"},

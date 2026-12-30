@@ -37,6 +37,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
@@ -398,7 +399,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 		defer ts.Close()
 
 		backend := query.DaemonArchiveQueryBackend{
-			Tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
+			Server: servicehttp.Server{URL: ts.URL},
 			NoSync: true,
 			Hosted: true,
 		}

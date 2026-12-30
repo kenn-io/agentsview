@@ -189,9 +189,7 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 			engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { batches = append(batches, batch); return true }
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			t.Cleanup(engine.Close)
-			if tc.startupReady {
-				engine.RecordStartupReconciled(sync.SyncStats{}, nil)
-			}
+			engine.RecordStartupReconciled(sync.SyncStats{Aborted: !tc.startupReady}, nil)
 			var modes []string
 			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				modes = append(modes, req.Mode)

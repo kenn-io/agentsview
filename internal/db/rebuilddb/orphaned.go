@@ -1864,6 +1864,10 @@ func (store *Rebuild) CopySessionMetadataFrom(
 							AND excluded.worktree_root_path IN ('', session_project_identity_snapshots.worktree_root_path)
 						THEN 1 ELSE excluded.path_exact END
 			WHERE `+keepRebuiltLinkedWorktreeSQL+` AND NOT (
+				-- Reparsing a synced session already took over its archived checkout.
+				instr(session_project_identity_snapshots.session_id, '~') > 0
+				AND session_project_identity_snapshots.worktree_relationship IN ('main_worktree', 'linked_worktree')
+			) AND NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
 			) AND NOT (

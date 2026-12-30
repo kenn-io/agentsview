@@ -3,6 +3,8 @@ package sessionwrite
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,16 +40,25 @@ const longerCopySkipMarker = "?longer_copy"
 //     core/session-manager.ts in earendil-works/pi at 0c50accd9388.
 //   - Qwen Code never rewrites a chat, and a rewind is a record:
 //     services/chatRecordingService.ts in QwenLM/qwen-code at eca367e6527f.
+//
+// Rovo CLI is the exception: it has no public source, and its /prune command
+// can trim a file. It is listed because it copies Rovo Dev sessions, and when
+// one copy is deleted the other must not replace a longer archived history. A
+// shorter rewrite of the archived file, or a copy from an earlier root, still
+// replaces the archive.
 func AppendOnlyTranscripts(agent parser.AgentType) bool {
-	return agent == parser.AgentPi || agent == parser.AgentQwen
+	return agent == parser.AgentPi || agent == parser.AgentQwen || agent == parser.AgentRovo
 }
 
 // keepLongerCopy marks a write of s to yield to a longer copy, and reports
 // whether the archive already holds one. A rebuild first compares the copies it
 // reads with each other, so there it only notes the session.
 func (w *Writer) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error) {
-	s.KeepLongerCopy()
 	stored, err := w.historyStore().GetSessionFull(ctx, s.ID)
+	if err == nil && stored != nil && w.fromEarlierRovoRoot(s, stored) {
+		return false, nil
+	}
+	s.KeepLongerCopy()
 	if err != nil || stored == nil || stored.FilePath == nil ||
 		!s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
 		return false, err
@@ -56,6 +67,27 @@ func (w *Writer) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error
 		w.LongerArchived.Store(s.ID, nil)
 	}
 	return w.ArchiveStore == nil, nil
+}
+
+// fromEarlierRovoRoot reports whether s comes from a Rovo root configured
+// before the root of the stored copy. Rovo's first root wins whatever its
+// length, because /prune can shorten the session there. Both roots must be
+// configured: a stored copy from a removed root keeps its longer history.
+func (w *Writer) fromEarlierRovoRoot(s, stored *db.Session) bool {
+	if s.Agent != string(parser.AgentRovo) || s.FilePath == nil || stored.FilePath == nil {
+		return false
+	}
+	_, id, _ := strings.Cut(s.ID, "rovo:")
+	var copies []string
+	for _, root := range w.Sources().AgentDirs[parser.AgentRovo] {
+		path := filepath.Join(root, id, "session_context.json")
+		if w.PathRewriter != nil {
+			path = w.PathRewriter(path)
+		}
+		copies = append(copies, path)
+	}
+	incoming := slices.Index(copies, *s.FilePath)
+	return incoming >= 0 && incoming < slices.Index(copies, *stored.FilePath)
 }
 
 // LongerCopySkipKey carries the size as a source hash, so an entry for another

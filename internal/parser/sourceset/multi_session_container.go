@@ -1255,17 +1255,3 @@ func (c *StoredMemberFreshnessCursor) Lookup(
 		}
 	}
 }
-
-// Covers reports whether the stored side vouches for path at watermarkNS.
-func (c *StoredMemberFreshnessCursor) Covers(
-	ctx context.Context, path string, watermarkNS int64,
-) (bool, error) {
-	row, ok, err := c.Lookup(ctx, path)
-	if err != nil || !ok {
-		return false, err
-	}
-	if row.Suppressed {
-		return true, nil
-	}
-	return watermarkNS <= row.CoveredThroughNS, nil
-}

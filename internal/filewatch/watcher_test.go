@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -386,20 +387,53 @@ func startFakeWatcherWithLimits(
 	return w
 }
 
+// newWatcherWithBackend creates a watcher over a chosen backend with no options.
+func newWatcherWithBackend(
+	batchDelay, minInterval time.Duration,
+	onChange WatchCallback, backend Backend,
+	maxEntries, maxPathBytes int,
+) (*Watcher, error) {
+	return NewWatcherWithBackendOptions(
+		batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes,
+		WatcherOptions{},
+	)
+}
+
+// newPathWatcher creates a watcher over the platform's backend and reports the
+// changed paths of each batch, both ends of a rename included.
+func newPathWatcher(
+	t *testing.T, batchDelay, minInterval time.Duration,
+	onChange func([]string), excludes []string,
+) *Watcher {
+	t.Helper()
+	w, err := NewWatcherWithCallback(
+		batchDelay,
+		minInterval,
+		func(_ context.Context, batch WatchBatch) error {
+			paths := slices.Clone(batch.Paths)
+			for _, rename := range batch.Renames {
+				if !slices.Contains(paths, rename.Path) {
+					paths = append(paths, rename.Path)
+				}
+			}
+			slices.Sort(paths)
+			onChange(paths)
+			return nil
+		},
+		excludes,
+		WatcherOptions{},
+	)
+	require.NoError(t, err, "NewWatcherWithCallback")
+	return w
+}
+
 func startTestWatcherWithIntervalsNoCleanup(
 	t *testing.T, onChange func([]string), batchDelay, minInterval time.Duration,
 ) (*Watcher, string) {
 	t.Helper()
 	dir := t.TempDir()
-	w, err := NewWatcherWithInterval(
-		batchDelay,
-		minInterval,
-		func(batch WatchBatch) { onChange(batch.Paths) },
-		nil,
-	)
-	require.NoError(t, err, "NewWatcherWithInterval")
-	_, _, err = w.WatchRecursive(dir)
-	require.NoError(t, err, "WatchRecursive")
+	w := newPathWatcher(t, batchDelay, minInterval, onChange, nil)
+	require.NoError(t, w.backend.AddRecursive(dir, math.MaxInt).Err)
 	w.Start()
 	return w, dir
 }
@@ -421,17 +455,7 @@ func startTestWatcherNoCleanup(
 	t *testing.T, onChange func([]string), delay time.Duration,
 ) (*Watcher, string) {
 	t.Helper()
-	dir := t.TempDir()
-	w, err := NewWatcher(
-		delay,
-		func(batch WatchBatch) { onChange(batch.Paths) },
-		nil,
-	)
-	require.NoError(t, err, "NewWatcher")
-	_, _, err = w.WatchRecursive(dir)
-	require.NoError(t, err, "WatchRecursive")
-	w.Start()
-	return w, dir
+	return startTestWatcherWithIntervalsNoCleanup(t, onChange, delay, delay)
 }
 
 func waitForPath(t *testing.T, calls <-chan []string, path string) {
@@ -2538,15 +2562,9 @@ func TestWatcherHandlesRemoveAndRename(t *testing.T) {
 	require.NoError(t, os.WriteFile(renamePath, []byte("rename"), 0o644))
 
 	pathsCh := make(chan []string, 4)
-	w, err := NewWatcherWithInterval(
-		30*time.Millisecond,
-		30*time.Millisecond,
-		func(batch WatchBatch) { pathsCh <- batch.Paths },
-		nil,
-	)
-	require.NoError(t, err, "NewWatcherWithInterval")
-	_, _, err = w.WatchRecursive(dir)
-	require.NoError(t, err, "WatchRecursive")
+	w := newPathWatcher(t, 30*time.Millisecond, 30*time.Millisecond,
+		func(paths []string) { pathsCh <- paths }, nil)
+	require.NoError(t, w.backend.AddRecursive(dir, math.MaxInt).Err)
 	w.Start()
 	t.Cleanup(w.Stop)
 
@@ -2571,15 +2589,12 @@ func TestWatcherHandlesRemoveAndRename(t *testing.T) {
 func TestWatcherAutoWatchesNewDirs_RespectsExcludes(t *testing.T) {
 	t.Parallel()
 	pathsCh := make(chan []string, 10)
-	w, err := NewWatcher(20*time.Millisecond, func(batch WatchBatch) {
-		pathsCh <- batch.Paths
-	}, []string{".git"})
-	require.NoError(t, err, "NewWatcher")
+	w := newPathWatcher(t, 20*time.Millisecond, 20*time.Millisecond,
+		func(paths []string) { pathsCh <- paths }, []string{".git"})
 	t.Cleanup(func() { w.Stop() })
 
 	root := t.TempDir()
-	_, _, err = w.WatchRecursive(root)
-	require.NoError(t, err, "WatchRecursive")
+	require.NoError(t, w.backend.AddRecursive(root, math.MaxInt).Err)
 	w.Start()
 
 	gitDir := filepath.Join(root, ".git")
@@ -2608,14 +2623,12 @@ func TestWatcherAutoWatchesNewDirs_RespectsExcludes(t *testing.T) {
 func TestWatcherShallowRootDoesNotAutoWatchNewDirs(t *testing.T) {
 	t.Parallel()
 	pathsCh := make(chan []string, 10)
-	w, err := NewWatcher(20*time.Millisecond, func(batch WatchBatch) {
-		pathsCh <- batch.Paths
-	}, nil)
-	require.NoError(t, err, "NewWatcher")
+	w := newPathWatcher(t, 20*time.Millisecond, 20*time.Millisecond,
+		func(paths []string) { pathsCh <- paths }, nil)
 	t.Cleanup(func() { w.Stop() })
 
 	root := t.TempDir()
-	require.True(t, w.WatchShallow(root), "WatchShallow")
+	require.NoError(t, w.backend.AddShallow(root))
 	w.Start()
 
 	localDir := filepath.Join(root, "local_session")
@@ -2641,19 +2654,16 @@ func TestWatcherShallowRootDoesNotAutoWatchNewDirs(t *testing.T) {
 func TestWatcherShallowParentDoesNotShadowRecursiveChild(t *testing.T) {
 	t.Parallel()
 	pathsCh := make(chan []string, 10)
-	w, err := NewWatcher(20*time.Millisecond, func(batch WatchBatch) {
-		pathsCh <- batch.Paths
-	}, nil)
-	require.NoError(t, err, "NewWatcher")
+	w := newPathWatcher(t, 20*time.Millisecond, 20*time.Millisecond,
+		func(paths []string) { pathsCh <- paths }, nil)
 	t.Cleanup(func() { w.Stop() })
 
 	parent := t.TempDir()
 	child := filepath.Join(parent, "sessions")
 	require.NoError(t, os.Mkdir(child, 0o755), "Mkdir(child)")
 
-	require.True(t, w.WatchShallow(parent), "WatchShallow(parent)")
-	_, _, err = w.WatchRecursive(child)
-	require.NoError(t, err, "WatchRecursive(child)")
+	require.NoError(t, w.backend.AddShallow(parent), "AddShallow(parent)")
+	require.NoError(t, w.backend.AddRecursive(child, math.MaxInt).Err, "AddRecursive(child)")
 	w.Start()
 
 	// A sibling write directly under the shallow parent is still seen but its
@@ -2675,8 +2685,10 @@ func TestWatcherShallowParentDoesNotShadowRecursiveChild(t *testing.T) {
 
 func TestNewWatcher_NilOnChange(t *testing.T) {
 	t.Parallel()
-	_, err := NewWatcher(time.Second, nil, nil)
-	require.Error(t, err, "NewWatcher(nil) should return error")
+	_, err := newWatcherWithBackend(
+		time.Second, time.Second, nil, newFakeWatchBackend(),
+		DefaultMaxEntries, DefaultMaxPathBytes,
+	)
 	require.ErrorIs(t, err, os.ErrInvalid)
 
 	expectedMsg := "onChange callback is nil"

@@ -11,11 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
-	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 func TestUsageCLILeftOutNote(t *testing.T) {
@@ -298,7 +298,7 @@ func TestDaemonDailyUsageCountsPlanUsage(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, clitest.SessionsDBPath(dataDir))
 	srvURL := clitest.StartPlanUsageTestDaemon(t, dataDir, database)
 
-	got, err := fetchHTTPDailyUsage(t.Context(), daemonctl.Transport{URL: srvURL}, "", DailyUsageQuery{
+	got, err := fetchHTTPDailyUsage(t.Context(), servicehttp.Server{URL: srvURL}, DailyUsageQuery{
 		Filter:         usagedb.UsageFilter{From: "2026-09-10", To: "2026-09-10", Timezone: "UTC"},
 		NoDefaultRange: true,
 	})

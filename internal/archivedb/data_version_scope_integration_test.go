@@ -2865,7 +2865,7 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 			ctx := t.Context()
 			version := db.CurrentDataVersion()
 			// Seed cache keys at the previous agent version before the condition exists.
-			restoreScopes := coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {}})
+			restoreScopes := coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 2: {agent}, version - 1: {}, version: {}})
 			t.Cleanup(restoreScopes)
 			var roots, ids []string
 			var selected string
@@ -2912,13 +2912,13 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 			require.Equal(t, wantInitial, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 			restoreScopes()
-			t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {agent}, version: {agent}}))
+			t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 2: {agent}, version - 1: {}, version: {agent}}))
 			t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{version: "id IN (SELECT session_id FROM tool_calls WHERE skill_name IS NOT NULL)"}))
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				if _, err := tx.ExecContext(ctx, "UPDATE tool_calls SET skill_name = 'obsolete' WHERE session_id = ?", selected); err != nil {
 					return err
 				}
-				_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+				_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-2, version-2))
 				return err
 			}))
 			path := database.Path()
@@ -2928,6 +2928,7 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine = sync.NewEngine(ctx, database, cfg)
 			t.Cleanup(engine.Close)
+			engine.SetSoleArchiveWriter(true)
 			stats := engine.SyncAll(ctx, nil)
 			require.Zero(t, stats.Failed)
 			assert.Equal(t, 1, stats.Synced)
@@ -2944,19 +2945,23 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 }
 
 func TestTranscriptScopedUpgrade(t *testing.T) {
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(293))
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
-	restore := coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {}})
-	t.Cleanup(restore)
-	root := t.TempDir()
+	const from = 291
+	root := filepath.Join(t.TempDir(), "project#2")
 	var ids []string
 	for i := range 5 {
 		id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
 		message := "ordinary message"
 		if i < 2 {
-			message = "marker's message"
+			message = "CommandExecution"
 		}
-		path := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl")
+		name := "rollout-2026-09-01T10-00-00-" + id + ".jsonl"
+		if i == 2 {
+			name = "rollout-project#2-" + id + ".jsonl"
+		}
+		path := filepath.Join(root, name)
 		dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"),
 			testjsonl.CodexMsgJSON("user", message, "2026-09-01T10:00:01Z"),
@@ -2968,19 +2973,26 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Equal(t, 5, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
-	restore()
-	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {parser.AgentCodex}, version: {parser.AgentCodex}}))
-	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContains("marker's")}))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE messages SET content = 'obsolete' WHERE session_id IN (?, ?)", ids[0], ids[1]); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%[1]d; PRAGMA user_version=%[1]d", from))
 		return err
 	}))
 	path := database.Path()
 	require.NoError(t, database.Close())
 	database, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.Equal(t, from, database.GetSessionDataVersion(ctx, ids[2]))
+	engine = sync.NewEngine(ctx, database, cfg)
+	require.NoError(t, engine.SyncPathsContext(ctx, []string{database.GetSessionFilePath(ctx, ids[2])}))
+	engine.Close()
+	require.Equal(t, version, database.GetSessionDataVersion(ctx, ids[2]))
+	require.Equal(t, from, database.GetSessionDataVersion(ctx, ids[3]))
+	require.NoError(t, database.Close())
+	database, err = archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine = sync.NewEngine(ctx, database, cfg)
@@ -3208,9 +3220,8 @@ func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	// The plain session without token_usage_record is promoted without reparse;
-	// the compacted session with token_usage_record stays stale for reparse.
-	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainSessionID))
+	// Sync checks both transcripts after open.
+	assert.Equal(t, 208, reopened.GetSessionDataVersion(ctx, plainSessionID))
 	assert.Equal(t, 208, reopened.GetSessionDataVersion(ctx, compactedSessionID))
 
 	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
@@ -3412,7 +3423,7 @@ func TestPiUpgradeReparsesOnlyAffectedSessions(t *testing.T) {
 			reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, dbPath))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-			assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainID))
+			assert.Equal(t, tc.from, reopened.GetSessionDataVersion(ctx, plainID))
 			assert.Equal(t, tc.from, reopened.GetSessionDataVersion(ctx, tc.id))
 
 			reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
@@ -3511,13 +3522,13 @@ func TestAntigravityWholePromptUpgradeReparsesInPlace(t *testing.T) {
 			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 
-			// Version 289 kept only the first text item of each prompt.
+			// Version 293 kept only the first text item of each prompt.
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(ctx, `
 					UPDATE messages SET content='Rename', content_length=6 WHERE ordinal=0;
 					UPDATE messages SET content='First run', content_length=9 WHERE ordinal=2;
-					UPDATE sessions SET first_message='Rename', data_version=289;
-					PRAGMA user_version=289`)
+					UPDATE sessions SET first_message='Rename', data_version=293;
+					PRAGMA user_version=293`)
 				return err
 			}))
 			path := database.Path()
@@ -3740,7 +3751,7 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, "codex:"+id))
-	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, 282, database.GetSessionDataVersion(ctx, plain))
 	assert.Equal(t, 282, database.GetSessionDataVersion(ctx, session))
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)

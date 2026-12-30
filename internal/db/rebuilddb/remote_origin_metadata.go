@@ -367,6 +367,54 @@ func (store *Rebuild) GetRemoteSessionOriginSnapshotProject(
 	return project, true, nil
 }
 
+// RemoteSessionDirectory is a synced session's working directory on its
+// originating machine, with what the archive already knows about it.
+type RemoteSessionDirectory struct {
+	SessionID         string // without the host prefix
+	Cwd               string
+	Project           string // before mappings and assignments
+	GitBranch         string
+	RecordedGitRemote string
+}
+
+// ListRemoteSessionsWithoutCheckout returns host's synced sessions that have a
+// working directory but no verified checkout. A remote URL or repository path
+// recorded in the transcript does not verify one: the folder can still be a
+// linked worktree of a repository elsewhere.
+func (store *Rebuild) ListRemoteSessionsWithoutCheckout(
+	ctx context.Context, host string,
+) ([]RemoteSessionDirectory, error) {
+	rows, err := store.Reader().QueryContext(ctx, `
+		SELECT substr(s.id, length(?1) + 2), s.cwd,
+			COALESCE(NULLIF(snap.project, ''), s.project),
+			COALESCE(NULLIF(TRIM(s.git_branch), ''), TRIM(snap.git_branch), ''),
+			COALESCE(snap.recorded_git_remote, '')
+		FROM sessions s
+		LEFT JOIN session_project_identity_snapshots snap ON snap.session_id = s.id
+		WHERE s.machine = ?1
+		  AND substr(s.id, 1, length(?1) + 1) = ?1 || '~'
+		  AND s.deleted_at IS NULL
+		  AND TRIM(s.cwd) != ''
+		  AND COALESCE(snap.worktree_relationship, '') IN ('', 'unknown')`, host)
+	if err != nil {
+		return nil, fmt.Errorf("listing sessions without a checkout for %s: %w", host, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var sessions []RemoteSessionDirectory
+	for rows.Next() {
+		var session RemoteSessionDirectory
+		if err := rows.Scan(&session.SessionID, &session.Cwd, &session.Project,
+			&session.GitBranch, &session.RecordedGitRemote); err != nil {
+			return nil, fmt.Errorf("scanning session without a checkout for %s: %w", host, err)
+		}
+		sessions = append(sessions, session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating sessions without a checkout for %s: %w", host, err)
+	}
+	return sessions, nil
+}
+
 // ApplyRemoteOriginMetadata applies remote originating-machine session identity
 // snapshots to already-imported sessions for host and, when advanceCursor is
 // true, persists the remote cursor in the same transaction.
@@ -644,7 +692,12 @@ func applyOriginSessionTx(
 				normalized_remote = excluded.normalized_remote,
 				key_source = excluded.key_source,
 				key = excluded.key,
-				path_exact = CASE WHEN root_path != excluded.root_path OR repository_path != excluded.repository_path OR worktree_root_path != excluded.worktree_root_path OR machine != excluded.machine THEN 0 ELSE path_exact END`,
+				-- A folder that the transcript proved also proves the checkout around
+				-- it, but not another repository found there later.
+				path_exact = CASE WHEN machine != excluded.machine
+					OR NOT agentsview_stored_root_within(root_path, excluded.root_path)
+					OR repository_path NOT IN ('', root_path, excluded.repository_path)
+					THEN 0 ELSE path_exact END`,
 			obs.SessionID, obs.Project, obs.Machine, obs.RootPath,
 			obs.GitRemote, obs.GitRemoteName, recordedRemote, obs.RepositoryPath,
 			obs.WorktreeName, obs.WorktreeRootPath, obs.WorktreeRelationship,

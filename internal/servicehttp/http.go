@@ -128,7 +128,11 @@ type HTTPServerCapabilities struct {
 // with require_auth=true. browserURL selects the browser-facing address;
 // an empty value uses baseURL.
 func NewHTTPBackend(baseURL, token string, readOnly bool, browserURL string) service.SessionService {
-	b := newHTTPBackend(baseURL, token, readOnly, !readOnly)
+	return Server{URL: baseURL, Token: token}.Backend(readOnly, browserURL)
+}
+
+func (s Server) Backend(readOnly bool, browserURL string) service.SessionService {
+	b := s.newHTTPBackend(readOnly, !readOnly)
 	b.friction = true
 	if browserURL != "" {
 		b.browserURL = browserURL
@@ -141,9 +145,11 @@ func NewHTTPBackend(baseURL, token string, readOnly bool, browserURL string) ser
 func NewHTTPBackendForServer(
 	baseURL, token string, capabilities HTTPServerCapabilities,
 ) service.SessionService {
-	b := newHTTPBackend(
-		baseURL,
-		token,
+	return Server{URL: baseURL, Token: token}.BackendForServer(capabilities)
+}
+
+func (s Server) BackendForServer(capabilities HTTPServerCapabilities) service.SessionService {
+	b := s.newHTTPBackend(
 		capabilities.ReadOnly,
 		(!capabilities.ReadOnly || capabilities.NonRecordingRecall) &&
 			capabilities.APIVersion >= recallNonRecordingAPIVersion,
@@ -154,9 +160,8 @@ func NewHTTPBackendForServer(
 	return b
 }
 
-func newHTTPBackend(
-	baseURL, token string, readOnly, recallQueries bool,
-) *httpBackend {
+func (s Server) newHTTPBackend(readOnly, recallQueries bool) *httpBackend {
+	baseURL := s.URL
 	signed, browserURL := requestsign.SignsFromEnvironment(baseURL), baseURL
 	if signed {
 		browserURL = ""
@@ -164,12 +169,12 @@ func newHTTPBackend(
 	return &httpBackend{
 		baseURL:           strings.TrimSuffix(baseURL, "/"),
 		browserURL:        browserURL,
-		client:            &http.Client{Timeout: 30 * time.Second},
-		longRunningClient: &http.Client{Timeout: 0},
+		client:            s.Client(30 * time.Second),
+		longRunningClient: s.Client(0),
 		readOnly:          readOnly,
 		signed:            signed,
 		recallQueries:     recallQueries,
-		token:             token,
+		token:             s.Token,
 	}
 }
 
@@ -180,7 +185,14 @@ func (b *httpBackend) SupportsFileReferences() bool { return !b.signed && b.docb
 func ProbeHTTPServerCapabilities(
 	ctx context.Context, baseURL, token string,
 ) (HTTPServerCapabilities, error) {
-	b := newHTTPBackend(baseURL, token, false, false)
+	return Server{URL: baseURL, Token: token}.Probe(ctx)
+}
+
+func (s Server) Probe(ctx context.Context) (HTTPServerCapabilities, error) {
+	return s.newHTTPBackend(false, false).probe(ctx)
+}
+
+func (b *httpBackend) probe(ctx context.Context) (HTTPServerCapabilities, error) {
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return HTTPServerCapabilities{}, err
@@ -329,7 +341,7 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 
 // CheckCompactionSummaries probes once per request because the daemon can change.
 func (b *httpBackend) CheckCompactionSummaries(ctx context.Context) error {
-	capabilities, err := ProbeHTTPServerCapabilities(ctx, b.baseURL, b.token)
+	capabilities, err := b.probe(ctx)
 	if err != nil {
 		return err
 	}
@@ -343,7 +355,7 @@ func (b *httpBackend) CheckCompactionSummaries(ctx context.Context) error {
 func (b *httpBackend) requireAPIVersion(ctx context.Context, minVersion int, feature string) error {
 	version := b.apiVersion
 	if version == 0 {
-		capabilities, err := ProbeHTTPServerCapabilities(ctx, b.baseURL, b.token)
+		capabilities, err := b.probe(ctx)
 		if err != nil {
 			return err
 		}

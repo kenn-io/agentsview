@@ -299,6 +299,38 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 	require.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
 }
 
+func TestStartupSessionRefreshSkipsLockForCurrentTranscript(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "source")
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	const id = "startup-session"
+	path := filepath.Join(root, "project", id+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserJSON("first", "2026-01-01T00:00:00Z")+"\n"))
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	ingestion := newDaemonIngestionDeferred(ctx, cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+
+	// A forced sync would queue here even for an unchanged transcript.
+	require.NoError(t, engine.RunExclusive(func() error {
+		done := ingestion.sessionRefresh(id)
+		require.Eventually(t, func() bool {
+			select {
+			case <-done:
+				return true
+			default:
+				return engine.LiveSyncWaiting()
+			}
+		}, 10*time.Second, 10*time.Millisecond)
+		require.False(t, engine.LiveSyncWaiting())
+		return nil
+	}))
+}
+
 func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
@@ -1168,81 +1167,6 @@ func TestSessionExportWarmCacheParityAcrossPricingEras(t *testing.T) {
 	require.Len(t, resolutions, 2)
 	pricedModels := []string{resolutions[0].PricedModel, resolutions[1].PricedModel}
 	assert.ElementsMatch(t, []string{"moonshot/kimi-k2.6", "kimi-k3"}, pricedModels)
-}
-
-func TestSessionExportWorktreeIndexMatching(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := coretest.TestSessionExportDB(t)
-
-	now := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	for _, obs := range []export.ProjectIdentityObservation{
-		{
-			Project: "repo", Machine: "local",
-			RootPath: "/work/repo", WorktreeName: "main", WorktreeRootPath: "/work/repo",
-			GitRemote: "https://github.com/acme/repo.git", ObservedAt: now,
-		},
-		{
-			Project: "repo", Machine: "local",
-			RootPath: "/work/repo/wt/feature", WorktreeName: "feature", WorktreeRootPath: "/work/repo/wt/feature",
-			GitRemote: "https://github.com/acme/repo.git", ObservedAt: now,
-		},
-		// Duplicate root with lexicographically later git_remote must lose tie-break.
-		{
-			Project: "repo", Machine: "local",
-			RootPath: "/work/repo/wt/feature", WorktreeName: "feature-late", WorktreeRootPath: "/work/repo/wt/feature",
-			GitRemote: "https://github.com/zzz/repo.git", ObservedAt: now,
-		},
-		{
-			Project: "winrepo", Machine: "winbox",
-			RootPath: "C:/Work/Repo/WT/Feature", WorktreeName: "Feature-Main", WorktreeRootPath: "C:/Work/Repo/WT/Feature",
-			GitRemote: "https://github.com/acme/winrepo.git", ObservedAt: now,
-		},
-	} {
-		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-	}
-
-	idx, err := listSessionExportWorktreeIndex(ctx, d.Reader(), []string{"repo"})
-	require.NoError(t, err)
-	byRoot := idx["repo\x00local"]
-	require.NotEmpty(t, byRoot)
-
-	// Nested path picks longest matching worktree prefix and preserves tie-break.
-	wt, ok := sessionExportWorktreeForRow(SessionSummaryRow{Cwd: "/work/repo/wt/feature/internal/db"}, byRoot)
-	require.True(t, ok)
-	require.NotNil(t, wt.Name)
-	assert.Equal(t, "feature", *wt.Name)
-
-	// Sibling directory under repo picks outer repo worktree, never sibling prefix.
-	wt, ok = sessionExportWorktreeForRow(SessionSummaryRow{Cwd: "/work/repo/wt/feature-other/pkg"}, byRoot)
-	require.True(t, ok)
-	require.NotNil(t, wt.Name)
-	assert.Equal(t, "main", *wt.Name)
-
-	// Outside repo matches nothing.
-	_, ok = sessionExportWorktreeForRow(SessionSummaryRow{Cwd: "/work/repo-other"}, byRoot)
-	assert.False(t, ok)
-
-	// Windows folds drive-letter and directory case while preserving stored
-	// worktree metadata; POSIX platforms remain case-sensitive.
-	winIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.Reader(), []string{"winrepo"}, "windows")
-	require.NoError(t, err)
-	winByRoot := winIdx["winrepo\x00winbox"]
-	wt, ok = sessionExportWorktreeForRowForGOOS(
-		SessionSummaryRow{Cwd: "c:/work/repo/wt/feature/internal/db"}, winByRoot, "windows",
-	)
-	require.True(t, ok)
-	require.NotNil(t, wt.Name)
-	require.NotNil(t, wt.RootPath)
-	assert.Equal(t, "Feature-Main", *wt.Name)
-	assert.Equal(t, "C:/Work/Repo/WT/Feature", *wt.RootPath)
-
-	linuxIdx, err := listSessionExportWorktreeIndexForGOOS(ctx, d.Reader(), []string{"winrepo"}, "linux")
-	require.NoError(t, err)
-	_, ok = sessionExportWorktreeForRowForGOOS(
-		SessionSummaryRow{Cwd: "c:/work/repo/wt/feature/internal/db"}, linuxIdx["winrepo\x00winbox"], "linux",
-	)
-	assert.False(t, ok)
 }
 
 // A live daemon commits archive writes and then advances usage-cache-v24 while

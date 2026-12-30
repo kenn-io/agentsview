@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
@@ -104,6 +105,35 @@ func TestOpenCodeLaunchSkipsUnchangedSessions(t *testing.T) {
 	require.False(t, stats.Aborted)
 	assert.Zero(t, stats.Synced)
 	assert.Equal(t, 3, stats.Skipped)
+}
+
+func TestOpenCodeWatcherShowsReplyFromFailedTurn(t *testing.T) {
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	finished := time.Now().UnixMilli()
+	start := finished - 5
+	seedOpenCodeSQLiteTextSessions(t, oc, 1, start+10)
+	oc.AddSession(t, "probe", "proj", start, start+3)
+	oc.AddMessage(t, "prompt", "probe", "user", start)
+	oc.AddTextPart(t, "p1", "probe", "prompt", "question", start)
+	oc.AddMessage(t, "reply", "probe", "assistant", start+1)
+	require.Equal(t, 2, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	oc.AddTextPart(t, "p3", "probe", "reply", "partial reply", finished-1)
+	oc.MustExec(t, "finish failed reply",
+		`UPDATE message SET data = ?, time_updated = ? WHERE id = 'reply'`,
+		fmt.Sprintf(`{"role":"assistant","time":{"completed":%d},"error":{"name":"MessageAbortedError"}}`, finished), finished)
+
+	env.Engine.SyncAll(t.Context(), nil)
+	scans := opencode.OpenCodeContainerChildScans()
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
+	assertMessageContent(t, env.DB, "opencode:probe", "question", "partial reply")
+	assert.Equal(t, 1, env.Engine.LastSyncStats().Synced)
+
+	lookups := opencode.OpenCodeSessionChildLookups()
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
+	assert.Equal(t, lookups, opencode.OpenCodeSessionChildLookups())
+	assert.Equal(t, scans, opencode.OpenCodeContainerChildScans())
 }
 
 func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {

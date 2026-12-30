@@ -11,12 +11,6 @@ lanes when unavailable or on forced pushes), so frontend-only and docs-only
 merges skip unchanged Go and Windows shards without hiding an earlier failing or
 cancelled push.
 
-Windows lint checks only what the Linux lint job cannot: files that build on
-Windows but not on Linux, and the lint setup. A pull request runs it when
-`scripts/windows-lint-needed.py` finds such a change. Pushes to `main` that run
-the Go jobs always run it, which also catches a Windows-only file that a change
-elsewhere made unused.
-
 ## Merge queue checks
 
 Every PR runs the CI suite, except the
@@ -110,6 +104,13 @@ These profiles use Namespace's
 which disables workload access to Namespace features and APIs; GitHub fork
 approvals, token permissions, and secrets remain separate controls.
 
+Check out only the commits that a job reads. `fetch-depth: 0` downloads every
+branch and tag. Jobs that run the `cmd/agentsview` tests use `fetch-depth: 2`,
+because the API version test compares with `HEAD^1`. Other jobs keep the default
+of one commit. A new workflow that checks out the repository should also set
+`GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME`, as `ci.yml` does, so
+that a stalled download is retried.
+
 Use the local `go-cache-restore` and `go-cache-save` actions for Go caches and
 disable the built-in cache in `actions/setup-go`. Use `oven-sh/setup-bun` for
 Bun. Desktop jobs cache Rust dependencies through `Swatinem/rust-cache` with the
@@ -117,8 +118,9 @@ GitHub cache backend. Pull-request workflow callers set `cache-mode: read` so
 jobs can restore caches without saving copies. Cache owners opt in with
 `owner: true` to keep build entries used during the run and outputs referenced
 by fresh action records when refreshing a daily cache. Module caches stay on
-their existing restore and save paths, with all modules retained. Playwright
-jobs run browsers in Microsoft's public MCR image through a remote server.
+their existing restore and save paths, with all modules retained, except in the
+[lint cache](#lint-cache). Playwright jobs run browsers in Microsoft's public
+MCR image through a remote server.
 
 `desktop-artifacts.yml` builds the frontend once on Linux and packages those
 assets in its Windows, Linux, and Linux ARM64 desktop builds.
@@ -130,9 +132,9 @@ builds reuse compile results from test jobs and let local worktrees share one
 build cache. See the [README](../../README.md#shared-go-build-cache) for opting
 out and debugging.
 
-Windows Go test and lint jobs in `ci.yml` put caches and temp files under
-`RUNNER_TEMP`. Capture tests use a private system-drive temporary directory so
-ancestor permissions satisfy their checks.
+Windows Go test jobs in `ci.yml` put caches and temp files under `RUNNER_TEMP`.
+Capture tests use a private system-drive temporary directory so ancestor
+permissions satisfy their checks.
 
 ## Go and SQLite
 
@@ -186,6 +188,22 @@ version in `tools/go.mod`. That config must match the kit golangci plugin in
 `go -C tools get -tool go.kenn.io/kit/cmd/kennlint@<version>` and
 `go -C tools mod tidy`. Renovate skips `tools/go.mod` for this reason.
 
+## Windows lint
+
+The Linux `lint` job runs the linters twice: for Linux, and with
+`make lint-golangci-windows` for Windows, so `_windows.go` files need no Windows
+runner. Merge groups skip the Windows run.
+
+- The run needs a C compiler for Windows (`gcc-mingw-w64-x86-64-win32` on Debian
+  and Ubuntu). Without one, Go turns cgo off for the other system,
+  `go-sqlite3` then lacks names such as `sqlite3.Error`, and every package
+  above it fails to type check.
+- It is a complete second run instead of `custom-gcl platforms`. That command
+  passes one `CC` to every system, and it misses findings that differ only
+  because the standard library or a dependency does.
+- Linting macOS files that use cgo needs Apple's SDK, so the macOS jobs lint
+  those packages.
+
 ## NilAway
 
 `make nilaway` runs [NilAway](https://github.com/uber-go/nilaway), which finds
@@ -212,11 +230,26 @@ golangci-lint stores each package's NilAway facts and results in
 checkout, so sibling worktrees do not share stale results. With a warm cache, a
 run reanalyzes only the packages that changed and the packages that import them.
 
-The Linux `lint` CI job sets `GOLANGCI_LINT_CACHE` to the same `.golangci-cache`
-directory in its job environment and passes it to `go-cache-restore` as
-`extra-path`. Pushes to `main` save it with the Go caches and pull requests
-restore it. If the job and the cache action name different directories, every
-run starts cold.
+## Lint cache
+
+The Linux `lint` CI job saves one cache with its linter results, the
+`custom-gcl` binary, and the Go caches. Pushes to `main` save it at most once an
+hour, because every run lints again what changed since the last save. Pull
+requests only restore it.
+
+- The job sets `GOLANGCI_LINT_CACHE` to `.golangci-cache` and lists the same
+  directory in the `extra-path` of `go-cache-restore`. If they differ, every
+  run starts cold.
+- The key names the fastgcl version and the hash of `.custom-gcl.yml`, so a
+  restored binary always fits. The job runs `touch` on it, or `make` would
+  build it again.
+- The cache actions do not delete linter results. golangci-lint drops what no
+  run has used for five days. Deleting what one run did not read made the next
+  edit in `internal/db` take 17 instead of 5 seconds to lint.
+- `trim-modules` in `go-cache-save` drops module versions that neither `go.mod`
+  nor `tools/go.mod` selects, and all module zip files. Without it, the cache
+  grows with every dependency update. A tool that the job runs from another
+  `go.mod` is downloaded again on each run.
 
 ## Frontend
 

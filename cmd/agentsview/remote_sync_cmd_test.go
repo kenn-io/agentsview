@@ -29,7 +29,7 @@ func TestRemoteSyncProbePrintsVersionLine(t *testing.T) {
 	var probe sshremote.ProbeResult
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &probe))
 	assert.Equal(t, sshremote.ProbeResult{
-		Version: buildinfo.Version, ProtocolVersion: remotesync.ProtocolVersion,
+		Version: buildinfo.Version, ProtocolVersion: remotesync.ProtocolVersion, DirectoryIdentities: true,
 	}, probe)
 	assert.True(t, bytes.HasSuffix(stdout.Bytes(), []byte("\n")), "probe prints one line")
 	assert.Empty(t, stderr.String())

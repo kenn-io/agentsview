@@ -220,6 +220,9 @@ func dataVersionForWrite(pw PendingWrite) int {
 
 func (pw PendingWrite) requiresAtomicWrite(claudeSources []string) bool {
 	return claudeSources != nil || pw.Sess.CodexFork != nil || pw.OrdinalDrift ||
-		pw.Sess.Agent == parser.AgentClaude ||
+		// Publish Claude-format transcripts with the version that tells
+		// readers whether the stored output already counts each response once.
+		pw.Sess.Agent == parser.AgentClaude || pw.Sess.Agent == parser.AgentCowork ||
+		pw.Sess.Agent == parser.AgentQoder || pw.Sess.Agent == parser.AgentIcodemate ||
 		(pw.Sess.Agent == parser.AgentQwen && len(pw.UsageEvents) > 0)
 }

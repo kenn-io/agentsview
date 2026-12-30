@@ -7,5 +7,5 @@ import (
 )
 
 func TestProviderFuzzSeedsReachParser(t *testing.T) {
-	fuzztest.CheckSeeds(t, fuzzDirectAPI, fuzzOMO, fuzzOMP, fuzzPi, fuzzPrimeAgent, fuzzStepCode)
+	fuzztest.CheckSeeds(t, fuzzDirectAPI, fuzzOMO, fuzzOMP, fuzzPi, fuzzPiRoam, fuzzPrimeAgent, fuzzStepCode)
 }

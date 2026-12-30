@@ -85,9 +85,8 @@ memory counters, and `PRAGMA soft_heap_limit` or `hard_heap_limit` therefore do
 nothing in a process that imports it. Do not open SQLite from a package `init`;
 the setting must be applied before SQLite initializes.
 
-The startup worker snapshots freshness for digest-capable providers while it
-holds the archive write lock, before the daemon opens the archive; later passes
-query live state.
+A sole writer can snapshot freshness for digest-capable providers. The daemon
+queries live state during startup because watchers can write between files.
 
 A parser upgrade normally requires a full resync. A parser change that needs a
 full resync must build a fresh database, sync source files, copy orphaned
@@ -126,7 +125,8 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   current.
 - To reparse only some sessions, add a SQL condition over stored rows to
   `DataVersionSessionScopes`. Add a regression test proving sessions outside
-  the condition cannot change.
+  the condition cannot change. Reserve an empty data version before each
+  new transcript check so sync can distinguish unchecked sessions from retries.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
@@ -144,13 +144,22 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
 
-When a writable open applies a declared upgrade, one transaction stamps
-unaffected sessions with the new version. Provider-wide scopes delete their
-providers' skip and failure cache entries. A session condition deletes skip
+A writable open stamps sessions from unaffected agents and checks members of
+shared databases. Sync checks individual transcripts as it reaches them and
+stamps unaffected sessions without reparsing them. The version immediately
+below the current one marks failed writes for retry.
+
+Keep `scoped_upgrade_from` in `stats` after a full sync and across restarts.
+When a disabled provider returns, sync can still check its sessions without
+reparsing unaffected ones. A later data version replaces the starting point,
+so sync rereads sessions the earlier pass hadn't reached.
+
+Provider-wide scopes delete their providers' skip and failure cache entries.
+A session condition deletes skip
 entries for sources holding stale sessions and retries failed sources. Skipped
 files with no stored session remain skipped; use a provider-wide scope when a
 parser change can create a session from one. Rows already below the archive
-version are retry markers and also stay stale. Matching sessions whose sources
+version are retry markers and also stay stale. Unchecked sessions whose sources
 are gone keep their old parser version. Session conditions apply to local
 sources; attached archive targets and remote mirror imports continue to reparse
 affected providers in full.
@@ -161,7 +170,7 @@ notifies open views after each committed batch.
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before
-handing a scoped upgrade to a worker, the daemon finishes any pending
+reparsing affected sessions in place, the daemon finishes any pending
 visible-text backfill on an active conversation export index. A full,
 authoritative sync pass deletes the key, even when individual sources failed to
 parse. Incremental passes, aborted passes, and passes with provider failures or
@@ -170,8 +179,9 @@ while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
-separately as `writes_paused`. A failed pass can reopen the writer and clear
-`writes_paused` while `upgrade_pending` remains true. Writes that reach a closed
+separately as `writes_paused`. During a scoped startup upgrade, the daemon
+keeps the writer open for live changes. Manual sync and the daily audit can
+retry once the first attempt finishes. Writes that reach a closed
 writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
@@ -568,18 +578,18 @@ reports truncation, omitted fork branches are not tombstoned as source-missing.
 
 ### Emptied transcripts
 
-Keep archived messages when a transcript parses to no messages, even if the
-file grew. Count withdrawn messages as present. Factory and CodeBuddy allow
-empty replacements. Honor Grok summaries, Junie history edits, and Tau's
-selection of an empty branch.
-Honor explicit rollbacks in the Hermes and Augure Desktop databases.
+Keep archived messages when a transcript parses to no messages, even if the file
+grew. Count withdrawn messages as present. Factory and CodeBuddy allow empty
+replacements. Honor Grok summaries, Junie history edits, and Tau's selection of
+an empty branch. Honor explicit rollbacks in the Hermes and Augure Desktop
+databases.
 
 On refill, Claude and Codex can replace the saved transcript. Gemini, Pi, and
-OMP append only messages beyond the saved message count; new messages up to
-that count aren't shown by that append. A local Codex fork
-keeps its own messages after removing parent replay. If the fork header
-survives, saved messages can remain alongside new ones. A zero-byte file
-loses that header, so a refill can replace the saved messages.
+OMP append only messages beyond the saved message count; new messages up to that
+count aren't shown by that append. A local Codex fork keeps its own messages
+after removing parent replay. If the fork header survives, saved messages can
+remain alongside new ones. A zero-byte file loses that header, so a refill can
+replace the saved messages.
 
 ### Compacted sources
 
@@ -1792,8 +1802,8 @@ Substring, terms, and regex searches scan until then. Word search uses
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
-finishes. After a worker completes the reparse, the daemon builds the index
-between syncs. Workers leave an incomplete tool index for the daemon to build.
+finishes. The daemon then builds the index between syncs.
+Workers leave an incomplete tool index for the daemon to build.
 
 The build yields the writer between batches. A batch holds at most 1,024 rows, 1
 MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes
@@ -2248,21 +2258,38 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using the configured
-local GLM-OCR service. Data version 234 prevents older builds from modifying
-archives whose prompt-image text they cannot maintain. It caches normalized text
-by decoded image hash and processor identity, and tracks current occurrences in
-the same transaction as messages and tool results. The first enabled pass builds
-occurrences for existing archives. Extraction passes start requests for two
-minutes; each request stops after Docbank's timeout. Each image is read from a
-copy whose bytes match its hash, and its type is detected from those bytes.
-Failed requests and missing or corrupt copies retry with backoff; oversized
-images, verified bytes that are not PNG, JPEG, or WebP, and invalid input are
-terminal. A full archive rebuild preserves cache entries for retained images and
-rebuilds their occurrences. Removing the last occurrence removes its cached text
-during the next pass. Disabling image text and restarting removes cached text
-and mirror matches; re-enabling extracts it again. Usage-only archives do not
-store image text.
+and offloaded tool-result images and prompt screenshots using GLM-OCR. With
+`local = true`, Kennembed runs the model on the same machine; otherwise the
+daemon calls the configured vLLM service. Data version 234 prevents older builds
+from modifying archives whose prompt-image text they cannot maintain. The daemon
+caches normalized text by decoded image hash and processor identity, and tracks
+current occurrences in the same transaction as messages and tool results. The
+first enabled pass builds occurrences for existing archives. Extraction passes
+start requests for two minutes; each request stops after Docbank's timeout. Each
+image is read from a copy whose bytes match its hash, and its type is detected
+from those bytes.
+
+Failures are handled by cause:
+
+- If Kennembed can't be installed or started, or can't load the model, the pass
+  ends without counting an attempt against the image.
+- If Kennembed disconnects during a read, that image retries with backoff and
+  the pass ends.
+- Other failed requests and missing or corrupt copies retry with backoff.
+- Oversized images, unsupported formats, invalid input, and local answers cut
+  off before the end are terminal.
+
+When the local reader is unavailable, the daemon logs once per failing step
+(install, server lookup, model load, or lost connection) and once for a server
+that needs a restart, then again only after a read succeeds. When the reader
+changes, the previous reader's text stays until the new reader returns nonempty
+text for that image.
+
+A full archive rebuild preserves cache entries for retained images and rebuilds
+their occurrences. Removing the last occurrence removes its cached text during
+the next pass. Disabling image text and restarting removes cached text and
+mirror matches; re-enabling extracts it again. Usage-only archives do not store
+image text.
 
 Successful text is published to PostgreSQL and ClickHouse as session-owned
 `image_text` rows keyed by the message, tool call, or result event, image index,

@@ -113,7 +113,8 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	applySourceCwdResolution(
 		&s, pw.SourceCwdResolution, pw.SourceCwdStored, pw.SourceCwdStoredOK,
 	)
-	if !pw.sourceIdentityUnverified && w.hasOriginIdentities(s.Machine) {
+	// A label the transcript records now outranks one stored earlier.
+	if !pw.sourceIdentityUnverified && !pw.Sess.RecordedProject && w.hasOriginIdentities(s.Machine) {
 		if origProj, ok := w.originSessionProject(ctx, s.Machine, pw.Sess.ID, s.ID, s.FilePath); ok {
 			s.Project = origProj
 		}

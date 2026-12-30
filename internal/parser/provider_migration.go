@@ -45,6 +45,7 @@ var providerMigrationModes = map[AgentType]ProviderMigrationMode{
 	AgentPi:             ProviderMigrationProviderAuthoritative,
 	AgentOMO:            ProviderMigrationProviderAuthoritative,
 	AgentFx:             ProviderMigrationProviderAuthoritative,
+	AgentPiRoam:         ProviderMigrationProviderAuthoritative,
 	AgentTau:            ProviderMigrationProviderAuthoritative,
 	AgentPrimeAgent:     ProviderMigrationProviderAuthoritative,
 	AgentQwen:           ProviderMigrationProviderAuthoritative,
@@ -95,6 +96,9 @@ var providerMigrationModes = map[AgentType]ProviderMigrationMode{
 	AgentCodebuff:       ProviderMigrationProviderAuthoritative,
 	AgentCrush:          ProviderMigrationProviderAuthoritative,
 	AgentMuse:           ProviderMigrationProviderAuthoritative,
+	AgentAlma:           ProviderMigrationProviderAuthoritative,
+	AgentOctop:          ProviderMigrationProviderAuthoritative,
+	AgentRovo:           ProviderMigrationProviderAuthoritative,
 
 	AgentDeepSeekHarness: ProviderMigrationProviderAuthoritative,
 	AgentCodexCloud:      ProviderMigrationProviderAuthoritative,

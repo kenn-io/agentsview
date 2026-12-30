@@ -5352,6 +5352,11 @@ func toolSignalCall(signal string, calls []signals.ToolCallRow) (signals.ToolCal
 				return c, true
 			}
 		}
+		for _, c := range calls {
+			if c.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+				return c, true
+			}
+		}
 	case "tool_retries":
 		if runs := signals.RetryRuns(calls); len(runs) > 0 {
 			return at(runs[0].Last)

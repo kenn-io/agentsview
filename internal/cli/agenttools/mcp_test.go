@@ -143,6 +143,8 @@ func TestMCPExplicitTargetFlagWinsOverMemoryEnvironment(t *testing.T) {
 }
 
 func TestMCPMemoryEnvironmentRejectsTokenFileWithoutServer(t *testing.T) {
+	clitest.NewAgentDataDir(t)
+	clitest.ClearSavedRemoteEnv(t)
 	t.Setenv("AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE", "/tmp/token")
 	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags(nil))
@@ -152,6 +154,8 @@ func TestMCPMemoryEnvironmentRejectsTokenFileWithoutServer(t *testing.T) {
 }
 
 func TestMCPRejectsExplicitTokenFileWithoutServer(t *testing.T) {
+	clitest.NewAgentDataDir(t)
+	clitest.ClearSavedRemoteEnv(t)
 	cmd := NewMCPCommand()
 	require.NoError(t, cmd.ParseFlags([]string{"--server-token-file", "/tmp/token"}))
 	err := applyMemoryTargetEnv(cmd)
@@ -182,6 +186,7 @@ func TestRootCommand_RegistersMCP(t *testing.T) {
 
 func TestResolveMCPServicePGFlagUsesPGReadStore(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
+	clitest.WriteTestConfig(t, dataDir, "[remote]\nurl = 'https://hub.example'\ntoken_file = 'missing'\n")
 	remoteDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")
 	t.Setenv("AGENTSVIEW_PG_SCHEMA", "custom_schema")

@@ -1,7 +1,7 @@
 {
-  "version": 290,
+  "version": 291,
   "bump": true,
-  "digest": "c9a82e8493b30e24dba5b16477f6d5481a2ef9193ac386a40800f4a854c7dc68",
+  "digest": "36a5b164dc41c20dea043e81c88d3e37343cb82349ed0eb158a42afd863a8df2",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -14,7 +14,6 @@
       "brain/12345678-aaaa-bbbb-cccc-dddddddddddd/.system_generated/logs/transcript.jsonl": "9c6651bd8dbb731ea4e20f8b69013b319d9f5f88582abeb6dfdd663bdb570ed5",
       "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "43ba2cc393c720a99cf585a985ed3845b89bcbc67211ec961f22f16025005553",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "4a5643a7cef15c7aaaeefbbaad28bee68797cb78fe16cecd7d73b8dc03d698bf",
-      "conversations/bbbb2222-cccc-dddd-eeee-ffffffffffff.db": "2b8921ff17947f3f544912c6397f5b4354cdf16ee4c6dd2ea226401a9542fc4f",
       "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "3d70a6deeea74c7e1e12229b0cf2858fe5424ace79d77c0bd923f69b3b77b8f7",
       "conversations/dddd1111-2222-3333-4444-555555555555.db": "d323e01ddaad6a4a2c91a9ec03239045c43fb664146b3e18a28879b8b492c029",
       "conversations/ffffffff-0000-1111-2222-333333333333.db": "caebad29ee0f14fc4840edae254328037bbcde86c9fc46d91ac078345d65cb06"
@@ -58,6 +57,7 @@
       "project/queued_system_messages.jsonl": "0ee09b8e46e61d18a8a594b163e7c4179b976528dd4c842a8d481621656e16ca",
       "project/recorded_fork.jsonl": "3b22dcbc8f5e0fbb372210282979237693ff4a96b634a63076d93a645468df63",
       "project/recorded_fork_parent.jsonl": "a00a0ca9dd9762aa3ffbe44514183653c04805700783bedd1ac8a33b20095787",
+      "project/split_response.jsonl": "eb4be0d07d703f9327241240854fc07f45e825e433fd50161eb76be37c467a97",
       "project/stop_sequence.jsonl": "9a202011cc7fda683f614f9ef29eed14e1e2c8edb9d58d95d7a253883c4d79ee",
       "project/system_messages.jsonl": "bb77fe4045180a8971a3fff177bc77f1d2cda12bfc33bd2dc89d27b2af5abcb8",
       "project/tool_call_pending.jsonl": "f9724172fd0d32a577513f5a002a260f9ffc6f6102e0c9077fd04272ff5d110f",

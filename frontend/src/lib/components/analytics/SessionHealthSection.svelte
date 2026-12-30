@@ -3,10 +3,8 @@
   import { Card, overlayScrollbars, TableHeaderCell, TableSort } from "@kenn-io/kit-ui";
   import { analytics } from "../../stores/analytics.svelte.js";
   import { scoreToGrade } from "../../utils/grade.js";
-  import GradeDistribution
-    from "./GradeDistribution.svelte";
-  import OutcomeDistribution
-    from "./OutcomeDistribution.svelte";
+  import GradeDistribution from "./GradeDistribution.svelte";
+  import OutcomeDistribution from "./OutcomeDistribution.svelte";
   import HealthTrend from "./HealthTrend.svelte";
   import PanelStatus from "./PanelStatus.svelte";
   import { m } from "../../i18n/index.js";
@@ -14,18 +12,31 @@
   import type { DbSignalsAgentRow, DbSignalsProjectRow } from "../../api/generated/index.js";
 
   const healthColumns = {
-    sessions: { value: (row: DbSignalsAgentRow | DbSignalsProjectRow) => row.session_count, firstDirection: "desc" as const },
-    score: { value: (row: DbSignalsAgentRow | DbSignalsProjectRow) => row.avg_health_score, firstDirection: "desc" as const },
-    completed: { value: (row: DbSignalsAgentRow | DbSignalsProjectRow) => row.completed_rate, firstDirection: "desc" as const },
+    sessions: {
+      value: (row: DbSignalsAgentRow | DbSignalsProjectRow) => row.session_count,
+      firstDirection: "desc" as const,
+    },
+    score: {
+      value: (row: DbSignalsAgentRow | DbSignalsProjectRow) => row.avg_health_score,
+      firstDirection: "desc" as const,
+    },
+    completed: {
+      value: (row: DbSignalsAgentRow | DbSignalsProjectRow) => row.completed_rate,
+      firstDirection: "desc" as const,
+    },
   };
-  const agentSort = new TableSort<DbSignalsAgentRow>({ name: row => row.agent, ...healthColumns });
-  const projectSort = new TableSort<DbSignalsProjectRow>({ name: row => row.project, ...healthColumns });
+  const agentSort = new TableSort<DbSignalsAgentRow>({
+    name: (row) => row.agent,
+    ...healthColumns,
+  });
+  const projectSort = new TableSort<DbSignalsProjectRow>({
+    name: (row) => row.project,
+    ...healthColumns,
+  });
 
   const signals = $derived(analytics.signals);
   const visible = $derived(
-    signals != null &&
-    (signals.scored_sessions > 0 ||
-     signals.unscored_sessions > 0),
+    signals != null && (signals.scored_sessions > 0 || signals.unscored_sessions > 0),
   );
 
   function formatSessionCount(count: number): string {
@@ -65,9 +76,7 @@
       <Card level="default" padding="none" class="card">
         <span class="card-label">{m.analytics_session_health_avg_score()}</span>
         <span class="card-value">
-          {signals.avg_health_score != null
-            ? Math.round(signals.avg_health_score)
-            : "--"}
+          {signals.avg_health_score != null ? Math.round(signals.avg_health_score) : "--"}
         </span>
         {#if signals.avg_health_score != null}
           <span class="card-sub">
@@ -81,8 +90,7 @@
           {#if signals.scored_sessions > 0}
             {Math.round(
               ((signals.outcome_distribution?.completed ?? 0) /
-                (signals.scored_sessions +
-                  signals.unscored_sessions)) *
+                (signals.scored_sessions + signals.unscored_sessions)) *
                 100,
             )}%
           {:else}
@@ -99,8 +107,7 @@
           {#if signals.scored_sessions > 0}
             {Math.round(
               ((signals.outcome_distribution?.errored ?? 0) /
-                (signals.scored_sessions +
-                  signals.unscored_sessions)) *
+                (signals.scored_sessions + signals.unscored_sessions)) *
                 100,
             )}%
           {:else}
@@ -128,10 +135,11 @@
         <span class="card-label">{m.analytics_session_health_compactions()}</span>
         <span
           class="card-value"
-          style:color={signals.context_health
-            .sessions_with_mid_task_compaction > 0
-            ? "var(--accent-red)"
-            : "var(--accent-amber)"}
+          style:color={
+            signals.context_health.sessions_with_mid_task_compaction > 0
+              ? "var(--accent-red)"
+              : "var(--accent-amber)"
+          }
         >
           {formatCount(signals.context_health.sessions_with_compaction)}
         </span>
@@ -149,14 +157,10 @@
 
     <div class="chart-grid">
       <Card level="default" padding="none" class="chart-panel">
-        <GradeDistribution
-          distribution={signals.grade_distribution}
-        />
+        <GradeDistribution distribution={signals.grade_distribution} />
       </Card>
       <Card level="default" padding="none" class="chart-panel">
-        <OutcomeDistribution
-          distribution={signals.outcome_distribution}
-        />
+        <OutcomeDistribution distribution={signals.outcome_distribution} />
       </Card>
       <Card level="default" padding="none" class="chart-panel wide">
         <HealthTrend trend={signals.trend} />
@@ -166,30 +170,45 @@
           <div class="table-title">{m.analytics_by_agent()}</div>
           <div class="table-scroll" {@attach overlayScrollbars({ axis: "both" })}>
             <table>
-            <thead>
-              <tr>
-                <TableHeaderCell label={m.analytics_col_agent()} sort={agentSort} column="name" />
-                <TableHeaderCell label={m.analytics_col_sessions()} sort={agentSort} column="sessions" numeric />
-                <TableHeaderCell label={m.analytics_session_health_avg_score()} sort={agentSort} column="score" numeric />
-                <TableHeaderCell label={m.analytics_session_health_completed()} sort={agentSort} column="completed" numeric />
-              </tr>
-            </thead>
-            <tbody>
-              {#each agentSort.sort([...signals.by_agent].sort((a, b) => b.session_count - a.session_count)) as row}
+              <thead>
                 <tr>
-                  <td>{row.agent}</td>
-                  <td class="num">{formatCount(row.session_count)}</td>
-                  <td class="num">
-                    {row.avg_health_score != null
-                      ? Math.round(row.avg_health_score)
-                      : "--"}
-                  </td>
-                  <td class="num">
-                    {Math.round(row.completed_rate)}%
-                  </td>
+                  <TableHeaderCell label={m.analytics_col_agent()} sort={agentSort} column="name" />
+                  <TableHeaderCell
+                    label={m.analytics_col_sessions()}
+                    sort={agentSort}
+                    column="sessions"
+                    numeric
+                  />
+                  <TableHeaderCell
+                    label={m.analytics_session_health_avg_score()}
+                    sort={agentSort}
+                    column="score"
+                    numeric
+                  />
+                  <TableHeaderCell
+                    label={m.analytics_session_health_completed()}
+                    sort={agentSort}
+                    column="completed"
+                    numeric
+                  />
                 </tr>
-              {/each}
-            </tbody>
+              </thead>
+              <tbody>
+                {#each
+                  agentSort.sort(
+                    [...signals.by_agent].sort((a, b) => b.session_count - a.session_count),
+                  ) as row
+                }
+                  <tr>
+                    <td>{row.agent}</td>
+                    <td class="num">{formatCount(row.session_count)}</td>
+                    <td class="num">
+                      {row.avg_health_score != null ? Math.round(row.avg_health_score) : "--"}
+                    </td>
+                    <td class="num">{Math.round(row.completed_rate)}%</td>
+                  </tr>
+                {/each}
+              </tbody>
             </table>
           </div>
         </div>
@@ -199,30 +218,49 @@
           <div class="table-title">{m.analytics_by_project()}</div>
           <div class="table-scroll" {@attach overlayScrollbars({ axis: "both" })}>
             <table>
-            <thead>
-              <tr>
-                <TableHeaderCell label={m.analytics_col_project()} sort={projectSort} column="name" />
-                <TableHeaderCell label={m.analytics_col_sessions()} sort={projectSort} column="sessions" numeric />
-                <TableHeaderCell label={m.analytics_session_health_avg_score()} sort={projectSort} column="score" numeric />
-                <TableHeaderCell label={m.analytics_session_health_completed()} sort={projectSort} column="completed" numeric />
-              </tr>
-            </thead>
-            <tbody>
-              {#each projectSort.sort([...signals.by_project].sort((a, b) => b.session_count - a.session_count)) as row}
+              <thead>
                 <tr>
-                  <td>{row.project}</td>
-                  <td class="num">{formatCount(row.session_count)}</td>
-                  <td class="num">
-                    {row.avg_health_score != null
-                      ? Math.round(row.avg_health_score)
-                      : "--"}
-                  </td>
-                  <td class="num">
-                    {Math.round(row.completed_rate)}%
-                  </td>
+                  <TableHeaderCell
+                    label={m.analytics_col_project()}
+                    sort={projectSort}
+                    column="name"
+                  />
+                  <TableHeaderCell
+                    label={m.analytics_col_sessions()}
+                    sort={projectSort}
+                    column="sessions"
+                    numeric
+                  />
+                  <TableHeaderCell
+                    label={m.analytics_session_health_avg_score()}
+                    sort={projectSort}
+                    column="score"
+                    numeric
+                  />
+                  <TableHeaderCell
+                    label={m.analytics_session_health_completed()}
+                    sort={projectSort}
+                    column="completed"
+                    numeric
+                  />
                 </tr>
-              {/each}
-            </tbody>
+              </thead>
+              <tbody>
+                {#each
+                  projectSort.sort(
+                    [...signals.by_project].sort((a, b) => b.session_count - a.session_count),
+                  ) as row
+                }
+                  <tr>
+                    <td>{row.project}</td>
+                    <td class="num">{formatCount(row.session_count)}</td>
+                    <td class="num">
+                      {row.avg_health_score != null ? Math.round(row.avg_health_score) : "--"}
+                    </td>
+                    <td class="num">{Math.round(row.completed_rate)}%</td>
+                  </tr>
+                {/each}
+              </tbody>
             </table>
           </div>
         </div>

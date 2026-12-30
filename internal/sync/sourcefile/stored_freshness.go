@@ -263,12 +263,15 @@ func (fp *Processor) providerFingerprintHashMatchesDB(ctx context.Context,
 // invalidates every member's stat identity; the per-member hash covers the
 // member's full parse input (session row, messages, selected transcript), so
 // a matching stored hash bounds re-parse and rewrite work to the changed
-// members instead of the whole archive. Providers whose fingerprint stat is
-// per-source stay stat-gated: a stat mismatch there means real change.
+// members instead of the whole archive. Octop threads inherit octop.db's size
+// the same way, and their hash is the thread's change token. Providers whose
+// fingerprint stat is per-source stay stat-gated: a stat mismatch there means
+// real change.
 func providerFingerprintHashEstablishesFreshness(agent parser.AgentType) bool {
 	return agent == parser.AgentHermes ||
 		agent == parser.AgentAugureDesktop ||
-		agent == parser.AgentFreebuffDesktop
+		agent == parser.AgentFreebuffDesktop ||
+		agent == parser.AgentOctop
 }
 
 // shouldSkipByPath checks file size and mtime against what is
@@ -589,6 +592,18 @@ func (fp *Processor) ProviderFreshDigestSourceCurrentInDB(ctx context.Context,
 		}
 	}
 	return rowFound
+}
+
+// StatDigestCurrent checks the last confirmed source digest without reading
+// the force-parse settings of a concurrent sync.
+func (fp *Processor) StatDigestCurrent(ctx context.Context, agent parser.AgentType, path string) bool {
+	hash := fp.capturePendingProviderStatHash(ctx, agent, path)
+	if hash == nil || hash.Digest == 0 {
+		return false
+	}
+	stored, ok, err := fp.Writer.DB.GetProviderStatHash(ctx, agent, hash.TargetKey)
+	return err == nil && ok && stored == hash.Digest &&
+		fp.ProviderFreshDigestSourceCurrentInDB(ctx, agent, hash.TargetKey)
 }
 
 func (fp *Processor) providerSourceFreshBeforeFingerprint(

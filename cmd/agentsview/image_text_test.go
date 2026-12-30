@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/imagetext"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/glmocr"
@@ -118,4 +119,20 @@ func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 	require.Equal(t, policy.Fingerprint(), processor)
 	cancel()
 	<-trackerDone
+}
+
+func TestImageTextReaderSelection(t *testing.T) {
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	cfg := config.Config{ImageText: config.ImageTextConfig{Enabled: true}}
+	manager, err := setupDaemonImageText(cfg, d)
+	require.NoError(t, err)
+	require.IsType(t, &glmocr.Client{}, manager.Client)
+
+	cfg.ImageText.Local = true
+	manager, err = setupDaemonImageText(cfg, d)
+	require.NoError(t, err)
+	require.IsType(t, &imagetext.LocalReader{}, manager.Client)
+	require.Empty(t, manager.Processor)
 }

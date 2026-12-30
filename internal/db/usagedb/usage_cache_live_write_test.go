@@ -418,12 +418,14 @@ func TestUsageCoverageSkipsStalePricingSessionDiscovery(t *testing.T) {
 		return nil
 	}))
 	require.NoError(t, conn.Close())
-	database.advanceUsageCoverage(t.Context(), cache)
+	_, err = database.advanceUsageCoverage(t.Context(), cache, false)
+	require.NoError(t, err)
 	assert.Zero(t, sessionReads.Load(), "stale pricing should defer session discovery to the backfill")
 	finishActive()
 	var starts atomic.Int32
 	database.SetUsageCacheBackfillStarted(func() { starts.Add(1) })
-	database.advanceUsageCoverage(t.Context(), cache)
+	_, err = database.advanceUsageCoverage(t.Context(), cache, false)
+	require.NoError(t, err)
 	assert.Positive(t, starts.Load(), "stale pricing must start a backfill")
 	database.StopUsageCacheBackfill()
 }

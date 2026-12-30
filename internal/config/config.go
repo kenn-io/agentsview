@@ -1774,6 +1774,23 @@ func (l Loader) Default() (Config, error) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
 			}
 		}
+		// Alma's folder follows XDG_CONFIG_HOME on Linux and APPDATA on
+		// Windows, as Electron's does. On macOS this is already the default.
+		if def.Type == parser.AgentAlma {
+			if configDir, err := l.env.ConfigDir(); err == nil && filepath.IsAbs(configDir) {
+				standard := ".config/alma"
+				if runtime.GOOS == "windows" {
+					standard = "AppData/Roaming/alma"
+				}
+				if i := slices.Index(def.DefaultDirs, standard); i >= 0 && runtime.GOOS != "darwin" {
+					dirs[i] = filepath.Join(configDir, "alma")
+				}
+			}
+			// The server without a desktop app keeps its data here instead.
+			if dataHome := l.env.Get("XDG_DATA_HOME"); filepath.IsAbs(dataHome) {
+				dirs[slices.Index(def.DefaultDirs, ".local/share/alma")] = filepath.Join(dataHome, "alma")
+			}
+		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
 		// data directory following the upstream XDG conventions.
 		if def.Type == parser.AgentCrush && root == "" {
@@ -3056,6 +3073,12 @@ func (c *Config) writeConfigValue(key string, value any) error {
 
 // editConfig runs under the caller's config lock.
 func (c *Config) editConfig(change func(map[string]any) error) error {
+	return c.editConfigFile(false, change)
+}
+
+// A new inline secret must be private from the moment the file is replaced,
+// even if the previous config was readable by other users.
+func (c *Config) editConfigFile(private bool, change func(map[string]any) error) error {
 	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("reading config file: %w", err)
@@ -3064,7 +3087,12 @@ func (c *Config) editConfig(change func(map[string]any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := writeConfigFileAtomically(c.configPath(), edited); err != nil {
+	if private {
+		err = atomicfile.WriteFile(c.configPath(), edited, atomicfile.WithFollowLink(), atomicfile.WithPrivate())
+	} else if !bytes.Equal(data, edited) {
+		err = writeConfigFileAtomically(c.configPath(), edited)
+	}
+	if err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil

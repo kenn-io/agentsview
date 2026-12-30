@@ -329,7 +329,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			skipInitialSync = false
 		}
 	}
-	workerAfterListen := !hosted && !startupRebuild && !skipInitialSync && !cfg.NoSync && !archiveOnly
+	syncAfterListen := !hosted && !startupRebuild && !skipInitialSync && !cfg.NoSync && !archiveOnly
 
 	if !hosted {
 		if notice := noSyncRebuildNotice(cfg.NoSync, archiveOnly, database.NeedsResync()); notice != "" {
@@ -412,7 +412,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var engine *sync.Engine
 	var attachedSources *archivesource.Manager
 	var reloadIngestion server.IngestionReloader
-	var completeWorkerStartup func()
+	var completeStartupSync func()
 	var memoryRefresh *agenttools.MemoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
@@ -436,7 +436,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			NoTrailerScan:           cfg.NoTrailerScan,
 			Emitter:                 emitter,
 			DeferStartupMaintenance: deferStartupMaintenance(
-				skipInitialSync || startupRebuild, workerAfterListen,
+				skipInitialSync || startupRebuild, syncAfterListen,
 			),
 			OnStartupReconciled: func(stats sync.SyncStats, err error) {
 				onStartupReconciled(stats, err)
@@ -472,9 +472,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			ctx, database.CheckpointWALTruncateWithRetry, ingestion.OpenWatcherDispatch,
 		)
 		onStartupReconciled = func(stats sync.SyncStats, err error) {
-			if stats.Aborted || err != nil {
-				ingestion.SkipDeferredWatcherCatchup()
-			}
 			acknowledgeStartup(stats, err)
 			if err == nil && stats.ProcessingCompleteOrRetrying() && !database.NeedsResync() {
 				go idleTracker.Do(func() {
@@ -485,59 +482,22 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			}
 		}
 
-		if workerAfterListen {
-			// After the HTTP server is ready, run an incremental startup pass in
-			// process with watcher dispatch open. A pending scoped
-			// upgrade runs out of process instead, then closes the
-			// worker-to-watcher event gap with a bounded streaming
-			// reconciliation and opens watcher dispatch. If the worker cannot
-			// be spawned, fall back in process rather than blocking startup.
-			completeWorkerStartup = func() {
+		if syncAfterListen {
+			completeStartupSync = func() {
 				done, ok := idleTracker.BeginWork()
 				if !ok {
 					return
 				}
 				defer done()
-				pending, err := database.ScopedUpgradePending(ctx)
-				if err != nil {
-					log.Printf("checking scoped upgrade before startup sync: %v", err)
-				}
-				if err == nil && !pending {
-					ingestion.OpenWatcherDispatch()
-					if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
-						log.Printf("startup sync: %v", err)
-					}
+				ingestion.OpenWatcherDispatch()
+				if err := prepareScopedConversationExport(ctx, database); err != nil {
+					log.Printf("preparing conversation export for startup sync: %v", err)
+					engine.RecordStartupReconciled(sync.SyncStats{Aborted: true}, err)
 					return
 				}
-				result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
-				if workerNeverRan(err) {
-					_, _, err = engine.RunStartupSyncFallback(ctx, nil)
-					if err != nil && ctx.Err() == nil {
-						log.Printf("startup sync fallback: %v", err)
-					}
-					return
+				if _, _, err := engine.RunStartupSyncFallback(ctx, nil); err != nil && ctx.Err() == nil {
+					log.Printf("startup sync: %v", err)
 				}
-				workerStartupResult, _ := startupWorkerOutcome(result, err)
-				workerStats := statsFromWorkerResult(workerStartupResult)
-				if !queueWorkerRetries(ctx, engine, database, workerStartupResult, &workerStats, err, true) {
-					workerStats.Aborted = true
-				}
-				if err != nil {
-					log.Print(formatStartupWorkerIncompleteMessage(err, database.NeedsResync()))
-					if emitter != nil {
-						// A failed worker may have committed before losing its result.
-						emitter.Emit("sync")
-					}
-				}
-				completeWorkerStartupReconciliation(
-					ctx,
-					reconcileRootPaths(ingestion.Config()),
-					workerStats,
-					engine.RetainSubagentLinkRetry,
-					engine,
-					ingestion.QueueWatchRetry,
-					engine.RecordStartupReconciled,
-				)
 			}
 		}
 		if database.NeedsResync() && !startupRebuild {
@@ -932,9 +892,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if idleTracker != nil {
 		go idleTracker.Run(ctx)
 	}
-	workerStartupDone := make(chan struct{})
-	if completeWorkerStartup == nil {
-		close(workerStartupDone)
+	startupSyncDone := make(chan struct{})
+	if completeStartupSync == nil {
+		close(startupSyncDone)
 	}
 	if !hosted && !database.ReadOnly() {
 		startDaemonUsageCacheBackfill(ctx, database, idleTracker)
@@ -945,7 +905,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			select {
 			case <-ctx.Done():
 				return
-			case <-workerStartupDone:
+			case <-startupSyncDone:
 			}
 			for {
 				repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
@@ -970,7 +930,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			}
 		}()
 		defer func() { requestRestart(nil); <-maintenanceDone }()
-		prLinksDone := startDeferredArchiveTaskAfter(ctx, workerStartupDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
+		prLinksDone := startDeferredArchiveTaskAfter(ctx, startupSyncDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 		defer func() { requestRestart(nil); <-prLinksDone }()
 		if imageTextManager == nil {
 			imageTextClearDone := make(chan struct{})
@@ -1037,15 +997,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer extractSched.Stop()
 	}
 
-	// Run the deferred worker startup sync and gap reconciliation in the
-	// background now that the URL banner is out and every background service
-	// is started, joining it on shutdown.
-	if completeWorkerStartup != nil {
+	// Join the post-listen startup pass on shutdown.
+	if completeStartupSync != nil {
 		go func() {
-			defer close(workerStartupDone)
-			completeWorkerStartup()
+			defer close(startupSyncDone)
+			completeStartupSync()
 		}()
-		defer func() { requestRestart(nil); <-workerStartupDone }()
+		defer func() { requestRestart(nil); <-startupSyncDone }()
 	}
 
 	err = daemonctl.WaitForServerRuntime(ctx, srv, rt)
@@ -1281,71 +1239,10 @@ func runStartupSyncViaWorker(
 	return result, err
 }
 
-// formatStartupWorkerIncompleteMessage explains both that the daemon will not
-// re-run the archive-scale pass in process and what happens to partial work on
-// the next restart or sync.
-func formatStartupWorkerIncompleteMessage(syncErr error, fullRebuild bool) string {
-	if fullRebuild {
-		return fmt.Sprintf(
-			"ERROR: startup sync worker ran but did not complete: %v "+
-				"(not re-syncing in process; full archive rebuilds write to a "+
-				"temporary database and restart from scratch on the next retry or restart)",
-			syncErr,
-		)
-	}
-	return fmt.Sprintf(
-		"ERROR: startup sync worker ran but did not complete: %v "+
-			"(not re-syncing in process; already committed batches stay saved and "+
-			"are skipped on the next sync or restart, while remaining stale or "+
-			"changed sources are processed then)",
-		syncErr,
-	)
-}
-
-// startupWorkerOutcome decides how runServe proceeds after the startup worker.
-// It discriminates a spawn failure (the worker never ran) from a ran-and-failed
-// worker (a valid terminal result reporting incomplete discovery).
-//
-//   - err == nil: the worker completed; carry its result, done = true.
-//   - errors.Is(err, errWorkerSpawn): the worker never ran; done = false so the
-//     caller runs the in-process initial sync fallback.
-//   - any other err: the worker ran but did not complete; done = true with an
-//     aborted result (synthesized when the terminal record is unusable) so the
-//     caller surfaces the incomplete pass through gap reconciliation rather than
-//     re-running the archive-scale sync in process.
-func startupWorkerOutcome(result workerResult, err error) (workerResult, bool) {
-	switch {
-	case err == nil:
-		return result, true
-	case errors.Is(err, errWorkerSpawn):
-		return workerResult{}, false
-	case workerRetryableResult(result, err):
-		return result, true
-	default:
-		if result.Status == "" {
-			result.Status = "aborted"
-		}
-		result.DiscoveryComplete = false
-		if result.Stats == nil {
-			// The worker may have committed sessions before losing its result.
-			// Keep linking pending for recovery even when sources are unchanged.
-			result.Stats = new(statsFromWorkerResult(result))
-			result.Stats.LinksPending = true
-		}
-		return result, true
-	}
-}
-
-// deferStartupMaintenance reports whether archive-wide startup backfills must
-// wait for RecordStartupReconciled instead of starting immediately. Two paths
-// defer them: a daemon launched with the initial sync skipped (a foreground
-// client drives startup, released by its sync or the bounded fallback), and
-// the worker path, where the gap reconciliation runs only after the HTTP
-// server is up — maintenance released at construction would grab the sync
-// mutex first and stall that reconciliation, keeping watcher dispatch in
-// collecting mode. RecordStartupReconciled releases the gate in both cases.
-func deferStartupMaintenance(skipInitialSync, workerSyncDone bool) bool {
-	return skipInitialSync || workerSyncDone
+// Keep archive-wide maintenance from taking the sync lock before the
+// foreground client or the post-listen startup pass can run.
+func deferStartupMaintenance(skipInitialSync, syncAfterListen bool) bool {
+	return skipInitialSync || syncAfterListen
 }
 
 // statsFromWorkerResult maps a worker terminal result onto SyncStats. The
@@ -1381,8 +1278,7 @@ func statsFromWorkerResult(r workerResult) sync.SyncStats {
 	return stats
 }
 
-// reconcileRootPaths returns the scope for the startup gap reconciliation,
-// the archive audit, and the watcher's full recovery: every watch-root path
+// reconcileRootPaths returns the scope for the archive audit and the watcher's full recovery: every watch-root path
 // whose physical probe is currently present, plus present unwatched polling
 // dirs. Scopes gated by an unavailable
 // physical path are deferred, mirroring the watcher's polling-obligation
@@ -1548,6 +1444,15 @@ func newForegroundSyncRunner(
 	return func(
 		ctx context.Context, progress func(sync.Progress),
 	) (sync.SyncStats, error) {
+		if !engine.StartupAttemptFinished() {
+			pending, err := database.ScopedUpgradePending(ctx)
+			if err != nil {
+				return sync.SyncStats{}, err
+			}
+			if pending {
+				return sync.SyncStats{}, sync.ErrSyncInProgress
+			}
+		}
 		if !testing.Testing() {
 			onLine := func(l workerLine) {
 				if l.Progress != nil && progress != nil {
@@ -2604,37 +2509,6 @@ func accountRegisteredWatchRoots(
 
 type watchSyncer = sync.WatchBatchSyncer
 
-// gapReconciliationRetryBatch classifies a failed worker-to-watcher gap
-// reconciliation the same way the watcher callback path does: scoped retry
-// roots when the error carries them, otherwise an authoritative full sync.
-// The daemon queues the batch on the watcher before opening dispatch so the
-// affected roots re-reconcile with backoff.
-func gapReconciliationRetryBatch(gapErr error) filewatch.WatchBatch {
-	var paths, roots []string
-	if pathsSource, ok := errors.AsType[interface {
-		error
-		ReconciliationRetryPaths() []string
-	}](gapErr); ok {
-		paths = deduplicateStrings(pathsSource.ReconciliationRetryPaths())
-	}
-	if rootsSource, ok := errors.AsType[interface {
-		error
-		ReconciliationRetryRoots() []string
-	}](gapErr); ok {
-		roots = deduplicateStrings(rootsSource.ReconciliationRetryRoots())
-	}
-	if overflowSource, ok := errors.AsType[interface {
-		error
-		ReconciliationRetryOverflow() bool
-	}](gapErr); ok && overflowSource.ReconciliationRetryOverflow() {
-		return filewatch.WatchBatch{FullSync: true}
-	}
-	if len(paths) > 0 || len(roots) > 0 {
-		return filewatch.WatchBatch{Paths: paths, ReconcileRoots: roots}
-	}
-	return filewatch.WatchBatch{FullSync: true}
-}
-
 // syncWatchBatch applies one watcher batch to the engine. recoveryScope
 // supplies the probed availability snapshot used by a full recovery
 // (overflow or unscoped rename) and by directory-rename promotion, per
@@ -2662,22 +2536,6 @@ func syncWatchBatch(
 		}
 	}
 	return sync.ApplyWatchBatch(ctx, engine, batch, recovery)
-}
-
-func deduplicateStrings(values []string) []string {
-	if len(values) < 2 {
-		return values
-	}
-	seen := make(map[string]struct{}, len(values))
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		if _, exists := seen[value]; exists {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
 }
 
 type watchScope struct {
@@ -3239,6 +3097,9 @@ func runArchiveAudit(
 	pending, err := database.ScopedUpgradePending(ctx)
 	if err != nil {
 		return err
+	}
+	if pending && !engine.StartupAttemptFinished() {
+		return sync.ErrSyncInProgress
 	}
 	var pendingErr error
 	var auditResult workerResult

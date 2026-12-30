@@ -97,12 +97,29 @@ func kiroIDERawSessionIDSourceFiles(roots []string, rawID string) []string {
 	return candidates
 }
 
+// IDESessionEntry includes session transcripts, their workspace indexes and
+// the execution logs used to resolve tool results during remote sync.
+func IDESessionEntry(parts []string, dir bool) bool {
+	if dir {
+		return len(parts) == 1 || len(parts) == 2 &&
+			(parts[0] == "workspace-sessions" || parts[1] == kiroIDEExecSubdir)
+	}
+	if len(parts) == 3 && (parts[0] == "workspace-sessions" && parts[2] == "sessions.json" ||
+		parts[1] == kiroIDEExecSubdir && strings.HasSuffix(parts[2], ".json")) {
+		return true
+	}
+	return isKiroIDESourceEntry(parts)
+}
+
 func isKiroIDESourcePath(root, path string) bool {
 	rel, ok := parser.RelUnder(filepath.Clean(root), filepath.Clean(path))
 	if !ok {
 		return false
 	}
-	parts := strings.Split(rel, string(filepath.Separator))
+	return isKiroIDESourceEntry(strings.Split(rel, string(filepath.Separator)))
+}
+
+func isKiroIDESourceEntry(parts []string) bool {
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." {
 			return false

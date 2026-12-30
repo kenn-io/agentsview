@@ -440,6 +440,10 @@ func (p *PreparedRemoteSyncs) Commit() error {
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
 		}
 		source.committed = true
+		if source.resolveAfterRebuild != nil {
+			source.resolveAfterRebuild()
+			source.resolveAfterRebuild = nil
+		}
 	}
 	return nil
 }
@@ -466,6 +470,7 @@ type PreparedRemote struct {
 	commitReady               bool
 	committed                 bool
 	recordRebuildOutcome      func(error)
+	resolveAfterRebuild       func()
 	originMetadata            *OriginMetadataResponse
 	originMetadataCursor      rebuilddb.RemoteOriginMetadataCursor
 	originTargetDirs          string
@@ -833,6 +838,11 @@ func (p *PreparedRemote) RebuildContributor(
 			p.recordRebuildOutcome(outcome)
 		}
 		p.commitReady = err == nil && stats.ProcessingComplete()
+		// Copying historical metadata follows the import, so the lookup waits
+		// until the rebuilt archive is active.
+		if p.commitReady {
+			p.resolveAfterRebuild = func() { p.applyDirectoryIdentities(ctx) }
+		}
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats
 			pendingStats.SessionsSynced = stats.Synced
@@ -1450,7 +1460,7 @@ func (p *PreparedRemote) applyActiveOriginMetadata(
 	if err != nil {
 		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, err)
 	}
-	if updated > 0 {
+	if p.applyDirectoryIdentities(ctx) || updated > 0 {
 		stats.ArchiveChanged = true
 	}
 }

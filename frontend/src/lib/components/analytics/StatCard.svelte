@@ -59,7 +59,18 @@
   {/if}
   {#if note && !error}
     <span class="card-note">
-      {#if note.prefix}{note.prefix}{" "}<span class="card-note-tail">· <button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button></span>{:else}<button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>{note.action}</button>{/if}
+      {#if note.prefix}
+        {note.prefix}{" "}<span class="card-note-tail">
+          ·
+          <button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>
+            {note.action}
+          </button>
+        </span>
+      {:else}
+        <button type="button" class="card-note-action" title={note.title} onclick={note.onAction}>
+          {note.action}
+        </button>
+      {/if}
     </span>
   {/if}
 </Card>

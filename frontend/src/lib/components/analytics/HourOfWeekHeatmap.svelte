@@ -5,11 +5,7 @@
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { m } from "../../i18n/index.js";
-  import {
-    heatmapLevel,
-    heatmapLevelColor,
-    quartileThresholds,
-  } from "./heatmapRamp.js";
+  import { heatmapLevel, heatmapLevelColor, quartileThresholds } from "./heatmapRamp.js";
 
   const CELL_GAP = 2;
   const CELL_HEIGHT = 17;
@@ -108,18 +104,11 @@
 
   let availableWidth = $state(0);
   const chartWidth = $derived(availableWidth || FALLBACK_WIDTH);
-  const cellStep = $derived(
-    Math.max((chartWidth - ROW_LABEL_WIDTH - 4) / 24, 1),
-  );
+  const cellStep = $derived(Math.max((chartWidth - ROW_LABEL_WIDTH - 4) / 24, 1));
   const cellWidth = $derived(Math.max(cellStep - CELL_GAP, 1));
   const svgHeight = COL_LABEL_HEIGHT + 7 * ROW_STEP + 4;
 
-  function showCellTooltip(
-    target: EventTarget | null,
-    day: string,
-    hour: number,
-    value: number,
-  ) {
+  function showCellTooltip(target: EventTarget | null, day: string, hour: number, value: number) {
     if (!(target instanceof Element)) return;
     const rect = target.getBoundingClientRect();
     tooltip = {
@@ -174,12 +163,7 @@
       ?.focus();
   }
 
-  function handleCellKeydown(
-    event: KeyboardEvent,
-    rowIdx: number,
-    dow: number,
-    hour: number,
-  ) {
+  function handleCellKeydown(event: KeyboardEvent, rowIdx: number, dow: number, hour: number) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       handleCellClick(dow, hour);
@@ -214,7 +198,6 @@
     if (sd !== null) return dow !== sd;
     return hour !== sh;
   }
-
 </script>
 
 <div class="how-container">
@@ -252,11 +235,7 @@
       />
     </div>
     <div class="how-chart" bind:this={chartEl} bind:clientWidth={availableWidth}>
-      <Chart
-        width={chartWidth}
-        height={svgHeight}
-        padding={0}
-      >
+      <Chart width={chartWidth} height={svgHeight} padding={0}>
         <Layer class="how-svg">
           {#each [0, 3, 6, 9, 12, 15, 18, 21] as hour}
             <Text
@@ -300,10 +279,12 @@
                     data-how-row={rowIdx}
                     data-how-hour={cell.hour}
                     aria-label={cellLabel(row.day, cell.hour, cell.value)}
-                    aria-selected={analytics.selectedDow === row.dayIdx &&
-                      analytics.selectedHour === cell.hour}
+                    aria-selected={
+                      analytics.selectedDow === row.dayIdx && analytics.selectedHour === cell.hour
+                    }
                     onmouseenter={(event) =>
-                      showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value)}
+                      showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value)
+                    }
                     onmouseleave={handleCellLeave}
                     onfocus={(event) => {
                       activeRow = rowIdx;
@@ -312,8 +293,7 @@
                     }}
                     onblur={handleCellLeave}
                     onclick={() => handleCellClick(row.dayIdx, cell.hour)}
-                    onkeydown={(event) =>
-                      handleCellKeydown(event, rowIdx, row.dayIdx, cell.hour)}
+                    onkeydown={(event) => handleCellKeydown(event, rowIdx, row.dayIdx, cell.hour)}
                   />
                 {/each}
               </g>
@@ -324,10 +304,7 @@
     </div>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}

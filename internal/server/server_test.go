@@ -4057,6 +4057,77 @@ func TestGetSettings_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
 	assert.True(t, resp.GithubConfigured)
 }
 
+func TestGetSettings_KeepsGitHubCLIAnswerBetweenRequests(t *testing.T) {
+	useGitHubCLIAuthTokenStub(t)
+	te := setup(t)
+	configured := func() bool {
+		w := te.get(t, "/api/v1/settings")
+		assertStatus(t, w, http.StatusOK)
+		return decode[settingsConfigResponse](t, w).GithubConfigured
+	}
+	require.True(t, configured())
+
+	// Without gh on the PATH, only a kept answer can still be true.
+	t.Setenv("PATH", t.TempDir())
+	assert.True(t, configured())
+
+	// The publish dialog asks this route, which must see the change at once.
+	w := te.get(t, "/api/v1/config/github")
+	assertStatus(t, w, http.StatusOK)
+	assert.JSONEq(t, `{"configured":false}`, w.Body.String())
+}
+
+var proxyHeaders = []struct{ name, value string }{
+	{"Via", "1.1 proxy.example"},
+	{"X-Forwarded-Host", "agents.example.com"},
+	{"X-Forwarded-Proto", "https"},
+	{"X-Forwarded-Port", "443"},
+	{"X-Forwarded-For", "192.0.2.10"},
+	{"X-Forwarded-Prefix", ""},
+	{"Forwarded", "for=192.0.2.10"},
+	{"X-Real-IP", "192.0.2.10"},
+	{"CF-Connecting-IP", "192.0.2.10"},
+	{"CF-Connecting-IPv6", "2001:db8::1"},
+	{"True-Client-IP", "192.0.2.10"},
+	{"Tailscale-User-Login", "user-a"},
+	{"Tailscale-User-Name", "User A"},
+}
+
+func TestAuthSettingsRequireDirectLoopback(t *testing.T) {
+	t.Parallel()
+	const token = "fixture-token"
+	te := setup(t, func(c *config.Config) {
+		c.RequireAuth = true
+		c.AuthToken = token
+		c.GithubToken = "saved-token"
+	})
+	const path = "/api/v1/settings"
+	for _, header := range proxyHeaders {
+		proxy := withHeader(header.name, header.value)
+		w := te.wrappedRequest(http.MethodGet, path, withBearer(token), proxy)
+		require.Equal(t, http.StatusOK, w.Code, "%s: %s", header.name, w.Body)
+		assert.NotContains(t, decode[map[string]any](t, w), "auth_token", header.name)
+
+		for _, body := range []string{`{"auth_token":"replacement"}`, `{"require_auth":false}`} {
+			w := te.requestJSON(t, http.MethodPut, path, body, withBearer(token), proxy)
+			require.Equal(t, http.StatusForbidden, w.Code, "%s %s: %s", header.name, body, w.Body)
+			assert.NotContains(t, w.Body.String(), token, header.name)
+		}
+	}
+
+	w := te.wrappedRequest(http.MethodGet, path, withBearer(token))
+	assertStatus(t, w, http.StatusOK)
+	settings := decode[map[string]any](t, w)
+	assert.Equal(t, token, settings["auth_token"])
+	assert.Equal(t, true, settings["require_auth"])
+
+	w = te.requestJSON(t, http.MethodPut, path, `{"auth_token":"replacement","require_auth":false}`, withBearer(token))
+	assertStatus(t, w, http.StatusOK)
+	settings = decode[map[string]any](t, w)
+	assert.Equal(t, "replacement", settings["auth_token"])
+	assert.Equal(t, false, settings["require_auth"])
+}
+
 func TestSettingsChartPaletteRoundTrip(t *testing.T) {
 	t.Parallel()
 	te := setup(t)

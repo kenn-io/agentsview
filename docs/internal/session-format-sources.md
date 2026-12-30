@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-27
+last_edited: 2026-12-29
 ---
 
 # Session Format Source Inventory
@@ -1016,6 +1016,15 @@ fixtures retain this field; missing identities remain source-local.
   synthetic fixtures; no local rollout with either record was found. TraeX,
   Augure Code, and Open Interpreter share the parser. Data version 249
   reparses their sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
+
+- **Command exits (checked 2026-12-29):** Local Codex rollouts record a
+  `CommandExecution` item in an `event_msg` of type `item_completed`. Its
+  `id`, `command` array and numeric `exit_code` describe one command. A
+  command inside an `exec` script has its own ID and can fail even when the
+  script succeeds. AgentsView counts each nonzero exit once per ID and
+  preserves the output of a matching direct call. The synthetic rollouts in
+  `data-version-corpus/codex/2026/12/28` cover both cases. Data version 292
+  reparses affected Codex-format sessions.
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
   `FileChange` items with an ID, status, and a path-keyed change map; legacy
@@ -3542,16 +3551,15 @@ not persist the approval instant.
 
 V2 change detection includes projection timestamps, row counts, and ordered
 `id/seq/time_updated` identities. Earlier previews add these to the v1 composite
-described below; current beta databases combine them with the session
-timestamp and project folder. Per-session queries use the producer's
-`session_id` indexes. Watermark-only discovery reads only session rows.
-Child edits and folder changes that leave the session timestamp unchanged
-wait for the complete check described below.
-`cmd/perfsim` accepts `--source-format opencode-v2` to exercise projection
-inserts, finalization, child-only updates, archive parsing, and usage queries.
-This simulator models the persisted projector output; it does not implement
-OpenCode's event engine. Data version 104 makes existing imports and skipped
-sources eligible for parsing again without requiring a producer write.
+described below; current beta databases combine them with the session timestamp
+and project folder. Per-session queries use the producer's `session_id` indexes.
+Watermark-only discovery reads only session rows. Child edits and folder changes
+that leave the session timestamp unchanged wait for the complete check described
+below. `cmd/perfsim` accepts `--source-format opencode-v2` to exercise
+projection inserts, finalization, child-only updates, archive parsing, and usage
+queries. This simulator models the persisted projector output; it does not
+implement OpenCode's event engine. Data version 104 makes existing imports and
+skipped sources eligible for parsing again without requiring a producer write.
 
 **Performance fixture check (2026-09-04):** Rechecked the pinned commit's
 [session tables](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/core/src/session/sql.ts),
@@ -3690,8 +3698,8 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   physical `opencode.db`, so the container's own size and mtime move whenever
   any single session is written and cannot discriminate between sessions.
   Agentsview instead builds a per-session composite from
-  `session.time_updated`, `MAX(message.time_updated)`,
-  and `MAX(part.time_updated)` (`openCodeCompositeMtimeExpr`), and omits the
+  `session.time_updated`, `MAX(message.time_updated)`, and
+  `MAX(part.time_updated)` (`openCodeCompositeMtimeExpr`), and omits the
   container size from the per-session fingerprint. Verified 2026-07-27 against
   an isolated clone of a production container (13.5 GB, 5,981 sessions, 104k
   messages, 508k parts): 432,779 of 508,400 parts (86%) carry
@@ -3702,24 +3710,23 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   on launch, even when the folder stays the same. AgentsView hashes
   `project.worktree` in each session's digest instead. If only the folder
   changes, sessions can keep the old project name until the daily audit.
-  Restarting the daemon or syncing manually picks up the change if at
-  least five minutes have passed since the last complete check. OpenCode
-  has no 15-minute reconciliation pass. The child scans cost ~0.6s warm on
-  that container because `part.data` lives in SQLite overflow pages, so
-  scanning `(session_id, time_updated)` does not read
-  transcript bytes. A deletion can leave the
-  maximum unchanged, so the digest also includes child counts and ordered
-  pairs of IDs and update times. Freshness requires a matching digest
-  (`FingerprintHashRequiredForFreshness`). An in-place edit that preserves
-  the row ID and update time can go undetected. Containers without the
-  child `time_updated` columns (older OpenCode, Kilo, MiMoCode, ICodeMate)
-  fall back to the session-only mtime plus the container size and emit an
-  empty digest, preserving prior behavior. Watcher events do not pay the child
-  scan at all: changed-path classification lists sessions through a bounded
+  Restarting the daemon or syncing manually picks up the change if at least
+  five minutes have passed since the last complete check. OpenCode has no
+  15-minute reconciliation pass. The child scans cost ~0.6s warm on that
+  container because `part.data` lives in SQLite overflow pages, so scanning
+  `(session_id, time_updated)` does not read transcript bytes. A deletion can
+  leave the maximum unchanged, so the digest also includes child counts and
+  ordered pairs of IDs and update times. Freshness requires a matching digest
+  (`FingerprintHashRequiredForFreshness`). An in-place edit that preserves the
+  row ID and update time can go undetected. Containers without the child
+  `time_updated` columns (older OpenCode, Kilo, MiMoCode, ICodeMate) fall back
+  to the session-only mtime plus the container size and emit an empty digest,
+  preserving prior behavior. Watcher events do not pay the container-wide
+  child scan: changed-path classification lists sessions through a bounded
   session-row watermark (`session.time_updated`,
-  `ForEachOpenCodeSessionWatermarkMeta`, ordered by session id), compares it
-  per session and like-for-like against the stored session metadata
-  watermark recovered from the persisted child digest
+  `forEachOpenCodeSessionWatermarkMeta`, ordered by session id), compares it
+  per session and like-for-like against the stored session metadata watermark
+  recovered from the persisted child digest
   (`OpenCodeChildDigestMetadataWatermarkNS`; rows without a parseable digest
   fall back to the stored composite), merged in ascending virtual-path order
   against a paged stored-freshness cursor
@@ -3734,10 +3741,22 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   the per-file gates. The comparison must be like-for-like: the stored
   composite can be dominated by a newer child timestamp, and comparing the
   session-row watermark against it would hide a metadata update (title,
-  directory) whose stamp lands below that child maximum. A
-  session row that advances past its own stored metadata watermark
-  is always a candidate, wherever other sessions' watermarks or its own child
-  timestamps sit.
+  directory) whose stamp lands below that child maximum. A session row that
+  advances past its own stored metadata watermark is always a candidate,
+  wherever other sessions' watermarks or its own child timestamps sit.
+
+    When a turn fails or is interrupted, OpenCode
+    [saves the reply last](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/processor.ts#L609-L610)
+    with `time.completed` set, and can leave `session.time_updated` alone. The
+    watcher listing therefore also reads `message.time_updated` from the newest
+    message with `time.completed` in each v1 session whose
+    `session.time_updated` is in the last 24 hours, and keeps the session when
+    that time is above the stored composite. The read needs composite support
+    and a `message` index starting with `(session_id, time_created)`. A turn
+    that finishes more than 24 hours after the session row's last update waits
+    for a complete check or the session's next prompt. So does a reply saved in
+    the same millisecond as the newest archived time. Other child-only edits
+    still wait as described below.
 
     Workers restore prior SQLite state and the original verification time from
     durable sync metadata. Native identity and counter rollback checks reject
@@ -3762,16 +3781,17 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
     (`sqliteContainerPassCaptureValid`) — a container that changes between
     listing and the recapture check resolves full per-session digests instead,
     so a concurrent child-only write cannot hide beneath an unchanged metadata
-    watermark. A complete check bypasses the container skip and compares
-    every session's digest, catching child edits and folder changes that
-    left the session row untouched.
-    Platforms without stable file identity always use full verification.
-    Actively watched sessions also poll the per-session composite for edits.
-    Per-event work is bounded by the changed batch plus one O(session-count)
-    scan of small fixed-width rows (the session table and the paged
-    stored-member reads); that floor is irreducible without a watermark index,
-    which OpenCode's schema does not have and which is not agentsview's to add —
-    but only the changed batch and one stored page are ever held in memory.
+    watermark. A complete check bypasses the container skip and compares every
+    session's digest, catching child edits and folder changes that left the
+    session row untouched. Platforms without stable file identity always use full
+    verification. Actively watched sessions also poll the per-session composite
+    for edits. Per-event work is bounded by the changed batch plus one
+    O(session-count) scan of the session table and the paged stored-member
+    reads, and an indexed walk back to the newest finished reply in each v1
+    session updated in the last 24 hours, which reads every message when none
+    has finished. The scan is irreducible without a watermark index, which
+    OpenCode's schema does not have and which is not agentsview's to add — but
+    only the changed batch and one stored page are ever held in memory.
 
 - **Archive message identity:** Reverified 2026-09-05 against `message-v2.ts` at
   the pinned revision: hydrated messages expose the persisted message row ID
@@ -4206,6 +4226,46 @@ schemas keep their existing ordering behavior.
   archive policies, not producer guarantees of globally unique IDs. Reverified
   2026-10-10 with synthetic S3 fixtures: separately imported roots retain
   their saved IDs and stars through same-root format and layout changes.
+
+## Alma (`alma`)
+
+- **Format:** One SQLite database, `chat_threads.db`, directly in Alma's data
+  folder. `chat_threads` has one row per thread, and `chat_messages` holds
+  each message as an AI SDK `UIMessage` in JSON. `metadata.activePath` on the
+  thread names the selected branch. A subagent run is one assistant row whose
+  metadata has `subagentTaskId` and whose `parent_tool_call_id` names the
+  `Task` call. A compaction is an assistant row with `isCompactionIndicator`
+  and, when the summary succeeded, `compactionSummary`.
+- **Evidence:** `source`.
+- **Upstream:** Clone `https://github.com/yetone/alma.git` at revision
+  `007150e3e8e2582ac43768856fd96dfdd469d896`, checked 2026-12-29.
+  [`database-sqlite.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/database-sqlite.ts)
+  creates and migrates the tables, and
+  [`database-schema.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/database-schema.ts)
+  types the metadata.
+  [`server.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/server.ts)
+  writes messages, subagent runs, and compactions.
+  [`recoveryMessage.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/shared/lib/recoveryMessage.ts)
+  defines the prompts Alma injects after a restart, and
+  [`electron-shim.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/headless/electron-shim.ts)
+  reads `ALMA_DATA_DIR` and otherwise puts the server's data in `alma/`
+  inside `XDG_DATA_HOME` or `~/.local/share`. Turns run on the published
+  server image, version 0.4.3196, matched this source on 2026-12-29.
+- **Usage and cost:** `usage_records` has one row per message, summed over the
+  model calls of that turn. `aux_usage_records` holds spend without a message
+  row of its own, such as subagents, titles, and stopped turns; see
+  [usage tracking](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/usage-tracking.ts).
+  Input counts include cached and cache-write tokens. Models are stored as
+  `providerId:modelId`, where the first part names a user's settings entry, so
+  Agentsview drops it. Auxiliary rows carry a thread ID but no task ID, so
+  subagent spend counts toward the thread. The server also wrote rows with
+  purpose `tool` and no thread ID, which Agentsview cannot place. Alma
+  [deletes auxiliary rows after 90 days](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/services/activityRotator.ts);
+  the archive keeps rows it already imported. Agentsview computes costs. It
+  stores both kinds of row as session totals, so price tiers for a single
+  request do not apply to a turn's sum.
+- **Agentsview:** `internal/parser/alma/`. Subagent parts that an ACP agent
+  nests inside its parent message stay in the parent's transcript.
 
 ## Cursor IDE (`cursor-ide`)
 
@@ -4811,6 +4871,46 @@ schemas keep their existing ordering behavior.
   outside the configured Pi folders, the copied messages aren't counted until
   that folder is added. Other Pi-family agents are unaffected. Data version
   252 reparses existing Pi sessions.
+
+## Pi Roam (`pi-roam`)
+
+- **Format:** One SQLite database per session at
+  `<root>/<pi>/workers/<session>/store.sqlite`, in WAL mode while the session
+  runs. `pi.harness.durable:conversations` holds the main conversation (ID 1)
+  and one per subagent, whose `owner_conversation_id` names its parent. A
+  forked conversation refers to its parent's entries and does not copy them.
+  `pi.harness.durable:entries` is append-only and ordered by `id`; compaction
+  (`pi.compaction`) and reset (`pi.reset`) keep earlier entries. Entry IDs are
+  unique only within one store. `record.model` holds messages in the shape of
+  Pi's session messages. An input's `data.author.kind` says who wrote it. Its
+  first content block is the `<sender>` tag Pi Roam adds for the model,
+  followed by a digest of people's chat when `data.chat` is set. The `$v` and
+  `record$v` columns carry the row and record versions.
+- **Evidence:** `source`.
+- **Upstream:** Clone `https://github.com/earendil-works/pi.git` at
+  `a6f957f279b5ae6285b0e72070719d962ba17c20`.
+    - [Data directory](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/packages/env/src/paths.ts)
+    - [Session directory](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/apps/roam/plugins/runner/local-runner.ts)
+    - [Tables](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/packages/durable/src/storage/store/tables.ts)
+    - [Input entries](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/apps/roam/plugins/harness/contract.ts)
+    - [Version policy](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/apps/roam/docs/data.md)
+- **Fixture:** The store in
+  `internal/parser/testdata/data-version-corpus/pi-roam` was written by that
+  revision with a scripted model, then reduced to these two tables with
+  synthetic text.
+- **Usage and cost:** Assistant messages carry Pi's `usage` object, including
+  `cost.total` in USD, and follow the Pi rules above. Compaction requests,
+  failed ones included, and cache refreshes are recorded only in the
+  [`pi.usage` totals](https://github.com/earendil-works/pi/blob/a6f957f279b5ae6285b0e72070719d962ba17c20/packages/durable/src/harness/usage.ts),
+  which have no request times. AgentsView reads neither these totals nor the
+  optional `usage` of tool results, so its costs can be lower than Pi Roam's.
+- **Agentsview:** `internal/parser/pi/pi_roam.go` and
+  `internal/parser/pi/pi_roam_provider.go`. Any row or record version other
+  than 1 fails the parse and preserves the stored session. Names, folders, and
+  archive state live in `<root>/<pi>/server/store.sqlite`, which also holds
+  credentials; AgentsView never opens it, and Pi Roam roots stay out of remote
+  sync. The text of mentioned files and things stays at the end of a user
+  message. A reset without handoff text adds no boundary.
 
 ## Prime Agent (`prime-agent`)
 
@@ -6895,15 +6995,16 @@ schemas keep their existing ordering behavior.
 - **Mentions in prompts (checked 2026-12-23):** a passage the user quotes in the
   desktop app is an `items` entry of its own (`item` 2 → `text_block` 11), and
   the typed text continues in the next text item. `user_response` holds the
-  whole prompt and shows the quote as `@[Quote]`. In 400 prompts from 363 local
-  desktop and CLI conversations, `user_response` matched the text items in all
-  370 text-only prompts, in 11 with a slash command written as `/name`, and in 18
-  with quotes written as `@[Quote]`. In the remaining prompt it also held a
-  mentioned conversation (`conversation` 23) as `@[conversation:"title"]`. The
-  instructions of a slash command stay in its item. Prompts sent to `agy acp`
-  1.6.4 in the shape T3 Code uses (checked 2026-12-24) were saved the same way,
-  with a linked file as `@[path]` and T3 Code's block last. Data version 290
-  reparses `antigravity` and `antigravity-cli` sources in place.
+  whole prompt and shows the quote as `@[Quote]`. In 400 prompts from 363
+  local desktop and CLI conversations, `user_response` matched the text items
+  in all 370 text-only prompts, in 11 with a slash command written as `/name`,
+  and in 18 with quotes written as `@[Quote]`. In the remaining prompt it also
+  held a mentioned conversation (`conversation` 23) as
+  `@[conversation:"title"]`. The instructions of a slash command stay in its
+  item. Prompts sent to `agy acp` 1.6.4 in the shape T3 Code uses (checked
+  2026-12-24) were saved the same way, with a linked file as `@[path]` and T3
+  Code's block last. Data version 294 reparses `antigravity` and
+  `antigravity-cli` sources in place.
 
 - **Cleared steps (rechecked 2026-12-02):** Antigravity clears old steps'
   content from the database (status `CLEARED`) while the brain transcript
@@ -6934,16 +7035,15 @@ schemas keep their existing ordering behavior.
   The parser stores `user_response`, or without one the first text item with
   any slash commands before it. In the 133 local prompts with two text items,
   the second was always T3 Code's `<runtime_info>` wrapper, which T3 Code
-  [appends as a block of its
-  own](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-acp/src/server/adapter.ts#L11411-L11413);
-  [every version up to 2026-12-29 starts it with the same
-  sentence](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-core/src/server/runtimeInstructions.ts#L38),
-  so the parser cuts only a last item that starts that way. When T3 Code wraps
-  a request in its envelope and nothing is typed after it, the parser keeps
-  only that text item, because the request already lists the attachments that
-  follow as `@[path]` (checked 2026-12-29 with `agy acp` 1.6.5). The brain
-  transcript needs no protobuf decoding: it is line-delimited JSON with named
-  fields, verified 2026-09-26 against transcripts two Antigravity builds
+  [appends as a block of its own](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-acp/src/server/adapter.ts#L11411-L11413);
+  up to 2026-12-29,
+  [every version starts it with the same sentence](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-core/src/server/runtimeInstructions.ts#L38),
+  so the parser cuts only a last item that starts that way. When T3 Code
+  wraps a request in its envelope and nothing is typed after it, the parser
+  keeps only that text item, because the request already lists the attachments
+  that follow as `@[path]` (checked 2026-12-29 with `agy acp` 1.6.5). The
+  brain transcript needs no protobuf decoding: it is line-delimited JSON with
+  named fields, verified 2026-09-26 against transcripts two Antigravity builds
   wrote, and it is read as untrusted structured input. Rechecked 2026-09-29
   with synthetic transcripts through the parser and SQLite sync: read failures
   preserve archived messages, and database creation/removal keeps one
@@ -7933,6 +8033,57 @@ schemas keep their existing ordering behavior.
   above 5, or an unknown type or missing `schema_version` after a replayed
   record, is an error, so newer turns aren't silently dropped.
 
+## Octop (`octop`)
+
+- **Format:** A shared SQLite `octop.db` in `OCTOP_HOME`, which defaults to
+  `~/.octop`. Each `threads` row is one conversation. `thread_messages` holds
+  its messages in `seq` order, with each `message_json` a LangChain
+  `message_to_dict` document (`type` and `data`). The `role` column is
+  `human`, `ai`, or `tool`; Octop does not store system prompts or its
+  synthetic media messages. Timestamps are Unix seconds. `title` and
+  `message_id` can be NULL.
+
+- **Evidence:** `source`.
+
+- **Upstream:** Clone `https://github.com/TencentCloud/Octop.git` at
+  `ba107b303fd5e539f0a7fadb72e378f5bde28f13`, checked 2026-12-29 along with a
+  recorded database. The
+  [initial schema](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/infra/db/migrations/001_initial.sql)
+  and
+  [message migration](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/infra/db/migrations/010_thread_message_projection.sql)
+  define the tables. The
+  [message repository](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/infra/db/repos/thread_messages.py)
+  only appends rows, or replaces a thread's rows with new `AUTOINCREMENT`
+  ids. The
+  [one-time v2 history import](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/infra/history/retire_v2.py)
+  also moves `seq` while it inserts rows. A thread's newest row and its
+  projection `updated_at` therefore change with its transcript. Octop reads a
+  thread only when `thread_history_projection.status` is `ready`, because an
+  import writes its messages in separate transactions before setting that
+  status. The
+  [history serializer](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/api/routers/chat/serialize.py)
+  shows that a reply can carry reasoning in
+  `additional_kwargs.reasoning_content`, in `thinking` or `reasoning` content
+  blocks, and in inline `<think>` text. The
+  [scheduled delivery](https://github.com/TencentCloud/Octop/blob/ba107b303fd5e539f0a7fadb72e378f5bde28f13/src/octop/infra/cron/delivery.py)
+  writes its own `human` message under a `cron:` message ID, so AgentsView
+  marks it as a system message. Attached images are stored in the agent
+  workspace, not in the database.
+
+- **Regeneration:** In a container with `octop==1.0.3`, run `octop init`, add an
+  OpenAI-compatible provider that points at a local stub, create an agent, and
+  send turns with `octop chats send`. Never use a live Octop home directory.
+
+- **Usage and cost:** `ai` messages carry LangChain `usage_metadata`, where
+  `input_tokens` includes `input_token_details.cache_read` and
+  `cache_creation`. LangChain prefixes those detail keys with the service tier
+  for priority and flex requests. `usage_log` totals the same calls per turn,
+  so AgentsView does not read it. Octop records no cost; prices come from the
+  catalog.
+
+- **Agentsview:** `internal/parser/octop`. HTTP and SSH remote sync stay
+  disabled because `octop.db` also stores accounts and provider credentials.
+
 ## Omnigent (`omnigent`)
 
 - **Format:** A shared SQLite `chat.db` containing conversations and ordered
@@ -8713,6 +8864,47 @@ schemas keep their existing ordering behavior.
   authorize a complete discovery or replacement. An unfinished header also
   defers parsing and makes discovery nonauthoritative until the rewrite
   completes.
+
+## Rovo CLI (`rovo`)
+
+- **Format:** Rovo CLI keeps one folder per session under
+  `~/.rovo/sessions/<session-id>/`; the Rovo Dev CLI it replaces used
+  `~/.rovodev/sessions/`. `session_context.json` is rewritten whole every
+  turn. It holds a Unix-seconds `timestamp`, `workspace_path`, `prompts` (the
+  text the user typed), the title in `deps.artifacts["metadata.json"]`, and
+  `message_history`, which is pydantic-ai's message serialization.
+- **Evidence:** `source`.
+- **Upstream:** Rovo's own code is not public. Release 202612.18.1 bundles
+  `pydantic_ai_slim` 1.96.1, so the source cited is that library. Clone
+  `https://github.com/pydantic/pydantic-ai.git` at
+  `c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6` (tag `v1.96.1`) and read
+  [`messages.py`](https://github.com/pydantic/pydantic-ai/blob/c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6/pydantic_ai_slim/pydantic_ai/messages.py)
+  and
+  [`usage.py`](https://github.com/pydantic/pydantic-ai/blob/c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6/pydantic_ai_slim/pydantic_ai/usage.py).
+  The launcher written by the
+  [installer](https://acli.atlassian.com/plugins/rovodev/install) reads both
+  folders. Other shapes were counted on 2026-12-26 in one machine's 1,599
+  recorded sessions, without copying content. The repository fixture is
+  synthetic.
+- **Conversation mapping:** Rovo sends reminders, iteration counters and
+  tool-returned images as `user-prompt` parts, so only a part whose text is in
+  `prompts` is a user message; the rest are system messages. `outcome` sets a
+  tool result's status and is absent before about October 2026. A
+  `retry-prompt` with a `tool_name` is that call's errored result. Results
+  that are objects or lists are kept as JSON text. `compaction` parts become
+  compact boundaries; the document keeps the earlier messages.
+- **Usage and cost:** `input_tokens` includes cache reads and writes (true of
+  all 55,491 Anthropic responses with a provider breakdown), so both are
+  subtracted to get uncached input. Releases before pydantic-ai 1.0 wrote
+  `request_tokens` and `response_tokens` with no cache split. The session
+  total `usage` is not read: it includes subagent and compaction requests that
+  no stored response records.
+- **Agentsview:** `internal/parser/rovo/` imports each session as
+  `rovo:<session-id>` and replaces its messages on every parse. Subagent
+  histories are not imported. Rovo CLI copies Rovo Dev sessions under the same
+  id (471 were in both folders), so the first configured root that holds an id
+  wins, even when a pass covers only some roots. If that copy is deleted, a
+  shorter copy does not replace the archived messages.
 
 [evener-source-1]: https://github.com/prime-radiant-inc/evener/blob/da7c06396c9848abfae362dcffce3861a6a0c95a/agent/transcript/transcript.go
 [evener-source-2]: https://github.com/prime-radiant-inc/evener/blob/da7c06396c9848abfae362dcffce3861a6a0c95a/agent/schema/turn.go

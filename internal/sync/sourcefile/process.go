@@ -245,6 +245,15 @@ func (fp *Processor) Process(
 	if fp.SourceSyncErr != nil {
 		return Result{Err: fp.SourceSyncErr}
 	}
+	if !fp.ForceParseRequested(file) && fp.Writer.ArchiveStore == nil {
+		changed, err := fp.Writer.DB.SettleUnaffectedSource(ctx, file.Agent, fp.Writer.EffectiveSourcePath(file.Path))
+		if err != nil {
+			log.Printf("checking parser upgrade for %s: %v", file.Path, err)
+		} else if changed {
+			ctx = context.WithValue(ctx, SourceFreshnessSnapshotKey{}, (*db.SourceFreshnessSnapshot)(nil))
+			ctx = context.WithValue(ctx, StorageGateSnapshotKey{}, (*db.SourceFreshnessSnapshot)(nil))
+		}
+	}
 	if res, ok := fp.ProcessProviderFile(ctx, file); ok {
 		return res
 	}
@@ -1570,6 +1579,7 @@ func (fp *Processor) ProcessProviderFile(
 			sharedTranscript := file.Agent == parser.AgentAider || file.Agent == parser.AgentVSCopilot
 			sharedContainerExists := (sharedTranscript || file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||
+				file.Agent == parser.AgentOctop ||
 				file.Agent == parser.AgentShelley ||
 				file.Agent == parser.AgentZed) &&
 				parser.IsRegularFile(ProviderDiscoveredPath(source))
@@ -1642,6 +1652,7 @@ func (fp *Processor) ProcessProviderFile(
 		file.Agent == parser.AgentCline ||
 		(file.Agent == parser.AgentOmnigent && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentCursorIDE && outcome.ForceReplace) ||
+		(file.Agent == parser.AgentOctop && outcome.ForceReplace) ||
 		(file.Agent == parser.AgentTrae && !fp.Writer.ForceParse)) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
 		missingMembers, err = fp.providerSourceMissingSessionOwnershipsForCompleteResultWithPreserved(
@@ -1748,7 +1759,8 @@ func (fp *Processor) ProcessProviderFile(
 		UnresolvedForkEpoch:      unresolvedForkEpoch,
 	}
 	if (file.Agent == parser.AgentOmnigent ||
-		file.Agent == parser.AgentCursorIDE) && cacheSkip && cleanCache &&
+		file.Agent == parser.AgentCursorIDE ||
+		file.Agent == parser.AgentOctop) && cacheSkip && cleanCache &&
 		!fp.ForceParseRequested(file) &&
 		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 &&
 		fingerprint.Hash != "" {
@@ -1807,7 +1819,7 @@ func (fp *Processor) ProcessProviderFile(
 func (fp *Processor) providerDBBackedWorkerSourceFresh(ctx context.Context, agent parser.AgentType, source parser.SourceRef, fingerprint parser.SourceFingerprint) bool {
 	switch agent {
 	case parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush,
-		parser.AgentFreebuffDesktop:
+		parser.AgentFreebuffDesktop, parser.AgentAlma:
 		return fp.ProviderDBBackedSourceFresh(ctx, agent, source, fingerprint)
 	default:
 		return false

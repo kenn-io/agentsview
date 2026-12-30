@@ -1,0 +1,8 @@
+{"timestamp":"2026-12-28T10:00:00Z","type":"session_meta","payload":{"id":"11111111-2222-4333-8444-555555555501","cwd":"/workspace/example","originator":"codex_cli_rs"}}
+{"timestamp":"2026-12-28T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run both checks"}]}}
+{"timestamp":"2026-12-28T10:00:02Z","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"script","input":"for (let i = 0; i < 2; i++) await tools.exec_command({cmd:'make check'}); await tools.exec_command({cmd:'pwd'})"}}
+{"timestamp":"2026-12-28T10:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"first","command":["sh","-c","make check"],"status":"failed","exit_code":2}}}
+{"timestamp":"2026-12-28T10:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"first","command":["sh","-c","make check"],"status":"failed","exit_code":2}}}
+{"timestamp":"2026-12-28T10:00:04Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"second","command":["sh","-c","make check"],"status":"failed","exit_code":1}}}
+{"timestamp":"2026-12-28T10:00:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"last","command":["sh","-c","pwd"],"status":"completed","exit_code":0}}}
+{"timestamp":"2026-12-28T10:00:06Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"script","status":"completed","output":"done"}}

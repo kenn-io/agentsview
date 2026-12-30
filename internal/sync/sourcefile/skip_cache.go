@@ -166,7 +166,7 @@ func ProcessFileUsesProvider(agent parser.AgentType) bool {
 	switch agent {
 	case parser.AgentForge, parser.AgentGoose, parser.AgentPiebald,
 		parser.AgentWarp, parser.AgentZCode, parser.AgentCrush,
-		parser.AgentFreebuffDesktop:
+		parser.AgentFreebuffDesktop, parser.AgentAlma:
 		return true
 	default:
 		return false
@@ -220,7 +220,7 @@ func (fp *Processor) shouldSkipProviderSource(ctx context.Context,
 func providerSourceSupportsPersistedFreshness(agent parser.AgentType) bool {
 	switch agent {
 	case parser.AgentForge, parser.AgentGoose, parser.AgentWarp, parser.AgentZCode,
-		parser.AgentCrush:
+		parser.AgentCrush, parser.AgentAlma:
 		return true
 	default:
 		return false

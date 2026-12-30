@@ -17,6 +17,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
@@ -712,6 +714,50 @@ func TestSQLiteContainerGateParsesNewlyUnshadowedSession(t *testing.T) {
 		"the verified session must still gate-skip")
 	assert.False(t, e.sqliteContainerSourceFresh(t.Context(), exposed),
 		"a newly exposed row must parse despite the unchanged container")
+}
+
+func TestSQLiteContainerGateSkipsUnchangedOpenCodeFullDiscovery(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dbPath, seed, _ := opencodefixture.NewDB(t)
+	seed.AddProject("project", "/project")
+	seed.AddSession("ses-1", "project", "", "session", 100, 200)
+	archive := dbtest.OpenTestDB(t)
+	path := parser.VirtualSourcePath(dbPath, "ses-1")
+	session := db.Session{
+		ID: "opencode:ses-1", Agent: "opencode", Project: "project", Machine: "local", FilePath: &path,
+	}
+	require.NoError(t, archive.UpsertSession(ctx, session))
+	require.NoError(t, archive.SetSessionDataVersion(ctx, session.ID, db.CurrentDataVersion()))
+
+	e := &Processor{Writer: &sessionwrite.Writer{DB: archive}}
+	discover := func() parser.DiscoveredFile {
+		t.Helper()
+		states := make(map[string]parser.SQLiteContainerState)
+		AddSQLiteContainerState(states, dbPath)
+		require.NoError(t, e.PrepareSQLiteContainerVerification(ctx, states))
+		set := opencode.NewOpenCodeFormatSourceSet(
+			[]string{filepath.Dir(dbPath)}, opencode.OpenCodeProviderSpecForAgent(parser.AgentOpenCode),
+			e.SqliteContainerListsWatermarkOnly(states),
+		)
+		sources, err := set.Discover(ctx)
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		file := parser.DiscoveredFile{
+			Agent: parser.AgentOpenCode, Path: ProviderDiscoveredPath(sources[0]), ProviderSource: &sources[0],
+		}
+		e.BeginSQLiteContainerPass([]parser.DiscoveredFile{file}, states)
+		return file
+	}
+
+	first := discover()
+	e.NoteSQLiteContainerResult(first.Path, true)
+	e.FinishSQLiteContainerPass(ctx, false, true)
+	require.Contains(t, e.DigestVerifiedAt, dbPath)
+
+	next := discover()
+	assert.True(t, e.sqliteContainerSourceFresh(ctx, next),
+		"full discovery should skip a verified session before fingerprinting when its database is unchanged")
 }
 
 func TestSQLiteContainerGateUsesCarriedSourcePath(t *testing.T) {

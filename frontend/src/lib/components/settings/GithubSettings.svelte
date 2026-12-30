@@ -16,7 +16,9 @@
       {:else}
         <InfoIcon size="14" aria-hidden="true" />
       {/if}
-      {settings.githubConfigured ? m.settings_github_configured() : m.settings_github_not_configured()}
+      {settings.githubConfigured
+        ? m.settings_github_configured()
+        : m.settings_github_not_configured()}
     </span>
 
     <GithubTokenForm />

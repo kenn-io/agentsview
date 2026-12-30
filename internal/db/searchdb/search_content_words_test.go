@@ -77,7 +77,7 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 	}{
 		{
 			"fully quoted substring includes tool results",
-			db.ContentSearchFilter{Pattern: `“invoice rounding decision”`},
+			db.ContentSearchFilter{Pattern: `«invoice rounding decision»`},
 			[]wordHit{{"tool", "tool_result", 0}},
 		},
 		{
