@@ -727,12 +727,12 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  it("leaves a composing Escape on window to the input method", async () => {
+  it("leaves a composing Escape to the input method", async () => {
     const component = mount(CommandPalette, { target: document.body });
     await tick();
     const escape = (init: KeyboardEventInit) => {
       const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, ...init });
-      window.dispatchEvent(event);
+      document.dispatchEvent(event);
       return event;
     };
 

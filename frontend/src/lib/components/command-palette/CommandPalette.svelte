@@ -4,6 +4,7 @@
     Button,
     CopyValue,
     EmptyState,
+    escapeLayer,
     foldText,
     IconButton,
     KbdBadge,
@@ -19,7 +20,7 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
-  import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
+  import { protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
@@ -275,19 +276,15 @@
     if (button) button.tabIndex = -1;
   }
 
-  // The range picker claims Escape at document level. Handle the outer
-  // palette at window level so one keypress dismisses only the top layer.
-  // A typed query is a layer too: the first press clears it, the next closes.
-  function handleEscape(e: KeyboardEvent) {
-    if (e.key === "Escape" && !ignoreShortcut(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      // A held key's repeats belong to the press that cleared the query.
-      if (e.repeat) return;
+  // On the shared Escape stack, so a press goes to a popover opened over the
+  // palette first, and to a menu or rename under it last. A typed query is a
+  // layer too: the first press clears it, the next closes.
+  $effect(() =>
+    escapeLayer(() => {
       if (inputValue) clearSearch();
       else close();
-    }
-  }
+    }),
+  );
 
   // Selects the more row's single cell before loading, so a click without a
   // hover still lands on the first new result's open cell.
@@ -390,8 +387,6 @@
   });
 </script>
 
-<svelte:window onkeydown={handleEscape} />
-
 <!-- A snippet is one line, so it starts near its first match to keep it in view. -->
 {#snippet snippetText(result: PaletteSearchResult)}
   {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
@@ -421,7 +416,7 @@
 {/snippet}
 
 <!-- The backdrop: a press that starts and ends on it closes the palette;
-     keyboard users clear it, then close it, with Escape (handled on the window). -->
+     keyboard users clear it, then close it, with Escape. -->
 <div
   class="palette-overlay"
   role="presentation"

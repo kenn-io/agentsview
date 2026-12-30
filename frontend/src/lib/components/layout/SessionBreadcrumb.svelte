@@ -162,10 +162,9 @@
 
   // One Escape press closes the menu, not the session too.
   // Not dismissable(): it ignores keyboard clicks outside the menu, which
-  // handleClickOutside closes it for. An open modal covers it, and the
-  // command palette is not on the Escape stack, so leave the key to it.
+  // handleClickOutside closes it for.
   $effect(() => {
-    if (!menuOpen || ui.activeModal !== null) return;
+    if (!menuOpen) return;
     return escapeLayer(() => {
       closeMenu();
       menuBtnEl?.focus({ preventScroll: true });

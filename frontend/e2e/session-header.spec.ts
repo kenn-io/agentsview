@@ -968,6 +968,35 @@ test.describe("Escape in the session actions", () => {
     await expect(header).toBeVisible();
   });
 
+  test("closes the command palette before a rename beneath it", async ({ page }) => {
+    let failSave = () => {};
+    const held = new Promise<void>((resolve) => (failSave = resolve));
+    await page.route("**/api/v1/sessions/*/rename", async (route) => {
+      await held;
+      await route.fulfill({ status: 400, json: { error: "Synthetic rename failure" } });
+    });
+    const header = page.locator(".session-breadcrumb");
+    const input = header.locator(".kit-inline-rename input");
+    const palette = page.getByRole("dialog");
+    const escapePalette = async () => {
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(palette).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(palette).toBeHidden();
+      await expect(input).toHaveValue("Unsaved name");
+    };
+    await header.getByRole("button", { name: "Session actions" }).click();
+    await header.getByRole("button", { name: "Rename" }).click();
+    await input.fill("Unsaved name");
+    await input.press("Enter");
+    await expect(input).toHaveAttribute("readonly", "");
+    await escapePalette();
+
+    failSave();
+    await expect(header.getByRole("alert")).toHaveText("Synthetic rename failure");
+    await escapePalette();
+  });
+
   test("cancels a rename without saving it, then closes the session", async ({ page }) => {
     const saves: string[] = [];
     await page.route("**/api/v1/sessions/*/rename", async (route) => {
