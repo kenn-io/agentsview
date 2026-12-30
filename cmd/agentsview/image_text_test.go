@@ -86,7 +86,7 @@ type slowImageReader struct {
 
 func (r slowImageReader) Process(_ context.Context, source ocr.Source) (ocr.Result, error) {
 	defer source.Content.Close()
-	time.Sleep(r.delay)
+	<-time.After(r.delay)
 	return ocr.Result{}, nil
 }
 
@@ -179,7 +179,7 @@ func TestImageTextTurnOnBeforeCleanup(t *testing.T) {
 	require.NoError(t, r.SetPaused(false))
 	r.manager.OnBattery = func() bool { return false }
 	r.manager.Client = slowImageReader{r.manager.Client, 0}
-	assert.ErrorContains(t, job.Run(ctx), "cleanup blocked")
+	require.ErrorContains(t, job.Run(ctx), "cleanup blocked")
 	status, err := r.Status(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, status.Left)

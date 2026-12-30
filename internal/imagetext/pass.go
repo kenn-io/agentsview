@@ -85,9 +85,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	keepTiming := false
 	defer func() {
 		if !keepTiming {
-			m.mu.Lock()
-			m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
-			m.mu.Unlock()
+			m.ResetTiming()
 		}
 	}()
 	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
@@ -120,6 +118,16 @@ func (m *Manager) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// ResetTiming discards the reading speed measured so far.
+func (m *Manager) ResetTiming() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
 }
 
 func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash string) error {

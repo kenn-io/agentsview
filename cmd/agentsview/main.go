@@ -628,7 +628,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if job := branchPushLinksJob(cfg, database, idleTracker); job != nil {
 		jobs = append(jobs, *job)
 	}
-	clearImageText := imageText != nil && imageText.manager == nil
 	if imageText != nil {
 		jobs = append(jobs, imageText.job(idleTracker))
 	}
@@ -951,14 +950,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer func() { requestRestart(nil); <-maintenanceDone }()
 		prLinksDone := startDeferredArchiveTaskAfter(ctx, startupSyncDone, idleTracker, "pull request link backfill", database.BackfillPRLinks)
 		defer func() { requestRestart(nil); <-prLinksDone }()
-		if clearImageText {
-			imageTextClearDone := make(chan struct{})
-			go func() {
-				defer close(imageTextClearDone)
-				runDeferredArchiveTask(ctx, idleTracker, "image text cleanup", database.ClearImageText)
-			}()
-			defer func() { requestRestart(nil); <-imageTextClearDone }()
-		}
 	}
 	if onServePostListenScheduled != nil {
 		onServePostListenScheduled()

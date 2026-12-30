@@ -31,8 +31,8 @@ func setupImageText(ctx context.Context, cfg config.Config, database *archivedb.
 
 // setupDaemonImageText configures image-text OCR without running synchronous
 // database deletes before HTTP readiness. When image text is disabled or
-// disallowed by archive content policy it returns nil; callers schedule
-// ClearImageText after HTTP listen (which is a read-only no-op when empty).
+// disallowed by archive content policy it returns nil; the image-text job then
+// runs ClearImageText (which is a read-only no-op when empty).
 func setupDaemonImageText(cfg config.Config, database *archivedb.DB, reader *imagetext.LocalReader) (*imagetext.Manager, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil
@@ -73,6 +73,8 @@ type imageTextRuntime struct {
 	scheduler *poller.Scheduler
 	paused    bool
 	cancel    context.CancelFunc
+	// clearPending is set when search starts off. Only the job touches it after that.
+	clearPending bool
 }
 
 func newImageTextRuntime(cfg config.Config, database *archivedb.DB) (*imageTextRuntime, error) {
@@ -84,7 +86,7 @@ func newImageTextRuntime(cfg config.Config, database *archivedb.DB) (*imageTextR
 	if err != nil {
 		return nil, err
 	}
-	return &imageTextRuntime{cfg: cfg, database: database, manager: manager, offer: reader, paused: cfg.ImageText.Paused}, nil
+	return &imageTextRuntime{cfg: cfg, database: database, manager: manager, offer: reader, paused: cfg.ImageText.Paused, cancel: func() {}, clearPending: manager == nil}, nil
 }
 
 func (r *imageTextRuntime) Status(ctx context.Context) (imagetext.ImageTextStatus, error) {
@@ -131,9 +133,8 @@ func (r *imageTextRuntime) SetPaused(paused bool) error {
 	}
 	r.paused = paused
 	if paused {
-		if r.cancel != nil {
-			r.cancel()
-		}
+		r.cancel()
+		r.manager.ResetTiming()
 	} else if r.scheduler != nil {
 		// TriggerNow waits for the pass, which belongs to the daemon scheduler.
 		go func() { _ = r.scheduler.TriggerNow("image-text") }()
@@ -143,16 +144,14 @@ func (r *imageTextRuntime) SetPaused(paused bool) error {
 
 func (r *imageTextRuntime) job(idle *server.IdleTracker) poller.Job {
 	return poller.Job{Name: "image-text", Interval: time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
-		r.mu.Lock()
-		manager := r.manager
-		if manager == nil || r.paused {
-			r.mu.Unlock()
+		if err := r.clearOffText(ctx, idle); err != nil {
+			return err
+		}
+		manager, pass, cancel := r.startPass(ctx)
+		defer cancel()
+		if manager == nil {
 			return nil
 		}
-		pass, cancel := context.WithCancel(ctx)
-		r.cancel = cancel
-		r.mu.Unlock()
-		defer cancel()
 		done, ok := idle.BeginWork()
 		if !ok {
 			return nil
@@ -164,4 +163,33 @@ func (r *imageTextRuntime) job(idle *server.IdleTracker) poller.Job {
 		}
 		return err
 	}}
+}
+
+// clearOffText deletes what was read before search was turned off. It runs in
+// the job ahead of any reading, so it cannot delete newly read text.
+func (r *imageTextRuntime) clearOffText(ctx context.Context, idle *server.IdleTracker) error {
+	if !r.clearPending {
+		return nil
+	}
+	done, ok := idle.BeginWork()
+	if !ok {
+		return context.Canceled
+	}
+	defer done()
+	err := r.database.ClearImageText(ctx)
+	r.clearPending = err != nil
+	return err
+}
+
+// startPass returns a nil manager while search is off or paused.
+func (r *imageTextRuntime) startPass(ctx context.Context) (*imagetext.Manager, context.Context, context.CancelFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pass, cancel := context.WithCancel(ctx)
+	r.cancel = cancel
+	manager := r.manager
+	if r.paused {
+		manager = nil
+	}
+	return manager, pass, cancel
 }
