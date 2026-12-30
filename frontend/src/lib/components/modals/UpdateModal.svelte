@@ -26,12 +26,7 @@
     </p>
   {/if}
   {#snippet footer()}
-    <Button
-      label={m.update_close_btn()}
-      tone="info"
-      surface="solid"
-      onclick={close}
-    />
+    <Button label={m.update_close_btn()} tone="info" surface="solid" onclick={close} />
   {/snippet}
 </Modal>
 

@@ -55,10 +55,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Increment DataVersion for parser changes; declare safe scopes in data_version_scope.go.
 const (
 	codexUsageClassificationDataVersion = 204
-	// Reserve 290 for corrected sessions marked stale (DataVersion - 1).
+	// Version 290 was the first retry marker for corrected sessions.
 	// Older totals still need their repeated snapshots removed on read.
 	ClaudeSplitResponseDataVersion = 290
-	DataVersion                    = 292
+	DataVersion                    = 293
 )
 
 const ArchiveOnlyVersionBase = 1 << 20
@@ -136,7 +136,7 @@ var schemaSQL string
 const messagesADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
 END;
 `
 
@@ -145,8 +145,8 @@ CREATE TRIGGER IF NOT EXISTS messages_au
 AFTER UPDATE OF role, content, dialogue_text ON messages
 WHEN old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 `
 
@@ -161,7 +161,7 @@ CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ad
 AFTER DELETE ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
 END;
 `
 
@@ -169,7 +169,7 @@ END;
 const schemaMessageSearchView = `
 CREATE VIEW IF NOT EXISTS message_search_content AS
 SELECT id, session_id, CASE WHEN role = 'user' THEN COALESCE(dialogue_text, content) ELSE content END AS rendered,
-    COALESCE(dialogue_text, content) AS content FROM messages
+    agentsview_search_text(COALESCE(dialogue_text, content)) AS content FROM messages
 UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
 `
 
@@ -182,7 +182,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 );
 
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 ` + messagesADTriggerDDL + messagesAUTriggerDDL + `
 CREATE TRIGGER IF NOT EXISTS image_text_ai AFTER INSERT ON image_text_cache BEGIN
@@ -223,7 +223,7 @@ END;
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ai
 AFTER INSERT ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 ` + messagesCJKADTriggerDDL + `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_au
@@ -231,8 +231,8 @@ AFTER UPDATE OF role, content, dialogue_text ON main.messages
 WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
  AND ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));
 END;
 
 -- The persistent BEFORE triggers mark a session pending without consulting
@@ -375,7 +375,8 @@ type DB struct {
 	PRLinksBackfillPending     atomic.Bool
 	// scopedRepairOwed is set once a scoped upgrade clears its marker and
 	// stays set until the repair it started finishes.
-	scopedRepairOwed atomic.Bool
+	scopedRepairOwed  atomic.Bool
+	scopedUpgradeFrom atomic.Int64
 	// writerClosed is set while the writer pool is intentionally closed for a
 	// worker maintenance pass (CloseWriter). It lets write attempts report
 	// ErrWriterClosed instead of the generic read-only error.
@@ -2988,7 +2989,15 @@ const ToolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_
 
 const toolCallFilesCursorKey = "tool_call_files_cursor"
 
-var toolCallFilesBatchSize = 5000
+var toolCallFilesBatchSize = 500
+
+func nextToolCallBatch(ctx context.Context, w *WriteHandle, cursor int64) (maxID int64, done bool, err error) {
+	var count int
+	err = w.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
+		SELECT id FROM tool_calls WHERE id > ? ORDER BY id LIMIT ?
+	)`, cursor, toolCallFilesBatchSize).Scan(&maxID, &count)
+	return maxID, count < toolCallFilesBatchSize, err
+}
 
 func BackfillToolCallFilesLocked(ctx context.Context, w *WriteHandle) error {
 	for done := false; !done; {
@@ -3011,15 +3020,13 @@ func backfillToolCallFilesBatchLocked(ctx context.Context, w *WriteHandle) (bool
 	if done {
 		return true, nil
 	}
-	var cursor, maxID int64
-	var count int
+	var cursor int64
 	if err := w.QueryRow(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)",
 		toolCallFilesCursorKey).Scan(&cursor); err != nil {
 		return false, fmt.Errorf("reading file activity copy position: %w", err)
 	}
-	if err := w.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
-		SELECT id FROM tool_calls WHERE id > ? ORDER BY id LIMIT ?
-	)`, cursor, toolCallFilesBatchSize).Scan(&maxID, &count); err != nil {
+	maxID, done, err := nextToolCallBatch(ctx, w, cursor)
+	if err != nil {
 		return false, fmt.Errorf("scanning file activity batch: %w", err)
 	}
 	tx, err := w.Begin(ctx)
@@ -3032,7 +3039,6 @@ func backfillToolCallFilesBatchLocked(ctx context.Context, w *WriteHandle) (bool
 		return false, fmt.Errorf("copying file activity: %w", err)
 	}
 	key, value := toolCallFilesCursorKey, maxID
-	done = count < toolCallFilesBatchSize
 	if done {
 		key, value = "tool_call_files_v1", 1
 		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", toolCallFilesCursorKey); err != nil {
@@ -3594,7 +3600,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
 			return err
 		}
-		if err := backfillToolCallReadFilePathsLocked(ctx, w); err != nil {
+		if err := runToolCallBatchesLocked(ctx, w, backfillToolCallReadFilePathsBatchLocked); err != nil {
 			return err
 		}
 		if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
@@ -4441,128 +4447,131 @@ func tableHasRowsLocked(ctx context.Context, w *WriteHandle, table string) (bool
 
 const clearAutomationAuditSQL = `UPDATE sessions SET automation_audit = 0 WHERE automation_audit = 1`
 
-// BackfillIsAutomatedLocked audits stale sessions, or all sessions when the
-// classifier changes. The writer is exclusively owned during the audit, and
-// interrupted audits leave stale rows for retry.
+const flaggedAutomationIDsSQL = `SELECT id FROM sessions WHERE automation_audit = 1 LIMIT ?`
+
+// BackfillIsAutomatedLocked completes the audit while the caller owns the writer.
 func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) error {
+	for {
+		done, err := db.auditAutomatedBatchLocked(ctx, w)
+		if done || err != nil {
+			return err
+		}
+	}
+}
+
+func (db *DB) auditAutomatedBatchLocked(ctx context.Context, w *WriteHandle) (bool, error) {
+	const size = 100
 	current := ClassifierHash()
 	var stored string
-	err := w.QueryRow(ctx,
-		`SELECT value FROM stats WHERE key = ?`,
-		ClassifierHashKey,
-	).Scan(&stored)
+	err := w.QueryRow(ctx, `SELECT value FROM stats WHERE key = ?`, ClassifierHashKey).Scan(&stored)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf(
-			"probing classifier hash: %w", err,
-		)
-	}
-	matchingHash := stored == current
-	if db.UsageOnlyStorage() {
-		if err := applyUsageOnlyMetadataAutomation(ctx, w, matchingHash); err != nil {
-			return err
-		}
-		if err := reconcileParentlessWorkers(ctx, w, matchingHash); err != nil {
-			return err
-		}
-		if _, err := w.Exec(ctx, clearAutomationAuditSQL); err != nil {
-			return fmt.Errorf("marking automation audit rows fresh: %w", err)
-		}
-		// Usage-only archives deliberately discard the text this migration
-		// audits. Session writes classify while raw parser/importer data is
-		// still available, so the stored flag is the durable authority here.
-		_, err := w.Exec(ctx,
-			`INSERT INTO stats (key, value) VALUES (?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			ClassifierHashKey, current,
-		)
-		if err != nil {
-			return fmt.Errorf("storing classifier hash: %w", err)
-		}
-		return nil
+		return false, fmt.Errorf("probing classifier hash: %w", err)
 	}
 
-	patterns := snapshotAutomationPatterns()
-	var setIDs, clearIDs []string
-	if matchingHash {
-		setIDs, clearIDs, err = auditAutomatedMatchingHash(ctx, w, patterns)
-	} else {
-		setIDs, clearIDs, err = auditAutomatedFull(ctx, w, patterns)
+	// A partial pass must never look complete, even if the previous rules return.
+	var rows *sql.Rows
+	switch {
+	case stored == current:
+		rows, err = w.Query(ctx, flaggedAutomationIDsSQL, size)
+	case strings.HasPrefix(stored, current+":"):
+		rows, err = w.Query(ctx, `SELECT id FROM sessions WHERE id > ? ORDER BY id LIMIT ?`, strings.TrimPrefix(stored, current+":"), size)
+	default:
+		rows, err = w.Query(ctx, `SELECT id FROM sessions ORDER BY id LIMIT ?`, size)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-
-	if err := batchUpdateAutomated(ctx,
-		w, setIDs, 1,
-	); err != nil {
-		return err
+	ids, err := ScanStrings(rows)
+	if err != nil {
+		return false, err
 	}
-	if err := batchUpdateAutomated(ctx,
-		w, clearIDs, 0,
-	); err != nil {
-		return err
+	ph, args := InPlaceholders(ids)
+	filter := " AND id IN " + ph
+	if len(ids) != 0 {
+		var set, cleared int64
+		if db.UsageOnlyStorage() {
+			set, err = applyUsageOnlyMetadataAutomation(ctx, w, filter, args...)
+			if err != nil {
+				return false, err
+			}
+		} else {
+			setIDs, clearIDs, err := auditAutomatedMatchingHash(ctx, w, snapshotAutomationPatterns(), ph, args...)
+			if err != nil {
+				return false, err
+			}
+			if err := batchUpdateAutomated(ctx, w, setIDs, 1); err != nil {
+				return false, err
+			}
+			if err := batchUpdateAutomated(ctx, w, clearIDs, 0); err != nil {
+				return false, err
+			}
+			set, cleared = int64(len(setIDs)), int64(len(clearIDs))
+		}
+		if set+cleared > 0 {
+			log.Printf("migration: recomputed is_automated (set %d, cleared %d)", set, cleared)
+		}
+		if err := reconcileParentlessWorkers(ctx, w, filter, args...); err != nil {
+			return false, err
+		}
 	}
-	if err := reconcileParentlessWorkers(ctx, w, matchingHash); err != nil {
-		return err
+	if stored != current {
+		progress := current
+		if len(ids) == size {
+			progress += ":" + ids[len(ids)-1]
+		}
+		if _, err := w.Exec(ctx, `INSERT INTO stats (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, ClassifierHashKey, progress); err != nil {
+			return false, fmt.Errorf("storing classifier hash: %w", err)
+		}
 	}
-	if _, err := w.Exec(ctx,
-		clearAutomationAuditSQL,
-	); err != nil {
-		return fmt.Errorf("marking automation audit rows fresh: %w", err)
+	if len(ids) != 0 {
+		if _, err := w.Exec(ctx, clearAutomationAuditSQL+filter, args...); err != nil {
+			return false, fmt.Errorf("marking automation audit rows fresh: %w", err)
+		}
 	}
-
-	if len(setIDs) > 0 || len(clearIDs) > 0 {
-		log.Printf(
-			"migration: recomputed is_automated"+
-				" (set %d, cleared %d)",
-			len(setIDs), len(clearIDs),
-		)
+	// Catch edits behind the cursor before finishing a full pass.
+	if stored == current && len(ids) < size {
+		return true, promoteParentlessWorkers(ctx, w, "")
 	}
-
-	// stats.value is INTEGER affinity; SQLite stores hex text
-	// here verbatim. Switching to STRICT tables would require
-	// moving this row to a TEXT-typed table.
-	if _, err := w.Exec(ctx,
-		`INSERT INTO stats (key, value) VALUES (?, ?)
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		ClassifierHashKey, current,
-	); err != nil {
-		return fmt.Errorf(
-			"storing classifier hash: %w", err,
-		)
-	}
-	return nil
+	return false, nil
 }
 
 // The original field backfill covered only edits and writes. Recover reads
 // from archived input even when the provider's recording is gone.
-func backfillToolCallReadFilePathsLocked(ctx context.Context, w *WriteHandle) error {
+func backfillToolCallReadFilePathsBatchLocked(ctx context.Context, w *WriteHandle, cursor *int64) (bool, error) {
 	var done bool
 	if err := w.QueryRow(ctx, `SELECT EXISTS(
 		SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
 		toolCallReadFilePathBackfillStatsKey).Scan(&done); err != nil {
-		return fmt.Errorf("checking read path backfill: %w", err)
+		return false, fmt.Errorf("checking read path backfill: %w", err)
 	}
 	if done {
-		return nil
+		return true, nil
+	}
+	maxID, done, err := nextToolCallBatch(ctx, w, *cursor)
+	if err != nil {
+		return false, fmt.Errorf("scanning read path batch: %w", err)
 	}
 	tx, err := w.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("beginning read path backfill: %w", err)
+		return false, fmt.Errorf("beginning read path backfill: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := RepairReadPathsTx(ctx, tx, ""); err != nil {
-		return err
+	if err := repairReadPathsTx(ctx, tx, " AND id > ? AND id <= ?", *cursor, maxID); err != nil {
+		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
-		return fmt.Errorf("marking read path backfill: %w", err)
+	if done {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
+			return false, fmt.Errorf("marking read path backfill: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing read path backfill: %w", err)
+		return false, fmt.Errorf("committing read path backfill: %w", err)
 	}
-	return nil
+	*cursor = maxID
+	return done, nil
 }
 
 // A replacement archive runs migrations before it has any sessions. Repair
@@ -4573,6 +4582,10 @@ func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 	if tempIDsTable != "" {
 		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
 	}
+	return repairReadPathsTx(ctx, tx, scope)
+}
+
+func repairReadPathsTx(ctx context.Context, tx *sql.Tx, scope string, args ...any) error {
 	// Keep the exact repair set for both updates, excluding calls without a
 	// usable path.
 	if _, err := tx.ExecContext(ctx, `
@@ -4586,7 +4599,7 @@ func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 		SELECT id, session_id, path
 		FROM paths WHERE path <> '';
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
-		WHERE tool_calls.id = r.id`); err != nil {
+		WHERE tool_calls.id = r.id`, args...); err != nil {
 		return fmt.Errorf("backfilling read paths: %w", err)
 	}
 	// Advance the mirror cursor even for same-millisecond or future markers.
@@ -4610,12 +4623,28 @@ func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 // resync (or the first populate) every row already carries the columns, so
 // later Opens skip the unindexed full-table NULL scan. Caller holds db.Mu.
 func (db *DB) backfillToolCallFieldsLocked(ctx context.Context, w *WriteHandle) error {
-	should, err := db.shouldRunToolCallFieldBackfillLocked(ctx, w)
-	if err != nil {
-		return err
+	return runToolCallBatchesLocked(ctx, w, db.backfillToolCallFieldsBatchLocked)
+}
+
+func runToolCallBatchesLocked(ctx context.Context, w *WriteHandle, batch func(context.Context, *WriteHandle, *int64) (bool, error)) error {
+	var cursor int64
+	for {
+		done, err := batch(ctx, w, &cursor)
+		if done || err != nil {
+			return err
+		}
 	}
-	if !should {
-		return nil
+}
+
+// Both updates are idempotent, so an interrupted pass can start again at zero.
+func (db *DB) backfillToolCallFieldsBatchLocked(ctx context.Context, w *WriteHandle, cursor *int64) (bool, error) {
+	should, err := db.shouldRunToolCallFieldBackfillLocked(ctx, w)
+	if err != nil || !should {
+		return !should, err
+	}
+	maxID, done, err := nextToolCallBatch(ctx, w, *cursor)
+	if err != nil {
+		return false, fmt.Errorf("scanning tool call field batch: %w", err)
 	}
 	if _, err := w.Exec(ctx, `
 		UPDATE tool_calls
@@ -4627,8 +4656,9 @@ func (db *DB) backfillToolCallFieldsLocked(ctx context.Context, w *WriteHandle) 
 		WHERE category IN ('Edit','Write')
 		  AND file_path IS NULL
 		  AND input_json IS NOT NULL
-		  AND json_valid(input_json)`); err != nil {
-		return fmt.Errorf("backfilling tool_calls.file_path: %w", err)
+		  AND json_valid(input_json)
+		  AND id > ? AND id <= ?`, *cursor, maxID); err != nil {
+		return false, fmt.Errorf("backfilling tool_calls.file_path: %w", err)
 	}
 	if _, err := w.Exec(ctx, `
 		UPDATE tool_calls
@@ -4636,10 +4666,14 @@ func (db *DB) backfillToolCallFieldsLocked(ctx context.Context, w *WriteHandle) 
 			SELECT COUNT(*) FROM tool_calls t2
 			WHERE t2.message_id = tool_calls.message_id
 			  AND t2.id < tool_calls.id)
-		WHERE call_index IS NULL`); err != nil {
-		return fmt.Errorf("backfilling tool_calls.call_index: %w", err)
+		WHERE call_index IS NULL AND id > ? AND id <= ?`, *cursor, maxID); err != nil {
+		return false, fmt.Errorf("backfilling tool_calls.call_index: %w", err)
 	}
-	return db.markToolCallFieldBackfillDoneLocked(ctx, w)
+	if done {
+		return true, db.markToolCallFieldBackfillDoneLocked(ctx, w)
+	}
+	*cursor = maxID
+	return false, nil
 }
 
 // shouldRunToolCallFieldBackfillLocked reports whether the one-time
@@ -4899,8 +4933,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+ToolCallFilesReady+`
-		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output')
-		OR NOT `+ReportingHourIndexesPresent,
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output') OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,
 		conversationWithdrawnRepairedKey).Scan(&needed); err != nil {
@@ -5873,7 +5906,15 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
 			return err
 		}
-		return AdvanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage())
+		if err := AdvanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage()); err != nil {
+			return err
+		}
+		var from int64
+		if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)", scopedUpgradeFromKey).Scan(&from); err != nil {
+			return err
+		}
+		db.scopedUpgradeFrom.Store(from)
+		return nil
 	})
 }
 

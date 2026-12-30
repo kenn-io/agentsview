@@ -3136,14 +3136,11 @@ func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int
 		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
 			SELECT MAX(p.output_tokens) FROM messages p
 			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
-			  AND p.claude_message_id = m.claude_message_id
-			  AND p.claude_request_id = m.claude_request_id
-			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''
-		), 0))), 0)
+			  AND p.claude_message_id = m.claude_message_id AND p.claude_request_id = m.claude_request_id
+			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''), 0))), 0)
 		FROM messages m
 		WHERE m.session_id = ? AND m.ordinal >= ?
-		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`,
-		id, from).Scan(&repeated)
+		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`, id, from).Scan(&repeated)
 	return repeated, err
 }
 
@@ -3352,11 +3349,11 @@ func (db *DB) updateSessionCwd(ctx context.Context,
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	staleVersion := max(CurrentDataVersion()-1, 0)
-	args := append([]any{cwd, staleVersion}, identityArgs...)
+	args := append([]any{cwd, staleVersion, staleVersion}, identityArgs...)
 	result, err := db.Writer().Exec(ctx,
 		`UPDATE sessions SET
 			cwd = ?,
-			data_version = MIN(data_version, ?),
+			data_version = `+RetryDataVersionSQL+`,
 			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		`+identityWhere+` AND cwd IS NOT ?
 		 AND deleted_at IS NULL`,
@@ -4391,14 +4388,15 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
+	staleVersion := max(CurrentDataVersion()-1, 0)
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET deleted_at = NULL,
-				 data_version = MIN(data_version, ?),
+				 data_version = `+RetryDataVersionSQL+`,
 				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE id = ?`,
-			max(CurrentDataVersion()-1, 0), id,
+			staleVersion, staleVersion, id,
 		); err != nil {
 			return nil, err
 		}

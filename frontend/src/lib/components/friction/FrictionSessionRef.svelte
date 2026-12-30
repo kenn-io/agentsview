@@ -53,9 +53,11 @@
     <a
       class="session-link"
       href={router.buildSessionHref(subjectId, params)}
-      title={ordinal == null
-        ? m.friction_open_session_start({ session: label })
-        : m.friction_open_session({ session: label, ordinal })}
+      title={
+        ordinal == null
+          ? m.friction_open_session_start({ session: label })
+          : m.friction_open_session({ session: label, ordinal })
+      }
       onclick={open}
     >
       {label}

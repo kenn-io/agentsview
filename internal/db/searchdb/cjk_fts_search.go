@@ -108,8 +108,8 @@ func messageFTSFold(ctx context.Context, row func(context.Context, string, ...an
 	return func(query string) string {
 		var folded bool
 		err := row(ctx,
-			"SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS INTEGER)>=CAST(? AS INTEGER))",
-			db.SearchCorpusVersionStatsKey, db.SearchCorpusVersion,
+			"SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS INTEGER) >= 3)",
+			db.SearchCorpusVersionStatsKey,
 		).Scan(&folded)
 		if err != nil || !folded {
 			return query

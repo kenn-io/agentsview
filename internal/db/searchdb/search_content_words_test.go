@@ -188,6 +188,27 @@ func TestSearchContentWordPagesFollowExactTotal(t *testing.T) {
 	assert.Zero(t, page.NextCursor)
 }
 
+func TestSearchContentWordsSkipInlineImages(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	coretest.RequireFTS(t, d.DB)
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 50)
+	seedWordSearch(t, d, "proj", [3]string{"visible", "caption (" + image + ") schedules", ""})
+	for _, session := range []string{"", "visible"} {
+		for _, pattern := range []string{"image png", "png absentword"} {
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: pattern, SessionID: session})
+			require.NoError(t, err)
+			assert.Empty(t, wordHits(page), pattern)
+		}
+		page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "schedule png", SessionID: session})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1)
+		assert.Equal(t, 1, page.Matches[0].MatchedWords)
+		assert.Contains(t, page.Matches[0].Snippet, "caption")
+		assert.NotContains(t, page.Matches[0].Snippet, "payloadA")
+	}
+}
+
 func TestSearchContentWordTierOrder(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

@@ -6502,16 +6502,19 @@ func (e *Engine) syncAllLocked(
 		Phase:         PhaseSyncing,
 		SessionsTotal: progressTotal,
 	})
-
+	upgradePass := recordSyncState && since.IsZero() && !e.files.Ephemeral
+	var corrected int
+	var correctErr error
+	if upgradePass {
+		corrected, correctErr = e.writer.DB.CorrectClaudeOutputTotals(ctx)
+	}
 	tWorkers := time.Now()
-	// Discovery deduplicates sources before their freshness checks and writes.
-	// Cross-source parent-inventory demotions run after the workers finish.
+	// Discovery deduplicates sources before freshness checks; parent demotions follow the workers.
 	if e.soleArchiveWriter.Load() {
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Batched writes bypass the pass gate. Keep the daemon's startup pass
-	// interruptible so live watcher changes can take the lock between files.
+	// Avoid batching at daemon startup so watched changes can take the lock between files.
 	fullPass := since.IsZero() && scope == nil
 	startup := ctx.Value(startupReconciliationKey{}) == true
 	if writeMode == sessionwrite.ModeDefault &&
@@ -6533,6 +6536,11 @@ func (e *Engine) syncAllLocked(
 	}
 	ctx = e.withPassGate(ctx, writeMode)
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
+	stats.RecordSynced(corrected)
+	if correctErr != nil {
+		stats.RecordFailed()
+		log.Printf("correcting Claude output totals: %v", correctErr)
+	}
 	stats.filesDiscovered = fileCount
 	postFilesTurn, err := HoldWriteTurn(context.WithoutCancel(ctx))
 	if err != nil {
@@ -6810,10 +6818,7 @@ func (e *Engine) syncAllLocked(
 		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 	}
 	stats.recordS3ListingErrors(listings())
-	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
-	// value returned to the CLI summary. The deferred MergeInto only reads
-	// the accumulator, so folding a separate copy here does not
-	// double-count.
+	// Fold anomalies into a copy so LastSyncStats matches the CLI after the deferred merge.
 	persisted := stats
 	persisted.rebuildSuccessfulSources = nil
 	persisted.rebuildExcludedSources = nil
@@ -6828,14 +6833,14 @@ func (e *Engine) syncAllLocked(
 		e.recordSyncFinished(ctx)
 	}
 	// Hand off unfinished work before deciding whether the upgrade is complete.
-	if recordSyncState && since.IsZero() && !e.files.Ephemeral && !e.workerRetryHandoff &&
+	if upgradePass && !e.workerRetryHandoff &&
 		e.onRebuildDeferred != nil && !stats.deferredRetryScheduled && !stats.fileRetryScheduled &&
 		!stats.ArchiveRebuilt && (stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 		(stats.Failed == 0 || stats.OnlyFileFailures()) && stats.AuthoritativeDiscoveryComplete() {
 		e.QueueWorkerRetries(&stats, stats.OnlyFileFailures())
 	}
 	// Only a full, authoritative pass has visited every affected source.
-	if recordSyncState && since.IsZero() && !e.files.Ephemeral && (!e.workerRetryHandoff || stats.Failed == 0) &&
+	if upgradePass && correctErr == nil && (!e.workerRetryHandoff || stats.Failed == 0) &&
 		(e.onRebuildDeferred == nil || !stats.OnlyFileFailures() || stats.fileRetryScheduled) &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.writer.DB.CompleteScopedUpgrade(ctx); err != nil {
@@ -10570,6 +10575,19 @@ func (e *Engine) RefreshSessionByIDContext(ctx context.Context, sessionID string
 	return e.syncSingleSessionContext(ctx, sessionID, false, true, true)
 }
 
+// preferredRefreshSource lets a labeled Codex run supersede the stored rollout
+// even when the original file is still present.
+func (e *Engine) preferredRefreshSource(ctx context.Context, sessionID string, def parser.AgentDef, path string, exhaustive bool) string {
+	if exhaustive && def.Type == parser.AgentCodex && e.writer.DB.GetSessionFilePath(ctx, sessionID) != "" {
+		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
+		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
+			codex.CodexLabeledSource(e.writer.Sources().AgentDirs[def.Type], found) {
+			return found
+		}
+	}
+	return path
+}
+
 func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string, try, exhaustive, force bool) (err error) {
 	if e.files.SourceSyncErr != nil {
 		return e.files.SourceSyncErr
@@ -10632,14 +10650,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		}
 	}
 
-	path := e.FindSourceFile(ctx, sessionID)
-	if exhaustive && def.Type == parser.AgentCodex && e.writer.DB.GetSessionFilePath(ctx, sessionID) != "" {
-		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
-		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
-			codex.CodexLabeledSource(e.writer.Sources().AgentDirs[def.Type], found) {
-			path = found
-		}
-	}
+	path := e.preferredRefreshSource(ctx, sessionID, def, e.FindSourceFile(ctx, sessionID), exhaustive)
 	if path == "" {
 		return fmt.Errorf("%w for %s", ErrSourceFileNotFound, sessionID)
 	}

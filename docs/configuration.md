@@ -569,8 +569,14 @@ These validation rules fail closed:
   stops startup, so one place owns the embedding recipe.
 
 Because the image's API requires a bearer token, an unauthenticated
-`GET /api/ping` returns 401. For a container health check, use a TCP check on
-the listener port or treat 401 as alive.
+`GET /api/ping` returns 401. For a health check from outside the container, use
+a TCP check on the listener port or treat 401 as alive.
+
+The image has no package manager and none of the usual command-line tools, such
+as `cat`, `grep`, or `curl`. Run `agentsview` commands with
+`docker exec <container> agentsview ...`, and copy files out with `docker cp`.
+To add a program to an image built from this one, copy it from another build
+stage with `COPY --from`.
 
 To keep the PostgreSQL password out of the URL, mount a
 [passfile](https://www.postgresql.org/docs/current/libpq-pgpass.html) and set
@@ -580,11 +586,51 @@ every connection. The PostgreSQL driver ignores a missing passfile, so a missing
 mount shows up as a PostgreSQL authentication error rather than an error naming
 the file.
 
+### Container user
+
+The image runs as UID and GID 1000, the first user account on most Linux hosts.
+That user must be able to read every mounted session directory and write `/data`.
+AgentsView stops with an error if it cannot use `/data` or cannot open a session
+directory. If it cannot read sessions inside a directory, it starts and prints a
+warning in the container log.
+
+**Upgrade from an image that ran as root.** The image ran as root through
+version 0.52.0, so root owns the files in an existing data volume. Stop the
+container, then change the owner once. This keeps your archive and token:
+
+```bash
+docker run --rm -v agentsview-data:/data debian:stable-slim chown -R 1000:1000 /data
+```
+
+Replace `agentsview-data` with your volume name or the absolute path of your host
+directory. Docker Compose puts the project name in front of the volume name, such
+as `agentsview_agentsview-data`; `docker volume ls` prints it.
+
+**Your UID is not 1000.** Agents often create session files that only you can
+read. If `id -u` prints another number, run the container as yourself and keep
+`/data` in a host directory that you own:
+
+```bash
+mkdir -p "$HOME/agentsview-data"
+docker run --rm -p 127.0.0.1:8080:8080 \
+  --user "$(id -u):$(id -g)" \
+  -v "$HOME/agentsview-data:/data" \
+  -v "$HOME/.claude/projects:/agents/claude:ro" \
+  -e CLAUDE_PROJECTS_DIR=/agents/claude \
+  ghcr.io/kenn-io/agentsview:latest
+```
+
+To keep an existing volume instead, change its owner with the command above and
+your own UID and GID in place of `1000:1000`. In Docker Compose, set `user:`. In
+Kubernetes, set `runAsUser` and `fsGroup`.
+
+`--user 0:0` still runs the container as root and needs no ownership change.
+
 ### SSH hosts from a container
 
 The image includes an SSH client, so a containerized AgentsView can collect
 sessions from [SSH remote hosts](/docs/remote-access/#ssh-remote-sync). The
-container runs as root and reads its SSH settings from `/root/.ssh`. Give it a
+container's user reads its SSH settings from `/home/agentsview/.ssh`. Give it a
 dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
 
 1. Create a directory, for example `container-ssh/`, holding only:
@@ -598,24 +644,24 @@ dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
    Host devbox
        HostName devbox.example.com
        User collector
-       IdentityFile /root/.ssh/id_ed25519
+       IdentityFile ~/.ssh/id_ed25519
        IdentitiesOnly yes
        StrictHostKeyChecking yes
    ```
 
-1. Make the files owned by root inside the container. OpenSSH refuses a
-   `config` owned by anyone else with `Bad owner or permissions`, even on a
-   read-only mount. With rootful Docker on Linux:
+1. Make the files owned by the container's user. OpenSSH refuses a `config`
+   owned by anyone except that user or root with `Bad owner or permissions`, even
+   on a read-only mount. With rootful Docker on Linux:
 
    ```bash
-   sudo chown -R 0:0 container-ssh
+   sudo chown -R 1000:1000 container-ssh
    sudo chmod 0700 container-ssh
    sudo chmod 0600 container-ssh/id_ed25519 container-ssh/config
    sudo chmod 0644 container-ssh/known_hosts
    ```
 
-   With rootless Docker or user namespace remapping, container root maps to a
-   different host user. Use that user's UID and GID in place of `0:0`.
+   With rootless Docker or user namespace remapping, the container's UID 1000 maps
+   to a different host user. Use that user's UID and GID in place of `1000:1000`.
 
 1. Add the host to the container's `config.toml`:
 
@@ -629,7 +675,7 @@ dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
 
    ```bash
    docker run --rm --entrypoint ssh \
-     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     --mount type=bind,src="$PWD/container-ssh",dst=/home/agentsview/.ssh,readonly \
      ghcr.io/kenn-io/agentsview:latest -o BatchMode=yes devbox true
    ```
 
@@ -637,13 +683,25 @@ dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
 
    ```bash
    docker run --rm \
-     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     --mount type=bind,src="$PWD/container-ssh",dst=/home/agentsview/.ssh,readonly \
      --mount type=bind,src="$PWD/agentsview-data",dst=/data \
      ghcr.io/kenn-io/agentsview:latest source sync --host devbox
    ```
 
-Add the same `/root/.ssh` mount to your long-running container and set
-`interval` on the entry to sync on a schedule.
+Add the same `.ssh` mount to your long-running container and set `interval` on
+the entry to sync on a schedule.
+
+OpenSSH looks up its user in `/etc/passwd` and exits with `No user exists for uid`
+if there is no entry. If you run the container as another UID, make that UID the
+owner of `container-ssh` and give it an entry that names the same home directory:
+
+```bash
+echo "agentsview:x:$(id -u):$(id -g)::/home/agentsview:/sbin/nologin" > container-passwd
+```
+
+Mount that file with
+`--mount type=bind,src="$PWD/container-passwd",dst=/etc/passwd,readonly`. With
+`--user 0:0`, OpenSSH reads `/root/.ssh`, as in older images.
 
 The container's key can run any command as the remote account. In
 `authorized_keys`, the options `from=`, `no-port-forwarding`,
@@ -664,14 +722,15 @@ url = "https://hub.example.com"
 token_file = "~/.agentsview/hub-token"
 ```
 
-Choose one of `token_file`, `token_env`, `token` or `credential_provider`.
-A relative token file path starts at the configuration directory.
-`AGENTSVIEW_REMOTE_URL` replaces the URL, and an empty value disables the
-saved remote. For a saved URL, `--server-token-file` takes precedence over
-`AGENTSVIEW_SERVER_TOKEN`, then `AGENTSVIEW_REMOTE_TOKEN_FILE`, then the
-configured credential. Unknown settings under `[remote]` are errors.
-See [Configure a remote client](/docs/remote-access/#configure-a-remote-client)
-for HTTPS, `certificate`, `allow_insecure` and the helper protocol.
+Choose one credential source from `token_file`, `token_env`, `token`, or
+`credential_provider`; a relative `token_file` path starts at the configuration
+directory. You can replace the URL with `AGENTSVIEW_REMOTE_URL`, or set it to
+an empty value to disable the saved remote. For a saved URL, AgentsView checks
+credentials in order: `--server-token-file`, `AGENTSVIEW_SERVER_TOKEN`,
+`AGENTSVIEW_REMOTE_TOKEN_FILE`, and then the configured credential. Unknown
+settings under `[remote]` are errors. For HTTPS, `certificate`,
+`allow_insecure`, and the helper protocol, see
+[Configure a remote client](/docs/remote-access/#configure-a-remote-client).
 
 Explicit `--server` and `--pg` selections and memory target environment values
 win over the default. For `memory session-start --mode hosted-reader`, target
@@ -968,18 +1027,19 @@ SQLite layout uses one `agent/openclaw-agent.sqlite` file per agent, which
 AgentsView reads without writing to or migrating the database.
 
 **Codex.** A configured Codex sessions directory can contain Roborev logs at
-`<label>/.codex-run-v1-*/sessions/YYYY/MM/DD/rollout-*.jsonl`. Roborev can
-record the run's label in `roborev.json` inside the run home. AgentsView uses
-that label as the project on a full parse. A later incremental sync, repository
-project repair, or archive rebuild can replace it until the next full parse.
-Clearing an explicit assignment on an attached archive can let repository
-attribution replace the recorded label until another full parse.
-In rare cases, another session without checkout data can inherit the recorded
-label.
-If the file is missing or its label is invalid, AgentsView uses the project
-derived from the configured folder or the session's working directory.
-If an existing file cannot be read, parsing fails and sync retries the session.
-A worktree mapping or an assigned project takes precedence.
+`<label>/.codex-run-v1-*/sessions/YYYY/MM/DD/rollout-*.jsonl`, and Roborev can
+record the run's label in `roborev.json` inside the run home. On a full parse,
+AgentsView uses that label as the project. If `roborev.json` is missing or its
+label is invalid, AgentsView falls back to the project derived from the
+configured folder or the session's working directory; if an existing file
+cannot be read, parsing fails and sync retries the session. A worktree mapping
+or an assigned project takes precedence.
+
+A later incremental sync, repository project repair, or archive rebuild can
+replace the recorded label until the next full parse, and clearing an explicit
+assignment on an attached archive can let repository attribution replace it
+until another full parse. In rare cases, another session without checkout data
+can inherit the recorded label.
 
 **Augure Code.** Augure Code reads Codex-format JSONL from
 `~/.augure/sessions/` and appears under the separate `augure-code` agent ID. To
@@ -1487,8 +1547,8 @@ An absolute `ORCA_USER_DATA_PATH` overrides the desktop folder. An absolute
 folder is on another drive, AgentsView also checks `~/.gemini/sessions/`.
 
 Orca can copy login files into these homes. AgentsView excludes automatically
-discovered Orca folders from raw remote sync. Explicitly listing a folder
-makes its entire contents eligible for remote sync.
+discovered Orca folders from raw remote sync, while explicitly listing a folder
+makes only its recognized session files eligible for remote sync.
 
 To choose which homes to scan, set `agents.antigravity.dirs` (formerly
 `antigravity_dirs`) or `ANTIGRAVITY_DIR`. Either replaces all defaults,
@@ -1731,11 +1791,11 @@ inert text: AgentsView never opens their recorded paths. A final line still
 being written delays publication until it is complete.
 
 AgentsView does not infer titles, public model names, token usage, or costs from
-these files. The only parent links come from a subagent run's
-`- Requester agent id:` field; see [Activity](/docs/activity/).
-Context-window snapshots and opaque metadata stay in raw custody. The maintainer
-[format evidence](https://github.com/kenn-io/agentsview/blob/main/docs/internal/session-format-sources.md#muse-personal-muse-personal)
-documents the projection's limits.
+these files, and the only parent links come from a subagent run's
+`- Requester agent id:` field (see [Activity](/docs/activity/)). Context-window
+snapshots and opaque metadata stay in the captured raw files. For the
+projection's limits, see the maintainer
+[format evidence](https://github.com/kenn-io/agentsview/blob/main/docs/internal/session-format-sources.md#muse-personal-muse-personal).
 
 ### CodeBuddy
 
@@ -2459,20 +2519,25 @@ names as described above.
 
 ## Automated Session Detection
 
-Roborev-tagged runs count as automated code reviews, including runs with
-multiple user messages. Muse Personal scheduled jobs and upkeep runs also count
-as automated regardless of message count. AgentsView reads this from the
-`source` of the run's first user item: `scheduler.cron`, `runtime.action`,
-`runtime.self_improvement`, `runtime.feed` or `runtime.proactivity`. Muse
-delegated runs and subagent runs count as Subagents instead; see
-[Activity](https://agentsview.io/docs/activity/). Other sessions count as
-automated when they have one or fewer real user messages and their first user
-message matches the automation classifier. By default, automated sessions such
-as roborev reviews, title generation, warmup pings, and changelog generation
-stay hidden from session lists, counts, and analytics. Turn on **Include
-automated** in the session filter dropdown to show them. See
-[Activity](https://agentsview.io/docs/activity/) for headless worker
-classification.
+By default, AgentsView hides automated sessions, such as roborev reviews, title
+generation, warmup pings, and changelog generation, from session lists, counts,
+and analytics. To show them, turn on **Include automated sessions** in the
+session filter dropdown.
+
+Sessions count as automated in any of these cases:
+
+- Roborev-tagged runs count as automated code reviews, including runs with
+  multiple user messages.
+- Muse Personal scheduled jobs and upkeep runs count as automated regardless of
+  message count. AgentsView reads this from the `source` of the run's first user
+  item: `scheduler.cron`, `runtime.action`, `runtime.self_improvement`,
+  `runtime.feed`, or `runtime.proactivity`. Muse delegated runs and subagent
+  runs count as Subagents instead.
+- Other sessions count as automated when they have one or fewer real user
+  messages and their first user message matches the automation classifier.
+
+See [Activity](https://agentsview.io/docs/activity/) for Subagents and headless
+worker classification.
 
 Built-in patterns cover the roborev family and AgentsView's own internal
 prompts. To teach AgentsView about first-message patterns from your own

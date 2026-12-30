@@ -238,7 +238,7 @@ type contentWordFilter struct {
 }
 
 func (f contentWordFilter) fullWhere(q contentWords) (string, []any) {
-	where := f.where + strings.Repeat(` AND agentsview_phrase_match(COALESCE(m.dialogue_text, m.content), ?)`, len(q.phrases))
+	where := f.where + strings.Repeat(` AND agentsview_phrase_match(agentsview_search_text(COALESCE(m.dialogue_text, m.content)), ?)`, len(q.phrases))
 	args := make([]any, 0, len(f.args)+len(q.phrases))
 	args = append(args, f.args...)
 	for _, phrase := range q.phrases {
@@ -1900,7 +1900,7 @@ func hydrateContentWordPage(
 	if err != nil {
 		return nil, err
 	}
-	body := "COALESCE(m.dialogue_text, m.content)"
+	body := "agentsview_search_text(COALESCE(m.dialogue_text, m.content))"
 	if f.Mode == "hybrid" {
 		body = "''"
 	}
@@ -2002,7 +2002,7 @@ func (store *Searcher) searchContentWords(
 				return nil, err
 			}
 			b := db.NewQueryBuilder(db.SQLiteQueryDialect(), 0)
-			filter.where += " AND NOT (" + substringContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
+			filter.where += " AND NOT (" + substringContainsPredicate(b, "agentsview_search_text(COALESCE(m.dialogue_text, m.content))", f.Pattern) + ")"
 			filter.args = append(filter.args, b.Args()...)
 		}
 		if len(matches) > f.Limit {
@@ -2039,10 +2039,10 @@ func (store *Searcher) searchContentWords(
 func (store *Searcher) literalWordRows(ctx context.Context, tx *sql.Tx, f db.ContentSearchFilter, q contentWords, filter contentWordFilter, sessions *db.ContentSessions, offset, need int) ([]db.ContentMatch, error) {
 	var out []db.ContentMatch
 	fts := messageFTSQuery{literals: q.terms}
-	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
+	predicate, args := fts.literalWhere("agentsview_search_text(COALESCE(m.dialogue_text, m.content))")
 	const query = `SELECT m.session_id, s.project, s.agent, s.transcript_revision,
 		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
-		COALESCE(m.dialogue_text, m.content), '', ?
+		agentsview_search_text(COALESCE(m.dialogue_text, m.content)), '', ?
 		FROM messages m JOIN sessions s ON s.id = m.session_id
 		WHERE %s AND %s AND m.%s
 		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id
@@ -2104,11 +2104,11 @@ func substringBatchRows(
 	// Keep source IDs and body columns aligned with substringUnion.
 	query := `SELECT session_id, project, agent, transcript_revision, location, role, tool_name,
 			ordinal, ts, CASE WHEN rn > ? AND rn < ? THEN CASE src
-			WHEN 0 THEN (SELECT COALESCE(dialogue_text, content) FROM messages WHERE id = row_id)
-			WHEN 1 THEN (SELECT input_json FROM tool_calls WHERE id = row_id)
-			WHEN 2 THEN (SELECT result_content FROM tool_calls WHERE id = row_id)
-			WHEN 3 THEN (SELECT content FROM tool_result_events WHERE id = row_id)
-			WHEN 4 THEN (SELECT thinking_text FROM messages WHERE id = row_id)
+			WHEN 0 THEN (SELECT agentsview_search_text(COALESCE(dialogue_text, content)) FROM messages WHERE id = row_id)
+			WHEN 1 THEN (SELECT agentsview_search_text(input_json) FROM tool_calls WHERE id = row_id)
+			WHEN 2 THEN (SELECT agentsview_search_text(result_content) FROM tool_calls WHERE id = row_id)
+			WHEN 3 THEN (SELECT agentsview_search_text(content) FROM tool_result_events WHERE id = row_id)
+			WHEN 4 THEN (SELECT agentsview_search_text(thinking_text) FROM messages WHERE id = row_id)
 			ELSE snippet END ELSE '' END, '', ?, total FROM (
 			SELECT u.*, row_number() OVER (ORDER BY ` + substringOrder + `) AS rn, count(*) OVER () AS total
 			FROM (` + union + `) u)

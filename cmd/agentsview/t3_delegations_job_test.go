@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,11 +61,12 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 		name        string
 		noSync      bool
 		archiveOnly bool
-		linked      bool
+		serve       bool
 	}{
-		{"direct write links", false, false, true},
-		{"no_sync skips", true, false, false},
-		{"archive-only skips", false, true, false},
+		{name: "direct write links"},
+		{name: "serve leaves T3 to the poller", serve: true},
+		{name: "no_sync skips T3", noSync: true},
+		{name: "archive-only skips T3", archiveOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -73,6 +75,7 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
 			dbtest.WriteT3Delegations(t, statePath, t3JobOrchestrator, map[string]dbtest.T3Delegate{
 				"codex": {Driver: "codex", NativeID: "22222222-2222-4222-8222-222222222222"},
+				"agy":   {Driver: "antigravity", NativeID: "33333333-3333-4333-8333-333333333333"},
 			})
 			cfg := config.Config{DataDir: filepath.Join(home, "data"), NoSync: tc.noSync}
 			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
@@ -80,21 +83,35 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
 			dbtest.SeedSession(t, seed, t3JobOrchestrator, "project")
 			dbtest.SeedSession(t, seed, t3JobCodex, "project")
+			dbtest.SeedSession(t, seed, t3JobAgy, "project")
+			dbtest.SeedSession(t, seed, "launcher", "project")
+			require.NoError(t, daemonctl.SavePendingLaunch(cfg.DataDir, t3JobAgy, "launcher", time.Now()))
 			if tc.archiveOnly {
 				require.NoError(t, seed.EnableArchiveOnly(t.Context()))
 			}
 			require.NoError(t, seed.Close())
 
-			database, lock, err := daemonctl.OpenWriteDBWith(t.Context(), cfg, daemonctl.OpenDB)
+			open := daemonctl.OpenWriteDBWith
+			if tc.serve {
+				open = daemonctl.OpenServeDBWith
+			}
+			database, lock, err := open(t.Context(), cfg, daemonctl.OpenDB)
 			require.NoError(t, err)
 			t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 			children, err := database.GetChildSessions(t.Context(), t3JobOrchestrator)
 			require.NoError(t, err)
-			if tc.linked {
-				assert.Len(t, children, 1)
-			} else {
+			if tc.serve || tc.noSync || tc.archiveOnly {
 				assert.Empty(t, children)
+			} else {
+				require.Len(t, children, 1)
+				assert.Equal(t, t3JobCodex, children[0].ID)
 			}
+			if tc.serve {
+				require.NoError(t, daemonctl.T3DelegationsJob(statePath, cfg.DataDir, database, nil, nil, nil).Run(t.Context()))
+			}
+			link, err := database.GetSessionExternalParent(t.Context(), t3JobAgy)
+			require.NoError(t, err)
+			assert.Equal(t, "launcher", link.ParentSessionID)
 		})
 	}
 }

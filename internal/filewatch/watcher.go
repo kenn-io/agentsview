@@ -1105,28 +1105,6 @@ const (
 	watcherStopped
 )
 
-// NewWatcher creates a file watcher that uses delay for both batching and the
-// minimum interval between callbacks.
-func NewWatcher(delay time.Duration, onChange func(batch WatchBatch), excludes []string) (*Watcher, error) {
-	return NewWatcherWithInterval(delay, delay, onChange, excludes)
-}
-
-// NewWatcherWithInterval creates a file watcher with separate batching and
-// minimum callback intervals.
-func NewWatcherWithInterval(
-	batchDelay, minInterval time.Duration,
-	onChange func(batch WatchBatch), excludes []string,
-) (*Watcher, error) {
-	return newWatcherWithLimits(
-		batchDelay,
-		minInterval,
-		onChange,
-		excludes,
-		DefaultMaxEntries,
-		DefaultMaxPathBytes,
-	)
-}
-
 // NewWatcherWithCallback creates a watcher whose serialized callback reports
 // whether an authoritative reconciliation succeeded. Failed reconciliation
 // markers remain pending for a later callback attempt.
@@ -1142,49 +1120,6 @@ func NewWatcherWithCallback(
 		batchDelay, minInterval, onChange, backend,
 		DefaultMaxEntries, DefaultMaxPathBytes,
 		options,
-	)
-}
-
-func newWatcherWithLimits(
-	batchDelay, minInterval time.Duration,
-	onChange func(batch WatchBatch), excludes []string,
-	maxEntries, maxPathBytes int,
-) (*Watcher, error) {
-	if onChange == nil {
-		return nil, fmt.Errorf("onChange callback is nil: %w", os.ErrInvalid)
-	}
-
-	backend, err := newWatchBackend(excludes)
-	if err != nil {
-		return nil, err
-	}
-	return newWatcherWithBackend(
-		batchDelay,
-		minInterval,
-		func(_ context.Context, batch WatchBatch) error {
-			for _, rename := range batch.Renames {
-				if !slices.Contains(batch.Paths, rename.Path) {
-					batch.Paths = append(batch.Paths, rename.Path)
-				}
-			}
-			slices.Sort(batch.Paths)
-			onChange(batch)
-			return nil
-		},
-		backend,
-		maxEntries,
-		maxPathBytes,
-	)
-}
-
-func newWatcherWithBackend(
-	batchDelay, minInterval time.Duration,
-	onChange WatchCallback, backend Backend,
-	maxEntries, maxPathBytes int,
-) (*Watcher, error) {
-	return NewWatcherWithBackendOptions(
-		batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes,
-		WatcherOptions{},
 	)
 }
 
@@ -1268,31 +1203,6 @@ func (w *Watcher) setRootScopes(root string, scopes []WatchScope) {
 	defer w.rootAgentsMu.Unlock()
 	stored := append([]WatchScope(nil), scopes...)
 	w.rootScopes[filepath.Clean(root)] = stored
-}
-
-// WatchRecursive walks a directory tree and adds all
-// subdirectories to the watch list. Returns the number
-// of directories watched and unwatched (failed to add).
-func (w *Watcher) WatchRecursive(root string) (watched int, unwatched int, err error) {
-	result := w.WatchRecursiveBudgeted(root, math.MaxInt)
-	return result.Watched, result.Unwatched, result.Err
-}
-
-// WatchRecursiveBudgeted walks a directory tree and adds at most
-// budget subdirectories to the watch list. The walk stops as soon
-// as the budget is exhausted or fsnotify reports resource
-// exhaustion, so the caller can degrade the rest of the tree to
-// polling without continuing to traverse it.
-func (w *Watcher) WatchRecursiveBudgeted(root string, budget int) RecursiveWatchResult {
-	return w.backend.AddRecursive(root, budget)
-}
-
-// WatchShallow adds only the root directory to the watch list,
-// without recursing into subdirectories. Use this for directories
-// with many subdirectories where periodic sync handles changes.
-// Returns true if the directory was successfully watched.
-func (w *Watcher) WatchShallow(root string) bool {
-	return w.backend.AddShallow(root) == nil
 }
 
 // Start begins processing file events and dispatching callbacks. Callers that

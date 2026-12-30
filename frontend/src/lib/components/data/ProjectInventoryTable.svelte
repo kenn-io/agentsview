@@ -101,7 +101,10 @@
       if (anchorIndex >= 0 && keyIndex >= 0) {
         const start = Math.min(anchorIndex, keyIndex);
         const end = Math.max(anchorIndex, keyIndex);
-        onSelect(key, sortedRows.slice(start, end + 1).map((row) => row.project_key));
+        onSelect(
+          key,
+          sortedRows.slice(start, end + 1).map((row) => row.project_key),
+        );
         return;
       }
     }
@@ -192,7 +195,9 @@
                   <span
                     class="rule-badge"
                     title={m.data_rules_targeting({ count: row.enabled_rules_targeting })}
-                  >{row.enabled_rules_targeting}</span>
+                  >
+                    {row.enabled_rules_targeting}
+                  </span>
                 {/if}
                 {#if row.recorded_as_original}
                   <span class="original-badge" title={m.data_recorded_original()}></span>

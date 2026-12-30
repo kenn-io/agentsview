@@ -3,11 +3,9 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import type { Session } from "../../api/types.js";
-import type { DbMessage as Message } from "../../api/generated/index.js";
+  import type { DbMessage as Message } from "../../api/generated/index.js";
   import { SessionsService } from "../../api/generated/index";
-  import {
-    isAbortError,
-  } from "../../api/runtime.js";
+  import { isAbortError } from "../../api/runtime.js";
   import { formatFullCount, formatTokenUsage } from "../../utils/format.js";
   import { sessionDisplayId } from "../../utils/sessionDisplayId.js";
   import { computeMainModel } from "../../utils/model.js";
@@ -19,10 +17,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import SystemBoundaryCard from "../system/SystemBoundaryCard.svelte";
   import { fileReferences } from "../../stores/file-references.svelte.js";
   import MessageContent from "./MessageContent.svelte";
-  import {
-    ChevronRightIcon,
-    ExternalLinkIcon,
-  } from "../../icons.js";
+  import { ChevronRightIcon, ExternalLinkIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { onDestroy, untrack } from "svelte";
@@ -61,9 +56,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   // launched by another subagent is not in the list, so any reload refetches it.
   // A changed row is newer than the fetched details, so they go, even if the
   // refetch is collapsed away before it replies.
-  let childRevision = $derived(
-    subagentSession?.transcript_revision ?? sessions.childSessions,
-  );
+  let childRevision = $derived(subagentSession?.transcript_revision ?? sessions.childSessions);
   $effect(() => {
     void childRevision;
     untrack(() => {
@@ -95,18 +88,18 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       );
       if (!nestedRead.isCurrent(signal)) return;
       // A growing transcript can cross the limit while the page loads.
-      const meta = await SessionsService.getApiV1SessionsById({ id: sessionId }, { signal }).catch((e) => {
-        if (isAbortError(e)) throw e;
-        return null;
-      });
+      const meta = await SessionsService.getApiV1SessionsById({ id: sessionId }, { signal }).catch(
+        (e) => {
+          if (isAbortError(e)) throw e;
+          return null;
+        },
+      );
       if (!nestedRead.isCurrent(signal)) return;
       messages = resp.messages;
       sessionMeta = meta;
     } catch (e) {
       if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
-      error = e instanceof Error
-        ? e.message
-        : m.subagent_inline_failed_to_load();
+      error = e instanceof Error ? e.message : m.subagent_inline_failed_to_load();
     } finally {
       if (nestedRead.finish(signal)) loading = false;
     }
@@ -143,21 +136,18 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       : null;
   }
   let subagentModel = $derived(
-    messages && tokenSourceSession &&
-    messages.length >= tokenSourceSession.message_count
+    messages && tokenSourceSession && messages.length >= tokenSourceSession.message_count
       ? computeMainModel(messages, modelAliases.map)
       : "",
   );
   let subagentHasContextTokens = $derived(
     tokenSourceSession
-      ? (tokenSourceSession.has_peak_context_tokens ??
-        tokenSourceSession.peak_context_tokens > 0)
+      ? (tokenSourceSession.has_peak_context_tokens ?? tokenSourceSession.peak_context_tokens > 0)
       : false,
   );
   let subagentHasOutputTokens = $derived(
     tokenSourceSession
-      ? (tokenSourceSession.has_total_output_tokens ??
-        tokenSourceSession.total_output_tokens > 0)
+      ? (tokenSourceSession.has_total_output_tokens ?? tokenSourceSession.total_output_tokens > 0)
       : false,
   );
   let subagentTokenSummary = $derived(
@@ -218,7 +208,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         <div class="subagent-status">{m.subagent_inline_loading()}</div>
       {:else}
         {#if error}
-          <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>{error}</div>
+          <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>
+            {error}
+          </div>
         {/if}
         {#if messages && messages.length > 0}
           {#each messages as message}
@@ -231,11 +223,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
                 />
               {/if}
             {:else}
-              <MessageContent
-                {message}
-                session={tokenSourceSession}
-                isSubagentContext={true}
-              />
+              <MessageContent {message} session={tokenSourceSession} isSubagentContext={true} />
             {/if}
           {/each}
         {:else if messages && !error}
@@ -325,7 +313,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     white-space: nowrap;
     flex-shrink: 0;
     text-decoration: none;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .open-session-link:hover {

@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"go.kenn.io/agentsview/internal/db/trigrampack"
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 // The substring index lists, for each three-character sequence, the messages
@@ -25,8 +26,8 @@ import (
 // table cannot tell which column a sequence came from.
 const schemaSubstringIndex = `
 CREATE VIEW IF NOT EXISTS message_trigram_source AS
-SELECT id, session_id, COALESCE(dialogue_text, content) AS content,
-    thinking_text AS thinking FROM messages;
+SELECT id, session_id, agentsview_search_text(COALESCE(dialogue_text, content)) AS content,
+    agentsview_search_text(thinking_text) AS thinking FROM messages;
 CREATE VIRTUAL TABLE IF NOT EXISTS message_trigram_fts USING fts5(
     content,
     content='message_trigram_source', content_rowid='id',
@@ -39,22 +40,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS thinking_trigram_fts USING fts5(
 );
 CREATE TRIGGER IF NOT EXISTS messages_trigram_ai AFTER INSERT ON messages BEGIN
     INSERT INTO message_trigram_fts(rowid, content)
-        VALUES (new.id, COALESCE(new.dialogue_text, new.content));
-    INSERT INTO thinking_trigram_fts(rowid, thinking) VALUES (new.id, new.thinking_text);
+        VALUES (new.id, agentsview_search_text(COALESCE(new.dialogue_text, new.content)));
+    INSERT INTO thinking_trigram_fts(rowid, thinking) VALUES (new.id, agentsview_search_text(new.thinking_text));
 END;
 ` + messagesTrigramADTriggerDDL + `
 CREATE TRIGGER IF NOT EXISTS messages_trigram_au
 AFTER UPDATE OF content, dialogue_text, thinking_text ON messages BEGIN
     INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
-        SELECT 'delete', old.id, COALESCE(old.dialogue_text, old.content)
+        SELECT 'delete', old.id, agentsview_search_text(COALESCE(old.dialogue_text, old.content))
         WHERE COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content);
     INSERT INTO message_trigram_fts(rowid, content)
-        SELECT new.id, COALESCE(new.dialogue_text, new.content)
+        SELECT new.id, agentsview_search_text(COALESCE(new.dialogue_text, new.content))
         WHERE COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content);
     INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
-        SELECT 'delete', old.id, old.thinking_text WHERE old.thinking_text IS NOT new.thinking_text;
+        SELECT 'delete', old.id, agentsview_search_text(old.thinking_text) WHERE old.thinking_text IS NOT new.thinking_text;
     INSERT INTO thinking_trigram_fts(rowid, thinking)
-        SELECT new.id, new.thinking_text WHERE old.thinking_text IS NOT new.thinking_text;
+        SELECT new.id, agentsview_search_text(new.thinking_text) WHERE old.thinking_text IS NOT new.thinking_text;
 END;
 `
 
@@ -63,9 +64,9 @@ END;
 const messagesTrigramADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_trigram_ad AFTER DELETE ON messages BEGIN
     INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
-        VALUES ('delete', old.id, COALESCE(old.dialogue_text, old.content));
+        VALUES ('delete', old.id, agentsview_search_text(COALESCE(old.dialogue_text, old.content)));
     INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
-        VALUES ('delete', old.id, old.thinking_text);
+        VALUES ('delete', old.id, agentsview_search_text(old.thinking_text));
 END;
 `
 
@@ -111,9 +112,9 @@ var DropSubstringIndexSQL = append(slices.Clone(dropSubstringBuildSQL),
 
 const (
 	ToolSubstringStateKey         = "tool_substring_index_ready"
-	toolSubstringVersion          = "1"
+	toolSubstringVersion          = "2"
 	toolSubstringReady            = toolSubstringVersion + ":ready"
-	toolSubstringSmallBatchBytes  = 1 << 20
+	defaultSubstringBatchBytes    = 1 << 20
 	toolSubstringPackMinBytes     = 8 << 10
 	toolSubstringLargeHashTrigger = 64 << 10
 	toolSubstringBuildHashSize    = 12 << 20
@@ -122,14 +123,15 @@ const (
 	ToolSubstringDefaultAutomerge = 4
 )
 
-// ToolSubstringBatchRows and toolSubstringLargeBatchBytes bound rows and raw
-// bytes of large (>= 8 KiB) rows per build batch. Packing then ends the batch
+// Each batch has a row limit and separate byte limits for small and large
+// (>= 8 KiB) rows. Packing then ends the batch
 // once it has queued toolSubstringPackedBatchBytes for SQLite. Serial unit
 // tests shrink them and must not call t.Parallel().
 var (
 	ToolSubstringBatchRows              = 1024
+	toolSubstringSmallBatchBytes  int64 = defaultSubstringBatchBytes
 	toolSubstringLargeBatchBytes  int64 = 64 << 20
-	toolSubstringPackedBatchBytes       = toolSubstringSmallBatchBytes
+	toolSubstringPackedBatchBytes       = defaultSubstringBatchBytes
 )
 
 // SetToolSubstringBatchRowsForTest overrides ToolSubstringBatchRows so tests
@@ -152,12 +154,12 @@ var ToolSubstringFields = []toolSubstringField{
 func toolSubstringDDL(f toolSubstringField) string {
 	return fmt.Sprintf(`CREATE VIRTUAL TABLE IF NOT EXISTS %[1]s USING fts5(%[3]s, content='', contentless_delete=1, tokenize='trigram', detail='none');
 CREATE TRIGGER IF NOT EXISTS %[1]s_ai AFTER INSERT ON %[2]s BEGIN
- INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;
+ INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, agentsview_search_text(new.%[3]s)); END;
 CREATE TRIGGER IF NOT EXISTS %[1]s_ad AFTER DELETE ON %[2]s BEGIN
  DELETE FROM %[1]s WHERE rowid=old.id; END;
 CREATE TRIGGER IF NOT EXISTS %[1]s_au AFTER UPDATE OF %[3]s ON %[2]s WHEN old.%[3]s IS NOT new.%[3]s BEGIN
  DELETE FROM %[1]s WHERE rowid=old.id;
- INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;`, f.Index, f.source, f.column)
+ INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, agentsview_search_text(new.%[3]s)); END;`, f.Index, f.source, f.column)
 }
 
 func DropToolSubstringSQL() []string {
@@ -257,7 +259,11 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	if newerToolIndex(state) {
+	if state.Valid && strings.HasPrefix(state.String, "1:") {
+		// Version 1 indexed raw images. Replace its triggers before resuming
+		// the normal batched build, even if the old build was unfinished.
+		count = 0
+	} else if newerToolIndex(state) {
 		return namesPending, nil
 	}
 	if count == len(ToolSubstringFields) && state.Valid && state.String == toolSubstringReady {
@@ -314,7 +320,7 @@ func (b *toolSubstringBuilder) packRows(rows []toolSubstringRow) []string {
 	}
 	if len(rows) == 1 {
 		b.ensurePackers(1)
-		out[0] = b.packers[0].Pack(rows[0].content)
+		out[0] = b.packers[0].Pack(searchtext.WithoutInlineImages(rows[0].content))
 		return out
 	}
 	workers := min(runtime.GOMAXPROCS(0), trigramPackMaxWorkers, len(rows))
@@ -330,7 +336,7 @@ func (b *toolSubstringBuilder) packRows(rows []toolSubstringRow) []string {
 		go func(pk *trigrampack.Packer) {
 			defer wg.Done()
 			for idx := range jobs {
-				out[idx] = pk.Pack(rows[idx].content)
+				out[idx] = pk.Pack(searchtext.WithoutInlineImages(rows[idx].content))
 			}
 		}(b.packers[w])
 	}
@@ -425,7 +431,7 @@ func BuildToolSubstringBatch(ctx context.Context, w *WriteHandle, builder *toolS
 		}
 		if hasSmall {
 			if _, err = tx.ExecContext(ctx,
-				"INSERT INTO "+f.Index+"(rowid, "+f.column+") SELECT id, "+f.column+" FROM "+f.source+" WHERE id > ? AND id <= ? AND octet_length("+f.column+") >= 3 AND octet_length("+f.column+") < ?",
+				"INSERT INTO "+f.Index+"(rowid, "+f.column+") SELECT id, agentsview_search_text("+f.column+") FROM "+f.source+" WHERE id > ? AND id <= ? AND octet_length("+f.column+") >= 3 AND octet_length("+f.column+") < ?",
 				next.id, last, toolSubstringPackMinBytes,
 			); err != nil {
 				return false, err
@@ -617,18 +623,29 @@ func setToolSubstringFTSConfigTx(ctx context.Context, tx *sql.Tx, index string, 
 	return err
 }
 
+const legacySubstringViewSQL = `EXISTS(SELECT 1 FROM sqlite_master WHERE type='view' AND name='message_trigram_source'
+				AND instr(sql, 'agentsview_search_text') = 0)`
+
 // ensureSubstringIndex builds the substring index once for an archive that
 // lacks it, after column migrations have added thinking_text. The build reads
 // every message body, so a large archive waits for it on the first writable
 // open after an upgrade. Builds without FTS5 keep scanning bodies.
 func ensureSubstringIndex(ctx context.Context, w *WriteHandle, progress OpenProgressFunc, deferBuild bool) (bool, error) {
-	var available, exists, unfinished bool
+	var available, exists, unfinished, legacy bool
 	if err := w.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name = 'fts5'),
 			EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_trigram_fts'),
-			EXISTS(SELECT 1 FROM stats WHERE key = ?)`, substringBuildCursorKey,
-	).Scan(&available, &exists, &unfinished); err != nil {
+			EXISTS(SELECT 1 FROM stats WHERE key = ?),
+			`+legacySubstringViewSQL, substringBuildCursorKey,
+	).Scan(&available, &exists, &unfinished, &legacy); err != nil {
 		return false, fmt.Errorf("checking substring index: %w", err)
+	}
+	if available && legacy {
+		// Retire the old tables with the first batch, off the daemon startup path.
+		if deferBuild {
+			return true, nil
+		}
+		exists = false
 	}
 	if available && exists && unfinished {
 		// An older release built its own index beside an unfinished build.
@@ -689,6 +706,18 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var legacy bool
+	if err := tx.QueryRowContext(ctx, "SELECT "+legacySubstringViewSQL).Scan(&legacy); err != nil {
+		return false, err
+	}
+	if legacy {
+		// An unfinished build also uses the old source view and triggers.
+		for _, stmt := range DropSubstringIndexSQL {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return false, fmt.Errorf("retiring raw message trigram index: %w", err)
+			}
+		}
+	}
 	started, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO stats(key, value) VALUES(?, 0)", substringBuildCursorKey)
 	if err != nil {
 		return false, err
@@ -754,7 +783,7 @@ func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64) (int64, e
 		if err := rows.Scan(&id, &size); err != nil {
 			return 0, err
 		}
-		if total += size; last != after && total > toolSubstringSmallBatchBytes {
+		if total += size; last != after && total > defaultSubstringBatchBytes {
 			break
 		}
 		last = id
@@ -767,9 +796,10 @@ func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64) (int64, e
 // imports that dropped the index, fall back to scanning bodies.
 func (db *DB) HasSubstringIndex(ctx context.Context, q RecallQueryRower) bool {
 	var message, thinking sql.NullInt64
+	var legacy bool
 	err := q.QueryRowContext(ctx,
-		"SELECT (SELECT 1 FROM message_trigram_fts LIMIT 1), (SELECT 1 FROM thinking_trigram_fts LIMIT 1)").Scan(&message, &thinking)
-	return err == nil
+		"SELECT (SELECT 1 FROM message_trigram_fts LIMIT 1), (SELECT 1 FROM thinking_trigram_fts LIMIT 1), "+legacySubstringViewSQL).Scan(&message, &thinking, &legacy)
+	return err == nil && !legacy
 }
 
 // substringIndexDropped reports whether err came from a query that named a

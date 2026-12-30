@@ -202,11 +202,9 @@ func (store *Usage) StopUsageCacheBackfill() {
 	}
 }
 
-// runUsageCacheBackfill runs one coverage pass. Facts are filled per session
-// from their own archive read snapshot and rollups aggregate only committed
-// facts, so a pass no longer has to be restarted because the archive was
-// written while it ran. Sessions written during the pass are picked up by
-// their own mutation notification.
+// runUsageCacheBackfill checks the journal twice because refreshing a session
+// can invalidate totals for another session that shares a response with it.
+// Mutation notifications handle writes during the pass.
 func (store *Usage) runUsageCacheBackfill(ctx context.Context) error {
 	databaseID, err := store.GetDatabaseID(ctx)
 	if err != nil {
@@ -217,98 +215,62 @@ func (store *Usage) runUsageCacheBackfill(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	if covered, err := store.advanceUsageCoverage(ctx, cache, true); err != nil {
+		return err
+	} else if covered {
+		_, err = store.advanceUsageCoverage(ctx, cache, true)
+		return err
+	}
 	var installSeq int64
-	err = cache.DB.QueryRowContext(ctx, `
-		SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`,
-		usageCacheMetadataNextRollupRevision).Scan(&installSeq)
+	if err := cache.DB.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`, usageCacheMetadataNextRollupRevision).Scan(&installSeq); err != nil {
+		return err
+	}
+	snapshot, locations, zones, err := store.captureUsageBackfill(ctx, cache, databaseID, installSeq)
 	if err != nil {
 		return err
 	}
-	snapshot, locations, zones, delta, err := store.captureUsageBackfill(ctx, cache, databaseID, installSeq)
-	if err != nil {
-		return err
-	}
-	return store.runUsageCacheBackfillWithCoverage(ctx, time.Now(), snapshot, installSeq, locations, zones, delta)
+	return store.runUsageCacheBackfillWithCoverage(ctx, time.Now(), snapshot, installSeq, locations, zones)
 }
 
 // captureUsageBackfill reads cache claims before taking the archive snapshot.
-func (store *Usage) captureUsageBackfill(ctx context.Context, cache *UsageCache, databaseID string, installSeq int64) (usageQuerySnapshot, []*time.Location, []usageZoneCoverage, bool, error) {
+func (store *Usage) captureUsageBackfill(ctx context.Context, cache *UsageCache, databaseID string, installSeq int64) (usageQuerySnapshot, []*time.Location, []usageZoneCoverage, error) {
 	filter := UsageFilter{}
 	locations, err := usageBackfillLocations(ctx, cache, filter.Location())
 	if err != nil {
-		return usageQuerySnapshot{}, nil, nil, false, err
+		return usageQuerySnapshot{}, nil, nil, err
 	}
 	tx, err := cache.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return usageQuerySnapshot{}, nil, nil, false, err
+		return usageQuerySnapshot{}, nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	zones := make([]usageZoneCoverage, len(locations))
-	var lost bool
-	trusted := store.usageSource == nil
 	for i, location := range locations {
-		zones[i], err = readUsageZoneCoverage(ctx, tx, UsageTimezoneIdentityFor(location, nil).Key)
+		zones[i], err = readUsageZoneClaim(ctx, tx, UsageTimezoneIdentityFor(location, nil).Key)
 		if err != nil {
-			return usageQuerySnapshot{}, nil, nil, false, err
+			return usageQuerySnapshot{}, nil, nil, err
 		}
-		zone := zones[i]
-		if lost || !zone.revision.Valid || zone.foreignPricing {
-			continue
-		}
-		ids, err := usageSessionsWithoutRollup(ctx, tx, zone.id, 1)
-		if err != nil {
-			return usageQuerySnapshot{}, nil, nil, false, err
-		}
-		lost = len(ids) > 0
 	}
 	if err := tx.Commit(); err != nil {
-		return usageQuerySnapshot{}, nil, nil, false, err
+		return usageQuerySnapshot{}, nil, nil, err
 	}
-	var snapshot usageQuerySnapshot
-	if store.usageSource != nil {
-		snapshot, err = store.CaptureUsageQuery(ctx, filter, usageQueryKindActivity)
-	} else {
-		snapshot, err = store.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
-			if snapshot.DatabaseID != databaseID {
-				return errUsageCacheSourceChanged
-			}
-			lowest := snapshot.ChangeRevision
-			for _, zone := range zones {
-				if !usageZoneTrusted(zone, snapshot) {
-					trusted = false
-				} else {
-					lowest = min(lowest, zone.revision.Int64)
-				}
-			}
-			if !trusted {
-				return captureUsageQueryFrom(ctx, tx, filter, usageQueryKindActivity, snapshot)
-			}
-			var changed bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM usage_session_changes WHERE revision > ? AND revision <= ?)`, lowest, snapshot.ChangeRevision).Scan(&changed); err != nil {
-				return err
-			}
-			// Filling a changed session can invalidate an unchanged dedup peer.
-			// A full capture lets the pass rebuild both before claiming coverage.
-			if changed || lost {
-				trusted = false
-				return captureUsageQueryFrom(ctx, tx, filter, usageQueryKindActivity, snapshot)
-			}
-			return loadUsageCursorHighWater(ctx, tx, snapshot)
-		})
-	}
+	snapshot, err := store.CaptureUsageQuery(ctx, filter, usageQueryKindActivity)
 	if err != nil {
-		return snapshot, nil, nil, false, err
+		return snapshot, nil, nil, err
+	}
+	if snapshot.DatabaseID != databaseID {
+		return snapshot, nil, nil, errUsageCacheSourceChanged
 	}
 	for i := range zones {
 		zones[i].installSeq = installSeq
 		zones[i].resetEpoch = snapshot.resetEpoch
 	}
-	return snapshot, locations, zones, trusted, nil
+	return snapshot, locations, zones, nil
 }
 
 func (store *Usage) runUsageCacheBackfillWithCoverage(
 	ctx context.Context, started time.Time, snapshot usageQuerySnapshot, installSeq int64,
-	locations []*time.Location, zones []usageZoneCoverage, delta bool,
+	locations []*time.Location, zones []usageZoneCoverage,
 ) error {
 	cache, release, err := store.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
 	if err != nil {
@@ -329,18 +291,16 @@ func (store *Usage) runUsageCacheBackfillWithCoverage(
 	if err := cache.sweepDeletionJournal(ctx, store); err != nil {
 		return err
 	}
-	if !delta {
-		// Trash leaves no permanent deletion tombstone. Reconcile the full
-		// snapshot before claiming its revision or we'll skip those changes.
-		if err := cache.sweepAbsentUsageOwners(ctx, snapshot); err != nil {
-			return err
-		}
-		activity, err := store.UsageBackfillActivity(ctx)
-		if err != nil {
-			return err
-		}
-		orderUsageBackfillSnapshot(&snapshot, activity)
+	// Trash leaves no permanent deletion tombstone. Reconcile the full
+	// snapshot before claiming its revision or we'll skip those changes.
+	if err := cache.sweepAbsentUsageOwners(ctx, snapshot); err != nil {
+		return err
 	}
+	activity, err := store.UsageBackfillActivity(ctx)
+	if err != nil {
+		return err
+	}
+	orderUsageBackfillSnapshot(&snapshot, activity)
 	resolver := export.NewPricingResolver(snapshot.PricingRows)
 	covered, deleted := 0, 0
 	var dailyRows, exceptionGroups, exceptionRows int64
@@ -427,15 +387,13 @@ func (store *Usage) runUsageCacheBackfillWithCoverage(
 	if err := cache.sweepDeletionJournal(ctx, store); err != nil {
 		return err
 	}
-	if !delta {
-		if _, err := cache.incrementalVacuum(
-			ctx, usageCacheVacuumFreelistThreshold, usageCacheVacuumPages,
-		); err != nil {
-			return err
-		}
-		if _, err := cache.writeDB().ExecContext(ctx, `ANALYZE`); err != nil {
-			return fmt.Errorf("analyzing completed usage cache: %w", err)
-		}
+	if _, err := cache.incrementalVacuum(
+		ctx, usageCacheVacuumFreelistThreshold, usageCacheVacuumPages,
+	); err != nil {
+		return err
+	}
+	if _, err := cache.writeDB().ExecContext(ctx, `ANALYZE`); err != nil {
+		return fmt.Errorf("analyzing completed usage cache: %w", err)
 	}
 	if _, err := cache.writeDB().ExecContext(ctx, `
 		UPDATE usage_cache_metadata SET value = ? WHERE key = ?`,
@@ -756,38 +714,41 @@ func ensureUsageRollupsAcross(ctx context.Context, cache *UsageCache, snapshot u
 	return installs, total, nil
 }
 
-func (store *Usage) advanceUsageCoverage(ctx context.Context, cache *UsageCache) {
+// advanceUsageCoverage reports whether every retained timezone could use
+// the journal. A concurrent claim winner can leave work for the next tick.
+func (store *Usage) advanceUsageCoverage(ctx context.Context, cache *UsageCache, cursor bool) (bool, error) {
+	if err := cache.sweepDeletionJournal(ctx, store); err != nil {
+		return false, err
+	}
 	locations, err := usageBackfillLocations(ctx, cache, (UsageFilter{}).Location())
 	if err != nil {
-		if ctx.Err() == nil && !errors.Is(err, errUsageCacheSourceChanged) {
-			log.Printf("usage cache notification coverage: %v", err)
-		}
-		return
+		return false, err
 	}
 	var pricing string
 	if store.usageSource == nil {
-		snapshot, captureErr := store.captureUsageSnapshot(ctx, UsageFilter{}, func(context.Context, *sql.Tx, *usageQuerySnapshot) error { return nil })
-		if captureErr != nil {
-			if ctx.Err() == nil && !errors.Is(captureErr, errUsageCacheSourceChanged) {
-				log.Printf("usage cache notification coverage pricing: %v", captureErr)
-			}
-			return
+		snapshot, err := store.captureUsageSnapshot(ctx, UsageFilter{}, func(context.Context, *sql.Tx, *usageQuerySnapshot) error { return nil })
+		if err != nil {
+			return false, err
 		}
 		pricing = snapshot.PricingIdentity
 	}
+	covered := true
+	var errs []error
 	for i, location := range locations {
 		filter := UsageFilter{}
 		if i > 0 {
 			filter.Timezone = location.String()
 		}
-		_, _, err = store.prepareJournaledUsageWindowWithPricing(ctx, filter, usageQueryKindDayTotals, false, func(string) {}, pricing)
-		if ctx.Err() != nil {
-			return
+		_, ok, err := store.prepareJournaledUsageWindowWithPricing(ctx, filter, usageQueryKindDayTotals, cursor, func(string) {}, pricing)
+		covered = covered && ok
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", location, err))
 		}
-		if err != nil && !errors.Is(err, errUsageCacheSourceChanged) {
-			log.Printf("usage cache notification coverage %s: %v", location, err)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
 		}
 	}
+	return covered, errors.Join(errs...)
 }
 
 func (store *Usage) refreshUsageRollups(ctx context.Context, cache *UsageCache, fills map[string]usageFillResult) {

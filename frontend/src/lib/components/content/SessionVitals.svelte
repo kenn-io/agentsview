@@ -48,12 +48,17 @@
   });
 
   let timing = $derived(sessionTiming.timing);
-  let measuredCategories = $derived(new Set(
-    timing?.turns.flatMap((turn) => turn.calls)
-      .filter((call) => call.duration_ms != null)
-      .map((call) => call.category),
-  ));
-  let measuredRows = $derived(timing?.by_category.filter((cat) => measuredCategories.has(cat.category)) ?? []);
+  let measuredCategories = $derived(
+    new Set(
+      timing?.turns
+        .flatMap((turn) => turn.calls)
+        .filter((call) => call.duration_ms != null)
+        .map((call) => call.category),
+    ),
+  );
+  let measuredRows = $derived(
+    timing?.by_category.filter((cat) => measuredCategories.has(cat.category)) ?? [],
+  );
   let showCallTiming = $derived(!!timing && callsHaveTiming(timing));
   let toolTimeMeasured = $derived(timing?.tool_call_count === 0 || measuredCategories.size > 0);
   let activityKinds: { kind: ActivityKind; label: string }[] = $derived([
@@ -145,7 +150,8 @@
           ownerSessionId !== sessionId ||
           subagentTimingReads.get(sid) !== read ||
           !read.isCurrent(signal)
-        ) return;
+        )
+          return;
         const m = new Map(subagentTimings);
         m.set(sid, t);
         subagentTimings = m;
@@ -154,10 +160,7 @@
         console.error("failed to load sub-agent timing", err);
         return;
       } finally {
-        if (
-          subagentTimingReads.get(sid) === read &&
-          read.finish(signal)
-        ) {
+        if (subagentTimingReads.get(sid) === read && read.finish(signal)) {
           subagentTimingReads.delete(sid);
           clearPendingSubagent(sid);
         }
@@ -185,17 +188,12 @@
   });
 
   function isSlowCall(c: CallTiming): boolean {
-    return (
-      c.duration_ms != null && c.duration_ms >= slowCallThresholdMs
-    );
+    return c.duration_ms != null && c.duration_ms >= slowCallThresholdMs;
   }
 
   function isLastTurn(turn: TurnTiming): boolean {
     if (!timing || timing.turns.length === 0) return false;
-    return (
-      turn.message_id ===
-      timing.turns[timing.turns.length - 1]!.message_id
-    );
+    return turn.message_id === timing.turns[timing.turns.length - 1]!.message_id;
   }
 
   function liveElapsedFor(turn: TurnTiming): number {
@@ -211,16 +209,9 @@
     return Math.max(activity.duration_ms, liveTick.now - start, 0);
   }
 
-  function activityValue(
-    activity: TurnActivity,
-    kind: ActivityKind,
-    durationMs: number,
-  ): number {
+  function activityValue(activity: TurnActivity, kind: ActivityKind, durationMs: number): number {
     if (kind !== "unattributed") return activity[`${kind}_ms`];
-    return Math.max(
-      0,
-      durationMs - activity.tool_ms,
-    );
+    return Math.max(0, durationMs - activity.tool_ms);
   }
 
   function activityTotal(kind: ActivityKind): number {
@@ -235,9 +226,7 @@
 
   function turnForCall(call: CallTiming): TurnTiming | undefined {
     if (!timing) return undefined;
-    return timing.turns.find((t) =>
-      t.calls.some((c) => c.tool_use_id === call.tool_use_id),
-    );
+    return timing.turns.find((t) => t.calls.some((c) => c.tool_use_id === call.tool_use_id));
   }
 
   function scrollToCall(call: CallTiming) {
@@ -302,9 +291,7 @@
 
   function turnTitle(turn: TurnTiming): string {
     const dur =
-      turn.duration_ms != null
-        ? formatDuration(turn.duration_ms)
-        : m.session_vitals_running();
+      turn.duration_ms != null ? formatDuration(turn.duration_ms) : m.session_vitals_running();
     return `${turn.primary_category} · ${dur}`;
   }
 
@@ -336,7 +323,9 @@
         {#if timing}
           <span class="v-meta" class:live={timing.running}>
             {#if timing.running}
-              {m.session_vitals_running_duration({ duration: formatDuration(timing.total_duration_ms) })}
+              {m.session_vitals_running_duration({
+                duration: formatDuration(timing.total_duration_ms),
+              })}
             {:else}
               {formatDuration(timing.total_duration_ms)}
             {/if}
@@ -422,14 +411,11 @@
                         interactive
                         title={m.session_vitals_filter_by_label({ label })}
                         onclick={() => onFilterLabel(label)}
-                      >{label}</Chip>
+                      >
+                        {label}
+                      </Chip>
                     {:else}
-                      <Chip
-                        size="xs"
-                        tone="neutral"
-                        uppercase={false}
-                        title={label}
-                      >{label}</Chip>
+                      <Chip size="xs" tone="neutral" uppercase={false} title={label}>{label}</Chip>
                     {/if}
                   {/each}
                 </div>
@@ -447,7 +433,9 @@
           <div>
             <div class="lbl">{m.session_vitals_tool_time()}</div>
             <div class="val" class:unmeasured={!toolTimeMeasured}>
-              {toolTimeMeasured ? formatDuration(timing.tool_duration_ms) : m.session_vitals_not_measured()}
+              {toolTimeMeasured
+                ? formatDuration(timing.tool_duration_ms)
+                : m.session_vitals_not_measured()}
             </div>
           </div>
           <div>
@@ -491,7 +479,10 @@
         {#each activityKinds as { kind, label } (kind)}
           <span>
             <span class="legend-dot" style="background: {activityToken(kind)};"></span>
-            {label} · {kind === "tool" && !toolTimeMeasured ? m.session_vitals_not_measured() : formatDuration(activityTotal(kind))}
+            {label} ·
+            {kind === "tool" && !toolTimeMeasured
+              ? m.session_vitals_not_measured()
+              : formatDuration(activityTotal(kind))}
           </span>
         {/each}
       </div>
@@ -501,7 +492,10 @@
           type="button"
           class="agg-row activity-row"
           data-activity-ordinal={activity.ordinal}
-          aria-label={m.session_vitals_activity_turn({ ordinal: formatNumber(index + 1), duration: formatDuration(durationMs) })}
+          aria-label={m.session_vitals_activity_turn({
+            ordinal: formatNumber(index + 1),
+            duration: formatDuration(durationMs),
+          })}
           onclick={() => ui.scrollToOrdinal(activity.ordinal)}
         >
           <span class="agg-name">{formatNumber(index + 1)}</span>
@@ -511,7 +505,8 @@
               <span
                 data-activity-kind={kind}
                 title={`${label} · ${formatDuration(valueMs)}`}
-                style="width: {(valueMs / Math.max(durationMs, 1)) * 100}%; background: {activityToken(kind)};"
+                style="width: {(valueMs / Math.max(durationMs, 1)) *
+                100}%; background: {activityToken(kind)};"
               ></span>
             {/each}
           </span>
@@ -527,7 +522,9 @@
           {#if categoryFilter}
             <button
               class="filter-chip"
-              style="color: {categoryToken(categoryFilter)}; border-color: {categoryToken(categoryFilter)};"
+              style="color: {categoryToken(categoryFilter)}; border-color: {categoryToken(
+                categoryFilter,
+              )};"
               onclick={() => (categoryFilter = null)}
               aria-label={m.session_vitals_clear_category_filter()}
             >
@@ -555,7 +552,8 @@
             <span class="agg-bar">
               <span
                 class="agg-fill"
-                style="width: {(cat.duration_ms / Math.max(timing.tool_duration_ms, 1)) * 100}%; background: {categoryToken(cat.category)};"
+                style="width: {(cat.duration_ms / Math.max(timing.tool_duration_ms, 1)) *
+                100}%; background: {categoryToken(cat.category)};"
               ></span>
             </span>
             <span class="agg-val">{formatDuration(cat.duration_ms)}</span>
@@ -604,7 +602,9 @@
           >
             <span class="lane-label">{cat.category}</span>
             <span class="lane-track">
-              {#each timing.turns.filter((tt) => turnHasCategory(tt, cat.category)) as t (t.message_id)}
+              {#each
+                timing.turns.filter((tt) => turnHasCategory(tt, cat.category)) as t (t.message_id)
+              }
                 {@const isLive = t.duration_ms == null}
                 <button
                   class="lane-mark"
@@ -632,10 +632,7 @@
         <div class="legend">
           {#each timing.by_category as cat (cat.category)}
             <span>
-              <span
-                class="legend-dot"
-                style="background: {categoryToken(cat.category)};"
-              ></span>
+              <span class="legend-dot" style="background: {categoryToken(cat.category)};"></span>
               {cat.category}
             </span>
           {/each}
@@ -645,10 +642,7 @@
 
     {#if timing.turns.length > 0}
       <section class="v-section">
-        <header
-          class="v-h calls-header"
-          class:expanded={ui.vitalsCallsExpanded}
-        >
+        <header class="v-h calls-header" class:expanded={ui.vitalsCallsExpanded}>
           <button
             type="button"
             class="calls-disclosure"
@@ -656,15 +650,8 @@
             onclick={() => ui.toggleVitalsCalls()}
           >
             <span class="calls-heading">
-              <span
-                class="calls-chevron"
-                class:open={ui.vitalsCallsExpanded}
-              >
-                <ChevronRightIcon
-                  size="10"
-                  strokeWidth="2.4"
-                  aria-hidden="true"
-                />
+              <span class="calls-chevron" class:open={ui.vitalsCallsExpanded}>
+                <ChevronRightIcon size="10" strokeWidth="2.4" aria-hidden="true" />
               </span>
               <span>{m.session_vitals_calls()}</span>
             </span>
@@ -683,24 +670,15 @@
               <span>0</span>
               <span>{formatDuration(timing.total_duration_ms / 4)}</span>
               <span>{formatDuration(timing.total_duration_ms / 2)}</span>
-              <span
-                >{formatDuration(
-                  (3 * timing.total_duration_ms) / 4,
-                )}</span
-              >
-              <span class:now={timing.running}
-                >{timing.running
-                  ? m.session_vitals_now()
-                  : formatDuration(timing.total_duration_ms)}</span
-              >
+              <span>{formatDuration((3 * timing.total_duration_ms) / 4)}</span>
+              <span class:now={timing.running}>
+                {timing.running ? m.session_vitals_now() : formatDuration(timing.total_duration_ms)}
+              </span>
             </div>
           {/if}
           <div class="calls">
             {#each timing.turns as turn (turn.message_id)}
-              {@const isLive =
-                turn.duration_ms == null &&
-                isLastTurn(turn) &&
-                !!timing.running}
+              {@const isLive = turn.duration_ms == null && isLastTurn(turn) && !!timing.running}
               {@const liveElapsed = isLive ? liveElapsedFor(turn) : undefined}
               {#if turn.calls.length === 1}
                 {@const call = turn.calls[0]!}
@@ -711,19 +689,17 @@
                   {isLive}
                   liveDurationMs={liveElapsed}
                   showTiming={showCallTiming}
-                  dimmed={categoryFilter !== null &&
-                    call.category !== categoryFilter}
-                  isSubagentExpanded={!!call.subagent_session_id &&
-                    expandedSubagentIds.has(call.subagent_session_id)}
+                  dimmed={categoryFilter !== null && call.category !== categoryFilter}
+                  isSubagentExpanded={
+                    !!call.subagent_session_id && expandedSubagentIds.has(call.subagent_session_id)
+                  }
                   onClick={() => ui.scrollToOrdinal(turn.ordinal)}
                   onChevronClick={() => {
                     void toggleSubagent(call);
                   }}
                 />
                 {#if call.subagent_session_id && expandedSubagentIds.has(call.subagent_session_id)}
-                  {@const subT = subagentTimings.get(
-                    call.subagent_session_id,
-                  )}
+                  {@const subT = subagentTimings.get(call.subagent_session_id)}
                   {#if subT}
                     <SubagentCalls
                       timing={subT}
@@ -747,10 +723,13 @@
                   }}
                   {expandedSubagentIds}
                 />
-                {#each turn.calls.filter((c) => !!c.subagent_session_id && expandedSubagentIds.has(c.subagent_session_id)) as expandedCall (expandedCall.tool_use_id)}
-                  {@const subT = subagentTimings.get(
-                    expandedCall.subagent_session_id!,
-                  )}
+                {#each
+                  turn.calls.filter(
+                    (c) =>
+                      !!c.subagent_session_id && expandedSubagentIds.has(c.subagent_session_id),
+                  ) as expandedCall (expandedCall.tool_use_id)
+                }
+                  {@const subT = subagentTimings.get(expandedCall.subagent_session_id!)}
                   {#if subT}
                     <SubagentCalls
                       timing={subT}
@@ -808,7 +787,9 @@
     flex-shrink: 0;
     border-radius: var(--radius-sm);
     color: var(--text-muted);
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .vital-close:hover {
@@ -825,7 +806,9 @@
     padding: 12px 14px 14px;
     border-bottom: 1px solid var(--border-muted);
   }
-  .v-section:last-of-type { border-bottom: 0; }
+  .v-section:last-of-type {
+    border-bottom: 0;
+  }
 
   .v-h {
     color: var(--text-muted);
@@ -972,8 +955,12 @@
     font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
   }
-  .stat-grid .val.slow { color: var(--slow-fg); }
-  .stat-grid .val.empty { color: var(--text-muted); }
+  .stat-grid .val.slow {
+    color: var(--slow-fg);
+  }
+  .stat-grid .val.empty {
+    color: var(--text-muted);
+  }
   /* "Not measured" is an absence, not a reading: muted sans text, so it
      does not pass for a value. */
   .stat-grid .val.unmeasured {
@@ -1021,7 +1008,10 @@
     text-align: left;
     font-family: var(--font-mono);
     color: inherit;
-    transition: background 0.12s, opacity 0.18s, border-color 0.12s;
+    transition:
+      background 0.12s,
+      opacity 0.18s,
+      border-color 0.12s;
   }
   .agg-row:hover {
     background: color-mix(in srgb, var(--text-primary) 3%, transparent);
@@ -1031,7 +1021,7 @@
     border-color: color-mix(in srgb, var(--ring, transparent) 30%, transparent);
   }
   .agg-row.dimmed {
-    opacity: 0.40;
+    opacity: 0.4;
   }
 
   .agg-name {
@@ -1127,7 +1117,7 @@
     transition: opacity 0.18s;
   }
   .lane-row.dimmed {
-    opacity: 0.40;
+    opacity: 0.4;
   }
   .lane-label {
     font-family: var(--font-mono);
@@ -1150,13 +1140,15 @@
     cursor: pointer;
     border: 0;
     padding: 0;
-    transition: opacity 0.18s, filter 0.12s;
+    transition:
+      opacity 0.18s,
+      filter 0.12s;
   }
   .lane-mark:hover {
     filter: brightness(1.3);
   }
   .lane-mark.dimmed {
-    opacity: 0.40;
+    opacity: 0.4;
   }
   .lane-mark.live {
     background: linear-gradient(

@@ -186,11 +186,14 @@ showing the full date range. The selected cell gets a highlighted border, and an
 active filter chip appears in the toolbar. Click the same cell again or dismiss
 the filter chip to clear the filter.
 
+Drag from one day to another to select every date between them. The activity
+timeline highlights the same dates, and the hour of week heatmap shows only
+those days. Select the same dates again or press `Esc` to clear them.
+
 The session list shows every session active on that day, while the dashboard
 counts a session on the day it started.
 
-While a day is selected, [Export CSV](#csv-export) downloads only that day's
-data.
+While days are selected, [Export CSV](#csv-export) downloads only their data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 
@@ -198,6 +201,13 @@ data.
 
 This 7x24 grid shows when you use agents most. Rows represent days of the week,
 columns represent hours, and color intensity reflects message volume.
+
+Drag across cells to filter the dashboard to those hours. Drag across day or
+hour labels to select whole days or hours. Select a day label and then an hour
+label, in either order, to pick the hour where they cross. Hold `Ctrl` or `Cmd` while you select
+to add or remove a block. Select the same block again to clear the filter. From
+the keyboard, hold `Shift` with the arrow keys to select a block and press `Esc`
+to clear it.
 
 ![Hour of week heatmap](/docs/assets/generated/screenshots/hour-of-week.png)
 
@@ -507,7 +517,20 @@ multi-agent workflows easier to navigate without leaving the session list.
 
 When you rewind a Claude Code, Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. For Claude Code, this applies to recorded rewinds in sessions that don’t split into branches. Hidden turns no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. After you rewind to the very first prompt, the title Claude Code generated can still describe the discarded prompt; renaming the session replaces it. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
 
-AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too. So do the session's tool list, tool sequences, the Friction Log, the repeated calls and large results in `agentsview session diagnose`, and counts of skills run by tool calls in `agentsview export conversations` tool summaries. A failed call in a hidden turn doesn't lower the session's health score. Recent Edits still lists file edits from hidden turns, because a rewind in the conversation doesn't always undo them on disk.
+AgentsView keeps tool calls and results in the archive with their hidden turns,
+while leaving them out of the following:
+
+- Search, including `agentsview session search`
+- HTML export, gist publishing, and Markdown export
+- The session's tool list and tool sequences
+- The Friction Log
+- Repeated calls and large results in `agentsview session diagnose`
+- Counts of skills run by tool calls in `agentsview export conversations` tool
+  summaries
+
+A failed call in a hidden turn doesn't lower the session's health score. Recent
+Edits still lists file edits from hidden turns, because a rewind in the
+conversation doesn't always undo them on disk.
 
 In other Claude Code sessions, AgentsView detects conversation forks, for
 example when you use "retry from here" to branch a conversation. Forks and rewinds
@@ -1187,7 +1210,7 @@ one page.
 Select a result to open that session and scroll straight to the matching
 message. Reopening `Cmd+K` before reloading the page restores your previous
 query and filters and highlights your pick if results had finished loading;
-click the clear button or press `Esc` after clearing to start a fresh search.
+click the clear button or press `Esc` to start a fresh search.
 
 ### Project and date filters
 
@@ -1204,7 +1227,7 @@ to Full text, Semantic, and Hybrid searches.
 
 - **`↑` / `↓`.** Navigate results.
 - **`Enter`.** Select the current result.
-- **`Esc`.** Close the palette.
+- **`Esc`.** Clear the search. With nothing typed, close the palette.
 
 ______________________________________________________________________
 
@@ -1246,8 +1269,8 @@ Click the **Multi-select** toggle in the sidebar header to enter selection mode.
 A checkbox appears beside each session. Click sessions to check them, click
 **All** to select every visible session, or click **Clear** to deselect. The
 batch toolbar shows how many sessions are selected and provides a **Delete**
-action that moves the entire selection to the trash at once. Turn off
-**Multi-select** to return to normal browsing.
+action that moves the entire selection to the trash at once. Press `Esc` or
+turn off **Multi-select** to clear the selection and return to normal browsing.
 
 ### Pinned messages
 
@@ -1508,6 +1531,9 @@ file and reuses it for future publishes.
     Secret gists are unlisted, not access-controlled: they don't appear in your
     public gist list or in search, but anyone who has the URL can read them.
 
+The dialog stays open while a request runs, so you see the result. If there is no
+answer after 35 seconds, you can close it.
+
 After publishing, the modal displays two URLs:
 
 - **View URL.** Rendered view of the gist.
@@ -1557,7 +1583,7 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Cmd+K`   | Open command palette              |
 | `Cmd+G`   | Open a session by ID or UUID       |
 | `Cmd+F`   | Search within current session     |
-| `Esc`     | Close modal / deselect session    |
+| `Esc`     | Close modal / clear selection / deselect session |
 | `j` / `↓` | Next message                      |
 | `k` / `↑` | Previous message                  |
 | `Shift+J` | Next user prompt                  |

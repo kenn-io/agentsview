@@ -34,9 +34,7 @@
     SettingsIcon,
     SunIcon,
   } from "../../icons.js";
-  import {
-    ui,
-  } from "../../stores/ui.svelte.js";
+  import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { router, type Route } from "../../stores/router.svelte.js";
@@ -52,7 +50,9 @@
   const modKey = isMac ? "⌘" : "Ctrl";
 
   const syncingLabel = $derived(
-    m.header_actions_import_syncing({ service: browserSyncPlatforms[browserSync.provider].service }),
+    m.header_actions_import_syncing({
+      service: browserSyncPlatforms[browserSync.provider].service,
+    }),
   );
 
   /** True while TopBar has collapsed the nav tabs into its dropdown —
@@ -116,9 +116,7 @@
 
   // Only a rendered tab can be current: Friction is a route even while its
   // tab is hidden, and then no tab is current.
-  const activeTab = $derived(
-    tabs.some((tab) => tab.id === router.route) ? router.route : "",
-  );
+  const activeTab = $derived(tabs.some((tab) => tab.id === router.route) ? router.route : "");
 
   async function copyMarkdownLink(visible = false) {
     if (!sessions.activeSessionId) return;
@@ -158,12 +156,8 @@
     ui.activeModal = "commandPalette";
   }
 
-  const hasActiveSession = $derived(
-    sessions.activeSessionId !== null,
-  );
-  const activeSessionFilePath = $derived(
-    sessions.activeSession?.file_path ?? "",
-  );
+  const hasActiveSession = $derived(sessions.activeSessionId !== null);
+  const activeSessionFilePath = $derived(sessions.activeSession?.file_path ?? "");
 
   // main.ts marks <html> when a host app embeds the page.
   const hosted = document.documentElement.hasAttribute("data-kit-host");
@@ -171,11 +165,11 @@
 
 {#snippet logo(size: number)}
   <svg class="header-logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-    <rect width="32" height="32" rx="6" fill="var(--accent-blue, #3b82f6)"/>
-    <rect x="13" y="10" width="6" height="16" rx="2" fill="var(--bg-surface, #fff)"/>
-    <rect x="11" y="5" width="10" height="7" rx="2" fill="var(--bg-surface, #fff)"/>
-    <circle cx="18" cy="8.5" r="2" fill="var(--accent-blue, #3b82f6)"/>
-    <circle cx="18" cy="8.5" r="1" fill="#1d4ed8"/>
+    <rect width="32" height="32" rx="6" fill="var(--accent-blue, #3b82f6)" />
+    <rect x="13" y="10" width="6" height="16" rx="2" fill="var(--bg-surface, #fff)" />
+    <rect x="11" y="5" width="10" height="7" rx="2" fill="var(--bg-surface, #fff)" />
+    <circle cx="18" cy="8.5" r="2" fill="var(--accent-blue, #3b82f6)" />
+    <circle cx="18" cy="8.5" r="1" fill="#1d4ed8" />
   </svg>
 {/snippet}
 
@@ -203,11 +197,7 @@
 {/snippet}
 
 {#snippet searchRegion()}
-  <FitStages
-    class="search-fit"
-    stages={[searchField, searchIconOnly]}
-    bind:stage={searchStage}
-  />
+  <FitStages class="search-fit" stages={[searchField, searchIconOnly]} bind:stage={searchStage} />
 {/snippet}
 
 <!-- kit-ui charges the 16px gap before the search field to the collapse
@@ -246,11 +236,7 @@
     {/if}
     <!-- A host's tab already names the app. -->
     {#if !hosted}
-      <button
-        class="header-home"
-        onclick={() => router.navigate("sessions")}
-        title={m.nav_home()}
-      >
+      <button class="header-home" onclick={() => router.navigate("sessions")} title={m.nav_home()}>
         {@render logo(18)}
         <span class="header-title">AgentsView</span>
       </button>
@@ -271,26 +257,34 @@
     {/if}
 
     {#if !sync.archiveOnly}
-    <button
-      class="header-btn sync-btn"
-      class:syncing={sync.syncing}
-      onclick={() => sync.triggerSync()}
-      disabled={sync.syncing}
-      title={sync.readOnly ? m.header_actions_refresh_data_shortcut() : m.header_actions_sync_sessions_shortcut()}
-      aria-label={sync.readOnly ? m.header_actions_refresh_data() : m.header_actions_sync_sessions()}
-    >
-      <!-- Read-only Refresh means the same as each page's refresh control,
+      <button
+        class="header-btn sync-btn"
+        class:syncing={sync.syncing}
+        onclick={() => sync.triggerSync()}
+        disabled={sync.syncing}
+        title={
+          sync.readOnly
+            ? m.header_actions_refresh_data_shortcut()
+            : m.header_actions_sync_sessions_shortcut()
+        }
+        aria-label={
+          sync.readOnly ? m.header_actions_refresh_data() : m.header_actions_sync_sessions()
+        }
+      >
+        <!-- Read-only Refresh means the same as each page's refresh control,
            so it uses the same glyph and size; Sync rescans session sources
            and keeps its own glyph at that size. -->
-      {#if sync.syncing}
-        <span class="sync-spinner" aria-hidden="true"><Spinner size={14} /></span>
-      {:else if sync.readOnly}
-        <RefreshCwIcon size="14" aria-hidden="true" />
-      {:else}
-        <DatabaseBackupIcon size="14" aria-hidden="true" />
-      {/if}
-      <span class="sync-label" class:collapsed={navCollapsed}>{sync.readOnly ? m.header_actions_refresh() : m.header_actions_sync()}</span>
-    </button>
+        {#if sync.syncing}
+          <span class="sync-spinner" aria-hidden="true"><Spinner size={14} /></span>
+        {:else if sync.readOnly}
+          <RefreshCwIcon size="14" aria-hidden="true" />
+        {:else}
+          <DatabaseBackupIcon size="14" aria-hidden="true" />
+        {/if}
+        <span class="sync-label" class:collapsed={navCollapsed}>
+          {sync.readOnly ? m.header_actions_refresh() : m.header_actions_sync()}
+        </span>
+      </button>
     {/if}
 
     <!-- Less frequent actions live in one labeled menu instead of a row of
@@ -346,16 +340,13 @@
           </MenuItem>
           <MenuSeparator />
         {/if}
-        <MenuItem
-          onselect={() => ui.openImport()}
-          disabled={sync.readOnly || sync.archiveOnly}
-        >
+        <MenuItem onselect={() => ui.openImport()} disabled={sync.readOnly || sync.archiveOnly}>
           {#snippet icon()}<DownloadIcon size="14" />{/snippet}
           {sync.archiveOnly
             ? m.header_actions_import_archive_only()
             : sync.readOnly
-            ? m.header_actions_import_unavailable()
-            : m.header_actions_import_conversations()}
+              ? m.header_actions_import_unavailable()
+              : m.header_actions_import_conversations()}
         </MenuItem>
         {#if phone.current}
           <MenuSeparator />
@@ -401,19 +392,21 @@
     <!-- A running browser Sync keeps its progress visible: an Import
          button here, or the spinner on More actions at phone width. -->
     {#if browserSync.running && !phone.current}
-    <button
+      <button
         class="import-btn"
         onclick={() => {
           if (!sync.readOnly && !sync.archiveOnly) ui.openImport();
         }}
         disabled={sync.readOnly || sync.archiveOnly}
-        title={sync.archiveOnly
-          ? m.header_actions_import_archive_only()
-          : sync.readOnly
-          ? m.header_actions_import_unavailable()
-          : browserSync.running
-          ? syncingLabel
-          : m.header_actions_import_conversations()}
+        title={
+          sync.archiveOnly
+            ? m.header_actions_import_archive_only()
+            : sync.readOnly
+              ? m.header_actions_import_unavailable()
+              : browserSync.running
+                ? syncingLabel
+                : m.header_actions_import_conversations()
+        }
         aria-label={browserSync.running ? syncingLabel : m.header_actions_import_conversations()}
       >
         {#if browserSync.running}
@@ -461,7 +454,7 @@
 <ImportModal
   bind:open={ui.importOpen}
   bind:initialProvider={ui.importProvider}
-  onclose={() => ui.importOpen = false}
+  onclose={() => (ui.importOpen = false)}
   onimported={() => {
     sessions.invalidateFilterCaches();
     sessions.load();
@@ -509,26 +502,31 @@
     --typeahead-min-width: 0px;
   }
 
+  /* The box is as wide as the trigger. Closed, that is the picker's own
+     width. Open, kit-ui marks the trigger as holding, and it grows over the
+     neighbouring tabs to its widest list row, which its hidden sizers
+     measure, up to 340px. kit-ui anchors the list to this box, so field and
+     list share a left edge and a width. The width must not depend on a
+     :has() match for the filter field: in the macOS app that match can
+     outlive the field and leave the closed picker over the tabs. */
   .project-picker :global(.kit-typeahead) {
-    width: 100%;
-  }
-
-  /* Open, the filter field lifts out of the flow over the neighbouring
-     tabs and grows to its widest list row, which kit-ui's hidden sizers
-     in the trigger measure, up to 340px. kit-ui anchors the list to this
-     box, so field and list share a left edge and a width. */
-  .project-picker:has(:global(.kit-typeahead__input)) :global(.kit-typeahead) {
     position: absolute;
     top: 0;
     left: 0;
-    /* The collapsed navigation and the search field are positioned and
-       come later, so without a z-index they paint over the open field and
-       take its clicks. The popover layer keeps the fixed list above the
-       sidebar inside this box's stacking context. */
-    z-index: var(--z-popover);
     width: max-content;
     min-width: 128px;
     max-width: min(340px, calc(100vw - 16px));
+  }
+
+  .project-picker :global(.kit-typeahead__trigger:not(.kit-typeahead__trigger--holding)) {
+    width: 128px;
+  }
+
+  /* The collapsed navigation and the search field are positioned and come
+     later, so without a z-index they paint over the open field and take its
+     clicks. */
+  .project-picker :global(.kit-typeahead__input) {
+    z-index: var(--z-popover);
   }
 
   /* Fixed-height rows, and a list height rounded down to a whole number
@@ -583,7 +581,9 @@
     font-size: 11px;
     cursor: pointer;
     white-space: nowrap;
-    transition: border-color 0.15s, box-shadow 0.15s;
+    transition:
+      border-color 0.15s,
+      box-shadow 0.15s;
   }
 
   .search-hint--icon {
@@ -614,7 +614,9 @@
     color: var(--text-secondary);
     font-size: 14px;
     font-weight: 600;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
     flex-shrink: 0;
   }
 
@@ -780,7 +782,9 @@
     font-weight: 500;
     color: var(--text-muted);
     white-space: nowrap;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .import-btn:hover:not(:disabled) {
@@ -809,7 +813,9 @@
     justify-content: center;
     border-radius: var(--radius-sm);
     color: var(--text-muted);
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .hamburger:hover {

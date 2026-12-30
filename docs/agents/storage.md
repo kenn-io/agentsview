@@ -53,11 +53,11 @@ and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.
 
-`DB.Search` and archive-wide content searches in FTS or hybrid mode share an FTS
-lane capped at three concurrent searches. Archive-wide substring, terms, and
-regex content scans share a separate lane capped at three concurrent scans. The
-three FTS slots, three content-scan slots, and three bulk-read slots leave two
-of the eleven reader connections available for quick reads.
+`DB.Search`, archive-wide FTS content searches, and the word lookup in
+archive-wide hybrid searches share three FTS slots. Archive-wide substring,
+terms, and regex content scans share a separate lane capped at three concurrent
+scans. The three FTS slots, three content-scan slots, and three bulk-read slots
+leave two of the eleven reader connections available for quick reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
@@ -125,7 +125,8 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   current.
 - To reparse only some sessions, add a SQL condition over stored rows to
   `DataVersionSessionScopes`. Add a regression test proving sessions outside
-  the condition cannot change.
+  the condition cannot change. Reserve an empty data version before each new
+  transcript check so sync can distinguish unchecked sessions from retries.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
@@ -143,16 +144,26 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
 
-When a writable open applies a declared upgrade, one transaction stamps
-unaffected sessions with the new version. Provider-wide scopes delete their
-providers' skip and failure cache entries. A session condition deletes skip
-entries for sources holding stale sessions and retries failed sources. Skipped
-files with no stored session remain skipped; use a provider-wide scope when a
-parser change can create a session from one. Rows already below the archive
-version are retry markers and also stay stale. Matching sessions whose sources
-are gone keep their old parser version. Session conditions apply to local
-sources; attached archive targets and remote mirror imports continue to reparse
-affected providers in full.
+A writable open stamps sessions from unaffected agents and checks members of
+shared databases. Sync checks individual transcripts as it reaches them and
+stamps unaffected sessions without reparsing them. The version immediately below
+the current one marks failed writes for retry.
+
+Keep `scoped_upgrade_from` in `stats` after a full sync and across restarts.
+When a disabled provider returns, sync can still check its sessions without
+reparsing unaffected ones. A later data version replaces the starting point, so
+sync rereads sessions the earlier pass hadn't reached.
+
+Provider-wide scopes delete their providers' skip and failure cache entries. A
+session condition deletes skip entries for sources holding stale sessions and
+retries failed sources. Skipped files with no stored session remain skipped; use
+a provider-wide scope when a parser change can create a session from one. Rows
+already below the archive version are retry markers and also stay stale.
+Unchecked sessions whose sources are gone keep their old parser version, except
+that full sync corrects Claude output totals below version 290 from saved
+messages and marks sessions that still need other parser changes for retry.
+Session conditions apply to local sources; attached archive targets and remote
+mirror imports continue to reparse affected providers in full.
 
 During a scoped upgrade, a full sync refreshes recent affected sources first and
 notifies open views after each committed batch.
@@ -1170,17 +1181,20 @@ establish global journal coverage; later covered reads replay changed sessions
 and missing installs. On SQLite, the first build and repricing can take longer
 than warm reads. Native PostgreSQL serves its direct read instead whenever the
 cache lacks current coverage for the timezone, the catalog or account generation
-changed, or more than 64 sessions changed. A background worker then reads all
-history in that timezone to rebuild the cache and claim coverage; see
-[Usage cache backfill](background-work.md#usage-cache-backfill). Cache format 24
-converts SQLite caches from cache formats 21 through 23 and keeps their facts.
-Formats 21 and 22 rebuild daily rollups once; format 23 keeps them. Older
-formats and corrupt or incompatible caches rebuild. A copy failure leaves the
-old cache for a retry on the next launch. Both implementations are co-maintained
-under the same behavior contract: daily usage, top sessions, billed session
-counts, relaxed matching counts, and per-session usage must remain observably
-equal. The `pgtest` complete-result parity fixture is the acceptance boundary.
-Track the PostgreSQL-native optimization in
+changed, or the refresh exceeds the limits below. A read normally refreshes up
+to 64 changed or missing sessions. For ranges without a start date or spanning
+at least one year, it can refresh up to 2,048 sessions if they represent at most
+a quarter of live sessions and contain at most 200,000 messages and usage events
+combined. A [background worker](background-work.md#usage-cache-backfill) handles
+larger updates and claims coverage for the timezone. Cache format 24 converts
+SQLite caches from cache formats 21 through 23 and keeps their facts. Formats 21
+and 22 rebuild daily rollups once; format 23 keeps them. Older formats and
+corrupt or incompatible caches rebuild. A copy failure leaves the old cache for
+a retry on the next launch. Both implementations are co-maintained under the
+same behavior contract: daily usage, top sessions, billed session counts,
+relaxed matching counts, and per-session usage must remain observably equal. The
+`pgtest` complete-result parity fixture is the acceptance boundary. Track the
+PostgreSQL-native optimization in
 [issue #1451](https://github.com/kenn-io/agentsview/issues/1451).
 
 The usage cache filename is derived from its format version and the archive

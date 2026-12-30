@@ -289,7 +289,7 @@ func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) 
 	}
 	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET relationship_inferred = 1 WHERE `+db.LegacyRelationshipInferredSQLForTest)
 	require.NoError(t, err)
-	require.NoError(t, db.ReconcileParentlessWorkersForTest(ctx, d.Writer(), false))
+	require.NoError(t, db.ReconcileParentlessWorkersForTest(ctx, d.Writer(), ""))
 
 	for id, wantRel := range map[string]string{
 		"origin~agent-sub1":  "subagent",
@@ -504,8 +504,7 @@ func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 	_, err := d.Writer().Exec(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
 
-	plan := coretest.QueryPlanOf(t, d, db.AuditAutomatedMatchingHashSQLForTest,
-		db.AutomationAuditPrefixBytesForTest, db.AutomationAuditPrefixBytesForTest)
+	plan := coretest.QueryPlanOf(t, d, db.FlaggedAutomationIDsSQLForTest, 100)
 	t.Logf("audit plan:\n%s", plan)
 	assert.Contains(t, plan, "idx_sessions_automation_audit")
 	assert.NotContains(t, plan, "SCAN s")
@@ -1478,4 +1477,73 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	require.NoError(t, err)
 	backfill()
 	assertAudit("full audit")
+}
+
+func startAutomationBatch(t *testing.T, changedRules bool) *db.DB {
+	t.Helper()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	seedAutomationAuditRows(t, d, 101, 64)
+	if changedRules {
+		require.NoError(t, d.BackfillIsAutomatedLocked(ctx, d.Writer()))
+		t.Cleanup(func() { db.SetUserAutomationPrefixes(nil) })
+		db.SetUserAutomationPrefixes([]string{"xxxxxxxx"})
+	} else {
+		_, err := d.Writer().Exec(ctx, "UPDATE sessions SET is_automated = 1, automation_audit = 1")
+		require.NoError(t, err)
+	}
+	done, err := db.AuditAutomatedBatchLockedForTest(d, ctx, d.Writer())
+	require.NoError(t, err)
+	require.False(t, done)
+	requireAutomationCount(t, d, changedRules, 100)
+	return d
+}
+
+func requireAutomationCount(t *testing.T, d *db.DB, automated bool, want int) {
+	t.Helper()
+	var count int
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
+		"SELECT COUNT(*) FROM sessions WHERE is_automated = ? AND automation_audit = 0", automated).Scan(&count))
+	require.Equal(t, want, count)
+}
+
+func TestAutomationBatchResumesOnReopen(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		changedRules bool
+	}{{"changed rules", true}, {"flagged sessions", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := startAutomationBatch(t, tc.changedRules)
+			path := d.Path()
+			require.NoError(t, d.Close())
+			reopened := coretest.OpenDaemonArchive(t, path)
+			requireAutomationCount(t, reopened, tc.changedRules, 100)
+			done, err := db.AuditAutomatedBatchLockedForTest(reopened, t.Context(), reopened.Writer())
+			require.NoError(t, err)
+			require.Equal(t, !tc.changedRules, done)
+			requireAutomationCount(t, reopened, tc.changedRules, 101)
+		})
+	}
+}
+
+func TestAutomationBatchRestartsWhenRulesRevert(t *testing.T) {
+	d := startAutomationBatch(t, true)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	db.SetUserAutomationPrefixes(nil)
+	requireAutomationCount(t, coretest.OpenAt(t, path), false, 101)
+}
+
+func TestAutomationBatchRechecksEditsAcrossCursor(t *testing.T) {
+	d := startAutomationBatch(t, true)
+	ctx := t.Context()
+	// In ID order session-0 comes first and session-99 comes last.
+	for _, id := range []string{"session-0", "session-99"} {
+		_, err := d.Writer().Exec(ctx, `UPDATE messages SET content = 'Explain this.' WHERE session_id = ?;
+			UPDATE sessions SET first_message = 'Explain this.' WHERE id = ?`, id, id)
+		require.NoError(t, err)
+	}
+	require.NoError(t, d.RunDeferredStartupRepairs(ctx))
+	requireAutomationCount(t, d, false, 2)
+	requireAutomationCount(t, d, true, 99)
 }

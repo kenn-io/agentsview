@@ -280,9 +280,11 @@ func searchNameSelect(
 	// The snippet CASE and the WHERE each match the name and opening message.
 	b := db.NewQueryBuilder(db.SQLiteQueryDialect(), 0)
 	name := func() string {
-		return searchtext.ContainsPredicate(b, "COALESCE(s.display_name, s.session_name)", plainQuery)
+		return searchtext.ContainsPredicate(b, "agentsview_search_text(COALESCE(s.display_name, s.session_name))", plainQuery)
 	}
-	opening := func() string { return searchtext.ContainsPredicate(b, "s.first_message", plainQuery) }
+	opening := func() string {
+		return searchtext.ContainsPredicate(b, "agentsview_search_text(s.first_message)", plainQuery)
+	}
 	nameCase, openingCase, nameMatch, openingMatch := name(), opening(), name(), opening()
 	projectMatch, projectArgs := "", []any{}
 	if projects != "" {
@@ -297,13 +299,13 @@ func searchNameSelect(
 				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
 				COALESCE(s.ended_at, s.started_at, '') AS session_ended_at,
 				-1 AS ordinal, NULL AS best_rowid, NULL AS image_rowid,
-				CASE
+				agentsview_search_text(CASE
 					WHEN %s
 						THEN COALESCE(s.display_name, s.session_name, '')
 					WHEN %s
 						THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
-				END AS snippet,
+				END) AS snippet,
 				0.0 AS rank,
 				0 AS match_pos,
 				%s AS tier

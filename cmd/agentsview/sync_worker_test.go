@@ -1121,7 +1121,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state)
 	}))
-	assert.NotEqual(t, "1:ready", state)
+	assert.NotEqual(t, "2:ready", state)
 }
 
 // A restored archive keeps the installation ID of the computer it came from.

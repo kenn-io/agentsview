@@ -28,18 +28,14 @@
     font-size: 11px;
     font-weight: 500;
     color: var(--accent-blue);
-    background: color-mix(
-      in srgb, var(--accent-blue) 10%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
     border-radius: var(--radius-sm);
     cursor: pointer;
     transition: background 0.1s;
   }
 
   .filter-chip:hover {
-    background: color-mix(
-      in srgb, var(--accent-blue) 18%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 18%, transparent);
   }
 
   .chip-x {

@@ -274,7 +274,7 @@ func OpenWriteDB(
 // Explicit ownership adoption uses the same writer exclusion and interrupted
 // compaction recovery as every other direct archive write, before normal
 // startup can require an ownership choice.
-func OpenWriteDBWith(
+func openLockedArchive(
 	ctx context.Context, cfg config.Config,
 	openArchive func(context.Context, config.Config) (*archivedb.DB, error),
 ) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
@@ -308,10 +308,25 @@ func OpenWriteDBWith(
 		_ = lock.Close()
 		return nil, nil, err
 	}
+	// Pending launcher links must win before the T3 poller can claim a run.
 	if !runningAsSyncWorker() {
 		if err := LaunchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
 			log.Printf("replay launcher links: %v", err)
 		}
+	}
+	return database, lock, nil
+}
+
+// OpenWriteDBWith replays T3 links for direct commands that have no poller.
+func OpenWriteDBWith(
+	ctx context.Context, cfg config.Config,
+	openArchive func(context.Context, config.Config) (*archivedb.DB, error),
+) (*archivedb.DB, *runtimestate.WriteOwnerLock, error) {
+	database, lock, err := openLockedArchive(ctx, cfg, openArchive)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !runningAsSyncWorker() {
 		// Same gate as runServe: no_sync and archive-only archives never
 		// read T3 state.
 		if archiveOnly, err := database.IsArchiveOnly(ctx); err != nil {

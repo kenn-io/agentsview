@@ -413,6 +413,7 @@ func (s *Analytics) getAnalyticsHourOfWeekFilteredByModel(
 	scopeFilter := f
 	scopeFilter.DayOfWeek = nil
 	scopeFilter.Hour = nil
+	scopeFilter.WeekHours = db.WeekHours{}
 	scope, err := s.ResolveMessageScope(
 		ctx, sessionIDs, scopeFilter, false,
 	)

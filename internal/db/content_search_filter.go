@@ -31,6 +31,7 @@ type ContentScanBudget struct {
 type ContentSearchFilter struct {
 	Pattern       string
 	Mode          string   // "substring" (default) | "regex" | "literal" | "fts" | "terms" | "semantic" | "hybrid"
+	AllowPartial  bool     // accept one hybrid lookup when the other fails or runs late
 	KeywordOnly   bool     // internal hybrid keyword leg; skips the semantic index
 	Sources       []string // subset of {"messages","thinking","tool_input","tool_result"}
 	ExcludeSystem bool
@@ -172,8 +173,10 @@ type ConceptEvidence struct {
 
 // ContentSearchPage is a page of matches with an optional next cursor.
 type ContentSearchPage struct {
-	Matches    []ContentMatch `json:"matches"`
-	NextCursor int            `json:"next_cursor,omitempty"`
+	SemanticErr error          `json:"-"`
+	KeywordLate bool           `json:"-"`
+	Matches     []ContentMatch `json:"matches"`
+	NextCursor  int            `json:"next_cursor,omitempty"`
 }
 
 // SearchInputError marks a content-search failure caused by invalid user

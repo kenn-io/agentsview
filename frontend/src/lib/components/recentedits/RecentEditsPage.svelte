@@ -59,9 +59,7 @@
   // in one File column, so the file name keeps the row's width.
   const stacked = new MediaQuery(MEDIA.compact);
   const columns = $derived(
-    stacked.current
-      ? ["file", "edits", "time"]
-      : ["project", "file", "edits", "time"],
+    stacked.current ? ["file", "edits", "time"] : ["project", "file", "edits", "time"],
   );
   // Starting widths for columns nobody resized. The project column takes a
   // quarter of the list up to 220px; the file column fills what is left.
@@ -97,15 +95,16 @@
     saveColumnWidths(keptWidths);
   }
 
-  type ListRow =
-    | { kind: "file"; file: DbFileActivity }
-    | { kind: "edits"; file: DbFileActivity };
+  type ListRow = { kind: "file"; file: DbFileActivity } | { kind: "edits"; file: DbFileActivity };
 
   // An expanded file's edits render as a full-width row right below it.
   const rows = $derived(
     files.flatMap((file): ListRow[] =>
       expanded.has(key(file))
-        ? [{ kind: "file", file }, { kind: "edits", file }]
+        ? [
+            { kind: "file", file },
+            { kind: "edits", file },
+          ]
         : [{ kind: "file", file }],
     ),
   );
@@ -115,9 +114,7 @@
   const PROJECT_TAIL_CHARS = 8;
   function projectTail(project: string): string {
     const chars = Array.from(project);
-    return chars.length > PROJECT_TAIL_CHARS * 2
-      ? chars.slice(-PROJECT_TAIL_CHARS).join("")
-      : "";
+    return chars.length > PROJECT_TAIL_CHARS * 2 ? chars.slice(-PROJECT_TAIL_CHARS).join("") : "";
   }
 
   function key(f: DbFileActivity) {
@@ -144,12 +141,15 @@
       files = [];
     }
     try {
-      const res = (await RecentFileActivityService.getApiV1RecentEdits({
+      const res = await RecentFileActivityService.getApiV1RecentEdits(
+        {
           limit: PAGE,
           offset: requestOffset,
           project,
           search: searchTerm,
-        }, { signal }));
+        },
+        { signal },
+      );
       // A newer project change, refresh, or load-more supersedes this one.
       if (seq !== requestSeq || !pageRead.isCurrent(signal)) return;
       // Edits made since the last page shift the list down, so this page can
@@ -269,10 +269,13 @@
 <!-- Long names truncate in the middle: the head shrinks with an ellipsis
      and the distinguishing tail stays visible. -->
 {#snippet projectName(project: string, tail: string)}
-  <span class="re-project" title={project}
-    ><span class="re-project-head">{project.slice(0, project.length - tail.length)}</span
-    ><span class="re-project-tail">{tail}</span></span
-  >
+  <span class="re-project" title={project}>
+    <span class="re-project-head">{project.slice(0, project.length - tail.length)}</span><span
+      class="re-project-tail"
+    >
+      {tail}
+    </span>
+  </span>
 {/snippet}
 
 <div class="recent-edits-page">
@@ -324,118 +327,113 @@
            not carry into the other. Within a layout the table stays, so
            row heights and sideways scroll survive a window resize. -->
       {#key stacked.current}
-      <VirtualTable
-        items={rows}
-        rowKey={(row) => `${row.kind}:${key(row.file)}`}
-        scroll="page"
-        zebra={false}
-        unsorted
-        estimateRowHeight={33}
-        aria-label={m.recent_edits_title()}
-        oncolumnresize={keepWidth}
-      >
-        {#snippet header()}
-          {#if !stacked.current}
+        <VirtualTable
+          items={rows}
+          rowKey={(row) => `${row.kind}:${key(row.file)}`}
+          scroll="page"
+          zebra={false}
+          unsorted
+          estimateRowHeight={33}
+          aria-label={m.recent_edits_title()}
+          oncolumnresize={keepWidth}
+        >
+          {#snippet header()}
+            {#if !stacked.current}
+              <TableHeaderCell
+                class="re-project-col"
+                label={m.recent_edits_col_project()}
+                resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_project() })}
+                width={columnWidth("project")}
+                minWidth={80}
+                maxWidth={640}
+              />
+            {/if}
             <TableHeaderCell
-              class="re-project-col"
-              label={m.recent_edits_col_project()}
-              resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_project() })}
-              width={columnWidth("project")}
-              minWidth={80}
-              maxWidth={640}
+              class="re-file-col"
+              label={m.recent_edits_col_file()}
+              fill
+              minWidth={120}
             />
-          {/if}
-          <TableHeaderCell
-            class="re-file-col"
-            label={m.recent_edits_col_file()}
-            fill
-            minWidth={120}
-          />
-          <TableHeaderCell
-            class="re-count-col"
-            numeric
-            label={m.recent_edits_col_edits()}
-            resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_edits() })}
-            width={columnWidth("edits")}
-            minWidth={48}
-            maxWidth={200}
-          />
-          <TableHeaderCell
-            class="re-time-col"
-            numeric
-            label={m.recent_edits_col_last_edit()}
-            resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_last_edit() })}
-            width={columnWidth("time")}
-            minWidth={64}
-            maxWidth={240}
-          />
-        {/snippet}
-        {#snippet row(item: ListRow)}
-          {@const f = item.file}
-          {#if item.kind === "file"}
-            {@const tail = projectTail(f.project)}
-            {@const open = expanded.has(key(f))}
-            <tr class="re-file-row" class:open onclick={() => toggle(f)}>
-              {#if !stacked.current}
-                <td>{@render projectName(f.project, tail)}</td>
-              {/if}
-              <td>
-                {#if stacked.current}{@render projectName(f.project, tail)}{/if}
-                <!-- The row toggles on click; the button gives keyboard
-                     and screen reader users the same toggle. -->
-                <button
-                  type="button"
-                  class="re-path"
-                  title={f.file_path}
-                  aria-expanded={open}
-                >{shortPath(f.file_path)}</button>
-              </td>
-              <td class="re-num"><span class="re-count">{formatCount(f.call_count)}</span></td>
-              <td class="re-num">
-                {#if f.last_activity_at}
-                  <span class="re-time">{formatRelativeTime(f.last_activity_at)}</span>
+            <TableHeaderCell
+              class="re-count-col"
+              numeric
+              label={m.recent_edits_col_edits()}
+              resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_edits() })}
+              width={columnWidth("edits")}
+              minWidth={48}
+              maxWidth={200}
+            />
+            <TableHeaderCell
+              class="re-time-col"
+              numeric
+              label={m.recent_edits_col_last_edit()}
+              resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_last_edit() })}
+              width={columnWidth("time")}
+              minWidth={64}
+              maxWidth={240}
+            />
+          {/snippet}
+          {#snippet row(item: ListRow)}
+            {@const f = item.file}
+            {#if item.kind === "file"}
+              {@const tail = projectTail(f.project)}
+              {@const open = expanded.has(key(f))}
+              <tr class="re-file-row" class:open onclick={() => toggle(f)}>
+                {#if !stacked.current}
+                  <td>{@render projectName(f.project, tail)}</td>
                 {/if}
-              </td>
-            </tr>
-          {:else}
-            <tr class="re-edits-row">
-              <td colspan={columns.length}>
-                <div class="re-edits">
-                  {#each f.calls as e}
-                    <button class="re-edit" onclick={() => jump(e)}>
-                      <span class="re-edit-tool">{e.tool_name}</span>
-                      <span class="re-edit-session">{e.session_id}</span>
-                      {#if e.timestamp}
-                        <span class="re-edit-time"
-                          >{formatRelativeTime(e.timestamp)}</span
-                        >
+                <td>
+                  {#if stacked.current}{@render projectName(f.project, tail)}{/if}
+                  <!-- The row toggles on click; the button gives keyboard
+                     and screen reader users the same toggle. -->
+                  <button type="button" class="re-path" title={f.file_path} aria-expanded={open}>
+                    {shortPath(f.file_path)}
+                  </button>
+                </td>
+                <td class="re-num"><span class="re-count">{formatCount(f.call_count)}</span></td>
+                <td class="re-num">
+                  {#if f.last_activity_at}
+                    <span class="re-time">{formatRelativeTime(f.last_activity_at)}</span>
+                  {/if}
+                </td>
+              </tr>
+            {:else}
+              <tr class="re-edits-row">
+                <td colspan={columns.length}>
+                  <div class="re-edits">
+                    {#each f.calls as e}
+                      <button class="re-edit" onclick={() => jump(e)}>
+                        <span class="re-edit-tool">{e.tool_name}</span>
+                        <span class="re-edit-session">{e.session_id}</span>
+                        {#if e.timestamp}
+                          <span class="re-edit-time">{formatRelativeTime(e.timestamp)}</span>
+                        {/if}
+                      </button>
+                      {#if changed === e}
+                        <div class="re-changed">
+                          <Notice
+                            tone="warning"
+                            toneLabel={m.recent_edits_changed()}
+                            actionLabel={m.recent_edits_refresh()}
+                            onaction={refresh}
+                          />
+                        </div>
                       {/if}
-                    </button>
-                    {#if changed === e}
-                      <div class="re-changed">
-                        <Notice
-                          tone="warning"
-                          toneLabel={m.recent_edits_changed()}
-                          actionLabel={m.recent_edits_refresh()}
-                          onaction={refresh}
-                        />
+                    {/each}
+                    {#if f.calls_truncated}
+                      <div class="re-truncated">
+                        {m.recent_edits_truncated({
+                          shown: f.calls.length,
+                          total: f.call_count,
+                        })}
                       </div>
                     {/if}
-                  {/each}
-                  {#if f.calls_truncated}
-                    <div class="re-truncated">
-                      {m.recent_edits_truncated({
-                        shown: f.calls.length,
-                        total: f.call_count,
-                      })}
-                    </div>
-                  {/if}
-                </div>
-              </td>
-            </tr>
-          {/if}
-        {/snippet}
-      </VirtualTable>
+                  </div>
+                </td>
+              </tr>
+            {/if}
+          {/snippet}
+        </VirtualTable>
       {/key}
     </Card>
     {#if loadError}
@@ -469,7 +467,9 @@
     border-radius: var(--radius-sm);
     padding: 4px 12px;
     cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .re-refresh:hover:not(:disabled) {
@@ -493,7 +493,6 @@
     flex: 1;
     min-width: 0;
   }
-
 
   /* One table with hairline rows in a kit-ui Card frame. kit-ui's
      VirtualTable owns the column widths: the File column takes the spare

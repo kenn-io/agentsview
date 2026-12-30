@@ -928,6 +928,64 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		"the error must tell the user to rebuild the index")
 }
 
+func TestHybridSearchLetsColdEncoderFinish(t *testing.T) {
+	for _, endpoint := range []string{"http://127.0.0.1:11434/v1", "http://ollama.example.test:11434/v1"} {
+		t.Run(endpoint, func(t *testing.T) {
+			testHybridColdEncoder(t, endpoint)
+		})
+	}
+}
+
+func testHybridColdEncoder(t *testing.T, endpoint string) {
+	t.Helper()
+	d := dbtest.OpenTestDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("fts5 not available")
+	}
+	dbtest.SeedSessionWithMessages(t, d, "found", "project", []db.Message{dbtest.UserMsg("found", 0, "needle")}, dbtest.WithMessageCounts(3, 2))
+	ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	gen := kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 4}
+	_, err = ix.Build(t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{})
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		warmer := NewQueryWarmer(ctx)
+		defer func() { stop(); warmer.Wait() }()
+		setWarmTransport(t, func(*http.Request) (*http.Response, error) { return nil, context.Canceled })
+		loaded := make(chan error, 1)
+		encode := func(ctx context.Context, texts []string) ([][]float32, error) {
+			select {
+			case <-ctx.Done():
+				loaded <- ctx.Err()
+				return nil, ctx.Err()
+			case <-time.After(15 * time.Second):
+				loaded <- nil
+				return clitest.FakePushEncoder()(ctx, texts)
+			}
+		}
+		query := warmer.wrap(vectorEncoder{
+			Encode: encode, Endpoint: func(context.Context) (string, error) { return endpoint, nil },
+		}, config.VectorEmbeddingsConfig{Model: gen.Model, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
+		d.SetVectorSearcher(NewSearcherAdapter(ix, query, generationSpace(gen)))
+		filter := db.ContentSearchFilter{Pattern: "needle", Mode: "hybrid", AllowPartial: true}
+		caller, cancel := context.WithCancel(ctx)
+		time.AfterFunc(time.Second, cancel)
+		_, err := d.SearchContent(caller, filter)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, <-loaded, context.Canceled)
+		synctest.Wait()
+		start := time.Now()
+		page, err := d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+		assert.NoError(t, <-loaded)
+	})
+}
+
 func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {
 	ctx := t.Context()
 	cfg := clitest.EnabledVectorConfig(t)
@@ -1076,8 +1134,19 @@ func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {
 	granite := kitvec.Generation{Model: embedlocal.Granite30MModel, Dimensions: 4}
 	_, err = ix.Build(ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), nomic, vector.BuildOptions{})
 	require.NoError(t, err)
+	previous := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(nomic))
+	refs := []db.MessageRef{{SessionID: "session-1", Ordinal: 2}}
+	before, err := previous.ResolveMessageUnits(ctx, refs)
+	require.NoError(t, err)
+	require.NotEmpty(t, before[0].DocKey)
+
 	_, err = ix.Build(ctx, clitest.PushUnitSource(), clitest.FakePushEncoder(), granite, vector.BuildOptions{})
 	require.NoError(t, err)
+	// A word lookup started under the old model still needs the same unit keys.
+	after, err := previous.ResolveMessageUnits(ctx, refs)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
 	adapter := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(granite))
 	search, _, err := adapter.PrepareSemanticSearch(ctx, "needle")
 	require.NoError(t, err)

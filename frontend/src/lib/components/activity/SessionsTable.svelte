@@ -55,10 +55,8 @@
   function loadMoreIfNearEnd() {
     const cursor = report.sessions_next_cursor;
     if (!scrollEl || !cursor || loading || error) return;
-    const rowHeight =
-      scrollEl.querySelector<HTMLElement>(".session-row")?.offsetHeight ?? 0;
-    const remaining =
-      scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+    const rowHeight = scrollEl.querySelector<HTMLElement>(".session-row")?.offsetHeight ?? 0;
+    const remaining = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
     if (remaining <= LOAD_AHEAD_ROWS * rowHeight) onLoadMore?.(cursor);
   }
 
@@ -77,9 +75,14 @@
   });
 
   function setSort(key: ActivitySessionSort) {
-    const direction = sortKey === key
-      ? sortDir === "asc" ? "desc" : "asc"
-      : key === "agent_minutes" || key === "cost" || key === "first_active" ? "desc" : "asc";
+    const direction =
+      sortKey === key
+        ? sortDir === "asc"
+          ? "desc"
+          : "asc"
+        : key === "agent_minutes" || key === "cost" || key === "first_active"
+          ? "desc"
+          : "asc";
     onSort?.(key, direction);
   }
 
@@ -113,10 +116,7 @@
     });
   }
 
-  function fmtWindow(
-    first: string | null,
-    last: string | null,
-  ): string {
+  function fmtWindow(first: string | null, last: string | null): string {
     const a = fmtClock(first);
     const b = fmtClock(last);
     if (!a || !b) return "—";
@@ -141,7 +141,6 @@
     { key: "cost", label: m.activity_cost(), width: "8em" },
     { key: "first_active", label: m.activity_window(), width: "8.5em" },
   ]);
-
 </script>
 
 <div class="sessions-table">
@@ -162,7 +161,9 @@
         </button>
       {/if}
       {#if (report.sessions_total ?? rows.length) > 0}
-        <span class="count">{m.activity_total_count({ count: report.sessions_total ?? rows.length })}</span>
+        <span class="count">
+          {m.activity_total_count({ count: report.sessions_total ?? rows.length })}
+        </span>
       {/if}
     </div>
   </div>
@@ -211,13 +212,7 @@
                       href={router.buildSessionHref(row.session_id)}
                       title={row.title || row.session_id}
                       onclick={(e) => {
-                        if (
-                          e.metaKey ||
-                          e.ctrlKey ||
-                          e.shiftKey ||
-                          e.altKey ||
-                          e.button !== 0
-                        )
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
                           return;
                         e.preventDefault();
                         router.navigateToSession(row.session_id);
@@ -228,7 +223,9 @@
                     {#if row.is_subagent}
                       <span class="subagent-badge">{m.activity_subagent()}</span>
                     {:else if row.is_automated}
-                      <span class="auto-badge" title={m.activity_automated_session()}>{m.activity_auto()}</span>
+                      <span class="auto-badge" title={m.activity_automated_session()}>
+                        {m.activity_auto()}
+                      </span>
                     {/if}
                   </div>
                 </td>
@@ -251,9 +248,7 @@
       </div>
     {:else}
       <div class="empty">
-        {filterActive
-          ? m.activity_no_sessions_selected_range()
-          : m.shared_no_sessions_in_range()}
+        {filterActive ? m.activity_no_sessions_selected_range() : m.shared_no_sessions_in_range()}
       </div>
     {/if}
   </div>

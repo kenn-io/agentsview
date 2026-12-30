@@ -1345,30 +1345,45 @@ func TestUsageRollupInstallReadScopesToSnapshotBatch(t *testing.T) {
 			TokenUsage: json.RawMessage(`{"input_tokens":2}`),
 		}}))
 	}
+	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{
+		OccurredAt: "2026-08-10T09:00:00Z", Model: "cursor-model",
+		InputTokens: 1, DedupKey: "cursor-one",
+	}}))
 	snapshot, fills, cache := prepareUsageRollupTest(t, database)
 	require.Len(t, snapshot.Sessions, 2)
+	require.Positive(t, snapshot.CursorHighWater)
 	_, _, err := cache.Rollup.Ensure(t.Context(), snapshot, fills,
 		export.NewPricingResolver(snapshot.PricingRows))
 	require.NoError(t, err)
 
 	// A backfill pass verifies one batch at a time by slicing the snapshot.
 	batch := snapshot
-	batch.Sessions = snapshot.Sessions[:1]
-	batch.Versions = snapshot.Versions[:1]
+	batch.Sessions = snapshot.Sessions[:1:1]
+	batch.Versions = snapshot.Versions[:1:1]
 	require.Equal(t, batch.Sessions[0].ID, batch.Versions[0].SessionID)
 	conn, err := cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	installs, stale, err := readUsageRollupInstalls(
-		t.Context(), conn,
-		UsageTimezoneIdentityFor(batch.location, batch.Intervals),
-		batch, fills, NewUsagePricingIdentities(
-			export.NewPricingResolver(batch.PricingRows)))
-	require.NoError(t, err)
-	assert.Empty(t, stale, "the batch was installed by the preceding Ensure")
-	assert.Contains(t, installs, batch.Sessions[0].ID)
-	assert.NotContains(t, installs, snapshot.Sessions[1].ID,
-		"verifying a batch must not read installs outside it")
+	for _, size := range []int{1, db.MaxSQLVars - 2, db.MaxSQLVars - 1, UsageFillShardMinSessions, 2048} {
+		// Include missing IDs to exercise the same batch size as a replica fill.
+		for len(batch.Versions) < size {
+			id := fmt.Sprintf("missing-%d", len(batch.Versions))
+			batch.Versions = append(batch.Versions, usageSourceVersion{SessionID: id})
+			batch.Sessions = append(batch.Sessions, UsageQuerySession{ID: id})
+			fills[id] = usageFillResult{Deleted: true}
+		}
+		installs, stale, err := readUsageRollupInstalls(
+			t.Context(), conn,
+			UsageTimezoneIdentityFor(batch.location, batch.Intervals),
+			batch, fills, NewUsagePricingIdentities(
+				export.NewPricingResolver(batch.PricingRows)))
+		require.NoError(t, err)
+		assert.Empty(t, stale, "the batch was installed by the preceding Ensure")
+		assert.Contains(t, installs, batch.Sessions[0].ID)
+		assert.Equal(t, snapshot.CursorHighWater, installs[usageRollupCursorSessionID].FactRevision)
+		assert.NotContains(t, installs, snapshot.Sessions[1].ID,
+			"verifying a batch must not read installs outside it")
+	}
 }
 
 func prepareUsageRollupTest(

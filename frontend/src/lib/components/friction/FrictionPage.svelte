@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
-  import { Button, Card, EmptyState, IconButton, overlayScrollbars, Typeahead } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Card,
+    EmptyState,
+    IconButton,
+    overlayScrollbars,
+    Typeahead,
+  } from "@kenn-io/kit-ui";
   import { formatDateTime, m } from "../../i18n/index.js";
   import { ChevronLeftIcon, ChevronRightIcon, CircleCheckIcon, LogsIcon } from "../../icons.js";
   import { friction } from "../../stores/friction.svelte.js";
@@ -53,7 +60,10 @@
   // A refused or lost restart, or a server that turned out unable to
   // restart, hands over to the shared restart controls.
   const turnOnStalled = $derived(
-    turningOn && !settings.saving && !settings.restarting && (settings.restartFailed || !settings.restartSupported),
+    turningOn &&
+      !settings.saving &&
+      !settings.restarting &&
+      (settings.restartFailed || !settings.restartSupported),
   );
 
   // A successful restart reloads the page, which then shows the empty list.
@@ -82,9 +92,10 @@
   // one EmptyState, centered across the page like Pinned's instead
   // of inside the left-aligned digest column.
   const listMissing = $derived(
-    turningOn || (friction.errors.dates
-      ? frictionUnreadable
-      : !friction.loading.dates && friction.dates.length === 0),
+    turningOn ||
+      (friction.errors.dates
+        ? frictionUnreadable
+        : !friction.loading.dates && friction.dates.length === 0),
   );
   // Backend reasons arrive lowercase; set them as a sentence.
   const datesErrorSentence = $derived(
@@ -142,7 +153,9 @@
     void friction.load(initialDate);
     const updateServer = () => (selectedServer = getServerUrl());
     window.addEventListener(SERVER_URL_CHANGE_EVENT, updateServer);
-    const onStorage = (e: StorageEvent) => { if (e.key === SERVER_URL_KEY) updateServer(); };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SERVER_URL_KEY) updateServer();
+    };
     window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener(SERVER_URL_CHANGE_EVENT, updateServer);
@@ -261,11 +274,13 @@
         <EmptyState
           align="top"
           title={m.friction_disabled_title()}
-          description={canEnable || turningOn
-            ? m.friction_enable_hint()
-            : sync.serverVersion
-              ? m.friction_disabled_hint()
-              : undefined}
+          description={
+            canEnable || turningOn
+              ? m.friction_enable_hint()
+              : sync.serverVersion
+                ? m.friction_disabled_hint()
+                : undefined
+          }
         >
           {#snippet icon()}
             <LogsIcon size="24" strokeWidth="1.75" />
@@ -304,7 +319,8 @@
         <h1>{m.friction_digest_heading({ date: digest.date })}</h1>
         <p>
           {m.friction_scanned({ count: digest.sessions_scanned })}
-          · {m.friction_digest_built({
+          ·
+          {m.friction_digest_built({
             when: formatDateTime(digest.built_at, { dateStyle: "medium", timeStyle: "short" }),
             timezone: digest.timezone,
           })}
@@ -343,16 +359,23 @@
 
         {#each sections as section (section.kind)}
           {#if section.signals.length > 0}
-            <FrictionSignalSection {section} sessions={digest.sessions} {issues} diagnostics={digest.diagnostics} />
+            <FrictionSignalSection
+              {section}
+              sessions={digest.sessions}
+              {issues}
+              diagnostics={digest.diagnostics}
+            />
           {/if}
         {/each}
       {:else if digest.sessions_scanned > 0 || skipped.length === 0}
         <EmptyState
           align="top"
           title={m.friction_clean_title()}
-          description={digest.sessions_scanned > 0
-            ? m.friction_clean_hint({ count: digest.sessions_scanned })
-            : m.friction_clean_no_sessions()}
+          description={
+            digest.sessions_scanned > 0
+              ? m.friction_clean_hint({ count: digest.sessions_scanned })
+              : m.friction_clean_no_sessions()
+          }
         >
           {#snippet icon()}
             <CircleCheckIcon size="24" strokeWidth="1.75" />

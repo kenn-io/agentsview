@@ -54,6 +54,10 @@ export type GetApiV1AnalyticsSkillsParams = {
    */
   hour?: number;
   /**
+   * Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+   */
+  week_hours?: string;
+  /**
    * Minimum user message count
    * @minimum 0
    */

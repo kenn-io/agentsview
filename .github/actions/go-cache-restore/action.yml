@@ -11,13 +11,17 @@ inputs:
     description: Cache group, such as linux-cgo or windows-amd64
     required: true
   extra-path:
-    description: Additional cache directory owned by the group
+    description: Additional cache paths owned by the group, one per line
     required: false
     default: ""
   include-go-cache:
     description: Include Go build and module caches
     required: false
     default: "true"
+  hourly:
+    description: Let main save the group once an hour instead of once a day
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -25,11 +29,12 @@ runs:
       shell: bash
       env:
         GROUP: ${{ inputs.group }}
+        PERIOD: ${{ inputs.hourly == 'true' && '%Y-%m-%dT%H' || '%Y-%m-%d' }}
         EXTRA_PATH: ${{ inputs.extra-path }}
         INCLUDE_GO_CACHE: ${{ inputs.include-go-cache }}
         GO_SUM: ${{ hashFiles('go.sum') }}
       run: |
-        # One key per group, Go toolchain version, and day: main refreshes it daily instead of freezing on go.sum.
+        # One key per group, Go toolchain version, and day or hour: main refreshes it instead of freezing on go.sum.
         GO_VERSION="$(go env GOVERSION)"
         GO_VERSION="${GO_VERSION%$'\r'}"
         if [ -z "$GO_VERSION" ]; then
@@ -37,7 +42,7 @@ runs:
           exit 1
         fi
         {
-          echo "GO_CACHE_KEY=go-${GROUP}-${GO_VERSION}-${GO_SUM}-$(date -u +%Y-%m-%d)"
+          echo "GO_CACHE_KEY=go-${GROUP}-${GO_VERSION}-${GO_SUM}-$(date -u "+$PERIOD")"
           echo "GO_CACHE_PREFIX=go-${GROUP}-${GO_VERSION}-${GO_SUM}-"
           echo "GO_CACHE_GROUP_PREFIX=go-${GROUP}-${GO_VERSION}-"
           echo "GO_CACHE_PATHS<<EOF"

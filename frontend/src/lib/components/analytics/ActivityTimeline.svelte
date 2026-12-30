@@ -1,14 +1,8 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
   import { Bar, BarChart } from "layerchart";
-  import { Button } from "@kenn-io/kit-ui";
   import { scaleUtc } from "d3-scale";
-  import {
-    utcDay,
-    utcMonday,
-    utcMonth,
-    type TimeInterval,
-  } from "d3-time";
+  import { utcDay, utcMonday, utcMonth, type TimeInterval } from "d3-time";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import {
@@ -20,11 +14,7 @@
     startOfIsoWeek,
     startOfMonth,
   } from "../../utils/dates.js";
-  import {
-    formatDateTime,
-    getLocale,
-    m,
-  } from "../../i18n/index.js";
+  import { formatDateTime, getLocale, m } from "../../i18n/index.js";
 
   type Metric = "messages" | "sessions";
   type ScaleMode = "absolute" | "percent";
@@ -42,9 +32,7 @@
   let chartAreaWidth = $state(0);
   let keyboardAnchorIndex = $state<number | null>(null);
   const selectedRange = $derived(analytics.selectedActivityRange);
-  const percentScale = $derived(
-    metric === "messages" && scaleMode === "percent",
-  );
+  const percentScale = $derived(metric === "messages" && scaleMode === "percent");
 
   const dayRangeCount = $derived(inclusiveDayCount(analytics.from, analytics.to));
   const dayViewDisabled = $derived(dayRangeCount > MAX_DAY_RANGE);
@@ -79,9 +67,7 @@
     if (analytics.granularity === "month") {
       const parsed = parseLocalDate(date);
       if (!parsed) return "";
-      return localDateStr(
-        new Date(parsed.getFullYear(), parsed.getMonth() + 1, 1),
-      );
+      return localDateStr(new Date(parsed.getFullYear(), parsed.getMonth() + 1, 1));
     }
     return addDays(date, 1);
   }
@@ -109,19 +95,21 @@
       return { bars: [] };
     }
 
-    const byDate = new Map(
-      activitySeries.map((entry) => [entry.date, entry]),
-    );
+    const byDate = new Map(activitySeries.map((entry) => [entry.date, entry]));
     const dates = bucketDates();
-    const series = dates.length > 0
-      ? dates.map((date) => byDate.get(date) ?? {
-          date,
-          sessions: 0,
-          messages: 0,
-          user_messages: 0,
-          assistant_messages: 0,
-        })
-      : activitySeries;
+    const series =
+      dates.length > 0
+        ? dates.map(
+            (date) =>
+              byDate.get(date) ?? {
+                date,
+                sessions: 0,
+                messages: 0,
+                user_messages: 0,
+                assistant_messages: 0,
+              },
+          )
+        : activitySeries;
     const bars = series.map((entry) => {
       const userMessages = entry.user_messages;
       const assistantMessages = entry.assistant_messages;
@@ -129,17 +117,14 @@
       const total = metric === "messages" ? entry.messages : entry.sessions;
       // The message total also counts tool-result carrier rows and
       // system-injected rows that belong to neither role segment.
-      const otherMessages = metric === "messages"
-        ? Math.max(0, total - splitTotal)
-        : 0;
+      const otherMessages = metric === "messages" ? Math.max(0, total - splitTotal) : 0;
       let value: number;
       let userRange: [number, number];
       let assistantRange: [number, number];
       let otherRange: [number, number];
       if (metric === "messages") {
         if (percentScale) {
-          const toPct = (part: number) =>
-            total > 0 ? (part / total) * 100 : 0;
+          const toPct = (part: number) => (total > 0 ? (part / total) * 100 : 0);
           const userPct = toPct(userMessages);
           const assistantPct = toPct(assistantMessages);
           value = 100;
@@ -190,6 +175,7 @@
   });
   // The left padding holds the y-axis value labels; the selection
   // overlay's inset in the styles below matches it.
+  const CHART_HEIGHT = 164;
   const PLOT_PADDING = { top: 20, right: 24, bottom: 20, left: 40 };
   const Y_TICKS = 4;
   const percentTickFormat = $derived(
@@ -199,30 +185,22 @@
     }),
   );
   function formatYTick(value: number): string {
-    return percentScale
-      ? percentTickFormat.format(value / 100)
-      : formatCount(value);
+    return percentScale ? percentTickFormat.format(value / 100) : formatCount(value);
   }
   const barInset = $derived.by(() => {
     if (chart.bars.length === 0 || chartAreaWidth === 0) return 0;
-    const plotWidth = Math.max(
-      chartAreaWidth - PLOT_PADDING.left - PLOT_PADDING.right,
-      0,
-    );
+    const plotWidth = Math.max(chartAreaWidth - PLOT_PADDING.left - PLOT_PADDING.right, 0);
     const bucketWidth = plotWidth / chart.bars.length;
     return Math.max(0, Math.min(1, (bucketWidth - 0.75) / 2));
   });
-  const selectedBrushDomain = $derived.by(():
-    | [Date, Date]
-    | undefined => {
+  const selectedBrushDomain = $derived.by((): [Date, Date] | undefined => {
     if (!selectedRange) return undefined;
     const first = new Date(`${bucketStart(selectedRange.from)}T00:00:00Z`);
     const last = new Date(`${bucketStart(selectedRange.to)}T00:00:00Z`);
     return [first, xInterval.offset(last, 1)];
   });
   const selectionCoversChart = $derived(
-    selectedRange?.from === analytics.from &&
-      selectedRange?.to === analytics.to,
+    selectedRange?.from === analytics.from && selectedRange?.to === analytics.to,
   );
 
   function formatDateLabel(date: Date): string {
@@ -251,8 +229,7 @@
       style: "percent",
       maximumFractionDigits: 1,
     });
-    const toPct = (part: number) =>
-      format.format(bar.total > 0 ? part / bar.total : 0);
+    const toPct = (part: number) => format.format(bar.total > 0 ? part / bar.total : 0);
     return {
       user: toPct(bar.userMessages),
       assistant: toPct(bar.assistantMessages),
@@ -266,10 +243,7 @@
     text: string;
   } | null>(null);
 
-  function describeBar(
-    bar: (typeof chart.bars)[number],
-    asPercent: boolean,
-  ): string[] {
+  function describeBar(bar: (typeof chart.bars)[number], asPercent: boolean): string[] {
     const label = formatDateTime(`${bar.date}T00:00:00`, {
       month: "short",
       day: "numeric",
@@ -279,9 +253,8 @@
       m.analytics_activity_timeline_tooltip_value({
         label,
         value: formatCount(bar.total),
-        metric: metric === "messages"
-          ? m.analytics_metric_messages()
-          : m.analytics_metric_sessions(),
+        metric:
+          metric === "messages" ? m.analytics_metric_messages() : m.analytics_metric_sessions(),
       }),
     ];
     if (metric === "messages") {
@@ -304,18 +277,15 @@
   }
 
   function isSelected(bar: (typeof chart.bars)[number]): boolean {
-    return selectedRange !== null &&
+    return (
+      selectedRange !== null &&
       bar.date >= bucketStart(selectedRange.from) &&
-      bar.date <= bucketStart(selectedRange.to);
+      bar.date <= bucketStart(selectedRange.to)
+    );
   }
 
-  function handleBarHover(
-    e: MouseEvent,
-    bar: (typeof chart.bars)[number],
-  ) {
-    const rect = (
-      e.currentTarget as SVGElement
-    ).getBoundingClientRect();
+  function handleBarHover(e: MouseEvent, bar: (typeof chart.bars)[number]) {
+    const rect = (e.currentTarget as SVGElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
@@ -358,9 +328,7 @@
   }
 
   function focusBar(index: number) {
-    document.querySelector<SVGElement>(
-      `[data-activity-bar-index="${index}"]`,
-    )?.focus();
+    document.querySelector<SVGElement>(`[data-activity-bar-index="${index}"]`)?.focus();
   }
 
   function handleBarKeydown(event: KeyboardEvent, index: number) {
@@ -379,10 +347,7 @@
     event.preventDefault();
     const next = Math.max(
       0,
-      Math.min(
-        chart.bars.length - 1,
-        index + (event.key === "ArrowRight" ? 1 : -1),
-      ),
+      Math.min(chart.bars.length - 1, index + (event.key === "ArrowRight" ? 1 : -1)),
     );
     if (event.shiftKey) {
       const anchor = keyboardAnchorIndex ?? index;
@@ -513,14 +478,6 @@
           </button>
         </div>
       {/if}
-      {#if selectedRange}
-        <Button
-          size="sm"
-          surface="soft"
-          label={m.sidebar_clear_selection()}
-          onclick={clearDateRange}
-        />
-      {/if}
       {#if metric === "messages"}
         <div class="segment-legend">
           <span class="legend-item">
@@ -545,6 +502,8 @@
     pending={analytics.querying.activity}
     error={analytics.errors.activity}
     onRetry={() => analytics.fetchActivity()}
+    skeleton={{ kind: "bars" }}
+    height={CHART_HEIGHT + 4}
   />
   {#if chart.bars.length > 0}
     <div class="chart-area" bind:clientWidth={chartAreaWidth}>
@@ -558,7 +517,7 @@
         yDomain={[0, null]}
         yNice
         padding={PLOT_PADDING}
-        height={164}
+        height={CHART_HEIGHT}
         class="timeline-chart"
         axis={true}
         grid={{ class: "grid-line", yTicks: Y_TICKS }}
@@ -651,23 +610,17 @@
         {/snippet}
       </BarChart>
       {#if selectionCoversChart}
-        <div
-          class="activity-selection-overlay"
-          aria-hidden="true"
-        ></div>
+        <div class="activity-selection-overlay" aria-hidden="true"></div>
       {/if}
     </div>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}
   {:else if analytics.activity}
-    <div class="empty">{m.analytics_activity_empty()}</div>
+    <div class="empty" style:height="{CHART_HEIGHT + 4}px">{m.analytics_activity_empty()}</div>
   {/if}
 </div>
 
@@ -712,7 +665,9 @@
     font-weight: 500;
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .toggle-btn:hover {
@@ -836,11 +791,7 @@
   }
 
   .timeline-container :global(.activity-brush-range) {
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 16%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
     border-left: 1px solid var(--accent-blue);
     border-right: 1px solid var(--accent-blue);
   }
@@ -849,11 +800,7 @@
     position: absolute;
     inset: 20px 24px 24px 40px;
     pointer-events: none;
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 16%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
     border-left: 1px solid var(--accent-blue);
     border-right: 1px solid var(--accent-blue);
   }
@@ -886,10 +833,12 @@
     z-index: var(--z-tooltip);
   }
 
+  /* As tall as the chart, so a range with no activity moves nothing. */
   .empty {
+    display: grid;
+    place-items: center;
     color: var(--text-muted);
     font-size: 12px;
-    padding: 24px;
     text-align: center;
   }
 </style>
