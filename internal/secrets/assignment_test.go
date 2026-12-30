@@ -9,38 +9,38 @@ import (
 )
 
 // TestRedactFindsAssignmentAfterALabel covers text where a label comes before
-// the assignment, so the variable name stands where the label's value would.
+// the assignment, so the variable name stands where the label's value would. A
+// name that looks random is masked with the key, because a password can read
+// the same.
 func TestRedactFindsAssignmentAfterALabel(t *testing.T) {
 	t.Parallel()
 	key := fakeSecret(301, 40, testBase64)
 	masked := "…" + key[36:]
-	for _, tc := range []struct{ name, before, after string }{
-		{"shell error", "zsh:1: command not found: AWS_SECRET_ACCESS_KEY=", ""},
-		{"label", "deploy failed: AWS_SECRET_ACCESS_KEY=", " (exit 1)"},
-		{"quoted value", `deploy failed: AWS_SECRET_ACCESS_KEY="`, `"`},
-		{"name that looks random", "error: MY_SERVICE_API_TOKEN=", ""},
-		{"short lower-case name", "error: api_token=", ""},
-		{"lower-case name", "error: my_service_api_token_2=", ""},
-		{"camel-case name", "error: mySampleServiceApiToken2=", ""},
-		{"header name", "header: x-custom-service-token: ", ""},
-		{"compose file", "environment:\n  AWS_SECRET_ACCESS_KEY: ", "\n"},
+	for _, tc := range []struct{ name, before, wantBefore, after string }{
+		{"shell error", "zsh:1: command not found: AWS_SECRET_ACCESS_KEY=", "zsh:1: command not found: AWS_SECRET_ACCESS_KEY=", ""},
+		{"label", "deploy failed: AWS_SECRET_ACCESS_KEY=", "deploy failed: AWS_SECRET_ACCESS_KEY=", " (exit 1)"},
+		{"quoted value", `deploy failed: AWS_SECRET_ACCESS_KEY="`, `deploy failed: AWS_SECRET_ACCESS_KEY="`, `"`},
+		{"short name", "error: api_token=", "error: api_token=", ""},
+		{"camel-case name", "error: mySampleServiceApiToken2=", "error: …en2=", ""},
+		{"header name", "header: x-custom-service-token: ", "header: …oken: ", ""},
+		{"compose file", "environment:\n  AWS_SECRET_ACCESS_KEY: ", "environment:\n  AWS_SECRET_ACCESS_KEY: ", "\n"},
+		{"two names", "error: MY_SERVICE_API_TOKEN: BACKUP_QUEUE_PASSWORD_1=", "error: …OKEN: …D_1=", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			text := tc.before + key + tc.after
-			assert.Equal(t, tc.before+masked+tc.after, Redact(text))
+			assert.Equal(t, tc.wantBefore+masked+tc.after, Redact(text))
 			assert.NotContains(t, RedactWindow(text, len(tc.before)+5, len(tc.before)+25), key[5:25])
 
 			got := Scan(text)
-			require.Len(t, got, 1, "the finding is the key, not the variable name")
-			assert.Equal(t, key, text[got[0].Start:got[0].End])
+			require.NotEmpty(t, got)
+			last := got[len(got)-1]
+			assert.Equal(t, key, text[last.Start:last.End])
 		})
 	}
 }
 
 // A value before ":" can be a credential itself, such as a user:password pair.
-// Only a value that clearly reads as an assignment variable or header name
-// gives way to the one after it.
 func TestRedactMasksBothHalvesOfACredentialPair(t *testing.T) {
 	t.Parallel()
 	const (
@@ -328,13 +328,4 @@ func TestScanFieldFindsSecretNamedInJSON(t *testing.T) {
 		// A truncated non-credential member must still stay unreported.
 		assert.Empty(t, ScanField("tool_input", `{"session_id":"`+key, Scan))
 	})
-}
-
-// The second name follows a credential's name, so it could be that credential.
-// Hiding a name is harmless; the key must be masked in any case.
-func TestRedactMasksAKeyAfterTwoNames(t *testing.T) {
-	t.Parallel()
-	key := fakeSecret(314, 40, testAlnum)
-	got := Redact("error: MY_SERVICE_API_TOKEN: BACKUP_QUEUE_PASSWORD_1=" + key)
-	assert.Equal(t, "error: MY_SERVICE_API_TOKEN: …D_1=…"+key[36:], got)
 }

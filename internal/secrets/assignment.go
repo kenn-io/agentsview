@@ -13,7 +13,6 @@ var assignmentRe = regexp.MustCompile(
 		`([A-Za-z0-9+/_\-]{20,}={0,2})`)
 
 const (
-	assignmentNameGroup   = 1
 	assignmentQuotedGroup = 2 // set only when the name is quoted
 	assignmentValueGroup  = 3
 )
@@ -134,18 +133,13 @@ func allUpper(s string) bool {
 //
 // A value can be the name of the next assignment, as in
 // "deploy failed: AWS_SECRET_ACCESS_KEY=...", so each search goes on from the
-// start of the value it found, not from its end. Then the name is not
-// reported in place of the secret. A value stays when it does not read as the
-// name of a credential, or when it sits before a bare ":" credential-pair
-// separator, as in "credentials: <id>:<secret>". It also stays when its own name
-// says it is a credential or it was set with "=", because a password made of
-// words, such as "blue-river-password-lamp", can read like a name.
+// start of the value it found, not from its end. Such a name is reported too: a
+// password made of words can read the same, and it must not lose its mask.
 //
 // Every search starts after the one before it and stops at the end of its
 // match, so a value is read at most twice more and the work stays linear.
 func findAssignments(text string) []span {
 	var out []span
-	lastWasGiven := false // whether the last span in out was given as a secret
 	for pos := 0; pos < len(text); {
 		loc := assignmentRe.FindStringSubmatchIndex(text[pos:])
 		if loc == nil {
@@ -153,12 +147,7 @@ func findAssignments(text string) []span {
 		}
 		start, end := pos+loc[2*assignmentValueGroup], pos+loc[2*assignmentValueGroup+1]
 		quoted := loc[2*assignmentQuotedGroup] >= 0
-		var nameStart, nameEnd int
-		if quoted {
-			nameEnd = pos + loc[2*assignmentQuotedGroup]
-		} else {
-			nameStart, nameEnd = pos+loc[2*assignmentNameGroup], pos+loc[2*assignmentNameGroup+1]
-		}
+		nameEnd := pos + loc[2*assignmentQuotedGroup]
 		// The byte before a value is never a word byte, so a name at the start
 		// of the next slice still begins at a word boundary.
 		pos = start
@@ -171,17 +160,8 @@ func findAssignments(text string) []span {
 			if !namesCredential(name) || !quotedCredentialValue(value) {
 				continue
 			}
-			nameStart = nameEnd - len(name)
-		}
-		if n := len(out); n > 0 && nameStart < out[n-1].end {
-			prev := strings.TrimRight(text[out[n-1].start:out[n-1].end], "=")
-			if out[n-1].start+len(prev) == nameEnd && text[nameEnd:start] != ":" &&
-				!lastWasGiven && isVariableName(prev) && namesCredential(prev) {
-				out = out[:n-1]
-			}
 		}
 		out = append(out, span{start, end})
-		lastWasGiven = strings.Contains(text[nameEnd:start], "=") || namesCredential(text[nameStart:nameEnd])
 	}
 	return out
 }
