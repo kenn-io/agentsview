@@ -206,13 +206,6 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			want: parser.ParsedMessage{Role: parser.RoleUser, Content: agTestT3Request, DialogueText: new(agTestT3Request)},
 		},
 		{
-			name: "attachments after a wrapped request with app context are dropped",
-			kind: 14,
-			payload: agTestPromptStep(1779000000, agTestT3Context+agTestT3Request+"@[/tmp/note.txt]"+agTestT3Block,
-				agTestTextItem(agTestT3Context), agTestTextItem(agTestT3Request), agTestFileItem("file:///tmp/note.txt"), agTestTextItem(agTestT3Block)),
-			want: parser.ParsedMessage{Role: parser.RoleUser, Content: agTestT3Context + agTestT3Request, DialogueText: new(agTestT3Context + agTestT3Request)},
-		},
-		{
 			name: "text the user typed after quoting a wrapped request is kept",
 			kind: 14,
 			payload: agTestPromptStep(1779000000, agTestT3Request+"@[Quote] why?",
@@ -265,9 +258,6 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 
 // agTestT3Block is the text item that T3 Code appends to a prompt.
 const agTestT3Block = "<runtime_info>In case you're asked: you are running in T3 Code through the Antigravity harness.</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>"
-
-// agTestT3Context is a text item with app context that T3 Code sends before a request.
-const agTestT3Context = `<external_browser updated_at="2026-12-29T10:00:00Z">Open tab: example.com</external_browser>`
 
 // agTestT3Request is the text item in which T3 Code wraps a request. The
 // request lists its attachments.

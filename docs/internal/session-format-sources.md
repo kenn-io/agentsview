@@ -7041,10 +7041,7 @@ schemas keep their existing ordering behavior.
   so the parser cuts only a last item that starts that way. When T3 Code
   wraps a request in its envelope and nothing is typed after it, the parser
   keeps only that text item, because the request already lists the attachments
-  that follow as `@[path]` (checked 2026-12-29 with `agy acp` 1.6.5). T3 Code
-  also
-  [sends app context as `<external_...>` items before the request](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-acp/src/server/adapter.ts#L218-L221);
-  the parser keeps them in the message and skips them for the title. The
+  that follow as `@[path]` (checked 2026-12-29 with `agy acp` 1.6.5). The
   brain transcript needs no protobuf decoding: it is line-delimited JSON with
   named fields, verified 2026-09-26 against transcripts two Antigravity builds
   wrote, and it is read as untrusted structured input. Rechecked 2026-09-29

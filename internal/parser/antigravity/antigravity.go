@@ -1642,11 +1642,9 @@ func agProtoNestedString(msg parser.AgProtoField, number int) string {
 const antigravityT3BlockStart = "<runtime_info>In case you're asked: you are running in T3 Code"
 
 // antigravityUserInputText returns the prompt, and whether an item holds text.
-// user_response joins all items, with a slash command as /name and a quote as
-// @[Quote], so it also holds the text after them. Without a user_response, the
-// prompt is the first text item, with the slash commands and the T3 Code
-// context before it. So is a request that T3 Code wraps, as it already lists
-// the attachments that follow.
+// user_response keeps the text after a quote or slash command. Without one, the
+// prompt is the first text item and the slash commands before it. So is a
+// request that T3 Code wraps, because it already lists its attachments.
 func antigravityUserInputText(input parser.AgProtoField) (string, bool) {
 	var first strings.Builder
 	var last string
@@ -1663,7 +1661,7 @@ func antigravityUserInputText(input parser.AgProtoField) (string, bool) {
 			}
 			first.WriteString(last)
 		}
-		if strings.TrimSpace(withoutAntigravityT3Context(last)) != "" {
+		if strings.TrimSpace(last) != "" {
 			texts++
 		}
 	}
@@ -1674,7 +1672,7 @@ func antigravityUserInputText(input parser.AgProtoField) (string, bool) {
 		texts--
 	}
 	prompt = strings.TrimSpace(prompt)
-	if prompt == "" || texts == 1 && antigravityT3RequestRegex.MatchString(withoutAntigravityT3Context(first.String())) {
+	if prompt == "" || texts == 1 && antigravityT3RequestRegex.MatchString(first.String()) {
 		prompt = strings.TrimSpace(first.String())
 	}
 	return prompt, hasText
