@@ -3649,6 +3649,7 @@ func TestUsageActivityFallbackEmptyEndedAt(t *testing.T) {
 	activeCounts, err := d.GetUsageSessionCounts(ctx, UsageFilter{
 		From:        start.Format(time.DateOnly),
 		To:          start.Format(time.DateOnly),
+		Timezone:    "UTC",
 		ActiveSince: start.Add(-time.Hour).Format(time.RFC3339),
 	})
 	require.NoError(t, err, "GetUsageSessionCounts active_since")
@@ -3660,6 +3661,7 @@ func TestUsageActivityFallbackEmptyEndedAt(t *testing.T) {
 	uncleanCounts, err := d.GetUsageSessionCounts(ctx, UsageFilter{
 		From:        start.Format(time.DateOnly),
 		To:          start.Format(time.DateOnly),
+		Timezone:    "UTC",
 		Termination: "unclean",
 	})
 	require.NoError(t, err, "GetUsageSessionCounts unclean")
