@@ -63,10 +63,10 @@ type ImageTextRow struct {
 func (db *DB) PendingImageText(ctx context.Context, processor string, now, retryCutoff time.Time, limit int) (hashes []string, recent int, err error) {
 	// Read timestamp from idx_messages_velocity. It follows content in the
 	// message row, so reading it by message ID would load every inline image.
-	// Event timestamps follow content too, but have no covering index, so
-	// reading them can load the inline images in pending result events.
+	// Date result events by the calling message for the same reason: the
+	// event timestamp follows its inline image and has no covering index.
 	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash,
- COALESCE(MAX(julianday(COALESCE(NULLIF(e.timestamp,''),NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at))>=julianday(?,'-1 day')),0) AS recent
+ COALESCE(MAX(julianday(COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at))>=julianday(?,'-1 day')),0) AS recent
  FROM image_text_occurrences o
  JOIN sessions s ON s.id=o.session_id
  LEFT JOIN tool_result_events e ON e.id=o.event_id

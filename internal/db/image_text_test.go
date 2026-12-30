@@ -376,7 +376,7 @@ func TestPendingImageTextRecentFirst(t *testing.T) {
 		{"shared", "prompt", today},
 		{"prompt", "prompt", "2026-01-14T10:30:00-02:00"},
 		{"call", "call", today},
-		{"event", "event", old},
+		{"event", "event", today},
 		{"undated", "prompt", ""},
 		{"old prompt", "prompt", old},
 		{"old call", "call", old},
@@ -395,7 +395,7 @@ func TestPendingImageTextRecentFirst(t *testing.T) {
 			msg.ToolCalls = []db.ToolCall{{ToolName: "Read", ResultContent: content}}
 		case "event":
 			event := db.ToolResultEvent{ToolUseID: item.name, Source: "tool", Status: "completed", Content: content}
-			if item.name == "event" {
+			if item.name == "old event" {
 				event.Timestamp = today
 			}
 			msg.ToolCalls = []db.ToolCall{{ToolName: "Read", ToolUseID: item.name, ResultEvents: []db.ToolResultEvent{event}}}
