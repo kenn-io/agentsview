@@ -47,7 +47,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	if m.Processor != "" {
 		identity.Fingerprint = m.Processor
 	}
-	// Tiny is less accurate, so it never redoes another reader's work.
+	// Tiny is less accurate, so it never redoes another reader's finished work.
 	skipFinished := identity.Fingerprint == (embedclient.ImageReader{Model: embedassets.TinyOCRModel}).Processor()
 	cutoff := time.Now()
 	for {
@@ -118,7 +118,7 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 				return err
 			}
 			if ocr.ErrorKindOf(err) == ocr.ErrorInvalidInput {
-				return m.DB.SaveImageText(ctx, hash, identity, "", false)
+				return m.DB.SaveImageText(ctx, hash, identity, "", false, errors.Is(err, embedclient.ErrIncompleteOCR))
 			}
 			if saveErr := m.DB.SaveImageText(ctx, hash, identity, "", true); saveErr != nil {
 				return saveErr

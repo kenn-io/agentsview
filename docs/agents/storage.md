@@ -2282,7 +2282,8 @@ the first pass chooses GLM-OCR on Apple silicon or when `nvidia-smi` reports
 a visible NVIDIA card, and PP-OCRv6 tiny otherwise. Kennembed runs that model
 until the daemon restarts. Without `local`, the daemon calls the configured
 vLLM service. Tiny skips images with any successful cache entry, even an empty
-one. GLM-OCR rereads images tiny read.
+one, unless its nonzero `failures` marks a truncated read. GLM-OCR rereads
+images tiny read.
 
 Data version 234 prevents older builds from modifying archives whose prompt-image
 text they cannot maintain. The daemon

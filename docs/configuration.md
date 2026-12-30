@@ -3528,8 +3528,9 @@ On battery, AgentsView finishes the current image, then leaves older
 screenshots until the daemon is running on AC power.
 
 Restart the daemon after changing these settings. Tiny skips images any reader
-finished, even if it found no text. GLM-OCR rereads images tiny read. The old
-text stays searchable until the new reader finds text to replace it.
+finished, even if it found no text, but rereads ones cut off midway. GLM-OCR
+rereads images tiny read. The old text stays searchable until the new reader
+finds text to replace it.
 
 Images removed by the `drop` storage policy cannot be indexed. Disabling image
 text clears extracted text. Enabling it again starts from scratch.
