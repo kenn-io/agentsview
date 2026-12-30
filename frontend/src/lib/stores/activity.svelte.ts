@@ -512,10 +512,11 @@ class ActivityStore {
 
   /**
    * Replace range/preset/filter state from URL query params. `preset` defaults
-   * to "day" (and falls back to "day" for any unknown value or a custom range
-   * without two readable bounds); `date` defaults to today's local YYYY-MM-DD; `automation` defaults to "all" (and falls back
-   * to "all" for any unknown value). The remaining filters default to empty.
-   * This is the single hydration path, run on mount and on popstate.
+   * to "day", also for an unknown value or a custom range without two readable
+   * dates; `date` defaults to today's local YYYY-MM-DD; `automation` defaults
+   * to "all" (and falls back to "all" for any unknown value). The remaining
+   * filters default to empty. This is the single hydration path, run on mount
+   * and on popstate.
    */
   hydrateFromUrl(params: Record<string, string>) {
     const windowDays = parseWindowDaysParam(params.window_days);

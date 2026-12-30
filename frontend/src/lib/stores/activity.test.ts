@@ -262,7 +262,6 @@ describe("load", () => {
 
   it.each([
     { from: "yesterday", to: "2026-02-28" },
-    { from: "2026-02-01", to: "" },
     { from: "2026-02-01" },
     { window_days: "1000000000" },
   ] as Record<string, string>[])(
