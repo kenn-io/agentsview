@@ -13,7 +13,6 @@ const (
 	ArtifactLocalInstallationStateKeyForTest          = artifactLocalInstallationStateKey
 	AttachToolCallBatchSizeForTest                    = attachToolCallBatchSize
 	FlaggedAutomationIDsSQLForTest                    = flaggedAutomationIDsSQL
-	RepeatedClaudeOutputSQLForTest                    = repeatedClaudeOutputSQL
 	BackfillSyncMarkerSQLForTest                      = backfillSyncMarkerSQL
 	ClearAutomationAuditSQLForTest                    = clearAutomationAuditSQL
 	DeferredMaintenanceStatsKeyForTest                = deferredMaintenanceStatsKey

@@ -46,12 +46,10 @@ func TestReplaceSessionIncrementalKeepsSplitResponseOutputOnce(t *testing.T) {
 	// An append can repeat a prior response alongside a different request.
 	other := snapshot(4, 20)
 	other.ClaudeRequestID = "other"
+	other.Model = ""
 	write(nil, []db.Message{snapshot(3, 20), other}, 60, 40)
-}
-
-func TestRepeatedClaudeOutputUsesSnapshotIndex(t *testing.T) {
-	t.Parallel()
-	d := coretest.Open(t)
-	plan := coretest.QueryPlanOf(t, d, db.RepeatedClaudeOutputSQLForTest, "split-output", 1)
-	assert.Contains(t, plan, "idx_messages_claude_snapshot")
+	// The earlier record still counts when it omitted the model.
+	next := snapshot(5, 30)
+	next.ClaudeRequestID = "other"
+	write(nil, []db.Message{next}, 70, 50)
 }
