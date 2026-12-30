@@ -361,7 +361,22 @@ func upsertConversation(
 	if metadataOnly {
 		err = store.UpsertSession(ctx, sess)
 	} else {
+		var cleanup func(context.Context) error
+		if local, ok := store.(*archivedb.DB); ok && existing != nil {
+			ctx = local.WithToolPayloadCutoff(ctx, time.Now())
+			cleanup, err = local.ExpiredToolImageCleanup(ctx, local.ToolPayloadWriteCutoff(ctx), s.ID)
+			if err != nil {
+				return importNew, fmt.Errorf("collecting expired tool images: %w", err)
+			}
+		}
 		err = store.UpsertSessionWithMessages(ctx, sess, msgs)
+		if err == nil && cleanup != nil {
+			// The conversation has committed. A cleanup failure is not a
+			// refused import.
+			if cleanupErr := cleanup(cleanupContext(ctx)); cleanupErr != nil {
+				log.Printf("import: removing expired tool images: %v", cleanupErr)
+			}
+		}
 	}
 	if err != nil {
 		if errors.Is(err, db.ErrSessionExcluded) {

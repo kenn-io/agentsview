@@ -124,6 +124,18 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 					n, err := database.ExpireToolPayloads(t.Context(), time.Now())
 					require.NoError(t, err)
 					require.Equal(t, 1, n)
+					aligned, ok, err := database.GetParserCheckpointBlobs(t.Context(), sessionID)
+					require.NoError(t, err)
+					require.True(t, ok)
+					require.NotContains(t, string(aligned.HashState), marker)
+					// A previously swept archive can still have a legacy
+					// checkpoint with buffered output but no payload rows.
+					database.ToolPayloadRetentionDays = 0
+					require.NoError(t, database.UpsertParserCheckpoint(t.Context(), *cp, blobs))
+					database.ToolPayloadRetentionDays = 30
+					n, err = database.ExpireToolPayloads(t.Context(), time.Now())
+					require.NoError(t, err)
+					require.Zero(t, n)
 					blobs, ok, err = database.GetParserCheckpointBlobs(t.Context(), sessionID)
 					require.NoError(t, err)
 					require.True(t, ok)

@@ -8529,6 +8529,9 @@ func (e *Engine) collectAndBatchWithOptions(
 					e.promoteSkipCacheWrites(pendingCacheWrites)
 				}
 			}
+			if outcome.ImageCleanupFailed {
+				stats.Warnings = append(stats.Warnings, "could not remove expired tool images")
+			}
 			stats.RecordSynced(outcome.WrittenSessions)
 			if outcome.WrittenSessions > 0 && options.afterWrite != nil {
 				options.afterWrite()

@@ -22,6 +22,20 @@ var expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_tool_payload_ex
 		AND ev.tool_call_message_ordinal=m.ordinal AND octet_length(ev.content)>0)
 )`
 
+// AlignExpiredToolCheckpoints clears the buffered source tail even when
+// a blocked result or a previous sweep left no payload bytes to select.
+func (db *DB) AlignExpiredToolCheckpoints(ctx context.Context, cutoff time.Time) error {
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx, `UPDATE parser_checkpoint_blobs
+		SET hash_state = agentsview_aligned_checkpoint(hash_state)
+		WHERE hash_state IS NOT NULL AND hash_state IS NOT agentsview_aligned_checkpoint(hash_state)
+		AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = parser_checkpoint_blobs.session_id
+			AND m.timestamp IS NOT NULL AND agentsview_tool_payload_expired(m.timestamp, ?)
+			AND (`+storedToolOutput+` OR EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id = m.id)))`, cutoff.UnixMicro())
+	return err
+}
+
 // ToolPayloadExpiryPage releases the read snapshot before any writes.
 func (db *DB) ToolPayloadExpiryPage(ctx context.Context, cutoff time.Time, after string, limit int) ([]string, error) {
 	release, err := db.AcquireBulkRead(ctx)
@@ -63,12 +77,6 @@ func ExpireToolPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string, cut
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 			return false, err
 		}
-	}
-	// An older checkpoint may still buffer the end of the tool output.
-	if _, err := tx.ExecContext(ctx, `UPDATE parser_checkpoint_blobs
-		SET hash_state = agentsview_aligned_checkpoint(hash_state)
-		WHERE session_id = ? AND hash_state IS NOT NULL`, sessionID); err != nil {
-		return false, err
 	}
 	// The incremental analysis cache can hold raw inputs. Drop it before
 	// publication and let the existing deferred worker rebuild observations.

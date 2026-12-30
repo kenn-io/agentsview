@@ -95,6 +95,7 @@ func (a *Archive) Reparse(ctx context.Context, opts ReparseOptions) (report Repo
 	scratch.SetToolResultImages(a.database.ToolResultImages())
 	scratch.ToolPayloadRetentionDays = a.database.ToolPayloadRetentionDays
 	scratch.SetAssetsDir(a.database.AssetsDir())
+	scratch.DeferToolImageCleanup = true
 	scratch.UseConfiguredWorktreeMappingsFrom(a.database.DB)
 	suppressed := make(map[string]bool)
 	policies := make(map[string]map[string]db.RawArchiveSuppression)

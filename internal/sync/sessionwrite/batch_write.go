@@ -68,6 +68,8 @@ type BatchOutcome struct {
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	Resolved []bool
+
+	ImageCleanupFailed bool
 }
 
 // MarkStaleFailedMemberWrite demotes the stored data version of an omnigent
@@ -146,6 +148,14 @@ func (w *Writer) expiredToolImages(ctx context.Context, batch []PendingWrite) (f
 	return w.DB.ExpiredToolImageCleanup(ctx, w.DB.ToolPayloadWriteCutoff(ctx), ids...)
 }
 
+// A cancelled parse may already have committed the replacement and erased
+// the last image reference. Finish the reference check while we have it.
+func finishToolImageCleanup(ctx context.Context, cleanup func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	return cleanup(ctx)
+}
+
 // WriteBatchContext writes parsed sessions in the given mode and reports the
 // outcome per session.
 func (w *Writer) WriteBatchContext(
@@ -169,8 +179,11 @@ func (w *Writer) WriteBatchContext(
 	}
 	if cleanup != nil {
 		defer func() {
-			if outcome.WrittenSessions > 0 {
-				outcome.Err = errors.Join(outcome.Err, cleanup(ctx))
+			// Content can commit before a later usage write fails.
+			if err := finishToolImageCleanup(ctx, cleanup); err != nil {
+				log.Printf("removing expired tool images: %v", err)
+				outcome.ImageCleanupFailed = true
+				outcome.Err = errors.Join(outcome.Err, err)
 			}
 		}()
 	}
@@ -607,8 +620,8 @@ func (w *Writer) WriteSessionFullWithResolver(
 	}
 	if cleanup != nil {
 		defer func() {
-			if err == nil {
-				err = cleanup(ctx)
+			if cleanupErr := finishToolImageCleanup(ctx, cleanup); cleanupErr != nil {
+				err = errors.Join(err, cleanupErr)
 			}
 		}()
 	}

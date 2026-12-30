@@ -208,6 +208,22 @@ func TestToolPayloadExpiryOffloadResync(t *testing.T) {
 			d.ToolPayloadRetentionDays = 30
 			require.Equal(t, 1, engine.SyncAllForceParse(ctx, nil).Synced)
 			assets(0)
+
+			// A filesystem error must reach the sync caller even though
+			// the database replacement succeeded.
+			d.ToolPayloadRetentionDays = 0
+			require.Equal(t, 1, engine.SyncAllForceParse(ctx, nil).Synced)
+			files, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			imagePath := filepath.Join(dir, files[0].Name())
+			require.NoError(t, os.Rename(imagePath, imagePath+".saved"))
+			require.NoError(t, os.Mkdir(imagePath, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(imagePath, "occupied"), nil, 0o600))
+			d.ToolPayloadRetentionDays = 30
+			stats = engine.SyncAllForceParse(ctx, nil)
+			require.Equal(t, 1, stats.Synced)
+			require.Contains(t, stats.Warnings, "could not remove expired tool images")
 		})
 	}
 }

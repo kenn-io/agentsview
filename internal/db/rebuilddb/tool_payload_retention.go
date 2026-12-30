@@ -36,7 +36,7 @@ func (store *Rebuild) ExpireToolPayloadRows(ctx context.Context, now time.Time) 
 // cleanup after commit or archive installation, still under the write lock,
 // so references in any live session protect shared images.
 func (store *Rebuild) ExpiredToolImageCleanup(ctx context.Context, cutoff time.Time, sessionIDs ...string) (func(context.Context) error, error) {
-	if cutoff.IsZero() || store.AssetsDir() == "" || store.ArchiveContent().OmitsToolContent() {
+	if store.DeferToolImageCleanup || cutoff.IsZero() || store.AssetsDir() == "" || store.ArchiveContent().OmitsToolContent() {
 		return nil, nil
 	}
 	release, err := store.AcquireBulkRead(ctx)
@@ -102,6 +102,9 @@ func (store *Rebuild) expireToolPayloads(ctx context.Context, now time.Time, pag
 	}
 	if store.ArchiveContent().OmitsToolContent() {
 		return 0, nil
+	}
+	if err := store.AlignExpiredToolCheckpoints(ctx, cutoff); err != nil {
+		return 0, err
 	}
 	changed := 0
 	after := ""
