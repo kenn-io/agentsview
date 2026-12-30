@@ -332,10 +332,12 @@ func TestStartupSessionRefreshSkipsLockForCurrentTranscript(t *testing.T) {
 }
 
 func TestStartupSessionRefreshDuringScopedUpgrade(t *testing.T) {
-	t.Parallel()
+	runtimetest.IsolateServeTestHome(t)
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	const id = "upgrade-session"
 	path := writeRestartSession(t, cfg, id)
+	const unchanged = "unchanged-session"
+	writeRestartSession(t, cfg, unchanged)
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 	clitest.PromoteScopedUpgrade(t, cfg.DBPath)
@@ -345,15 +347,41 @@ func TestStartupSessionRefreshDuringScopedUpgrade(t *testing.T) {
 	require.NoError(t, errors.Join(err, f.Close()))
 
 	database, _ := openTestWriteDB(t, cfg)
+	require.NoError(t, database.SetSessionDataVersions([]string{id, unchanged}, clitest.ScopedUpgradeFixtureVersion))
 	engine := agentsync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
 	t.Cleanup(ingestion.Stop)
+	ingestion.RefreshSessionDuringStartupCatchup(t.Context(), unchanged)
+	assert.Equal(t, clitest.ScopedUpgradeFixtureVersion, database.GetSessionDataVersion(t.Context(), unchanged))
 	ingestion.RefreshSessionDuringStartupCatchup(t.Context(), id)
 	session, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, 4, session.MessageCount)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
+}
+
+func TestStartupSessionRefreshSkipsClosedWriter(t *testing.T) {
+	t.Parallel()
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := agentsync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	require.NoError(t, database.CloseWriter())
+
+	// Hold the sync lock so any refresh started by the request stays queued.
+	require.NoError(t, engine.RunExclusive(func() error {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		ingestion.RefreshSessionDuringStartupCatchup(ctx, "session0")
+		ingestion.mu.Lock()
+		defer ingestion.mu.Unlock()
+		assert.Empty(t, ingestion.refreshing)
+		return nil
+	}))
 }
 
 func TestStartupSessionRefreshCatchupGate(t *testing.T) {
