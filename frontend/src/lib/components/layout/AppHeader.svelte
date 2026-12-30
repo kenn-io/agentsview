@@ -509,26 +509,31 @@
     --typeahead-min-width: 0px;
   }
 
+  /* The box is as wide as the trigger. Closed, that is the picker's own
+     width. Open, kit-ui marks the trigger as holding, and it grows over the
+     neighbouring tabs to its widest list row, which its hidden sizers
+     measure, up to 340px. kit-ui anchors the list to this box, so field and
+     list share a left edge and a width. The width must not depend on a
+     :has() match for the filter field: in the macOS app that match can
+     outlive the field and leave the closed picker over the tabs. */
   .project-picker :global(.kit-typeahead) {
-    width: 100%;
-  }
-
-  /* Open, the filter field lifts out of the flow over the neighbouring
-     tabs and grows to its widest list row, which kit-ui's hidden sizers
-     in the trigger measure, up to 340px. kit-ui anchors the list to this
-     box, so field and list share a left edge and a width. */
-  .project-picker:has(:global(.kit-typeahead__input)) :global(.kit-typeahead) {
     position: absolute;
     top: 0;
     left: 0;
-    /* The collapsed navigation and the search field are positioned and
-       come later, so without a z-index they paint over the open field and
-       take its clicks. The popover layer keeps the fixed list above the
-       sidebar inside this box's stacking context. */
-    z-index: var(--z-popover);
     width: max-content;
     min-width: 128px;
     max-width: min(340px, calc(100vw - 16px));
+  }
+
+  .project-picker :global(.kit-typeahead__trigger:not(.kit-typeahead__trigger--holding)) {
+    width: 128px;
+  }
+
+  /* The collapsed navigation and the search field are positioned and come
+     later, so without a z-index they paint over the open field and take its
+     clicks. */
+  .project-picker :global(.kit-typeahead__input) {
+    z-index: var(--z-popover);
   }
 
   /* Fixed-height rows, and a list height rounded down to a whole number
