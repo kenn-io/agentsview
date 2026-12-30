@@ -41,7 +41,7 @@ func backfillImageTextSession(ctx context.Context, tx *sql.Tx) (bool, error) {
 	if state < 2 {
 		// Older releases wrote 1 after indexing tool results but not prompts.
 		// Negative values record the last session and enable indexing during sync.
-		// PendingImageText reads the last inserted occurrences first.
+		// PendingImageText uses insertion order to break ties in session time.
 		after := max(-state, 0)
 		var rowID int64
 		var id string

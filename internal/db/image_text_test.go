@@ -78,10 +78,11 @@ func TestImageTextBackfillNewestFirst(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := coretest.Open(t)
-	coretest.InsertSession(t, d, "older", "demo")
-	insertDistinctImage(t, d, "older", 0)
-	coretest.InsertSession(t, d, "newer", "demo")
+	// First import publishes recent sessions before older ones.
+	coretest.InsertSession(t, d, "newer", "demo", func(s *db.Session) { s.EndedAt = new("2026-12-01T12:00:00Z") })
 	newest := insertDistinctImage(t, d, "newer", 0)
+	coretest.InsertSession(t, d, "older", "demo", func(s *db.Session) { s.StartedAt = new("2025-12-01T12:00:00Z") })
+	insertDistinctImage(t, d, "older", 0)
 
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
 	pending, err := d.PendingImageText(ctx, "test", time.Now(), 1)
