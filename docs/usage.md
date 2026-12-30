@@ -1187,7 +1187,7 @@ one page.
 Select a result to open that session and scroll straight to the matching
 message. Reopening `Cmd+K` before reloading the page restores your previous
 query and filters and highlights your pick if results had finished loading;
-click the clear button or press `Esc` after clearing to start a fresh search.
+click the clear button or press `Esc` to start a fresh search.
 
 ### Project and date filters
 
@@ -1204,7 +1204,7 @@ to Full text, Semantic, and Hybrid searches.
 
 - **`↑` / `↓`.** Navigate results.
 - **`Enter`.** Select the current result.
-- **`Esc`.** Close the palette.
+- **`Esc`.** Clear the search. With nothing typed, close the palette.
 
 ______________________________________________________________________
 

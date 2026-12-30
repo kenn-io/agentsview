@@ -277,11 +277,15 @@
 
   // The range picker claims Escape at document level. Handle the outer
   // palette at window level so one keypress dismisses only the top layer.
+  // A typed query is a layer too: the first press clears it, the next closes.
   function handleEscape(e: KeyboardEvent) {
     if (e.key === "Escape" && !ignoreShortcut(e)) {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      // A held key's repeats belong to the press that cleared the query.
+      if (e.repeat) return;
+      if (inputValue) clearSearch();
+      else close();
     }
   }
 
@@ -417,7 +421,7 @@
 {/snippet}
 
 <!-- The backdrop: a press that starts and ends on it closes the palette;
-     keyboard users close it with Escape (handled on the window). -->
+     keyboard users clear it, then close it, with Escape (handled on the window). -->
 <div
   class="palette-overlay"
   role="presentation"
