@@ -1844,10 +1844,11 @@ fixtures retain this field; missing identities remain source-local.
   (`apply_patch verification failed: …`) and a write failure (`Exit code: 1`,
   `Wall time: … seconds`, `Output:`). The recorded success shape reproduced in
   the parser fixture has the same envelope with `Exit code: 0`. The Codex
-  parser defaults these events to `completed`. Friction, Recent Edits, tool
-  health, and tool sequences read the text of completed `apply_patch` custom
-  outputs regardless of the session's agent. Backfill can recover failures
-  without rewriting archived events or needing the original rollout.
+  parser defaults these events to `completed`. Friction, tool health,
+  tool sequences, and `agentsview file history` read the text of completed
+  `apply_patch` custom outputs regardless of the session's agent. Backfill can
+  recover failures without rewriting archived events or needing the original
+  rollout.
 
 - **Tool working directories (rechecked 2026-11-29):** The Codex
   [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)

@@ -107,9 +107,9 @@ func TestFrictionGroupsFromCodexPatchWallTime(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
-	// Model a pre-grouping archive that considered both failed patches completed.
+	// Model an archive from the previous rules that considered both failed patches completed.
 	// Backfill must recover the failures from the stored results alone.
-	const oldVersion = "friction-v2"
+	const oldVersion = "friction-v10"
 	for i, id := range ids {
 		require.NoError(t, archive.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
 			RulesVersion: oldVersion, Hash: db.FrictionHash(nil, oldVersion),

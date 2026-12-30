@@ -154,7 +154,7 @@ func TestCodexForkRetainedPatchFailureCountsInToolHealth(t *testing.T) {
 	assert.Equal(t, []string{"errored"}, outcomes)
 }
 
-func TestBackfillSignalsVersion14CodexPatchFailures(t *testing.T) {
+func TestBackfillSignalsVersion15CodexPatchFailures(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
@@ -163,7 +163,7 @@ func TestBackfillSignalsVersion14CodexPatchFailures(t *testing.T) {
 	engine := syncCodexParityEngine(t, database, root, 0)
 	const id = "codex:" + codexPatchHealthUUID
 	require.NoError(t, database.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
-		Outcome: "completed", QualitySignals: db.QualitySignals{Version: 14},
+		Outcome: "completed", QualitySignals: db.QualitySignals{Version: 15},
 	}))
 	require.NoError(t, database.BackfillSignals(ctx, engine.BackfillSignalComputer()))
 	session, err := database.GetSessionFull(ctx, id)
