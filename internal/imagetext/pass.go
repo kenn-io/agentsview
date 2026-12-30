@@ -78,7 +78,7 @@ func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
 	s.Left, s.Scanning, err = m.DB.CountPendingImageText(ctx, identity.Fingerprint, tiny)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s.Left > 0 && m.result != nil {
+	if (s.Left > 0 || s.Scanning) && m.result != nil {
 		if errors.Is(m.result, errBattery) {
 			s.WaitingForPower = true
 		} else {
