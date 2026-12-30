@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json/v2"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -25,7 +24,6 @@ func (s *Server) registerDesktopBetaNoticeRoute() {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, map[string]string{"text": promo.Text, "url": promo.URL})
+		writeJSON(w, http.StatusOK, map[string]string{"text": promo.Text, "url": promo.URL})
 	})
 }
