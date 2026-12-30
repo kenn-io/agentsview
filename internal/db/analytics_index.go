@@ -22,7 +22,7 @@ func (db *DB) refreshStatistics(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	return db.runDeferredWriterTurns(ctx, optimizeStatisticsLocked)
+	return db.runDeferredWriterTurns(ctx, db.optimizeStatistics)
 }
 
 func buildAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {

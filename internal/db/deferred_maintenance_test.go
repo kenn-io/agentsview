@@ -123,8 +123,11 @@ func TestDeferredMaintenanceWriterTurns(t *testing.T) {
 
 			var done chan struct{}
 			var writeErr error
-			err = d.runDeferredWriterTurns(ctx, func(turnCtx context.Context, w *WriteHandle) error {
+			d.optimizeStatistics = func(turnCtx context.Context, w *WriteHandle) error {
 				if done == nil {
+					deadline, ok := turnCtx.Deadline()
+					require.True(t, ok)
+					assert.LessOrEqual(t, time.Until(deadline), 10*time.Second)
 					done = make(chan struct{})
 					t.Cleanup(func() { <-done })
 					go func() {
@@ -145,13 +148,22 @@ func TestDeferredMaintenanceWriterTurns(t *testing.T) {
 					return optimizeStatisticsLocked(turnCtx, w)
 				default:
 					// Only a SQLite interrupt can end this scan and let the writer in.
-					_, err := w.Exec(turnCtx, `WITH RECURSIVE n(i) AS (
+					scanCtx, stop := context.WithTimeout(turnCtx, 20*time.Millisecond) //nolint:kennlint // deadlinetest: interrupt the unbounded scan while it holds the writer.
+					defer stop()
+					_, err := w.Exec(scanCtx, `WITH RECURSIVE n(i) AS (
 						VALUES(1) UNION ALL SELECT i+1 FROM n
 					) SELECT count(*) FROM n`)
 					return err
 				}
-			})
+			}
+			if action == "save" {
+				err = d.RunDeferredStartupRepairs(ctx)
+			} else {
+				d.deferredMaintenancePending.Store(true)
+				err = d.RunDeferredMaintenance(ctx)
+			}
 			require.NoError(t, err)
+			require.NotNil(t, done)
 			if action == "save" {
 				var saved bool
 				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = 'saved')`).Scan(&saved))
