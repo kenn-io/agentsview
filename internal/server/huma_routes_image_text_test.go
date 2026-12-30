@@ -10,14 +10,21 @@ import (
 )
 
 type fakeImageText struct {
-	paused bool
-	err    error
+	paused             bool
+	statusErr, saveErr error
 }
 
 func (f *fakeImageText) Status(context.Context) (imagetext.ImageTextStatus, error) {
-	return imagetext.ImageTextStatus{Enabled: true, Paused: f.paused}, f.err
+	return imagetext.ImageTextStatus{Enabled: true, Paused: f.paused}, f.statusErr
 }
-func (f *fakeImageText) SetPaused(paused bool) error { f.paused = paused; return f.err }
+
+func (f *fakeImageText) SetPaused(paused bool) error {
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	f.paused = paused
+	return nil
+}
 
 func TestImageTextSettings(t *testing.T) {
 	t.Parallel()
@@ -32,7 +39,9 @@ func TestImageTextSettings(t *testing.T) {
 	assertRecorderStatus(t, w, http.StatusOK)
 	require.True(t, f.paused)
 	require.Contains(t, w.Body.String(), `"paused":true`)
-	f.err = ErrImageTextUnavailable
+	f.statusErr = ErrImageTextUnavailable
 	assertRecorderStatus(t, serveGet(t, s, path), http.StatusNotImplemented)
+	f.statusErr = nil
+	f.saveErr = ErrImageTextUnavailable
 	assertRecorderStatus(t, serveJSON(t, s.Handler(), http.MethodPut, path, body), http.StatusNotImplemented)
 }

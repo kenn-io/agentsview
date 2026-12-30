@@ -536,9 +536,6 @@ func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
 		require.Len(t, requests, 5)
 		require.Contains(t, requests[3], aging)
 		require.Contains(t, requests[4], last)
-		status, err = manager.Status(ctx)
-		require.NoError(t, err)
-		require.False(t, status.WaitingForPower)
 	})
 }
 

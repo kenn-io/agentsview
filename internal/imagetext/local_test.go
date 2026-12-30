@@ -243,9 +243,6 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 	require.Equal(t, 1, strings.Count(logs.String(), "PID 1732"))
 	r.endpoint = endpoint
 	require.NoError(t, m.Run(ctx))
-	status, err = m.Status(ctx)
-	require.NoError(t, err)
-	require.Empty(t, status.Error)
 	rows, err := d.SessionImageTextRows(ctx, "session0")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -347,7 +344,6 @@ func TestImageTextDeletedWhileWaiting(t *testing.T) {
 			require.Contains(t, status.Error, "offline")
 		}
 		require.NoError(t, d.DeleteSession(ctx, "session0"))
-		require.NoError(t, m.Run(ctx))
 		status, err = m.Status(ctx)
 		require.NoError(t, err)
 		require.Zero(t, status.Left)

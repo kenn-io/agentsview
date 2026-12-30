@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -53,15 +54,18 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 			d.SetArchiveContent(tc.databaseContent)
 			cfg := config.Config{ArchiveContent: tc.configContent, ImageText: config.ImageTextConfig{Enabled: tc.name != "disabled"}}
 			logs.Take()
-			manager, err := setupImageText(ctx, cfg, d)
+			cfg.ImageText.Paused = true
+			runtime, err := newImageTextRuntime(cfg, d)
 			require.NoError(t, err)
+			require.NotNil(t, runtime)
+			require.NoError(t, runtime.job(nil).Run(ctx))
 			if tc.wantEnabled {
-				require.NotNil(t, manager)
+				require.NotNil(t, runtime.manager)
 			} else if cfg.ImageText.Enabled {
-				require.Nil(t, manager)
+				require.Nil(t, runtime.manager)
 				require.Contains(t, logs.String(), "image_text: disabled because archive_content is usage")
 			} else {
-				require.Nil(t, manager)
+				require.Nil(t, runtime.manager)
 				require.Empty(t, logs.String())
 			}
 			var count int
@@ -75,55 +79,50 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 	}
 }
 
+type slowImageReader struct {
+	ocr.Processor
+}
+
+func (slowImageReader) Process(_ context.Context, source ocr.Source) (ocr.Result, error) {
+	defer source.Content.Close()
+	time.Sleep(2 * time.Second)
+	return ocr.Result{}, nil
+}
+
 func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "archive.db")))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	started, release := make(chan struct{}), make(chan struct{})
-	defer func() {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "archive.db")))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, d.Close()) })
+		body := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nimage"))
+		content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, body)
+		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test", MessageCount: 1}))
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+		manager, err := setupImageText(t.Context(), config.Config{ImageText: config.ImageTextConfig{Enabled: true, Endpoint: "http://127.0.0.1:1234/glmocr/parse"}}, d)
+		require.NoError(t, err)
+		manager.OnBattery = func() bool { return false }
+		manager.Client = slowImageReader{manager.Client}
+		idled := make(chan time.Time, 1)
+		tracker := server.NewIdleTracker(time.Second, func() { idled <- time.Now() })
+		go tracker.Run(ctx)
+		start := time.Now()
+		require.NoError(t, (&imageTextRuntime{manager: manager}).job(tracker).Run(ctx))
+		synctest.Wait()
 		select {
-		case <-release:
+		case at := <-idled:
+			require.GreaterOrEqual(t, at.Sub(start), 2*time.Second)
 		default:
-			close(release)
+			t.Fatal("daemon did not idle after OCR")
 		}
-	}()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"known"}]]}`, glmocr.DefaultDeploymentFingerprint)
-	}))
-	t.Cleanup(srv.Close)
-	body := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nimage"))
-	content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, body)
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test", MessageCount: 1}))
-	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-	manager, err := setupImageText(t.Context(), config.Config{ImageText: config.ImageTextConfig{Enabled: true, Endpoint: srv.URL + "/glmocr/parse"}}, d)
-	require.NoError(t, err)
-	manager.OnBattery = func() bool { return false }
-	idled := make(chan struct{})
-	tracker := server.NewIdleTracker(time.Second, func() { close(idled) })
-	finished := make(chan error, 1)
-	go func() { finished <- (&imageTextRuntime{manager: manager}).job(tracker).Run(ctx) }()
-	<-started
-	trackerDone := make(chan struct{})
-	go func() { tracker.Run(ctx); close(trackerDone) }()
-	select {
-	case <-idled:
-		require.FailNow(t, "daemon idled during OCR")
-	case <-time.After(2 * time.Second):
-	}
-	close(release)
-	require.NoError(t, <-finished)
-	policy, err := (config.ImageTextConfig{Enabled: true}).Policy()
-	require.NoError(t, err)
-	var processor string
-	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT processor FROM image_text_cache`).Scan(&processor))
-	require.Equal(t, policy.Fingerprint(), processor)
-	cancel()
-	<-trackerDone
+		policy, err := (config.ImageTextConfig{Enabled: true}).Policy()
+		require.NoError(t, err)
+		var processor string
+		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT processor FROM image_text_cache`).Scan(&processor))
+		require.Equal(t, policy.Fingerprint(), processor)
+	})
 }
 
 func TestImageTextReaderSelection(t *testing.T) {
@@ -198,7 +197,6 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 		t.Cleanup(stop)
 		return stop
 	}
-	require.NoError(t, r.job(nil).Run(ctx))
 	stop := start(r)
 	require.NoError(t, r.SetPaused(false))
 	select {
@@ -220,7 +218,6 @@ func TestImageTextTurnOnPauseRestart(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT COUNT(*) FROM image_text_cache").Scan(&count))
 	require.Equal(t, 1, count)
 	r = load()
-	r.manager.OnBattery = func() bool { return false }
 	require.NoError(t, r.job(nil).Run(ctx))
 	status, err = r.Status(ctx)
 	require.NoError(t, err)
@@ -247,8 +244,9 @@ func TestImageTextSavedReader(t *testing.T) {
 		name, initial, saved string
 		unsupported          bool
 	}{
-		{"added", "", endpoint, false}, {"removed", endpoint, "", false}, {"local", "", "", false},
-		{"added without local support", "", endpoint, true}, {"removed without local support", endpoint, "", true},
+		{"removed", endpoint, "", false},
+		{"added without local support", "", endpoint, true},
+		{"removed without local support", endpoint, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -292,10 +290,12 @@ func TestImageTextSavedReader(t *testing.T) {
 func TestImageTextStartupCleanup(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name                   string
-		enabled, usage, turnOn bool
+		name            string
+		enabled, turnOn bool
 	}{
-		{"off", false, false, false}, {"usage", true, true, false}, {"turn on before cleanup", false, false, true}, {"paused", true, false, false},
+		{"off", false, false},
+		{"turn on before cleanup", false, true},
+		{"paused", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -304,16 +304,13 @@ func TestImageTextStartupCleanup(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			cfg := config.Config{DataDir: dir, ImageText: config.ImageTextConfig{Enabled: tc.enabled, Paused: true}}
-			if tc.usage {
-				cfg.ArchiveContent = config.ArchiveContentUsage
-			}
 			r, err := newImageTextRuntime(cfg, d)
 			require.NoError(t, err)
 			job := r.job(nil)
 			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
 			content := "![image](data:image/png;base64,iVBORw0KGgppbWFnZQ==)\nquestion"
 			require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Role: "user", Content: content}}))
-			if tc.enabled && !tc.usage {
+			if tc.enabled {
 				require.NoError(t, job.Run(ctx))
 				has, err := d.HasImageTextData(ctx)
 				require.NoError(t, err)

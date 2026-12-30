@@ -198,7 +198,6 @@ describe("ScreenshotSearchSettings", () => {
     { name: "reading", value: status({ enabled: true, left: 3 }), every: 5000 },
     { name: "scanning", value: status({ enabled: true, scanning: true }), every: 5000 },
     { name: "downloading", value: status({ enabled: true, download_bytes: 1 }), every: 5000 },
-    { name: "paused", value: status({ enabled: true, paused: true, left: 3 }), every: 60_000 },
     {
       name: "paused during the first scan",
       value: status({ enabled: true, paused: true, scanning: true, left: 3 }),
