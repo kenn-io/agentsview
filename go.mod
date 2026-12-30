@@ -248,4 +248,4 @@ tool (
 
 // Keep v1.14.55's foreign-key fix without recompiling prepared writes on every use.
 // Remove once mattn/go-sqlite3 releases https://github.com/mattn/go-sqlite3/pull/1520.
-replace github.com/mattn/go-sqlite3 => github.com/rodboev/go-sqlite3 v1.14.56-0.20261230102239-06725bbe2d81
+replace github.com/mattn/go-sqlite3 v1.14.55 => github.com/rodboev/go-sqlite3 v1.14.56-0.20261230102239-06725bbe2d81
