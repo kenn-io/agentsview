@@ -363,15 +363,16 @@ matches a pushed generation.
 #### Enabling semantic search
 
 On the machine that owns the sessions, go to **Settings → Search by meaning →
-Turn on** to download the model and build the local index without restarting.
-To set it up from the CLI instead, follow these steps:
+Turn on** to download the model and build the local index without restarting. To
+set it up from the CLI instead, follow these steps:
 
 1. Build the local index. AgentsView uses Kit's shared local server with Granite
    30M by default; an explicit Nomic recipe can also use a running Ollama
    server. For other providers, see
-   [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI downloads
-   the local model without prompting. For initial setup, run the command while
-   a writable AgentsView daemon is running. Confirm that an active generation exists:
+   [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI
+   downloads the local model without prompting. For initial setup, run the
+   command while a writable AgentsView daemon is running. Confirm that an
+   active generation exists:
 
     ```bash
     agentsview index embeddings build
@@ -707,7 +708,7 @@ table. Each table below needs its own `GRANT SELECT`.
 | `SELECT ON <database>.*`                 | Via `ALL` | Required                     | Reading the mirror                                                                          |
 | `SELECT ON system.parts`                 | Required  | Required                     | Push: pricing Cursor usage and compaction. Serve: Activity report checks and content search |
 | `SELECT ON system.projections`           | Required  | Only if it can create tables | Schema setup: checking the prepared usage projections                                       |
-| `SELECT ON system.data_skipping_indices` | Required  | Only if it can create tables | Schema setup: checking skipping indexes, since 0.48.0                                       |
+| `SELECT ON system.data_skipping_indices` | Required  | Only if it can create tables | Schema setup since 0.48.0. Content search checks whether text indexes are ready.            |
 
 For a SQL-managed push user, run each grant on its own line:
 
@@ -719,7 +720,9 @@ GRANT SELECT ON system.data_skipping_indices TO <push_user>;
 ```
 
 A read-only serve user needs only `GRANT SELECT ON <database>.*` and
-`GRANT SELECT ON system.parts`.
+`GRANT SELECT ON system.parts`. With these grants, content search scans the
+text. To let it use the text indexes, also grant
+`SELECT ON system.data_skipping_indices`.
 
 SQL `GRANT` cannot modify a user defined in the server's XML configuration, and
 a schema upgrade cannot grant a permission the account lacks. For an XML-managed

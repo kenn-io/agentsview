@@ -101,13 +101,15 @@ func newestMatches[T any](
 	// A lookup misses matches in a table without the index, and costs more than
 	// the scan in a part without it. These tables have only text indexes, and a
 	// part gets them together (addSkipIndexes), so such a part stores no index
-	// data. Scan older mirrors until their raw indexes are retired.
+	// data. Scan older mirrors until their raw indexes are retired. Read-only
+	// roles that cannot inspect system.data_skipping_indices also need a scan.
 	var unbuilt uint64
-	if err := s.queryRowContext(ctx, `SELECT (SELECT count() FROM system.data_skipping_indices
+	err := s.queryRowContext(ctx, `SELECT (SELECT count() FROM system.data_skipping_indices
 		WHERE database = currentDatabase() AND name IN ('dialogue_pieces','thinking_pieces','input_pieces','result_pieces','content_pieces','text_pieces')) + count() FROM system.parts
 		WHERE database = currentDatabase() AND table IN ('messages', 'tool_calls', 'tool_result_events', 'image_text')
 			AND active AND rows > 0 AND secondary_indices_compressed_bytes = 0 AND NOT startsWith(name, 'patch-')`,
-	).Scan(&unbuilt); err != nil {
+	).Scan(&unbuilt)
+	if err != nil && !IsPermissionError(err) {
 		return nil, fmt.Errorf("checking clickhouse text indexes: %w", err)
 	}
 	// Each list is read from its start, so the page is cut from the whole. A
@@ -117,7 +119,7 @@ func newestMatches[T any](
 	// A swapped join would hold the matched text in memory.
 	settings := chdriver.Settings{"query_plan_join_swap_table": "false"}
 	scan := chdriver.Context(ctx, chdriver.WithSettings(settings))
-	if unbuilt > 0 || want < 0 {
+	if err != nil || unbuilt > 0 || want < 0 {
 		return search(scan, f, "", scanned)
 	}
 	var matches []T
