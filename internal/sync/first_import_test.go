@@ -575,7 +575,7 @@ func TestStartupWaitsForEveryRecentResult(t *testing.T) {
 		switch p.SessionsDone {
 		case 2:
 			assert.Empty(t, emitter.Scopes())
-		case 3:
+		case 4:
 			assert.Equal(t, []string{"startup"}, emitter.Scopes())
 			for id, count := range map[string]int{"session-999": 1, "session-003": 2} {
 				session, err := archive.GetSession(ctx, id)

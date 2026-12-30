@@ -6523,13 +6523,11 @@ func (e *Engine) syncAllLocked(
 		options.flushOnNoWrite = true
 	} else if startup && writeMode != sessionwrite.ModeBulk {
 		if finished := e.LastSyncFinishedAt(ctx); !finished.IsZero() {
+			options.recent = make(map[firstImportSource]struct{})
 			next := 0
 			for i, file := range all {
 				if discoveredFileOrderingMtime(ctx, file) < finished.UnixNano() {
 					continue
-				}
-				if options.recent == nil {
-					options.recent = make(map[firstImportSource]struct{})
 				}
 				options.recent[firstImportSource{file.Agent, file.Path}] = struct{}{}
 				all[next], all[i] = all[i], all[next]
@@ -8643,13 +8641,8 @@ func (e *Engine) collectAndBatchWithOptions(
 			options.recent = nil
 		}
 	}
-	reportFileDone := func(filesDone int) {
-		refreshRecent()
-		progress.SessionsDone++
-		e.reportProgress(onProgress, progress)
-		maybeLogProgress(filesDone)
-	}
 	for i := range total {
+		refreshRecent()
 		turn.drop()
 		if ctx.Err() != nil {
 			resumeGate()
@@ -8888,8 +8881,10 @@ func (e *Engine) collectAndBatchWithOptions(
 					}
 				}
 			}
-			reportFileDone(i + 1)
+			progress.SessionsDone++
+			e.reportProgress(onProgress, progress)
 			r.ReleaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		completionCtx := ctx
@@ -9102,8 +9097,10 @@ func (e *Engine) collectAndBatchWithOptions(
 			} else if !proofWithheld {
 				baselineProcessedSource(r, false)
 			}
-			reportFileDone(i + 1)
+			progress.SessionsDone++
+			e.reportProgress(onProgress, progress)
 			r.ReleaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		if r.CacheSkip {
@@ -9168,8 +9165,10 @@ func (e *Engine) collectAndBatchWithOptions(
 			if !sourceProofWithheld {
 				baselineProcessedSource(r, false)
 			}
-			reportFileDone(i + 1)
+			progress.SessionsDone++
+			e.reportProgress(onProgress, progress)
 			r.ReleaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 
@@ -9247,7 +9246,9 @@ func (e *Engine) collectAndBatchWithOptions(
 						stats.deferredPreservedFiles++
 					}
 					r.ReleaseAll()
-					reportFileDone(i + 1)
+					progress.SessionsDone++
+					e.reportProgress(onProgress, progress)
+					maybeLogProgress(i + 1)
 					continue
 				}
 			}
@@ -9369,7 +9370,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 		}
 
-		reportFileDone(i + 1)
+		progress.SessionsDone++
+		e.reportProgress(onProgress, progress)
+		maybeLogProgress(i + 1)
 	}
 
 flush:
