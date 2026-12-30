@@ -1,10 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import {
-    Popover,
-    StatusBar,
-    Tooltip,
-  } from "@kenn-io/kit-ui";
+  import { Popover, StatusBar, Tooltip } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { perf } from "../../stores/perf.svelte.js";
@@ -14,11 +10,7 @@
   import { SERVER_URL_CHANGE_EVENT } from "../../api/runtime.js";
   import { codexCloudStatusLine } from "../../utils/codexCloudStatus.js";
   import { ActivityIcon } from "../../icons.js";
-  import {
-    formatCount,
-    formatRelativeTime,
-    formatTimestamp,
-  } from "../../utils/format.js";
+  import { formatCount, formatRelativeTime, formatTimestamp } from "../../utils/format.js";
 
   const RELATIVE_TIME_REFRESH_MS = 10_000;
   const CODEX_CLOUD_STATUS_REFRESH_MS = 10_000;
@@ -31,9 +23,7 @@
     const p = sync.progress;
     if (p.detail) {
       if (p.sessions_total > 0) {
-        const pct = Math.round(
-          (p.sessions_done / p.sessions_total) * 100,
-        );
+        const pct = Math.round((p.sessions_done / p.sessions_total) * 100);
         return `${p.detail}: ${pct}% (${p.sessions_done}/${p.sessions_total})`;
       }
       return p.detail;
@@ -44,9 +34,7 @@
       });
     }
     if (p.phase === "syncing" || p.phase === "parse") {
-      const pct = p.sessions_total > 0
-        ? Math.round((p.sessions_done / p.sessions_total) * 100)
-        : 0;
+      const pct = p.sessions_total > 0 ? Math.round((p.sessions_done / p.sessions_total) * 100) : 0;
       return m.status_bar_syncing_percent({
         percent: pct,
         done: p.sessions_done,
@@ -64,14 +52,10 @@
   let lastSyncText = $derived.by(() => {
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- reactive dependency: recompute relative time when the tick advances
     relativeTimeTick;
-    return sync.lastSync
-      ? formatRelativeTime(sync.lastSync)
-      : null;
+    return sync.lastSync ? formatRelativeTime(sync.lastSync) : null;
   });
 
-  let lastSyncTimestamp = $derived(
-    sync.lastSync ? formatTimestamp(sync.lastSync) : null,
-  );
+  let lastSyncTimestamp = $derived(sync.lastSync ? formatTimestamp(sync.lastSync) : null);
 
   let codexCloudLine = $derived(codexCloudStatusLine(codexCloudStatus.rows));
 
@@ -81,12 +65,18 @@
   let failedRemoteHosts = $derived.by(() => {
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- refresh relative times
     relativeTimeTick;
-    return sync.remoteHosts.filter((host) => host.last_error).map((host) => ({
-      ...host,
-      text: host.last_sync
-        ? m.status_bar_remote_sync_failed({ host: host.host, reason: host.last_error, time: formatRelativeTime(host.last_sync) })
-        : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }),
-    }));
+    return sync.remoteHosts
+      .filter((host) => host.last_error)
+      .map((host) => ({
+        ...host,
+        text: host.last_sync
+          ? m.status_bar_remote_sync_failed({
+              host: host.host,
+              reason: host.last_error,
+              time: formatRelativeTime(host.last_sync),
+            })
+          : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }),
+      }));
   });
 
   // One failure's full text is open at a time.
@@ -127,20 +117,26 @@
   {#snippet left()}
     {#if sync.stats}
       <span class="counts">
-        <span>{m.status_bar_sessions({
-          count: sync.stats.session_count,
-          countLabel: formatCount(sync.stats.session_count),
-        })}</span>
+        <span>
+          {m.status_bar_sessions({
+            count: sync.stats.session_count,
+            countLabel: formatCount(sync.stats.session_count),
+          })}
+        </span>
         <span class="sep">&middot;</span>
-        <span>{m.status_bar_messages({
-          count: sync.stats.message_count,
-          countLabel: formatCount(sync.stats.message_count),
-        })}</span>
+        <span>
+          {m.status_bar_messages({
+            count: sync.stats.message_count,
+            countLabel: formatCount(sync.stats.message_count),
+          })}
+        </span>
         <span class="sep">&middot;</span>
-        <span>{m.status_bar_projects({
-          count: sync.stats.project_count,
-          countLabel: formatCount(sync.stats.project_count),
-        })}</span>
+        <span>
+          {m.status_bar_projects({
+            count: sync.stats.project_count,
+            countLabel: formatCount(sync.stats.project_count),
+          })}
+        </span>
       </span>
     {/if}
   {/snippet}
@@ -171,11 +167,7 @@
       <span class="sep">&middot;</span>
     {/if}
     {#if sync.statusError}
-      <button
-        class="backend-warn"
-        onclick={() => void sync.retryStatus()}
-        title={sync.statusError}
-      >
+      <button class="backend-warn" onclick={() => void sync.retryStatus()} title={sync.statusError}>
         {m.status_bar_status_unavailable()}
       </button>
       <span class="sep">&middot;</span>
@@ -198,10 +190,7 @@
         {#snippet content()}
           <span class="codex-cloud-detail">{detail}</span>
         {/snippet}
-        <span
-          class="codex-cloud-status"
-          class:codex-cloud-status--warn={codexCloudLine.warn}
-        >
+        <span class="codex-cloud-status" class:codex-cloud-status--warn={codexCloudLine.warn}>
           {codexCloudLine.summary}
         </span>
       </Tooltip>
@@ -265,7 +254,11 @@
         </button>
       {:else if sync.upgradePending}
         <span class="archive-warn" role="status">{m.status_bar_upgrade_pending()}</span>
-        {#if sync.writesPaused}<span class="sep">&middot;</span><span class="archive-warn" role="status">{m.status_bar_writes_paused()}</span>{/if}
+        {#if sync.writesPaused}
+          <span class="sep">&middot;</span><span class="archive-warn" role="status">
+            {m.status_bar_writes_paused()}
+          </span>
+        {/if}
       {:else if sync.writesPaused}
         <span class="archive-warn" role="status">{m.status_bar_writes_paused()}</span>
       {:else}
@@ -279,14 +272,15 @@
       </span>
     {/if}
     {#each failedRemoteHosts as host, index (host.host)}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError || index > 0}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || index > 0}
+        <span class="sep">&middot;</span>
+      {/if}
       <!-- Opens on click, tap or Enter and stays open until dismissed; a hover
            tooltip closes right after a touch tap. The tooltip class opts the
            panel into the overlay zoom compensation in app.css. -->
       <Popover
         bind:open={
-          () => openRemoteHost === host.host,
-          (next) => (openRemoteHost = next ? host.host : null)
+          () => openRemoteHost === host.host, (next) => (openRemoteHost = next ? host.host : null)
         }
         ariaLabel={m.status_bar_sync_failed()}
         align="end"
@@ -301,22 +295,33 @@
             <span class="sync-error remote-sync-error">{host.text}</span>
           </button>
         {/snippet}
-          <span>{host.text}</span>
+        <span>{host.text}</span>
       </Popover>
     {/each}
     {#if progressText}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}
+        <span class="sep">&middot;</span>
+      {/if}
       <span class="sync-progress" title={progressTitle ?? undefined}>
         {progressText}
       </span>
     {:else if lastSyncText}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}
+        <span class="sep">&middot;</span>
+      {/if}
       <span title={lastSyncTimestamp ?? undefined}>
         {m.status_bar_synced_ago({ time: lastSyncText })}
       </span>
     {/if}
     {#if sync.serverVersion}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length || progressText || sync.lastSync}
+      {#if
+        sync.versionMismatch ||
+        showArchiveNotice ||
+        showSyncError ||
+        failedRemoteHosts.length ||
+        progressText ||
+        sync.lastSync
+      }
         <span class="sep">&middot;</span>
       {/if}
       <button
@@ -365,7 +370,10 @@
      rest of the bar.
      Below 760px the counts are hidden and the empty section would otherwise
      hold half the bar. The extra class outranks kit-ui's scoped rule. */
-  :global(.kit-status-bar:has(.remote-sync-trigger, .remote-retry, .archive-warn) .kit-status-bar__section.kit-status-bar__section--left) {
+  :global(
+    .kit-status-bar:has(.remote-sync-trigger, .remote-retry, .archive-warn)
+      .kit-status-bar__section.kit-status-bar__section--left
+  ) {
     flex: 0 1 auto;
   }
 
@@ -374,7 +382,14 @@
      the rest scrolls in by swipe or keyboard focus instead of being cut off
      out of reach. The Perf toggle's auto margin keeps the group
      right-aligned whenever it fits. */
-  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry, .archive-warn)) {
+  :global(
+    .kit-status-bar
+      .kit-status-bar__section.kit-status-bar__section--right:has(
+        .remote-sync-trigger,
+        .remote-retry,
+        .archive-warn
+      )
+  ) {
     justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
@@ -448,7 +463,8 @@
     overflow-wrap: anywhere;
   }
 
-  :global(.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry, .archive-warn)) .perf-toggle {
+  :global(.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry, .archive-warn))
+    .perf-toggle {
     margin-left: auto;
   }
 

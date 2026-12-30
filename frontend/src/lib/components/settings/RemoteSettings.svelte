@@ -37,10 +37,14 @@
       }
       const data = await MetadataService.getApiV1Version({ baseUrl: base, headers, signal });
       if (!versionRead.isCurrent(signal)) return;
-      testResults = [{
-        tone: "success",
-        message: m.settings_remote_connected_version({ version: data.version || m.settings_remote_unknown() }),
-      }];
+      testResults = [
+        {
+          tone: "success",
+          message: m.settings_remote_connected_version({
+            version: data.version || m.settings_remote_unknown(),
+          }),
+        },
+      ];
       if (!supportsLiveSessionUpdates(data.api_version)) {
         testResults.push({
           tone: "warning",
@@ -52,12 +56,17 @@
       }
     } catch (e) {
       if (signal.aborted || !versionRead.isCurrent(signal)) return;
-      testResults = [{
-        tone: "error",
-        message: e instanceof ApiError
-          ? m.settings_remote_server_returned({ status: e.status })
-          : e instanceof Error ? e.message : m.settings_remote_connection_failed(),
-      }];
+      testResults = [
+        {
+          tone: "error",
+          message:
+            e instanceof ApiError
+              ? m.settings_remote_server_returned({ status: e.status })
+              : e instanceof Error
+                ? e.message
+                : m.settings_remote_connection_failed(),
+        },
+      ];
     } finally {
       if (versionRead.finish(signal)) testing = false;
     }
@@ -85,7 +94,6 @@
       remoteToggling = false;
     }
   }
-
 </script>
 
 <div class="remote-settings">
@@ -118,7 +126,13 @@
 
         <div class="setting-row">
           <span class="setting-label">{m.settings_remote_auth_token()}</span>
-          <CopyValue value={settings.authToken} label={m.settings_remote_auth_token()} ariaLabel={m.settings_remote_copy_token({ token: settings.authToken })} copiedLabel={m.settings_remote_copied()} failedLabel={m.common_copy_failed()} />
+          <CopyValue
+            value={settings.authToken}
+            label={m.settings_remote_auth_token()}
+            ariaLabel={m.settings_remote_copy_token({ token: settings.authToken })}
+            copiedLabel={m.settings_remote_copied()}
+            failedLabel={m.common_copy_failed()}
+          />
         </div>
 
         <div class="setting-row">
@@ -128,9 +142,7 @@
               {m.settings_remote_listening_all({ port: settings.port })}
             </span>
           {:else}
-            <code class="info-value"
-              >http://{settings.host}:{settings.port}</code
-            >
+            <code class="info-value">http://{settings.host}:{settings.port}</code>
           {/if}
         </div>
       {/if}
@@ -187,10 +199,7 @@
       </div>
 
       <div class="actions control-offset">
-        <Button
-          disabled={testing || !serverUrl.trim()}
-          onclick={handleTestConnection}
-        >
+        <Button disabled={testing || !serverUrl.trim()} onclick={handleTestConnection}>
           {testing ? m.settings_remote_testing() : m.settings_remote_test_connection()}
         </Button>
         <Button

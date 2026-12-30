@@ -218,7 +218,9 @@ describe("CallGroup", () => {
     const html = document.body.innerHTML;
     dumpHtml("call-group-live.html", html);
 
-    expect(document.querySelector(".cg-header")?.textContent?.trim()).toBe("parallel · 3 calls");
+    expect(document.querySelector(".cg-header")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "parallel · 3 calls",
+    );
     expect([...document.querySelectorAll(".cd")].map((el) => el.textContent?.trim())).toEqual([
       "1.2s",
       "",

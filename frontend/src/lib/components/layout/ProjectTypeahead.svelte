@@ -64,7 +64,7 @@
 
   const displayValue = $derived(
     value
-      ? projects.find((p) => p.name === value)?.name ?? value
+      ? (projects.find((p) => p.name === value)?.name ?? value)
       : includeAll
         ? allLabel
         : placeholder,

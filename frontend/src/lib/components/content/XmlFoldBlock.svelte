@@ -20,7 +20,12 @@
      element itself: `[−] <tag>`, the raw text, then `</tag>`. The body
      mounts only while open, because a long session repeats an 11 KB block
      on every turn. -->
-<Disclosure variant="bare" bind:open class="xml-fold" summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": spokenTag }}>
+<Disclosure
+  variant="bare"
+  bind:open
+  class="xml-fold"
+  summaryAttributes={{ class: "xml-fold-toggle", title: hint, "aria-label": spokenTag }}
+>
   {#snippet summary()}
     <span class="box" aria-hidden="true">
       {#if open}
@@ -30,7 +35,9 @@
       {/if}
       <!-- No whitespace before the tag: the row is inline text, so a space
            there would widen the gap the body and closing tag line up with. -->
-    </span><span class="tag">&lt;{tag}{#if !open}<span class="ellipsis" aria-hidden="true">{" ..."}</span>{" /"}{/if}&gt;</span>
+    </span><span class="tag">
+      &lt;{tag}{#if !open}<span class="ellipsis" aria-hidden="true">{" ..."}</span>{" /"}{/if}&gt;
+    </span>
   {/snippet}
   {#if open}
     <pre class="xml-fold-body">{content}</pre>

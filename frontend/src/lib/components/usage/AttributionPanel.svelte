@@ -6,10 +6,7 @@
   import { Button, overlayScrollbars } from "@kenn-io/kit-ui";
   import { seriesSwatchBackground, type SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
   import { shortenId } from "../../utils/shortId.js";
-  import {
-    branchFilterToken,
-    branchLabel,
-  } from "../../branchFilters.js";
+  import { branchFilterToken, branchLabel } from "../../branchFilters.js";
   import Treemap from "./Treemap.svelte";
   import { TREEMAP_SCALES, type TreemapScale } from "./treemapScale.js";
   import { m } from "../../i18n/index.js";
@@ -64,33 +61,56 @@
   const zoomedProject = $derived(usage.zoomedProject);
 
   function zoomRowId(row: { groupKey?: string; machine?: string; sessionId: string }): string {
-    return row.groupKey ? `group:${JSON.stringify([row.groupKey, row.machine ?? ""])}` : row.sessionId ? `session:${row.sessionId}` : "remainder";
+    return row.groupKey
+      ? `group:${JSON.stringify([row.groupKey, row.machine ?? ""])}`
+      : row.sessionId
+        ? `session:${row.sessionId}`
+        : "remainder";
   }
 
-  function zoomRowText(row: DbTopSessionEntry, rows: DbTopSessionEntry[]): { label: string; title: string } {
-    const name = (item: DbTopSessionEntry) => item.groupKey ? item.groupLabel || item.groupKey : item.sessionId ? item.displayName : m.shared_other();
+  function zoomRowText(
+    row: DbTopSessionEntry,
+    rows: DbTopSessionEntry[],
+  ): { label: string; title: string } {
+    const name = (item: DbTopSessionEntry) =>
+      item.groupKey
+        ? item.groupLabel || item.groupKey
+        : item.sessionId
+          ? item.displayName
+          : m.shared_other();
     const key = (item: DbTopSessionEntry) => item.groupKey || item.sessionId;
     // Cron keys are "<job ID>:<home hash>"; job IDs never contain a colon.
-    const job = (item: DbTopSessionEntry) => item.groupKey ? item.groupKey.split(":")[0]! : item.sessionId;
-    const home = (item: DbTopSessionEntry) => item.groupKey ? item.groupKey.slice(job(item).length + 1) : "";
+    const job = (item: DbTopSessionEntry) =>
+      item.groupKey ? item.groupKey.split(":")[0]! : item.sessionId;
+    const home = (item: DbTopSessionEntry) =>
+      item.groupKey ? item.groupKey.slice(job(item).length + 1) : "";
     const peers = rows.filter((other) => name(other) === name(row));
     const jobs = peers.map(job);
     const homes = peers.filter((other) => job(other) === job(row)).map(home);
-    const machines = peers.filter((other) => key(other) === key(row)).map((other) => other.machine ?? "");
+    const machines = peers
+      .filter((other) => key(other) === key(row))
+      .map((other) => other.machine ?? "");
     const label = [name(row)];
     if (jobs.some((other) => other !== job(row))) label.push(shortenId(job(row), jobs));
     if (new Set(homes).size > 1) label.push(shortenId(home(row), homes));
     if (machines.length > 1) label.push(shortenId(row.machine ?? "", machines));
     return {
       label: label.filter(Boolean).join(" · "),
-      title: [name(row), job(row) === name(row) ? "" : job(row), row.machine].filter(Boolean).join(" · "),
+      title: [name(row), job(row) === name(row) ? "" : job(row), row.machine]
+        .filter(Boolean)
+        .join(" · "),
     };
   }
 
   function handleBackKey(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
     const target = event.target as HTMLElement;
-    if (!zoomedProject || !panel.contains(document.activeElement) || target.closest("input, textarea, select, [contenteditable]")) return;
+    if (
+      !zoomedProject ||
+      !panel.contains(document.activeElement) ||
+      target.closest("input, textarea, select, [contenteditable]")
+    )
+      return;
     if (event.key === "Escape" || event.key === "Backspace") {
       event.preventDefault();
       void closeProject();
@@ -102,7 +122,9 @@
     const key = zoomedProject?.key;
     usage.setOpenProject(null);
     await tick();
-    const row = [...panel.querySelectorAll<HTMLElement>("[data-row-id]")].find((el) => el.dataset.rowId === key);
+    const row = [...panel.querySelectorAll<HTMLElement>("[data-row-id]")].find(
+      (el) => el.dataset.rowId === key,
+    );
     (row ?? panel).focus();
   }
 
@@ -119,7 +141,9 @@
         return {
           id,
           label: zoomRowText(row, zoomRows).label,
-          value: isTokenMode ? sumSelectedTokens(row, usage.selectedTokenTypes) : row.cost.microdollars,
+          value: isTokenMode
+            ? sumSelectedTokens(row, usage.selectedTokenTypes)
+            : row.cost.microdollars,
           unpriced: row.unpriced,
         };
       });
@@ -128,9 +152,7 @@
         id: p.project_key,
         // Sessions with no resolved project still need a visible label.
         label: p.project || m.insights_page_unassigned_project(),
-        value: isTokenMode
-          ? sumSelectedTokens(p, usage.selectedTokenTypes)
-          : p.cost.microdollars,
+        value: isTokenMode ? sumSelectedTokens(p, usage.selectedTokenTypes) : p.cost.microdollars,
         unpriced: p.unpriced,
       }));
     } else if (groupBy === "model") {
@@ -146,7 +168,11 @@
         // name. Token mode has no tokens to show for that row either way.
         const planOnly =
           (total.planOnlySessions ?? 0) > 0 &&
-          total.inputTokens + total.outputTokens + total.cacheCreationTokens + total.cacheReadTokens === 0 &&
+          total.inputTokens +
+            total.outputTokens +
+            total.cacheCreationTokens +
+            total.cacheReadTokens ===
+            0 &&
           (isTokenMode || total.cost.microdollars === 0);
         return {
           id: total.model,
@@ -167,9 +193,7 @@
           b.branch,
           noBranchLabel,
         ),
-        value: isTokenMode
-          ? sumSelectedTokens(b, usage.selectedTokenTypes)
-          : b.cost.microdollars,
+        value: isTokenMode ? sumSelectedTokens(b, usage.selectedTokenTypes) : b.cost.microdollars,
         unpriced: b.unpriced,
       }));
       const attributed = items.reduce((sum, item) => sum + item.value, 0);
@@ -189,9 +213,7 @@
       items = s!.agentTotals.map((a) => ({
         id: a.agent,
         label: a.agent,
-        value: isTokenMode
-          ? sumSelectedTokens(a, usage.selectedTokenTypes)
-          : a.cost.microdollars,
+        value: isTokenMode ? sumSelectedTokens(a, usage.selectedTokenTypes) : a.cost.microdollars,
         unpriced: a.unpriced,
       }));
     }
@@ -215,7 +237,8 @@
   function foldTreemapRows(all: Row[]): Row[] {
     const aggregates = all.filter((row) => row.id === OTHER_ID || row.id === UNATTRIBUTED_ID);
     const named = all.filter((row) => row.id !== OTHER_ID && row.id !== UNATTRIBUTED_ID);
-    const cap = TREEMAP_MAX_TILES - 1 - aggregates.filter((row) => row.id === UNATTRIBUTED_ID).length;
+    const cap =
+      TREEMAP_MAX_TILES - 1 - aggregates.filter((row) => row.id === UNATTRIBUTED_ID).length;
     if (named.length + aggregates.length <= TREEMAP_MAX_TILES) return all;
     const omitted = named.slice(cap);
     const other = aggregates.find((row) => row.id === OTHER_ID);
@@ -275,9 +298,7 @@
       id: d.id,
       label: d.label,
       value: d.value,
-      ...styleFields(
-        zoomedProject ? styleMap.get(zoomedProject.key) : styleMap.get(d.id),
-      ),
+      ...styleFields(zoomedProject ? styleMap.get(zoomedProject.key) : styleMap.get(d.id)),
       pct: total > 0 ? d.value / total : 0,
       // Zero cost with a missing price is unknown, not free.
       placeholder:
@@ -319,7 +340,9 @@
       const row = usage.zoomRows?.find((row) => zoomRowId(row) === id);
       return row ? zoomRowText(row, usage.zoomRows!).title : label;
     }
-    return groupBy === "project" ? m.usage_click_project({ label }) : m.usage_click_to_focus({ label });
+    return groupBy === "project"
+      ? m.usage_click_project({ label })
+      : m.usage_click_to_focus({ label });
   }
 
   function handleSelect(id: string) {
@@ -401,24 +424,44 @@
 
 <svelte:window onkeydown={handleBackKey} />
 
-<section class="attribution-panel" aria-label={isTokenMode ? m.usage_tokens_attribution_title() : m.usage_cost_attribution_title()} tabindex="-1" bind:this={panel}>
+<section
+  class="attribution-panel"
+  aria-label={isTokenMode ? m.usage_tokens_attribution_title() : m.usage_cost_attribution_title()}
+  tabindex="-1"
+  bind:this={panel}
+>
   <div class="panel-header">
     {#if zoomedProject}
       <Button surface="soft" label={`← ${m.usage_all_projects()}`} onclick={closeProject} />
       <h3 class="chart-title">{zoomedProject.label}</h3>
     {:else}
       <h3 class="chart-title">
-        {isTokenMode
-          ? m.usage_tokens_attribution_title()
-          : m.usage_cost_attribution_title()}
+        {isTokenMode ? m.usage_tokens_attribution_title() : m.usage_cost_attribution_title()}
       </h3>
     {/if}
     <div class="toggles">
       <div class="selection-actions" class:inactive={!hasSelection}>
-        <Button size="sm" surface="soft" label={m.usage_clear_selection()} onclick={() => usage.clearSelection(groupBy)} />
+        <Button
+          size="sm"
+          surface="soft"
+          label={m.usage_clear_selection()}
+          onclick={() => usage.clearSelection(groupBy)}
+        />
         {#if groupBy === "project"}
-          <span class:inactive={!usage.selectedProjectKey || !!zoomedProject || !rows.some((row) => row.id === usage.selectedProjectKey)}>
-            <Button size="sm" surface="soft" label={m.usage_open_project()} title={usage.focusLabel} onclick={() => handleOpen(usage.selectedProjectKey)} />
+          <span
+            class:inactive={
+              !usage.selectedProjectKey ||
+              !!zoomedProject ||
+              !rows.some((row) => row.id === usage.selectedProjectKey)
+            }
+          >
+            <Button
+              size="sm"
+              surface="soft"
+              label={m.usage_open_project()}
+              title={usage.focusLabel}
+              onclick={() => handleOpen(usage.selectedProjectKey)}
+            />
           </span>
         {/if}
       </div>
@@ -469,7 +512,12 @@
         </button>
       </div>
       {#if view === "treemap"}
-        <div class="segment-toggle" role="group" aria-label={m.usage_tile_scale_title()} title={m.usage_tile_scale_title()}>
+        <div
+          class="segment-toggle"
+          role="group"
+          aria-label={m.usage_tile_scale_title()}
+          title={m.usage_tile_scale_title()}
+        >
           {#each TREEMAP_SCALES as scale (scale)}
             <button
               class="toggle-btn"
@@ -485,7 +533,11 @@
     </div>
   </div>
   {#if zoomedProject && usage.errors.zoom}
-    <LoadError message={usage.errors.zoom} onRetry={() => void usage.fetchZoom()} telemetry="analytics" />
+    <LoadError
+      message={usage.errors.zoom}
+      onRetry={() => void usage.fetchZoom()}
+      telemetry="analytics"
+    />
   {/if}
   {#if zoomedProject && usage.errors.zoom && usage.zoomRows === null}
     <!-- Nothing loaded to keep under the error. -->
@@ -493,11 +545,21 @@
     <div class="empty">{m.usage_loading()}</div>
   {:else if rows.length === 0}
     <!-- Without a current summary, the summary error or refresh status says why. -->
-    {#if zoomedProject ? !usage.errors.zoom : (usage.attributionSummary !== null || usage.summary !== null) && !usage.errors.summary && !usage.catchingUp}
+    {#if
+      zoomedProject
+        ? !usage.errors.zoom
+        : (usage.attributionSummary !== null || usage.summary !== null) &&
+          !usage.errors.summary &&
+          !usage.catchingUp
+    }
       <div class="empty">{m.shared_no_data_for_period()}</div>
     {/if}
   {:else}
-    {#if !zoomedProject}<div class="hint">{groupBy === "project" ? m.usage_click_project_hint() : m.usage_click_to_focus_hint()}</div>{/if}
+    {#if !zoomedProject}
+      <div class="hint">
+        {groupBy === "project" ? m.usage_click_project_hint() : m.usage_click_to_focus_hint()}
+      </div>
+    {/if}
     {#if view === "treemap"}
       <div class="treemap-layout">
         <div class="treemap-main">
@@ -543,36 +605,36 @@
       </div>
     {:else}
       <div class="list-view-frame">
-      <div class="list-view">
-        {#each rows as row, i (row.id)}
-          {#if !isInteractive(row)}
-            <div
-              class="list-row"
-              data-row-id={row.id}
-              class:selected={usage.isSelected(groupBy, row.id)}
-              title={rowTitle(row.id, row.label)}
-            >
-              {@render listRowBody(row, i)}
-            </div>
-          {:else}
-            <div
-              class="list-row selectable"
-              data-row-id={row.id}
-              class:selected={usage.isSelected(groupBy, row.id)}
-              class:dimmed={hasSelection && !usage.isSelected(groupBy, row.id)}
-              role="button"
-              tabindex="0"
-              aria-pressed={usage.isSelected(groupBy, row.id)}
-              title={rowTitle(row.id, row.label)}
-              onclick={(event) => handleClick(event, row.id)}
-              ondblclick={groupBy === "project" ? () => handleOpen(row.id) : undefined}
-              onkeydown={(event) => handleKey(event, row.id)}
-            >
-              {@render listRowBody(row, i)}
-            </div>
-          {/if}
-        {/each}
-      </div>
+        <div class="list-view">
+          {#each rows as row, i (row.id)}
+            {#if !isInteractive(row)}
+              <div
+                class="list-row"
+                data-row-id={row.id}
+                class:selected={usage.isSelected(groupBy, row.id)}
+                title={rowTitle(row.id, row.label)}
+              >
+                {@render listRowBody(row, i)}
+              </div>
+            {:else}
+              <div
+                class="list-row selectable"
+                data-row-id={row.id}
+                class:selected={usage.isSelected(groupBy, row.id)}
+                class:dimmed={hasSelection && !usage.isSelected(groupBy, row.id)}
+                role="button"
+                tabindex="0"
+                aria-pressed={usage.isSelected(groupBy, row.id)}
+                title={rowTitle(row.id, row.label)}
+                onclick={(event) => handleClick(event, row.id)}
+                ondblclick={groupBy === "project" ? () => handleOpen(row.id) : undefined}
+                onkeydown={(event) => handleKey(event, row.id)}
+              >
+                {@render listRowBody(row, i)}
+              </div>
+            {/if}
+          {/each}
+        </div>
       </div>
     {/if}
   {/if}
@@ -633,7 +695,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   /* Shared selected-segment idiom (app.css): raised pill, medium weight. */
@@ -685,7 +749,8 @@
     background: var(--bg-surface-hover);
   }
 
-  .rail-row, .list-row {
+  .rail-row,
+  .list-row {
     touch-action: manipulation;
   }
 
@@ -693,11 +758,13 @@
     opacity: 0.35;
   }
 
-  .rail-row.selected, .list-row.selected {
+  .rail-row.selected,
+  .list-row.selected {
     background: var(--bg-surface-hover);
   }
 
-  .rail-row.selectable, .list-row.selectable {
+  .rail-row.selectable,
+  .list-row.selectable {
     cursor: pointer;
   }
 
