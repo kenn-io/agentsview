@@ -1683,8 +1683,7 @@ narrow sessions first and join `tool_call_files` through
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 The daemon gives the first statistics refresh attempt ten seconds and each
 retry 10% more time to reread cached pages. It releases the writer between
-attempts, but a save can wait through several attempts. Each attempt reloads
-committed statistics so SQLite rechecks tables whose statistics rolled back.
+attempts, but a save can wait through several attempts.
 
 The pragma considers all archive tables and limits the samples. Statistics
 must cover competing indexes too: analyzing only the metadata index can leave
