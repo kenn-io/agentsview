@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,8 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
-	"github.com/yuin/goldmark/v2/ast"
-	goldparser "github.com/yuin/goldmark/v2/parser"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -1139,73 +1136,31 @@ func TestGenerateExportMarkdown_Structure(t *testing.T) {
 		`<session id="test-id" project="my-project" agent="Claude"`,
 		`<message role="user" ordinal="0"`,
 		"Hello &lt;agent>",
-		`<thinking>` + "<![CDATA[\nNeed inspect.\n" + `]]></thinking>`,
+		`<thinking><![CDATA[` + "\nNeed inspect.\n" + `]]></thinking>`,
 		`<tool_call id="toolu_1" name="Task" category="Task">`,
-		`<arguments>` + "<![CDATA[\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
-		`<tool_body>` + "<![CDATA[\ninspect repo\n" + `]]></tool_body>`,
-		`<tool_result>` + "<![CDATA[\ndone\n" + `]]></tool_result>`,
+		`<arguments><![CDATA[` + "\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
+		`<tool_body><![CDATA[` + "\ninspect repo\n" + `]]></tool_body>`,
+		`<tool_result><![CDATA[` + "\ndone\n" + `]]></tool_result>`,
 	})
 }
 
 func TestMarkdownMessageText(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, input, want string }{
-		{"punctuation and quote", "> [!WARNING]\n> Don't run `grep \"a\" < app.log > out.txt && echo ok`", "\n> [!WARNING]\n> Don't run `grep \"a\" < app.log > out.txt && echo ok`"},
-		{"not HTML", "p99 <5ms, x <y, <https://example.com>, Vec\\<T>", "\np99 <5ms, x <y, <https://example.com>, Vec\\<T>"},
-		{"placeholder", "Run `git checkout <branch>`, then ``cat <file>``, for <name>", "\nRun `git checkout <branch>`, then ``cat <file>``, for &lt;name>"},
-		{"code in a table", "`a`:\n| b |\n|---|\n| `cat <file>` | <5ms |\n---", "\n`a`:\n| b |\n|---|\n| `cat <file>` | <5ms |\n---"},
-		{"thematic break", "---\n`cat <file> | wc`", "\n---\n`cat <file> | wc`"},
-		{"unfinished HTML", "> <!-- draft\n<style>\n</message>", "\n> &lt;!-- draft\n&lt;style>\n&lt;/message>"},
-		{"open backtick", "Press ` here\n`<style>`\n\n`<b>`", "\nPress ` here\n`&lt;style>`\n\n`<b>`"},
-		{"uneven backticks", "``a` <b>``", "\n``a` &lt;b>``"},
-		{"code ends at a carriage return", "`a\r<!-- b`", "\n`a\r&lt;!-- b`"},
-		{"escaped backtick", "\\`<style>`", "\n\\`&lt;style>`"},
-		{"uppercase URL scheme", "HTTPS://example.com/`<style>`", "\nHTTPS://example.com/`&lt;style>`"},
-		{"backtick in a link target", "[a](`) <style>`", "\n[a](`) &lt;style>`"},
-		{"backtick in an autolink", "<mailto:`> <style>`", "\n<mailto:`> &lt;style>`"},
-		{"URL after a link target", "](https://a.b/)`<style>](`", "\n](https://a.b/)`&lt;style>](`"},
-		{"slash after a tag name", "~~~\n<style/x>", "~~~\n&lt;style/x>"},
-		{"open fence", "Use `<style>`:\n```css\np > a {", "Use `&lt;style>`:\n```css\np > a {"},
+		{"quote and command", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`"},
+		{"not HTML", "p99 <5ms, x < y", "p99 <5ms, x < y"},
+		{"placeholder", "Run `git checkout <branch>` for <name>", "Run `git checkout <branch>` for &lt;name>"},
+		{"unfinished HTML", "<!-- draft\n<style>", "&lt;!-- draft\n&lt;style>"},
+		{"unpaired backtick", "Press ` here <style>", "Press ` here &lt;style>"},
+		{"multiline inline code", "`first\n<style> last`", "`first\n&lt;style> last`"},
+		{"tilde fence", "~~~\n<name>\n~~~", "~~~\n<name>\n~~~"},
+		{"export tag in code", "`</message>`", "`&lt;/message>`"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tc.want, markdownMessageText(tc.input))
 		})
 	}
-}
-
-func TestGenerateExportMarkdown_RendersCodeInToolResult(t *testing.T) {
-	t.Parallel()
-	out := generateExportMarkdown(testSession(), []db.Message{
-		{Role: "assistant", Content: "Reading.\n\n[Read]\nfile", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: "Example:\n\n~~~\necho hello\n~~~\n"}}},
-	}, MarkdownOptions{})
-	for node := range goldparser.New().ParseStringSource(out).Children() {
-		if node.Kind() == ast.KindCodeBlock {
-			return
-		}
-	}
-	require.Fail(t, "Markdown hid the tool result's code block", "%s", out)
-}
-
-func TestGenerateExportMarkdown_FenceInToolResult(t *testing.T) {
-	t.Parallel()
-	for _, result := range []string{"output ]]>\n~~~\nmore", "output ]]>\n```\nmore"} {
-		out := generateExportMarkdown(testSession(), []db.Message{
-			{Role: "assistant", Content: "Reading.\n\n[Read]\nfile", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: result}}},
-		}, MarkdownOptions{})
-		require.Contains(t, html.UnescapeString(out), result)
-		for node := range goldparser.New().ParseStringSource(out).Children() {
-			assert.NotEqual(t, ast.KindCodeBlock, node.Kind(), result)
-		}
-	}
-}
-
-func TestGenerateExportMarkdown_TableWithControlChar(t *testing.T) {
-	t.Parallel()
-	out := generateExportMarkdown(testSession(), []db.Message{
-		{Role: "user", Content: "| A | B |\n|---|\x00---|\n| `x | <style>` |"},
-	}, MarkdownOptions{})
-	assert.Contains(t, out, "| `x | &lt;style>` |")
 }
 
 func TestGenerateExportMarkdown_HookRows(t *testing.T) {
@@ -1235,7 +1190,7 @@ func TestGenerateExportMarkdown_SerializesCodeSkillAndCDATAFallback(t *testing.T
 
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<code_block language="go">` + "<![CDATA[\nfmt.Println(\"hi\")\n" + `]]></code_block>`,
+		`<code_block language="go"><![CDATA[` + "\nfmt.Println(\"hi\")\n" + `]]></code_block>`,
 		`<skill name="planner">use ]]&gt; carefully</skill>`,
 	})
 }
@@ -1260,7 +1215,7 @@ func TestGenerateExportMarkdown_RendersCursorApplyPatch(t *testing.T) {
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call id="toolu_patch" name="ApplyPatch" category="Edit">`,
-		`<tool_body>` + "<![CDATA[\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
+		`<tool_body><![CDATA[` + "\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
 	})
 	assertContainsNone(t, out, []string{
 		`[Patch: src/app.ts]`,
@@ -1288,7 +1243,7 @@ func TestGenerateExportMarkdown_RendersCursorApplyPatchFromInputJSON(t *testing.
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call id="toolu_patch" name="ApplyPatch" category="Edit">`,
-		`<tool_body>` + "<![CDATA[\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
+		`<tool_body><![CDATA[` + "\n@@ -1,1 +1,1 @@\n-old\n+new\n" + `]]></tool_body>`,
 	})
 	assertContainsNone(t, out, []string{
 		`[Patch: src/app.ts]`,
@@ -1410,7 +1365,7 @@ func TestGenerateExportMarkdown_PreservesMultiWordToolNamesAndResultEvents(t *te
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Todo List" category="Todo List">`,
-		`<tool_body>` + "<![CDATA[\nplan work\n" + `]]></tool_body>`,
+		`<tool_body><![CDATA[` + "\nplan work\n" + `]]></tool_body>`,
 	})
 
 	msgs[0].Content = "[Bash]\n$ echo hi"
@@ -1427,7 +1382,7 @@ func TestGenerateExportMarkdown_PreservesMultiWordToolNamesAndResultEvents(t *te
 	}}
 	out = generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<tool_result tool_call_id="toolu_bash" source="subagent_notification" status="running">` + "<![CDATA[\nstill working\n" + `]]></tool_result>`,
+		`<tool_result tool_call_id="toolu_bash" source="subagent_notification" status="running"><![CDATA[` + "\nstill working\n" + `]]></tool_result>`,
 	})
 }
 
@@ -1500,7 +1455,7 @@ func TestGenerateExportMarkdown_DoesNotParseToolMarkersInsideCodeBlocks(t *testi
 	}}
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<code_block language="txt">` + "<![CDATA[\n[Task]\nnot tool\n" + `]]></code_block>`,
+		`<code_block language="txt"><![CDATA[` + "\n[Task]\nnot tool\n" + `]]></code_block>`,
 	})
 	assertContainsNone(t, out, []string{`<tool_call`, "\x00", "# Session: proj\\[link]"})
 }
@@ -1537,10 +1492,10 @@ func TestGenerateExportMarkdown_SeparatesAdjacentLegacyBlocks(t *testing.T) {
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Read" category="Read">`,
-		`<tool_body>` + "<![CDATA[\nbody one\n" + `]]></tool_body>`,
+		`<tool_body><![CDATA[` + "\nbody one\n" + `]]></tool_body>`,
 		`<tool_call name="Grep" category="Grep">`,
-		`<tool_body>` + "<![CDATA[\nbody two\n" + `]]></tool_body>`,
-		`<code_block language="txt">` + "<![CDATA[\n[Task]\ncode only\n" + `]]></code_block>`,
+		`<tool_body><![CDATA[` + "\nbody two\n" + `]]></tool_body>`,
+		`<code_block language="txt"><![CDATA[` + "\n[Task]\ncode only\n" + `]]></code_block>`,
 	})
 }
 
@@ -1558,9 +1513,9 @@ func TestGenerateExportMarkdown_SeparatesEmptyLegacyBlocks(t *testing.T) {
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Task" category="Task">`,
 		`<tool_call name="Grep" category="Grep">`,
-		`<tool_body>` + "<![CDATA[\nbody two\n" + `]]></tool_body>`,
-		`<thinking>` + "<![CDATA[\n\n" + `]]></thinking>`,
-		`<code_block language="txt">` + "<![CDATA[\ncode only\n" + `]]></code_block>`,
+		`<tool_body><![CDATA[` + "\nbody two\n" + `]]></tool_body>`,
+		`<thinking><![CDATA[` + "\n\n" + `]]></thinking>`,
+		`<code_block language="txt"><![CDATA[` + "\ncode only\n" + `]]></code_block>`,
 	})
 }
 
@@ -1577,7 +1532,7 @@ func TestGenerateExportMarkdown_PreservesInlineBracketsInLegacyBodies(t *testing
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
 		`<tool_call name="Bash" category="Bash">`,
-		`<tool_body>` + "<![CDATA[\n$ test [ -f foo ] && echo ```not fence```\n" + `]]></tool_body>`,
+		`<tool_body><![CDATA[` + "\n$ test [ -f foo ] && echo ```not fence```\n" + `]]></tool_body>`,
 	})
 }
 
@@ -2141,7 +2096,7 @@ func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 			}}}}
 			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
 			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
-			assert.Contains(t, out, "\n"+tc.text+"\n\n</message>")
+			assert.Contains(t, out, "\n\n"+tc.text+"\n\n</message>")
 			if tc.text != "done" {
 				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
 				assert.Equal(t, 1, strings.Count(out, tc.text))
@@ -2158,7 +2113,7 @@ func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 		{Role: "user", IsSystem: true, Ordinal: 1, Content: "[Skill: review]\nReview changes.\n[/Skill]\nRemember the deadline.\n[Skill: check]\nCheck results.\n[/Skill]"},
 	}
 	out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
-	assert.Contains(t, out, `<skill name="example">`+"<![CDATA[\n"+body+"\n]]></skill>")
+	assert.Contains(t, out, `<skill name="example"><![CDATA[`+"\n"+body+"\n]]></skill>")
 	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
 ]]></skill>

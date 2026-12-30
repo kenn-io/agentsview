@@ -118,12 +118,11 @@ var (
 		"find":          "Read",
 	}
 	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
-	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
-	mdHTMLRe       = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
-	mdTableRe      = regexp.MustCompile(`(?m)(^|\r)[ \t>]*([:-][ \t:-]*)?\|[ \t|:-]*(\r|$)`)
-	mdFenceEscaper = strings.NewReplacer("```", "&#96;&#96;&#96;", "~~~", "&#126;&#126;&#126;")
-	// Escapes, blank lines, URLs, link targets, autolinks, backtick runs, and HTML starts.
-	mdTextRe = regexp.MustCompile("\\\\[\\\\`<]|\n[ \t\r]*\n|(?i:[a-z]+://|www\\.)\\S*|\\]\\([^)\r\n]*\\S*|<[^\\s<>]*[:@][^\\s<>]*>|`+[^`\r\n]*`*|" + mdHTMLRe.String())
+	mdLineEndings  = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	// A < that starts HTML, and one that starts a tag this export writes.
+	mdHTMLRe      = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
+	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|tool_body|tool_result|arguments)(?:[\s/>]|$))`)
+	mdToolStartRe = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
 )
 
 func generateExportMarkdown(
@@ -271,18 +270,17 @@ func renderMarkdownMessage(
 		return
 	}
 	b.WriteString("\n")
-	for i := 0; i < len(segments); i++ {
-		seg := segments[i]
+	inText := false
+	for _, seg := range segments {
+		isText := seg.Type == markdownSegmentText || seg.Type == markdownSegmentFold
+		if isText != inText {
+			b.WriteString("\n") // Markdown next to a tag needs a blank line.
+			inText = isText
+		}
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			// Hidden blocks can leave adjacent prose. Add blank lines only around the whole run.
-			prose := []string{seg.Content}
-			for i+1 < len(segments) && (segments[i+1].Type == markdownSegmentText || segments[i+1].Type == markdownSegmentFold) {
-				i++
-				prose = append(prose, segments[i].Content)
-			}
-			b.WriteString(markdownMessageText(sanitizeXMLText(strings.Join(prose, "\n"))))
-			b.WriteString("\n\n") // End quotes, lists, and tables before the next tag.
+			b.WriteString(markdownMessageText(seg.Content))
+			b.WriteString("\n")
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 			b.WriteString("\n")
@@ -303,6 +301,9 @@ func renderMarkdownMessage(
 		case markdownSegmentTool:
 			renderMarkdownToolSegment(b, tree, seg, opts, renderedAnchors)
 		}
+	}
+	if inText {
+		b.WriteString("\n")
 	}
 	b.WriteString(closeTag("message"))
 	b.WriteString("\n")
@@ -1198,7 +1199,7 @@ func sortedExportChildren(children []*SessionTree) []*SessionTree {
 func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
 	body = sanitizeXMLText(body)
 	if strings.Contains(body, "]]>") {
-		return openTag(tag, attrs) + mdFenceEscaper.Replace(escapeXMLText(body)) + closeTag(tag)
+		return openTag(tag, attrs) + escapeXMLText(body) + closeTag(tag)
 	}
 	return openTag(tag, attrs) + "<![CDATA[\n" + body + "\n]]>" + closeTag(tag)
 }
@@ -1272,28 +1273,24 @@ func sanitizeXMLText(s string) string {
 	}, s)
 }
 
-// markdownMessageText keeps text as written but escapes a < that can start HTML,
-// except in inline code sure to render as code. If a fence marker remains,
-// escape HTML throughout and omit the leading blank line.
+// markdownMessageText keeps text as written but escapes each < that starts HTML
+// outside code or one of the export's own tags anywhere.
 func markdownMessageText(s string) string {
-	if strings.Contains(s, "```") || strings.Contains(s, "~~~") {
-		return mdHTMLRe.ReplaceAllString(s, "&lt;$1")
-	}
-	open, table := false, mdTableRe.MatchString(s)
-	return "\n" + mdTextRe.ReplaceAllStringFunc(s, func(tok string) string {
-		if tok[0] == '\n' {
-			open = false
-		} else if tok[0] != '\\' && strings.Contains(tok, "`") {
-			// Anything but closed code, within one cell, leaves the paragraph unsure.
-			run := tok[:backtickRun(tok, 0)]
-			open = open || run == "" || strings.TrimLeft(tok, "`") != strings.Trim(tok, "`")+run ||
-				table && strings.Contains(tok, "|")
-			if !open {
-				return tok
-			}
+	s = mdLineEndings.Replace(sanitizeXMLText(s))
+	// Find code as it will be once the HTML around it is escaped.
+	masked := mdHTMLRe.ReplaceAllString(s, "&$1")
+	var b strings.Builder
+	pos := 0
+	for kind, code := range parser.MarkdownCodeRanges([]byte(masked)) {
+		if kind == parser.ChatGPTInlineCode && !strings.HasSuffix(strings.TrimRight(s[:code.Start], " "), "`") {
+			continue // A later line of inline code can still start an HTML block.
 		}
-		return mdHTMLRe.ReplaceAllString(tok, "&lt;$1")
-	})
+		b.WriteString(mdHTMLRe.ReplaceAllString(s[pos:code.Start], "&lt;$1"))
+		b.WriteString(mdExportTagRe.ReplaceAllString(s[code.Start:code.Stop], "&lt;$1"))
+		pos = code.Stop
+	}
+	b.WriteString(mdHTMLRe.ReplaceAllString(s[pos:], "&lt;$1"))
+	return b.String()
 }
 
 func escapeXMLText(s string) string {

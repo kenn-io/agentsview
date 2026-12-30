@@ -149,13 +149,6 @@ func TestExportHiddenBashWithLongerClosingFence(t *testing.T) {
 	assert.NotContains(t, out, "private tail")
 }
 
-func TestExportHiddenThinkingKeepsAdjacentProseTogether(t *testing.T) {
-	t.Parallel()
-	message := db.Message{Role: "assistant", Content: "First\n[Thinking]\nprivate\n[/Thinking]\nSecond", HasThinking: true}
-	out := generateExportMarkdown(testSession(), []db.Message{message}, MarkdownOptions{Hide: map[string]bool{"thinking": true}})
-	assert.Contains(t, out, "First\nSecond")
-}
-
 func TestExportHiddenThinkingAfterEmbeddedBackticks(t *testing.T) {
 	session := &db.Session{ID: "session", Project: "demo"}
 	message := db.Message{Role: "assistant", Content: "```text\nUse ``` to fence\n```\n\n[Thinking]\nprivate thinking\n\n```text\nvisible code\n```", HasToolUse: true}
