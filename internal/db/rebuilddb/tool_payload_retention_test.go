@@ -1,6 +1,8 @@
 package rebuilddb
 
 import (
+	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -20,11 +22,13 @@ func TestToolPayloadRetention(t *testing.T) {
 	cutoff := now.AddDate(0, 0, -30)
 	old := cutoff.Add(-time.Hour).Format(time.RFC3339)
 	call := func(i int, stamp string) db.Message {
+		event := db.ToolResultEvent{Content: "output", Status: "success", Timestamp: now.Format(time.RFC3339)}
+		db.PrepareToolResultEvent(&event)
 		return db.Message{
 			SessionID: "session", Ordinal: i, Timestamp: stamp, Role: "assistant", Content: "Checking", HasToolUse: true,
 			ToolCalls: []db.ToolCall{{
 				ToolName: "exec_command", ToolUseID: "reused", Category: "Bash", InputJSON: `{"cmd":"echo example"}`,
-				ResultContent: "output", ResultEvents: []db.ToolResultEvent{{Content: "output", Status: "success", Timestamp: now.Format(time.RFC3339)}},
+				ResultContent: "output", ResultEvents: []db.ToolResultEvent{event},
 			}},
 		}
 	}
@@ -127,4 +131,101 @@ func TestToolPayloadRetentionStaging(t *testing.T) {
 	assert.Empty(t, got[0].ToolCalls[0].InputJSON)
 	assert.Empty(t, got[0].ToolCalls[0].ResultEvents[0].Content)
 	assert.Equal(t, len("staged output"), got[0].ToolCalls[0].ResultEvents[0].ContentLength)
+}
+
+func TestToolPayloadRetentionSuccessiveCutoffs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	coretest.InsertSession(t, d.DB, "s", "project")
+	const prose = "[Read: /example/file]\nFollowing explanation\n[Bash]"
+	coretest.InsertMessages(t, d.DB, db.Message{
+		SessionID: "s", Role: "assistant", Timestamp: "2021-01-01T00:00:00Z", Content: prose + "\n$ echo test", HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{ToolName: "Read", Category: "Read", ToolUseID: "read", InputJSON: `{"file_path":"/example/file"}`},
+			{ToolName: "Bash", Category: "Bash", ToolUseID: "bash", InputJSON: `{"command":"echo test"}`},
+		},
+	}, db.Message{SessionID: "s", Ordinal: 1, Role: "tool", Timestamp: "2021-02-01T00:00:00Z", Content: "later output"})
+	d.ToolPayloadRetentionDays = 30
+	for _, month := range []time.Month{time.February, time.March} {
+		n, err := d.ExpireToolPayloads(ctx, time.Date(2021, month, 5, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		messages, err := d.GetAllMessages(ctx, "s")
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		assert.Equal(t, prose, messages[0].Content)
+	}
+}
+
+func TestToolPayloadRetentionPages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	// 129 eligible sessions span two pages, with three recent sessions interleaved.
+	var before [132]int
+	for i := range before {
+		id := fmt.Sprintf("session-%03d", i)
+		coretest.InsertSession(t, d.DB, id, "project")
+		stamp := "2021-01-01T00:00:00Z"
+		if i%64 == 0 {
+			stamp = "2021-07-01T00:00:00Z"
+		}
+		coretest.InsertMessages(t, d.DB, db.Message{SessionID: id, Role: "tool", Timestamp: stamp, Content: "result"})
+		rev, err := d.TranscriptRevision(ctx, id)
+		require.NoError(t, err)
+		before[i], err = strconv.Atoi(rev)
+		require.NoError(t, err)
+	}
+	d.ToolPayloadRetentionDays = 30
+	now := time.Date(2021, 7, 2, 0, 0, 0, 0, time.UTC)
+	n, err := d.ExpireToolPayloads(ctx, now)
+	require.NoError(t, err)
+	require.Equal(t, 129, n)
+	n, err = d.ExpireToolPayloads(ctx, now)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	for i := range before {
+		id := fmt.Sprintf("session-%03d", i)
+		msgs, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		rev, err := d.TranscriptRevision(ctx, id)
+		require.NoError(t, err)
+		if i%64 == 0 {
+			assert.Equal(t, "result", msgs[0].Content)
+			assert.Equal(t, strconv.Itoa(before[i]), rev)
+		} else {
+			assert.Empty(t, msgs[0].Content)
+			assert.Equal(t, strconv.Itoa(before[i]+1), rev)
+		}
+	}
+}
+
+func TestToolPayloadRetentionArchiveMetadata(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	coretest.InsertSession(t, d.DB, "s", "project")
+	d.ToolPayloadRetentionDays = 30
+	call := db.ToolCall{ToolName: "read", ToolUseID: "r", InputJSON: "{}", ResultEvents: []db.ToolResultEvent{{Content: "display only"}, {ContentLength: 5}}}
+	coretest.InsertMessages(t, d.DB,
+		db.Message{SessionID: "s", Role: "assistant", Timestamp: "2021-01-01T00:00:00Z", ToolCalls: []db.ToolCall{call}},
+		db.Message{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "1970-01-01T00:00:00Z", ToolCalls: []db.ToolCall{call}})
+	// A later sweep must also leave the implausibly dated call alone.
+	n, err := d.ExpireToolPayloads(t.Context(), time.Now())
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	msgs, err := d.GetAllMessages(t.Context(), "s")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "{}", msgs[1].ToolCalls[0].InputJSON)
+	events := msgs[0].ToolCalls[0].ResultEvents
+	require.Len(t, events, 2)
+	for _, e := range events {
+		assert.Empty(t, e.Content)
+		assert.Nil(t, e.RawContentDigest)
+		assert.Nil(t, e.SummaryParticipates)
+	}
 }

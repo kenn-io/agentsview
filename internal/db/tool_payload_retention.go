@@ -10,7 +10,7 @@ import (
 
 // Use the same owner for the call, its summary and every result event, even
 // when the provider reuses a tool ID. Compare instants, not RFC3339 strings.
-const expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_timestamp_unix_micro(m.timestamp) < ? AND (
+const expiredToolMessage = `m.timestamp IS NOT NULL AND agentsview_tool_payload_expired(m.timestamp, ?) AND (
 	((m.role = 'tool' OR m.source_subtype = '` + parser.SourceSubtypeToolResult + `')
 		AND (octet_length(m.content)>0 OR octet_length(m.dialogue_text)>0))
 	OR EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id=m.id
@@ -44,7 +44,10 @@ func ExpireToolPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string, cut
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM messages m WHERE `+eligible+`)`, args...).Scan(&found); err != nil || !found {
 		return false, err
 	}
-	return true, dropStoredToolContentTx(ctx, tx, "session_id = ?1", cutoff, sessionID)
+	if err := dropStoredToolContentTx(ctx, tx, "session_id = ?1", cutoff, sessionID); err != nil {
+		return false, err
+	}
+	return true, refreshCodexForkDigestsTx(ctx, tx, "session_id = ?", false, sessionID)
 }
 
 // Both transcript-only rebuilds and age-based cleanup use the same stored
@@ -53,14 +56,20 @@ func dropStoredToolContentTx(ctx context.Context, tx *sql.Tx, sessions string, c
 	messages, calls, state, events := sessions, sessions, sessions, sessions
 	if !cutoff.IsZero() {
 		args = append(args, cutoff.UnixMicro())
-		messages += " AND timestamp IS NOT NULL AND agentsview_timestamp_unix_micro(timestamp) < ?2"
+		messages += " AND timestamp IS NOT NULL AND agentsview_tool_payload_expired(timestamp, ?2)"
 		ordinals := " IN (SELECT ordinal FROM messages WHERE " + messages + ")"
 		calls += " AND message_id IN (SELECT id FROM messages WHERE " + messages + ")"
 		state += " AND message_ordinal" + ordinals
 		events += " AND tool_call_message_ordinal" + ordinals
 	}
 	// Reconstruct inline summaries while the inputs are still available.
-	if err := redactStoredToolUseRenderingsTx(ctx, tx, "m."+messages, args...); err != nil {
+	renderings := "m." + messages
+	if !cutoff.IsZero() {
+		// A previous sweep may have kept a path and subsequent prose. Without
+		// the original input the fallback cannot reconstruct their boundaries.
+		renderings += " AND octet_length(tc.input_json)>0"
+	}
+	if err := redactStoredToolUseRenderingsTx(ctx, tx, renderings, args...); err != nil {
 		return err
 	}
 	for _, query := range []string{

@@ -452,13 +452,24 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 
 func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testing.T) {
 	t.Parallel()
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentTranscripts, 0)
+}
+
+func TestClaudeTruncatedRewritePreservesExpiredArchiveWithToolCalls(t *testing.T) {
+	t.Parallel()
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentFull, 30)
+}
+
+func checkTruncatedClaudeToolHistory(t *testing.T, policy config.ArchiveContent, days int) {
+	t.Helper()
 	env := syncenv.SetupAgent(t, parser.AgentClaude)
-	env.DB.SetArchiveContent(config.ArchiveContentTranscripts)
+	env.DB.SetArchiveContent(policy)
+	env.DB.ToolPayloadRetentionDays = days
 	t.Cleanup(env.Engine.Close)
 
 	lines := []string{
 		testjsonl.ClaudeEntryJSON("user", "run command", "2026-01-01T00:00:00Z", "u1", ""),
-		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Running check."},{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"echo secretarg"}}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"read","name":"Read","input":{"file_path":"/example/file"}},{"type":"text","text":"Running check."},{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"echo secretarg"}}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}`,
 		testjsonl.ClaudeEntryJSON("user", "follow up", "2026-01-01T00:00:03Z", "u3", "u2"),
 		claudeUsageAssistantJSON("a2", "u3", "m2", "2026-01-01T00:00:04Z", "later reply kept", 15),
@@ -470,11 +481,19 @@ func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testi
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
 	assert.NotContains(t, msgs[1].Content, "secretarg")
+	if days > 0 {
+		assert.Contains(t, msgs[1].Content, "[Read: /example/file]")
+	}
 	assert.Equal(t, "later reply kept", msgs[3].Content)
 
 	// Truncated rewrite cuts off after the tool turn; redacted stored prefix
 	// must still match the freshly parsed unredacted prefix.
-	torn := testjsonl.JoinJSONL(lines[0], lines[1], lines[2]) + lines[3][:24]
+	cut := 3
+	if days > 0 {
+		// The expired tool turn precedes the last complete message.
+		cut = 4
+	}
+	torn := testjsonl.JoinJSONL(lines[:cut]...) + lines[cut][:24]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
 	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 

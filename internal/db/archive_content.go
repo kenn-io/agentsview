@@ -247,7 +247,7 @@ func ToolPayloadExpired(timestamp string, cutoff time.Time) bool {
 		return false
 	}
 	t, ok := ParseStoredTimestamp(timestamp)
-	return ok && t.Before(cutoff)
+	return ok && isPlausibleTime(t) && t.Before(cutoff)
 }
 
 // ProjectToolPayloads applies the transcript projection to expired messages only.
@@ -255,7 +255,16 @@ func (db *DB) ProjectToolPayloads(messages []Message) []Message {
 	if db.ToolPayloadRetentionDays <= 0 || db.ArchiveContent().OmitsToolContent() {
 		return messages
 	}
-	return projectToolPayloads(messages, db.ToolPayloadCutoff(time.Now()))
+	return ProjectExpiredToolPayloads(messages, db.ToolPayloadCutoff(time.Now()))
+}
+
+// ProjectExpiredToolPayloads lets history comparisons use one cutoff for
+// both the parsed and archived copies without changing either input.
+func ProjectExpiredToolPayloads(messages []Message, cutoff time.Time) []Message {
+	if cutoff.IsZero() {
+		return messages
+	}
+	return projectToolPayloads(messages, cutoff)
 }
 
 // transcriptMessages keeps every message row and tool call while dropping
@@ -309,6 +318,9 @@ func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 		calls := slices.Clone(stored[i].ToolCalls)
 		for j := range calls {
 			if !cutoff.IsZero() {
+				// The writer may project this message again. Without the
+				// input, the original rendering would collapse a retained path.
+				calls[j].Rendering = ""
 				calls[j].ResultContentLength = ResolveResultContentLength(calls[j].ResultContent, calls[j].ResultContentLength)
 			}
 			calls[j].InputJSON = ""
@@ -319,7 +331,8 @@ func projectToolPayloads(messages []Message, cutoff time.Time) []Message {
 			events := slices.Clone(calls[j].ResultEvents)
 			for k := range events {
 				if !cutoff.IsZero() {
-					PrepareToolResultEvent(&events[k])
+					// Only the parser knows raw identity. Archived events may
+					// already have sanitized or missing content.
 					events[k].ContentLength = ResolveResultContentLength(events[k].Content, events[k].ContentLength)
 				}
 				events[k].Content = ""
@@ -727,13 +740,13 @@ func ApplyArchiveContentToCopiedSessionsTx(
 	if err != nil {
 		return err
 	}
-	if err := refreshCopiedCodexForkDigestsTx(ctx, tx, tempIDsTable, policy == config.ArchiveContentUsage); err != nil {
+	where := "session_id IN (SELECT id FROM " + tempIDsTable + ")"
+	if err := refreshCodexForkDigestsTx(ctx, tx, where, policy == config.ArchiveContentUsage); err != nil {
 		return err
 	}
 	if active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx}); err != nil || !active {
 		return err
 	}
-	where := "session_id IN (SELECT id FROM " + tempIDsTable + ")"
 	if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, where); err != nil {
 		return err
 	}

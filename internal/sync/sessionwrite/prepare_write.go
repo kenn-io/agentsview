@@ -171,7 +171,6 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	candidate.Messages = w.DB.ProjectToolPayloads(candidate.Messages)
 	// Drop already ran when the transcript was read. What reconciliation took
 	// from the archive keeps its images, so neither project nor write under Drop.
 	imagePolicy := w.ToolResultImages
@@ -192,6 +191,9 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	// Keep arguments through repository attribution and timestamp validation.
+	// Fork digests and signals must describe the rows that will be stored.
+	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages)
 	prepared := preparedSessionWrite{
 		PreparedSession: rows, codexForkState: forkState,
 		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,

@@ -26,11 +26,12 @@ import (
 const syncWorkerPrivacyEnvVar = "AGENTSVIEW_SYNC_WORKER_PRIVACY"
 
 type syncWorkerPrivacy struct {
-	ArchiveContent   config.ArchiveContent
-	Folders          []string
-	Blocked          []string
-	ToolResultImages config.ToolResultImages
-	NoTrailerScan    bool
+	ArchiveContent           config.ArchiveContent
+	Folders                  []string
+	Blocked                  []string
+	ToolResultImages         config.ToolResultImages
+	NoTrailerScan            bool
+	ToolPayloadRetentionDays int
 }
 
 // workerLine is one NDJSON record on the sync-worker's stdout. Every stdout
@@ -108,6 +109,7 @@ func newSyncWorkerCommand() *cobra.Command {
 				cfg.ResultContentBlockedCategories = privacy.Blocked
 				cfg.ToolResultImages = privacy.ToolResultImages
 				cfg.NoTrailerScan = privacy.NoTrailerScan
+				cfg.ToolPayloadRetentionDays = privacy.ToolPayloadRetentionDays
 			}
 			// Route log output to debug.log like every other subcommand.
 			// The daemon passes its own stderr to this child, so engine

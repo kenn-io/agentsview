@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
 
@@ -191,6 +192,7 @@ func (w *Writer) reconcileProviderHistoryContext(
 		BlockedResultCategories: w.BlockedResultCategories,
 		ToolResultImages:        w.ToolResultImages,
 		ArchiveContent:          w.DB.ArchiveContent(),
+		ToolPayloadCutoff:       w.DB.ToolPayloadCutoff(time.Now()),
 	}
 	var prior *ingest.PriorSession
 	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) ||

@@ -689,6 +689,9 @@ func shouldPreserveTruncatedClaudeArchive(
 		_, prev = db.ProjectSessionForStoragePolicy(
 			policySession, prev, options.ArchiveContent,
 		)
+	} else {
+		cur = db.ProjectExpiredToolPayloads(cur, options.ToolPayloadCutoff)
+		prev = db.ProjectExpiredToolPayloads(prev, options.ToolPayloadCutoff)
 	}
 	// The candidate's prompt images were already dropped when it was read.
 	if options.ToolResultImages == config.ToolResultImagesDrop {

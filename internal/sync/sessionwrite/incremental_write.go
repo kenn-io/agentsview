@@ -85,6 +85,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 		return err
 	}
 	w.Anomalies.RecordSanitize(sanitizeStats)
+	dbMsgs = w.DB.ProjectToolPayloads(dbMsgs)
 
 	// Adjust counts for blocked-category filtering.
 	newTotal, newUser, err := postFilterCountsContext(ctx, dbMsgs)

@@ -575,3 +575,46 @@ func TestFullSignalRecomputeRetriesWhenMetadataChanges(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, originalRevision, stored.TranscriptRevision)
 }
+
+func TestIncrementalSignalMaintainerExpiredToolPayloads(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+signalMaintainUUID+".jsonl")
+	const id = "codex:" + signalMaintainUUID
+	const ts = "2024-01-01T10:00:00Z"
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(signalMaintainUUID, "/workspace/project", "codex_cli_rs", ts),
+		testjsonl.CodexMsgJSON("user", "hello", ts),
+		testjsonl.CodexMsgJSON("assistant", "Running a check.", ts))
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+	d := openTestDB(t)
+	d.ToolPayloadRetentionDays = 30
+	engine := NewEngine(ctx, d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	appended := testjsonl.JoinJSONL(
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{"cmd":"echo AKIA7QHWN2DKR4FYPLJM"}`, ts),
+		testjsonl.CodexFunctionCallOutputJSON("call", "command not found", ts))
+	require.NoError(t, os.WriteFile(path, []byte(initial+appended), 0o600))
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.FlushSignals()
+	sess, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.True(t, sess.LastWriteIncremental)
+	findings, err := d.SessionSecretFindings(ctx, id)
+	require.NoError(t, err)
+	assert.Empty(t, findings)
+	msgs, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[2].ToolCalls, 1)
+	assert.Empty(t, msgs[2].ToolCalls[0].InputJSON)
+	assert.Empty(t, msgs[2].ToolCalls[0].ResultContent)
+	require.NoError(t, engine.BackfillSignalComputer()(ctx, id))
+	rebuilt, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, rebuilt)
+	assert.Equal(t, snapshotSessionSignals(rebuilt), snapshotSessionSignals(sess))
+}

@@ -171,6 +171,11 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	); err != nil {
 		return err
 	}
+	if err := conn.RegisterFunc("agentsview_tool_payload_expired", func(timestamp string, cutoff int64) bool {
+		return ToolPayloadExpired(timestamp, time.UnixMicro(cutoff))
+	}, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_stored_root_within", storedRootWithin, true); err != nil {
 		return err
 	}
