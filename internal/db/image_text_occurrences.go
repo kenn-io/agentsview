@@ -42,10 +42,9 @@ func backfillImageTextSession(ctx context.Context, tx *sql.Tx) (bool, error) {
 		// Older releases wrote 1 after indexing tool results but not prompts.
 		// Negative values record the last session and enable indexing during sync.
 		// PendingImageText uses insertion order to break ties in session time.
-		after := max(-state, 0)
 		var rowID int64
 		var id string
-		err := q.QueryRow(`SELECT rowid,id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT 1`, after).Scan(&rowID, &id)
+		err := q.QueryRow(`SELECT rowid,id FROM sessions WHERE rowid > ? ORDER BY rowid LIMIT 1`, -state).Scan(&rowID, &id)
 		if err == nil {
 			if _, err := q.Exec(`INSERT OR REPLACE INTO stats(key,value) VALUES (?,?)`, ImageTextBackfillKey, -rowID); err != nil {
 				return false, err
@@ -61,16 +60,13 @@ func backfillImageTextSession(ctx context.Context, tx *sql.Tx) (bool, error) {
 		if err := markImageTextSessionsModifiedTx(ctx, tx); err != nil {
 			return false, err
 		}
+		if _, err := q.Exec(`INSERT OR REPLACE INTO stats(key,value) VALUES (?,2)`, ImageTextBackfillKey); err != nil {
+			return false, err
+		}
 	}
 	// Copied text can look unused until its session has been scanned.
-	if _, err := q.Exec(`DELETE FROM image_text_cache WHERE NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash)`); err != nil {
-		return false, err
-	}
-	if state < 2 {
-		_, err := q.Exec(`INSERT OR REPLACE INTO stats(key,value) VALUES (?,2)`, ImageTextBackfillKey)
-		return true, err
-	}
-	return true, nil
+	_, err := q.Exec(`DELETE FROM image_text_cache WHERE NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash)`)
+	return true, err
 }
 
 // RefreshImageTextOccurrencesTx records image locations after the final tool-result projection.
