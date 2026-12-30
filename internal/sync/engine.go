@@ -2562,7 +2562,7 @@ func (e *Engine) swapResyncDatabaseLocked(
 	ops = ops.withDefaults()
 	origDB := e.writer.DB
 	origPath := origDB.Path()
-	cleanup, err := origDB.ExpiredToolImageCleanup(ctx, time.Now())
+	cleanup, err := origDB.ExpiredToolImageCleanup(ctx, origDB.ToolPayloadCutoff(time.Now()))
 	if err != nil {
 		return false, fmt.Errorf("collecting expired tool images before swap: %w", err)
 	}

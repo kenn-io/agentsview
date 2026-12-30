@@ -135,6 +135,7 @@ func (store *Rebuild) removeUnreferencedAssetFiles(ctx context.Context, candidat
  SELECT content FROM messages WHERE instr(content, 'asset://') > 0
  UNION ALL SELECT thinking_text FROM messages WHERE instr(thinking_text, 'asset://') > 0
  UNION ALL SELECT dialogue_text FROM messages WHERE instr(dialogue_text, 'asset://') > 0
+ UNION ALL SELECT input_json FROM tool_calls WHERE instr(input_json, 'asset://') > 0
  UNION ALL SELECT result_content FROM tool_calls WHERE instr(result_content, 'asset://') > 0
  UNION ALL SELECT content FROM tool_result_events WHERE instr(content, 'asset://') > 0`)
 	if err != nil {

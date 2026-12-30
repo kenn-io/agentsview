@@ -79,7 +79,7 @@ func TestToolPayloadRetentionLegacyOutput(t *testing.T) {
 
 func TestToolPayloadRetentionOffloadedImages(t *testing.T) {
 	t.Parallel()
-	for _, share := range []string{"none", "prompt", "recent", "undated", "expired import"} {
+	for _, share := range []string{"none", "prompt", "input", "recent", "undated", "expired import"} {
 		t.Run(share, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -119,6 +119,11 @@ func TestToolPayloadRetentionOffloadedImages(t *testing.T) {
 				coretest.InsertMessages(t, d.DB, db.Message{
 					SessionID: "other", Role: "user",
 					Content: "![image](asset://" + files[0].Name() + ")", Timestamp: coretest.TsZero,
+				})
+			case "input":
+				coretest.InsertMessages(t, d.DB, db.Message{
+					SessionID: "other", Role: "assistant", Timestamp: now.Format(time.RFC3339),
+					ToolCalls: []db.ToolCall{{ToolName: "Read", InputJSON: `{"url":"asset://` + files[0].Name() + `"}`}},
 				})
 			case "recent", "undated":
 				recent := coretest.TestImageMessage("other")

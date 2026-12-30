@@ -199,6 +199,15 @@ func TestToolPayloadExpiryOffloadResync(t *testing.T) {
 			// A new parse under the same policy must not recreate it.
 			require.True(t, engine.ResyncAll(ctx, nil).ArchiveRebuilt)
 			assets(0)
+
+			// A normal reparse can replace the stored result before the
+			// next maintenance sweep sees its asset reference.
+			d.ToolPayloadRetentionDays = 0
+			require.Equal(t, 1, engine.SyncAllForceParse(ctx, nil).Synced)
+			assets(1)
+			d.ToolPayloadRetentionDays = 30
+			require.Equal(t, 1, engine.SyncAllForceParse(ctx, nil).Synced)
+			assets(0)
 		})
 	}
 }

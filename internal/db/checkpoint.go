@@ -242,13 +242,13 @@ func (db *DB) RecordSourceTouch(ctx context.Context,
 
 // upsertParserCheckpointTx stores a checkpoint in the form the archive policy
 // allows, or deletes the session's checkpoint when the policy allows none.
-// Archives that omit tool content store the hash state at its last block
-// boundary; a resume reads the offset from the state.
+// A checkpoint can outlive the last tool result. When expiry is enabled,
+// resume from the last block boundary instead of buffering source bytes.
 func (db *DB) upsertParserCheckpointTx(
 	ctx context.Context, tx *sql.Tx, cp ParserCheckpoint, blobs ParserCheckpointBlobs,
 ) error {
 	content := db.ArchiveContent()
-	if content.OmitsToolContent() {
+	if content.OmitsToolContent() || db.ToolPayloadRetentionDays > 0 {
 		blobs.HashState = blockAlignedSHA256State(blobs.HashState)
 	}
 	if !blobs.keptUnder(content) {

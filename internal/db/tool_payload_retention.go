@@ -64,6 +64,12 @@ func ExpireToolPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string, cut
 			return false, err
 		}
 	}
+	// An older checkpoint may still buffer the end of the tool output.
+	if _, err := tx.ExecContext(ctx, `UPDATE parser_checkpoint_blobs
+		SET hash_state = agentsview_aligned_checkpoint(hash_state)
+		WHERE session_id = ? AND hash_state IS NOT NULL`, sessionID); err != nil {
+		return false, err
+	}
 	// The incremental analysis cache can hold raw inputs. Drop it before
 	// publication and let the existing deferred worker rebuild observations.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_signal_state WHERE session_id = ?`, sessionID); err != nil {

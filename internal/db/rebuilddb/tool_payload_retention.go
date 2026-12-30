@@ -3,6 +3,7 @@ package rebuilddb
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"strings"
 	"time"
@@ -13,7 +14,7 @@ import (
 // ExpireToolPayloads maintains the archive one session per transaction. The
 // caller holds the archive write lock across expiry and asset removal.
 func (store *Rebuild) ExpireToolPayloads(ctx context.Context, now time.Time) (int, error) {
-	cleanup, err := store.ExpiredToolImageCleanup(ctx, now)
+	cleanup, err := store.ExpiredToolImageCleanup(ctx, store.ToolPayloadCutoff(now))
 	if err != nil {
 		return 0, err
 	}
@@ -31,11 +32,10 @@ func (store *Rebuild) ExpireToolPayloadRows(ctx context.Context, now time.Time) 
 }
 
 // ExpiredToolImageCleanup captures only offloaded images belonging to expired
-// calls. Run the returned cleanup after committing the sweep or installing the
-// replacement, still under the archive write lock. Recheck every reference
-// against the live archive, including prompts and calls in other sessions.
-func (store *Rebuild) ExpiredToolImageCleanup(ctx context.Context, now time.Time) (func(context.Context) error, error) {
-	cutoff := store.ToolPayloadCutoff(now)
+// calls. Ingestion limits the lookup to the sessions it can replace. Run the
+// cleanup after commit or archive installation, still under the write lock,
+// so references in any live session protect shared images.
+func (store *Rebuild) ExpiredToolImageCleanup(ctx context.Context, cutoff time.Time, sessionIDs ...string) (func(context.Context) error, error) {
 	if cutoff.IsZero() || store.AssetsDir() == "" || store.ArchiveContent().OmitsToolContent() {
 		return nil, nil
 	}
@@ -44,15 +44,25 @@ func (store *Rebuild) ExpiredToolImageCleanup(ctx context.Context, now time.Time
 		return nil, err
 	}
 	defer release()
+	var scope string
+	args := []any{cutoff.UnixMicro()}
+	if len(sessionIDs) > 0 {
+		ids, err := json.Marshal(sessionIDs)
+		if err != nil {
+			return nil, err
+		}
+		scope = "r.session_id IN (SELECT value FROM json_each(?2)) AND "
+		args = append(args, string(ids))
+	}
 	rows, err := store.Reader().QueryContext(ctx, `
-		SELECT tc.result_content FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
-		WHERE instr(tc.result_content, 'asset://') > 0 AND m.timestamp IS NOT NULL
+		SELECT r.result_content FROM tool_calls r JOIN messages m ON m.id = r.message_id
+		WHERE `+scope+`instr(r.result_content, 'asset://') > 0 AND m.timestamp IS NOT NULL
 		  AND agentsview_tool_payload_expired(m.timestamp, ?1)
 		UNION ALL
-		SELECT ev.content FROM tool_result_events ev JOIN messages m
-		  ON m.session_id = ev.session_id AND m.ordinal = ev.tool_call_message_ordinal
-		WHERE instr(ev.content, 'asset://') > 0 AND m.timestamp IS NOT NULL
-		  AND agentsview_tool_payload_expired(m.timestamp, ?1)`, cutoff.UnixMicro())
+		SELECT r.content FROM tool_result_events r JOIN messages m
+		  ON m.session_id = r.session_id AND m.ordinal = r.tool_call_message_ordinal
+		WHERE `+scope+`instr(r.content, 'asset://') > 0 AND m.timestamp IS NOT NULL
+		  AND agentsview_tool_payload_expired(m.timestamp, ?1)`, args...)
 	if err != nil {
 		return nil, err
 	}
