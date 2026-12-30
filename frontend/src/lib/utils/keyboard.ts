@@ -92,9 +92,10 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
     if (ignoreShortcut(e)) return;
     const meta = e.metaKey || e.ctrlKey;
 
-    // Cmd+K — always works
+    // Cmd+K — works everywhere except over a running publish request
     if (meta && e.key === "k") {
       e.preventDefault();
+      if (ui.publishPending) return;
       ui.activeModal = ui.activeModal === "commandPalette" ? null : "commandPalette";
       return;
     }

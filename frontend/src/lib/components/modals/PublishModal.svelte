@@ -27,8 +27,6 @@
   // after this long is stuck, so the dialog can be closed again; a late answer
   // still shows if it is left open.
   const STUCK_AFTER_MS = 35_000;
-  // While a request can still answer, closing would hide its link or error.
-  let locked = $state(false);
   let closed = false;
   let confirmed = false;
   const configRead = new LatestRead();
@@ -49,17 +47,21 @@
   }
 
   function handleClose() {
-    if (!locked) closeModal();
+    if (!ui.publishPending) closeModal();
   }
 
   async function lockWhile<T>(request: Promise<T>): Promise<T> {
-    locked = true;
-    const stuck = setTimeout(() => (locked = false), STUCK_AFTER_MS);
+    // An answer for a closed dialog must not unlock the one open now.
+    const unlock = () => {
+      if (!closed) ui.publishPending = false;
+    };
+    ui.publishPending = true;
+    const stuck = setTimeout(unlock, STUCK_AFTER_MS);
     try {
       return await request;
     } finally {
       clearTimeout(stuck);
-      locked = false;
+      unlock();
     }
   }
 
@@ -161,6 +163,7 @@
 
   onDestroy(() => {
     closed = true;
+    ui.publishPending = false;
     configRead.cancel();
   });
 
@@ -230,8 +233,8 @@
   title={publishSecret ? m.publish_title_secret() : m.publish_title_public()}
   closeLabel={m.publish_close()}
   width="440px"
-  closable={locked ? false : undefined}
-  closeOnOverlayClick={!locked}
+  closable={ui.publishPending ? false : undefined}
+  closeOnOverlayClick={!ui.publishPending}
   onclose={handleClose}
   footer={view === "progress" ? undefined : actions}
 >

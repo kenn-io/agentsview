@@ -259,6 +259,7 @@ describe("PublishModal", () => {
     it("stays open until the link arrives, then closes", async () => {
       const request = await startPublish();
       expect(closeButton()).toBeNull();
+      expect(ui.publishPending).toBe(true);
       pressEscape();
       pressBackdrop();
       expect(ui.activeModal).toBe("publish");
@@ -266,8 +267,20 @@ describe("PublishModal", () => {
       request.resolve({ gist_url: "https://example.com/gist", view_url: "https://example.com/v" });
       await flushAsync();
       expect(document.body.textContent).toContain("https://example.com/gist");
+      expect(ui.publishPending).toBe(false);
       pressEscape();
       expect(ui.activeModal).toBeNull();
+    });
+
+    it("keeps the next publish open when an abandoned one answers", async () => {
+      const abandoned = await startPublish();
+      await unmount(component!);
+      expect(ui.publishPending).toBe(false);
+      services.deferConfig();
+      await startPublish();
+      abandoned.reject(new Error("Publish failed"));
+      await flushAsync();
+      expect(ui.publishPending).toBe(true);
     });
 
     it("shows a failure and lets it be dismissed", async () => {
