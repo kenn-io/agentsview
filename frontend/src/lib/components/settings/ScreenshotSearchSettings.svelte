@@ -220,8 +220,15 @@
 
   .error {
     margin: 0;
-    font-size: 11px;
+    font-size: var(--font-size-xs);
     color: var(--accent-red, #ef4444);
     overflow-wrap: anywhere;
+  }
+
+  /* Phones drop the button above the error; this keeps it from reading as the button's. */
+  @media (max-width: 640px) {
+    .error {
+      margin-top: var(--space-3);
+    }
   }
 </style>
