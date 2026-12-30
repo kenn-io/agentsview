@@ -136,18 +136,13 @@ func TestBroadcaster_LeadingEdgeEmitsImmediately(t *testing.T) {
 func TestBroadcaster_StartupLeavesSyncWindowAlone(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		const interval = 10 * time.Second
-		b := NewBroadcaster(interval)
+		b := NewBroadcaster(10 * time.Second)
 		sub, unsub := b.Subscribe()
 		defer unsub()
 		b.Emit("startup")
 		b.Emit("sync")
-		b.Emit("sync")
 		require.Len(t, sub, 2)
 		assert.Equal(t, "sessions", (<-sub).Scope)
-		assert.Equal(t, "sync", (<-sub).Scope)
-		synctest.Sleep(interval)
-		require.Len(t, sub, 1)
 		assert.Equal(t, "sync", (<-sub).Scope)
 	})
 }

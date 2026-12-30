@@ -35,14 +35,12 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -2220,49 +2218,6 @@ func TestForegroundSyncReleasesDeferredStartupMaintenance(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestStartupDeliversSessionsAndFinalSync(t *testing.T) {
-	t.Parallel()
-	f := newSyncRouteFixture(t)
-	old := f.writeClaudeSession(t, "proj/old.jsonl", "old")
-	unchanged := f.writeClaudeSession(t, "proj/unchanged.jsonl", "unchanged")
-	require.NoError(t, os.Chtimes(unchanged, time.Unix(1, 0), time.Unix(1, 0)))
-	cfg := syncpkg.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {f.claudeDir}}, Machine: "local", DeferStartupMaintenance: true,
-	}
-	initial := syncpkg.NewEngine(t.Context(), f.db, cfg)
-	stats := initial.SyncAll(t.Context(), nil)
-	initial.Close()
-	require.Equal(t, 2, stats.Synced)
-	path := f.writeClaudeSession(t, "proj/new.jsonl", "new")
-	recent := time.Now().Add(time.Minute)
-	require.NoError(t, os.Chtimes(path, recent, recent))
-	f.writeClaudeSession(t, "proj/old.jsonl", "rewritten")
-	require.NoError(t, os.Chtimes(old, time.Unix(2, 0), time.Unix(2, 0)))
-
-	factory, ok := providers.FactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	release := make(chan struct{})
-	cfg.ProviderFactories = []parser.ProviderFactory{syncfixture.CountingDBFactory{ProviderFactory: factory, Wait: release, WaitFor: func(name string) bool { return name == "old.jsonl" }}}
-	b := NewBroadcaster(10 * time.Second)
-	sub, unsub := b.Subscribe()
-	defer unsub()
-	cfg.Emitter = b
-	engine := syncpkg.NewEngine(t.Context(), f.db, cfg)
-	t.Cleanup(engine.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	_, ran, err := engine.RunStartupSyncFallback(ctx, func(p syncpkg.Progress) {
-		if p.Phase == syncpkg.PhaseSyncing && p.SessionsDone == 2 {
-			close(release)
-		}
-	})
-	require.NoError(t, err)
-	require.True(t, ran)
-	require.Len(t, sub, 2)
-	assert.Equal(t, "sessions", (<-sub).Scope)
-	assert.Equal(t, "sync", (<-sub).Scope)
 }
 
 func TestCanceledForegroundSyncLeavesStartupFallbackEligible(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -114,47 +113,4 @@ func VerifiedSourceFingerprint(path string) (parser.SourceFingerprint, error) {
 		MTimeNS: codex.CodexEffectiveMtime(path, info.ModTime().UnixNano()),
 		Hash:    "verified:" + filepath.Base(path),
 	}, nil
-}
-
-type countingDBProvider struct {
-	parser.Provider
-	discovered *atomic.Int32
-	parses     *atomic.Int32
-	wait       <-chan struct{}
-	waitFor    func(string) bool
-}
-
-func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error {
-		if p.discovered != nil {
-			p.discovered.Add(1)
-		}
-		return yield(source)
-	})
-}
-
-func (p countingDBProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
-	if p.wait != nil && (p.waitFor == nil || p.waitFor(filepath.Base(req.Source.DisplayPath))) {
-		select {
-		case <-p.wait:
-		case <-ctx.Done():
-			return parser.ParseOutcome{}, ctx.Err()
-		}
-	}
-	if p.parses != nil {
-		p.parses.Add(1)
-	}
-	return p.Provider.Parse(ctx, req)
-}
-
-type CountingDBFactory struct {
-	parser.ProviderFactory
-	Discovered *atomic.Int32
-	Parses     *atomic.Int32
-	Wait       <-chan struct{}
-	WaitFor    func(string) bool
-}
-
-func (f CountingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.Discovered, f.Parses, f.Wait, f.WaitFor}
 }
