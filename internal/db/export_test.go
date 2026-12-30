@@ -12,8 +12,8 @@ import (
 const (
 	ArtifactLocalInstallationStateKeyForTest          = artifactLocalInstallationStateKey
 	AttachToolCallBatchSizeForTest                    = attachToolCallBatchSize
-	AuditAutomatedMatchingHashSQLForTest              = auditAutomatedMatchingHashSQL
-	AutomationAuditPrefixBytesForTest                 = automationAuditPrefixBytes
+	FlaggedAutomationIDsSQLForTest                    = flaggedAutomationIDsSQL
+	RepeatedClaudeOutputSQLForTest                    = repeatedClaudeOutputSQL
 	BackfillSyncMarkerSQLForTest                      = backfillSyncMarkerSQL
 	ClearAutomationAuditSQLForTest                    = clearAutomationAuditSQL
 	DeferredMaintenanceStatsKeyForTest                = deferredMaintenanceStatsKey
@@ -40,13 +40,9 @@ const (
 )
 
 var (
-	ApplyDeferredAutomationAuditForTest                 = (*DB).applyDeferredAutomationAudit
-	PrepareDeferredAutomationAuditForTest               = (*DB).prepareDeferredAutomationAudit
-	ReadDeferredAutomationAuditForTest                  = (*DB).readDeferredAutomationAudit
-	FinishDeferredAutomationAuditForTest                = (*DB).finishDeferredAutomationAudit
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
+	AuditAutomatedBatchLockedForTest                    = (*DB).auditAutomatedBatchLocked
 	ApplyToolCallResultUpdateTxForTest                  = applyToolCallResultUpdateTx
-	BackfillClaudeOutputBatchLockedForTest              = backfillClaudeOutputBatchLocked
 	BackfillPRLinksBatchForTest                         = (*DB).backfillPRLinksBatch
 	BackfillSessionTokenCoverageLockedForTest           = (*DB).backfillSessionTokenCoverageLocked
 	BackfillToolCallAgentStateTxForTest                 = backfillToolCallAgentStateTx

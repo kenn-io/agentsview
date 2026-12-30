@@ -67,44 +67,32 @@ var effectiveParentlessRelationshipSQL = unlinkedRelationshipSQL("sessions.spawn
 // applyUsageOnlyMetadataAutomation applies positive metadata-based automation
 // rules in usage-only archives where prompt text has been discarded. Existing
 // prompt-derived verdicts are preserved when metadata does not match.
-func applyUsageOnlyMetadataAutomation(ctx context.Context, w *WriteHandle, onlyAudited bool) error {
-	auditFilter := ""
-	if onlyAudited {
-		auditFilter = " AND automation_audit = 1"
-	}
+func applyUsageOnlyMetadataAutomation(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
 	if _, err := w.Exec(ctx, `UPDATE sessions
 		SET is_automated = 1, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE is_automated = 0
 		  AND (session_kind IN (?, ?) OR entrypoint = ?)`+auditFilter,
-		parser.SessionKindRoborev, parser.SessionKindMuseBackground, parser.SessionKindRoborev,
+		append([]any{parser.SessionKindRoborev, parser.SessionKindMuseBackground, parser.SessionKindRoborev}, args...)...,
 	); err != nil {
 		return fmt.Errorf("applying metadata automation in usage-only archive: %w", err)
 	}
 	return nil
 }
 
-func reconcileParentlessWorkers(ctx context.Context, w *WriteHandle, onlyAudited bool) error {
-	if err := promoteParentlessWorkers(ctx, w); err != nil {
-		return err
-	}
-	filter := ""
-	if onlyAudited {
-		filter = " AND automation_audit = 1"
-	}
-	return reconcileWorkerRelationships(ctx, w, filter)
-}
-
-func promoteParentlessWorkers(ctx context.Context, w *WriteHandle) error {
+func promoteParentlessWorkers(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
 	clearable := clearableHeadlessWorkerSQL("sessions.is_automated = 1")
 	if _, err := w.Exec(ctx, `UPDATE sessions
 		SET relationship_type = 'subagent', local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE `+ParentlessWorkerSQL+` AND NOT (`+clearable+`)`); err != nil {
+		WHERE `+ParentlessWorkerSQL+` AND NOT (`+clearable+`)`+auditFilter, args...); err != nil {
 		return fmt.Errorf("promoting parentless workers: %w", err)
 	}
 	return nil
 }
 
-func reconcileWorkerRelationships(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
+func reconcileParentlessWorkers(ctx context.Context, w *WriteHandle, auditFilter string, args ...any) error {
+	if err := promoteParentlessWorkers(ctx, w, auditFilter, args...); err != nil {
+		return err
+	}
 	clearable := clearableHeadlessWorkerSQL("sessions.is_automated = 1")
 	if _, err := w.Exec(ctx, `UPDATE sessions
 		SET relationship_type = '',
@@ -136,21 +124,6 @@ func (text boundedAutomationText) evidence() AutomationTextEvidence {
 		FullByteLength: text.fullByteLength.Int64,
 		Valid:          text.fullByteLength.Valid,
 	}
-}
-
-func auditAutomatedFull(ctx context.Context,
-	q MessageRowsQuerier,
-	patterns automationPatternSnapshot,
-) (setIDs, clearIDs []string, err error) {
-	rows, err := q.QueryContext(ctx, "SELECT id FROM sessions")
-	if err != nil {
-		return nil, nil, fmt.Errorf("listing automated backfill candidates: %w", err)
-	}
-	ids, err := ScanStrings(rows)
-	if err != nil {
-		return nil, nil, err
-	}
-	return auditAutomatedIDs(ctx, q, patterns, ids)
 }
 
 const auditAutomatedMatchingHashSQL = `SELECT
@@ -186,39 +159,16 @@ const auditAutomatedMatchingHashSQL = `SELECT
 				ORDER BY m.ordinal
 				LIMIT 1
 			) END
-		 WHERE s.automation_audit = 1`
+		 WHERE s.id IN `
 
-func auditFlaggedBatch(ctx context.Context, w *WriteHandle, patterns automationPatternSnapshot) (bool, error) {
-	rows, err := w.Query(ctx, "SELECT id FROM sessions WHERE automation_audit = 1 LIMIT ?", automatedBatchSize)
-	if err != nil {
-		return false, err
-	}
-	ids, err := ScanStrings(rows)
-	if err != nil {
-		return false, err
-	}
-	if len(ids) == 0 {
-		return true, promoteParentlessWorkers(ctx, w)
-	}
-	ph, args := InPlaceholders(ids)
-	filter := " AND id IN " + ph
-	setIDs, clearIDs, err := auditFlaggedSessions(ctx, w, patterns, " AND s.id IN "+ph, args...)
-	if err != nil {
-		return false, err
-	}
-	if err := applyAutomationChanges(ctx, w, setIDs, clearIDs); err != nil {
-		return false, err
-	}
-	if err := reconcileWorkerRelationships(ctx, w, filter, args...); err != nil {
-		return false, err
-	}
-	_, err = w.Exec(ctx, clearAutomationAuditSQL+filter, args...)
-	return false, err
-}
-
-func auditFlaggedSessions(ctx context.Context, w *WriteHandle, patterns automationPatternSnapshot, filter string, args ...any) (setIDs, clearIDs []string, err error) {
-	args = append([]any{automationAuditPrefixBytes, automationAuditPrefixBytes}, args...)
-	rows, err := w.Query(ctx, auditAutomatedMatchingHashSQL+filter, args...)
+func auditAutomatedMatchingHash(ctx context.Context,
+	w *WriteHandle,
+	patterns automationPatternSnapshot, ph string, args ...any,
+) (setIDs, clearIDs []string, err error) {
+	rows, err := w.Query(ctx,
+		auditAutomatedMatchingHashSQL+ph,
+		append([]any{automationAuditPrefixBytes, automationAuditPrefixBytes}, args...)...,
+	)
 	if err != nil {
 		return nil, nil, fmt.Errorf(
 			"querying bounded automated audit candidates: %w", err,
@@ -282,14 +232,9 @@ func auditFlaggedSessions(ctx context.Context, w *WriteHandle, patterns automati
 		return nil, nil, err
 	}
 
-	moreSet, moreClear, err := auditAutomatedIDs(ctx, w, patterns, unresolved)
-	return append(setIDs, moreSet...), append(clearIDs, moreClear...), err
-}
-
-func auditAutomatedIDs(ctx context.Context, q MessageRowsQuerier, patterns automationPatternSnapshot, ids []string) (setIDs, clearIDs []string, err error) {
-	err = QueryChunked(ids, func(ids []string) error {
+	err = QueryChunked(unresolved, func(ids []string) error {
 		placeholders, args := InPlaceholders(ids)
-		fullRows, err := q.QueryContext(ctx,
+		fullRows, err := w.Query(ctx,
 			`SELECT
 				s.id,
 				s.session_kind,
@@ -316,7 +261,7 @@ func auditAutomatedIDs(ctx context.Context, q MessageRowsQuerier, patterns autom
 		)
 		if err != nil {
 			return fmt.Errorf(
-				"querying automated audit candidates: %w", err,
+				"querying unresolved automated audit candidates: %w", err,
 			)
 		}
 		defer fullRows.Close()

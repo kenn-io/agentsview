@@ -1,12 +1,10 @@
 package db_test
 
 import (
-	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -291,7 +289,7 @@ func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) 
 	}
 	_, err := d.Writer().Exec(ctx, `UPDATE sessions SET relationship_inferred = 1 WHERE `+db.LegacyRelationshipInferredSQLForTest)
 	require.NoError(t, err)
-	require.NoError(t, db.ReconcileParentlessWorkersForTest(ctx, d.Writer(), false))
+	require.NoError(t, db.ReconcileParentlessWorkersForTest(ctx, d.Writer(), ""))
 
 	for id, wantRel := range map[string]string{
 		"origin~agent-sub1":  "subagent",
@@ -506,8 +504,7 @@ func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 	_, err := d.Writer().Exec(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
 
-	plan := coretest.QueryPlanOf(t, d, db.AuditAutomatedMatchingHashSQLForTest,
-		db.AutomationAuditPrefixBytesForTest, db.AutomationAuditPrefixBytesForTest)
+	plan := coretest.QueryPlanOf(t, d, db.FlaggedAutomationIDsSQLForTest, 100)
 	t.Logf("audit plan:\n%s", plan)
 	assert.Contains(t, plan, "idx_sessions_automation_audit")
 	assert.NotContains(t, plan, "SCAN s")
@@ -1482,154 +1479,71 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	assertAudit("full audit")
 }
 
-func seedDeferredAutomationAudit(t *testing.T) *db.DB {
+func startAutomationBatch(t *testing.T, changedRules bool) *db.DB {
 	t.Helper()
+	ctx := t.Context()
 	d := coretest.Open(t)
-	for id, prompt := range map[string]string{
-		"stable":   "Analyze the report.",
-		"changed":  "Explain this function.",
-		"replaced": "Analyze the draft.",
-	} {
-		coretest.InsertSession(t, d, id, "proj", func(s *db.Session) {
-			s.UserMessageCount = 1
-		})
-		coretest.InsertMessages(t, d, coretest.UserMsg(id, 0, prompt))
+	seedAutomationAuditRows(t, d, 101, 64)
+	if changedRules {
+		require.NoError(t, d.BackfillIsAutomatedLocked(ctx, d.Writer()))
+		t.Cleanup(func() { db.SetUserAutomationPrefixes(nil) })
+		db.SetUserAutomationPrefixes([]string{"xxxxxxxx"})
+	} else {
+		_, err := d.Writer().Exec(ctx, "UPDATE sessions SET is_automated = 1, automation_audit = 1")
+		require.NoError(t, err)
 	}
-	require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
-	t.Cleanup(func() { db.SetUserAutomationPrefixes(nil) })
-	db.SetUserAutomationPrefixes([]string{"Analyze the"})
+	done, err := db.AuditAutomatedBatchLockedForTest(d, ctx, d.Writer())
+	require.NoError(t, err)
+	require.False(t, done)
+	requireAutomationCount(t, d, changedRules, 100)
 	return d
 }
 
-func TestDeferredAutomationAuditAllowsSync(t *testing.T) {
-	d := seedDeferredAutomationAudit(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
-	require.NoError(t, err)
-	require.NotNil(t, audit)
-	// Occupy both the writer lock and its single connection during the scan.
-	tx, err := d.Writer().Begin(ctx)
-	require.NoError(t, err)
-	d.Mu.Lock()
-	err = db.ReadDeferredAutomationAuditForTest(d, ctx, audit)
-	d.Mu.Unlock()
-	require.NoError(t, tx.Rollback())
-	require.NoError(t, err)
-
-	// Simulate sync writing under the previous rules after the read.
-	db.SetUserAutomationPrefixes(nil)
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "changed", []db.Message{coretest.UserMsg("changed", 0, "Analyze the patch.")}))
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "replaced", []db.Message{coretest.UserMsg("replaced", 0, "Explain this function.")}))
-	db.SetUserAutomationPrefixes([]string{"Analyze the"})
-	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
-	check := func(id string, automated, flagged bool) {
-		t.Helper()
-		var mark, flag bool
-		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT is_automated, automation_audit FROM sessions WHERE id = ?", id).Scan(&mark, &flag))
-		assert.Equal(t, automated, mark, id)
-		assert.Equal(t, flagged, flag, id)
-	}
-	check("stable", true, false)
-	check("changed", false, true)
-	check("replaced", false, true)
-	require.NoError(t, db.FinishDeferredAutomationAuditForTest(d, ctx, audit))
-	check("changed", true, false)
-	check("replaced", false, false)
+func requireAutomationCount(t *testing.T, d *db.DB, automated bool, want int) {
+	t.Helper()
+	var count int
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
+		"SELECT COUNT(*) FROM sessions WHERE is_automated = ? AND automation_audit = 0", automated).Scan(&count))
+	require.Equal(t, want, count)
 }
 
-func TestDeferredAutomationAuditRestartsAfterRulesRevert(t *testing.T) {
-	d := seedDeferredAutomationAudit(t)
-	ctx := t.Context()
-	audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
-	require.NoError(t, err)
-	require.NotNil(t, audit)
-	require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
-	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
-	var marked int
-	const count = "SELECT count(*) FROM sessions WHERE is_automated = 1"
-	require.NoError(t, d.Reader().QueryRow(ctx, count).Scan(&marked))
-	require.Positive(t, marked)
-	path := d.Path()
-	require.NoError(t, d.Close())
-	db.SetUserAutomationPrefixes(nil)
-	reopened := coretest.OpenAt(t, path)
-	require.NoError(t, reopened.Reader().QueryRow(ctx, count).Scan(&marked))
-	assert.Zero(t, marked)
-}
-
-func TestDeferredAutomationAuditBatchesExistingFlags(t *testing.T) {
-	d := seedDeferredAutomationAudit(t)
-	ctx := t.Context()
-	_, err := d.Writer().Exec(ctx, `WITH RECURSIVE n(i) AS (
-		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 501
-	) INSERT INTO sessions(id, project, agent, user_message_count, first_message)
-	SELECT 'old-' || i, 'proj', 'claude', 1, 'Analyze the report.' FROM n`)
-	require.NoError(t, err)
-	audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
-	require.NoError(t, err)
-	require.NotNil(t, audit)
-	require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
-	require.NoError(t, d.CloseWriter())
-	require.NoError(t, d.ReopenWriter())
-	require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
-	var marked int
-	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT count(*) FROM sessions
-		WHERE id LIKE 'old-%' AND is_automated = 1 AND automation_audit = 0`).Scan(&marked))
-	assert.Equal(t, 501, marked)
-}
-
-func TestDeferredAutomationAuditDiscardsSupersededRead(t *testing.T) {
-	for _, mode := range []string{"completed audit", "replacement without hash"} {
-		t.Run(mode, func(t *testing.T) {
-			d := seedDeferredAutomationAudit(t)
-			ctx := t.Context()
-			audit, err := db.PrepareDeferredAutomationAuditForTest(d, ctx)
+func TestAutomationBatchResumesOnReopen(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		changedRules bool
+	}{{"changed rules", true}, {"flagged sessions", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := startAutomationBatch(t, tc.changedRules)
+			path := d.Path()
+			require.NoError(t, d.Close())
+			reopened := coretest.OpenDaemonArchive(t, path)
+			requireAutomationCount(t, reopened, tc.changedRules, 100)
+			done, err := db.AuditAutomatedBatchLockedForTest(reopened, t.Context(), reopened.Writer())
 			require.NoError(t, err)
-			require.NotNil(t, audit)
-			require.NoError(t, db.ReadDeferredAutomationAuditForTest(d, ctx, audit))
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "stable", []db.Message{coretest.UserMsg("stable", 0, "Explain this function.")}))
-			require.NoError(t, d.ForceBackfillIsAutomated(ctx))
-			if mode == "replacement without hash" {
-				// A failed rebuild can leave the replacement without a hash.
-				_, err := d.Writer().Exec(ctx, "DELETE FROM stats WHERE key = ?", db.ClassifierHashKey)
-				require.NoError(t, err)
-				require.NoError(t, d.CloseConnections(ctx))
-				require.NoError(t, d.Reopen())
-			}
-			require.NoError(t, db.ApplyDeferredAutomationAuditForTest(d, ctx, audit))
-			require.NoError(t, db.FinishDeferredAutomationAuditForTest(d, ctx, audit))
-			s, err := d.GetSession(ctx, "stable")
-			require.NoError(t, err)
-			require.NotNil(t, s)
-			assert.False(t, s.IsAutomated)
+			require.Equal(t, !tc.changedRules, done)
+			requireAutomationCount(t, reopened, tc.changedRules, 101)
 		})
 	}
 }
 
-func TestDeferredAutomationAuditResumesFlaggedSessions(t *testing.T) {
-	t.Parallel()
-	d := coretest.Open(t)
+func TestAutomationBatchRestartsWhenRulesRevert(t *testing.T) {
+	d := startAutomationBatch(t, true)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	db.SetUserAutomationPrefixes(nil)
+	requireAutomationCount(t, coretest.OpenAt(t, path), false, 101)
+}
+
+func TestAutomationBatchRechecksEditsAcrossCursor(t *testing.T) {
+	d := startAutomationBatch(t, true)
 	ctx := t.Context()
-	_, err := d.Writer().Exec(ctx, `WITH RECURSIVE n(i) AS (
-		VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<501
-	) INSERT INTO sessions(id,project,agent,user_message_count,first_message)
-	SELECT printf('s%04d',i),'proj','claude',1,'You are a code reviewer. Review this.' FROM n;
-	CREATE TRIGGER interrupt_audit BEFORE UPDATE OF automation_audit ON sessions
-	WHEN NEW.automation_audit = 0 AND NEW.id = 's0501'
-	BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
-	require.NoError(t, err)
-	require.ErrorContains(t, d.RunDeferredStartupRepairs(ctx), "interrupted")
-	var remaining int
-	count := func() int {
-		t.Helper()
-		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions WHERE automation_audit = 1 OR is_automated = 0").Scan(&remaining))
-		return remaining
+	// In ID order session-0 comes first and session-99 comes last.
+	for _, id := range []string{"session-0", "session-99"} {
+		_, err := d.Writer().Exec(ctx, `UPDATE messages SET content = 'Explain this.' WHERE session_id = ?;
+			UPDATE sessions SET first_message = 'Explain this.' WHERE id = ?`, id, id)
+		require.NoError(t, err)
 	}
-	require.Less(t, count(), 501)
-	require.Positive(t, remaining)
-	_, err = d.Writer().Exec(ctx, "DROP TRIGGER interrupt_audit")
-	require.NoError(t, err)
 	require.NoError(t, d.RunDeferredStartupRepairs(ctx))
-	assert.Zero(t, count())
+	requireAutomationCount(t, d, false, 2)
+	requireAutomationCount(t, d, true, 99)
 }

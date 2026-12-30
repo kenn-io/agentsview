@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 )
 
 const sourceFreshnessIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_source_freshness
@@ -344,192 +343,9 @@ func (db *DB) runDeferredBatches(ctx context.Context, batch func(context.Context
 	return nil
 }
 
-func (db *DB) runDeferredAutomationAudit(ctx context.Context) error {
-	audit, err := db.startDeferredAutomationAudit(ctx)
-	if err != nil {
-		return err
-	}
-	return db.finishDeferredAutomationAudit(ctx, audit)
-}
-
-func (db *DB) startDeferredAutomationAudit(ctx context.Context) (*deferredAutomationAudit, error) {
-	audit, err := db.prepareDeferredAutomationAudit(ctx)
-	if err != nil || audit == nil {
-		return nil, err
-	}
-	if err := db.readDeferredAutomationAudit(ctx, audit); err != nil {
-		return nil, err
-	}
-	return audit, db.applyDeferredAutomationAudit(ctx, audit)
-}
-
-type deferredAutomationAudit struct {
-	reader           *sql.DB
-	hash             string
-	patterns         automationPatternSnapshot
-	setIDs, clearIDs []string
-}
-
-// A replacement archive can also lack a hash if its own backfill failed.
-// An archive swap replaces the reader pool. A writer handoff keeps it.
-func (audit *deferredAutomationAudit) current(ctx context.Context, w *WriteHandle) (bool, error) {
-	if audit == nil || audit.reader != w.owner.RawReader() {
-		return false, nil
-	}
-	var exists bool
-	err := w.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key = ?)", ClassifierHashKey).Scan(&exists)
-	return !exists, err
-}
-
-func (db *DB) prepareDeferredAutomationAudit(ctx context.Context) (*deferredAutomationAudit, error) {
-	if db.UsageOnlyStorage() {
-		return nil, nil
-	}
-	patterns := snapshotAutomationPatterns()
-	hash := ClassifierHash()
-	var audit *deferredAutomationAudit
-	err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		matches, err := classifierHashMatches(w.QueryRow(ctx, classifierHashSQL, ClassifierHashKey), hash)
-		if err != nil || matches {
-			return err
-		}
-		// A partial pass must force a full audit even if the old rules return.
-		audit = &deferredAutomationAudit{reader: db.RawReader(), hash: hash, patterns: patterns}
-		return clearClassifierHash(ctx, w)
-	})
-	if err != nil || audit == nil {
-		return nil, err
-	}
-
-	// The full read covers existing flags. Only later changes need a second read.
-	for {
-		var cleared int64
-		err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-			ok, err := audit.current(ctx, w)
-			if err != nil || !ok {
-				audit = nil
-				return err
-			}
-			result, err := w.Exec(ctx, `UPDATE sessions SET automation_audit = 0 WHERE rowid IN (
-				SELECT rowid FROM sessions WHERE automation_audit = 1 LIMIT ?
-			)`, automatedBatchSize)
-			if err != nil {
-				return err
-			}
-			cleared, err = result.RowsAffected()
-			return err
-		})
-		if err != nil || cleared < automatedBatchSize {
-			return audit, err
-		}
-	}
-}
-
-func (db *DB) readDeferredAutomationAudit(ctx context.Context, audit *deferredAutomationAudit) error {
-	release, err := db.AcquireBulkRead(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-	audit.setIDs, audit.clearIDs, err = auditAutomatedFull(ctx, db.Reader(), audit.patterns)
-	return err
-}
-
-func (db *DB) applyDeferredAutomationAudit(ctx context.Context, audit *deferredAutomationAudit) error {
-	for val, ids := range [][]string{audit.clearIDs, audit.setIDs} {
-		err := QueryChunkedSize(ids, automatedBatchSize, func(batch []string) error {
-			return db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-				if ok, err := audit.current(ctx, w); err != nil || !ok {
-					return err
-				}
-				return applyDeferredAutomationBatch(ctx, w, batch, val)
-			})
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func applyDeferredAutomationBatch(ctx context.Context, w *WriteHandle, batch []string, val int) error {
-	// Leave changes from sync flagged for a fresh read in the final step.
-	ph, args := InPlaceholders(batch)
-	rows, err := w.Query(ctx, "SELECT id FROM sessions WHERE automation_audit = 0 AND id IN "+ph, args...)
-	if err != nil {
-		return err
-	}
-	ids, err := ScanStrings(rows)
-	if err != nil || len(ids) == 0 {
-		return err
-	}
-	if err := applyAutomatedBatchLocked(ctx, w, ids, val, time.Now().UTC()); err != nil {
-		return err
-	}
-	// Only our own writes could have flagged these rows under the writer lock.
-	ph, args = InPlaceholders(ids)
-	_, err = w.Exec(ctx, clearAutomationAuditSQL+" AND id IN "+ph, args...)
-	return err
-}
-
-func (db *DB) finishDeferredAutomationAudit(ctx context.Context, audit *deferredAutomationAudit) error {
-	for {
-		restart, err := db.completeAutomationPass(ctx, audit)
-		if err != nil || !restart {
-			return err
-		}
-		audit, err = db.startDeferredAutomationAudit(ctx)
-		if err != nil {
-			return err
-		}
-	}
-}
-
-// An archive swap can invalidate the read at any step. Restart on the current
-// archive rather than running a full synchronous backfill under the lock.
-func (db *DB) completeAutomationPass(ctx context.Context, audit *deferredAutomationAudit) (bool, error) {
-	patterns := snapshotAutomationPatterns()
-	hash := ClassifierHash()
-	for {
-		var done, restart bool
-		err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) (err error) {
-			if db.UsageOnlyStorage() {
-				done = true
-				return db.BackfillIsAutomatedLocked(ctx, w)
-			}
-			if audit != nil {
-				if err := audit.publish(ctx, w); err != nil {
-					return err
-				}
-				audit = nil
-			}
-			matches, err := classifierHashMatches(w.QueryRow(ctx, classifierHashSQL, ClassifierHashKey), hash)
-			if err != nil || !matches {
-				restart = true
-				return err
-			}
-			done, err = auditFlaggedBatch(ctx, w, patterns)
-			return err
-		})
-		if err != nil || done || restart {
-			return restart, err
-		}
-	}
-}
-
-func (audit *deferredAutomationAudit) publish(ctx context.Context, w *WriteHandle) error {
-	if ok, err := audit.current(ctx, w); err != nil || !ok {
-		return err
-	}
-	if err := reconcileParentlessWorkers(ctx, w, false); err != nil {
-		return err
-	}
-	return storeClassifierHash(ctx, w, audit.hash)
-}
-
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
-	if err := db.runDeferredAutomationAudit(ctx); err != nil {
+	if err := db.runDeferredBatches(ctx, db.auditAutomatedBatchLocked); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
@@ -628,7 +444,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 
 	// 3. O(N) backfills and metadata repairs.
-	if err := db.runDeferredAutomationAudit(ctx); err != nil {
+	if err := db.runDeferredBatches(ctx, db.auditAutomatedBatchLocked); err != nil {
 		return err
 	}
 	for _, batch := range []func(context.Context, *WriteHandle, *int64) (bool, error){
@@ -642,9 +458,6 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		}
 	}
 	if err := db.runDeferredBatches(ctx, backfillToolCallFilesBatchLocked); err != nil {
-		return err
-	}
-	if err := db.runDeferredBatches(ctx, backfillClaudeOutputBatchLocked); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {

@@ -3127,24 +3127,27 @@ func updateSessionIncrementalTx(ctx context.Context,
 	return nil
 }
 
+// Unary + keeps SQLite from choosing the session ordinal range over
+// the response snapshot index before the archive has been analyzed.
+const repeatedClaudeOutputSQL = `
+		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
+			SELECT MAX(p.output_tokens) FROM messages p
+			WHERE p.session_id = m.session_id AND +p.ordinal < m.ordinal
+			  AND p.claude_message_id = m.claude_message_id
+			  AND p.claude_request_id = m.claude_request_id
+			  AND p.token_usage != '' AND p.model != '' AND p.model != '<synthetic>'
+			  AND p.has_output_tokens != 0 AND p.claude_message_id != ''
+		), 0))), 0)
+		FROM messages m
+		WHERE m.session_id = ? AND m.ordinal >= ?
+		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`
+
 // Each Claude record repeats the output so far. Only the part above the
 // previous maximum adds tokens, even when that maximum precedes this range.
 // Limit the outer scan to the changed suffix and look up each response by ID.
 func repeatedClaudeOutputTx(ctx context.Context, tx *sql.Tx, id string, from int) (int64, error) {
-	if err := ensureClaudeOutputTx(ctx, tx, id, from); err != nil {
-		return 0, err
-	}
 	var repeated int64
-	err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(MIN(m.output_tokens, COALESCE((
-			SELECT MAX(p.output_tokens) FROM claude_output p
-			WHERE p.session_id = m.session_id AND p.ordinal < m.ordinal
-			  AND p.claude_message_id = m.claude_message_id
-			  AND p.claude_request_id = m.claude_request_id
-		), 0))), 0)
-		FROM messages m
-		WHERE m.session_id = ? AND m.ordinal >= ?
-		  AND m.claude_message_id != '' AND m.has_output_tokens != 0`,
+	err := tx.QueryRowContext(ctx, repeatedClaudeOutputSQL,
 		id, from).Scan(&repeated)
 	return repeated, err
 }
