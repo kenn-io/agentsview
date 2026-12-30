@@ -36,6 +36,8 @@
     to: GridPoint;
     add: boolean;
     pointerId: number | null;
+    /** An hour-label drag has moved off the label it started on. */
+    leftLabel?: boolean;
   } | null>(null);
 
   const draftBlock = $derived.by(() => {
@@ -175,7 +177,7 @@
       // for an unsteady finger, it still means that label.
       const pressed = draft.from.hour;
       const column = x / cellStep - Math.floor(pressed / 2) * 2;
-      if (draft.to.hour === pressed && column >= -0.5 && column < 2.5) point.hour = pressed;
+      if (!draft.leftLabel && column >= -0.5 && column < 2.5) point.hour = pressed;
     } else if (zone === "hour" && !draft) {
       point.hour = labelHour(x / cellStep, y >= 0);
     }
@@ -204,7 +206,8 @@
     if (!draft || draft.pointerId !== event.pointerId) return;
     const { point } = locate(event);
     if (point.row === draft.to.row && point.hour === draft.to.hour) return;
-    draft = { ...draft, to: point };
+    const leftLabel = draft.leftLabel || point.hour !== draft.from.hour;
+    draft = { ...draft, to: point, leftLabel };
     showDraftTooltip();
   }
 

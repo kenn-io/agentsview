@@ -154,7 +154,7 @@ describe("HourOfWeekHeatmap", () => {
     options: {
       add?: boolean;
       end?: "pointerup" | "pointercancel";
-      via?: [number, number];
+      via?: [number, number][];
     } = {},
   ) {
     const chart = document.querySelector(".how-chart")!;
@@ -170,7 +170,7 @@ describe("HourOfWeekHeatmap", () => {
         }),
       );
     send("pointerdown", from);
-    if (options.via) send("pointermove", options.via);
+    for (const point of options.via ?? []) send("pointermove", point);
     send("pointermove", to);
     await tick();
     send(options.end ?? "pointerup", to);
@@ -233,8 +233,21 @@ describe("HourOfWeekHeatmap", () => {
     await drag([7, 0], [7, -2]);
     expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24, d * 24 + 1]));
     analytics.selectedWeekHours = new Set();
-    await drag([-1, 0], [-1, 1], { via: [-1, 4] });
+    await drag([-1, 0], [-1, 1], {
+      via: [
+        [-1, 4],
+        [-1, 0],
+      ],
+    });
     expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24, d * 24 + 1]));
+    analytics.selectedWeekHours = new Set();
+    await drag([-1, 10], [-1, 11], {
+      via: [
+        [-1, 7],
+        [-1, 10],
+      ],
+    });
+    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24 + 10, d * 24 + 11]));
 
     // Small movements on the outermost labels still pick one hour.
     for (const [row, from, to, hour] of [
