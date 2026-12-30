@@ -183,9 +183,10 @@
 
   // One Escape press closes the menu or the rename, not the session too.
   // Not dismissable(): it ignores keyboard clicks outside the menu, which
-  // handleClickOutside closes it for.
+  // handleClickOutside closes it for. An open modal covers both, and the
+  // command palette is not on the Escape stack, so leave the key to it.
   $effect(() => {
-    if (!menuOpen && !renaming) return;
+    if ((!menuOpen && !renaming) || ui.activeModal !== null) return;
     return escapeLayer(() => {
       // Clear renaming before focus moves, so the input's blur saves nothing.
       renaming = false;

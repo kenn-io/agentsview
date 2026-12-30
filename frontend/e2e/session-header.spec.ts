@@ -928,6 +928,13 @@ test.describe("Escape in the session actions", () => {
     await sp.selectFirstSession();
   });
 
+  // Without a key up in between, the second press is a held key's repeat.
+  async function holdEscape(page: Page) {
+    await page.keyboard.down("Escape");
+    await page.keyboard.down("Escape");
+    await page.keyboard.up("Escape");
+  }
+
   test("closes the menu, then the session", async ({ page }) => {
     const header = page.locator(".session-breadcrumb");
     const trigger = header.getByRole("button", { name: "Session actions" });
@@ -935,13 +942,30 @@ test.describe("Escape in the session actions", () => {
     await trigger.click();
     await rename.focus();
 
-    await page.keyboard.press("Escape");
+    await holdEscape(page);
     await expect(rename).toBeHidden();
     await expect(header).toBeVisible();
     await expect(trigger).toBeFocused();
 
     await page.keyboard.press("Escape");
     await expect(header).toBeHidden();
+  });
+
+  test("closes the command palette before the menu beneath it", async ({ page }) => {
+    const header = page.locator(".session-breadcrumb");
+    const rename = header.getByRole("button", { name: "Rename" });
+    await header.getByRole("button", { name: "Session actions" }).click();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog");
+    await expect(palette).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(palette).toBeHidden();
+    await expect(rename).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(rename).toBeHidden();
+    await expect(header).toBeVisible();
   });
 
   test("cancels a rename without saving it, then closes the session", async ({ page }) => {
@@ -959,7 +983,7 @@ test.describe("Escape in the session actions", () => {
     await expect(input).toBeFocused();
     await input.fill("Discarded name");
 
-    await page.keyboard.press("Escape");
+    await holdEscape(page);
     await expect(input).toBeHidden();
     await expect(header.locator(".breadcrumb-current")).toHaveText(title!.trim());
     await expect(trigger).toBeFocused();
