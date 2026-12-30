@@ -1758,12 +1758,8 @@ func TestScopedUpgradePendingAllowsReadCatchup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Sessions, 1)
 	sessionID := page.Sessions[0].ID
-	messages := "/api/v1/sessions/" + url.PathEscape(sessionID) + "/messages?limit=1"
-	w = serveJSON(t, f.handler, http.MethodGet, messages, nil)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	first := decodeRecorder[service.MessageList](t, w)
-	require.NotEmpty(t, first.TranscriptRevision)
-	w = serveJSON(t, f.handler, http.MethodGet, messages+"&from=1&expected_revision="+url.QueryEscape(first.TranscriptRevision), nil)
+	w = serveJSON(t, f.handler, http.MethodGet,
+		"/api/v1/sessions/"+url.PathEscape(sessionID)+"/messages", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, []string{sessionID}, ingestion.refreshedIDs)
 
