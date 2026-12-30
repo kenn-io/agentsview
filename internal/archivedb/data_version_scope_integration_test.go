@@ -2947,15 +2947,14 @@ func TestSkillScopedUpgradeRereadsOnlyMatchingSources(t *testing.T) {
 func TestTranscriptScopedUpgrade(t *testing.T) {
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
-	restore := coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 2: {parser.AgentCodex}, version - 1: {}, version: {}})
-	t.Cleanup(restore)
-	root := t.TempDir()
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(293))
+	root := filepath.Join(t.TempDir(), "project#2")
 	var ids []string
 	for i := range 5 {
 		id := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i+1)
 		message := "ordinary message"
 		if i < 2 {
-			message = "marker's message"
+			message = "CommandExecution"
 		}
 		path := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl")
 		dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
@@ -2969,14 +2968,11 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Equal(t, 5, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
-	restore()
-	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 2: {parser.AgentCodex}, version - 1: {}, version: {parser.AgentCodex}}))
-	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{version: db.TranscriptContains("marker's")}))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE messages SET content = 'obsolete' WHERE session_id IN (?, ?)", ids[0], ids[1]); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-2, version-2))
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=291; PRAGMA user_version=291")
 		return err
 	}))
 	path := database.Path()
@@ -2984,11 +2980,12 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 	database, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.Equal(t, 291, database.GetSessionDataVersion(ctx, ids[2]))
 	engine = sync.NewEngine(ctx, database, cfg)
 	require.NoError(t, engine.SyncPathsContext(ctx, []string{database.GetSessionFilePath(ctx, ids[2])}))
 	engine.Close()
 	require.Equal(t, version, database.GetSessionDataVersion(ctx, ids[2]))
-	require.Equal(t, version-2, database.GetSessionDataVersion(ctx, ids[3]))
+	require.Equal(t, 291, database.GetSessionDataVersion(ctx, ids[3]))
 	require.NoError(t, database.Close())
 	database, err = archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)

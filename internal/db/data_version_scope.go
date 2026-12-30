@@ -206,6 +206,7 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	290: {}, // Reserved for the retry marker. No parser shipped at 290.
 	291: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	292: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	293: {}, // Reserve 292 for retries so upgrades from 291 can check Codex transcripts selectively.
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -660,7 +661,7 @@ func affectedSessions(current, target int, usageOnly, atOpen bool) (string, []an
 		clause := "agent IN " + ph
 		if condition, ok := DataVersionSessionScopes[version]; ok {
 			if atOpen {
-				condition = "CASE WHEN instr(file_path, '#') > 0 THEN (" + condition + ") ELSE 1 END"
+				condition = "CASE WHEN instr(file_path, '#') > 0 AND agentsview_virtual_member(file_path) THEN (" + condition + ") ELSE 1 END"
 			}
 			clause += " AND COALESCE((" + condition + "), 0)"
 		}
