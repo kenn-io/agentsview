@@ -734,7 +734,8 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key=?", substringBuildCursorKey).Scan(&after); err != nil {
 		return false, err
 	}
-	last, err := substringBatchEndTx(ctx, tx, after)
+	last, err := substringBatchEndTx(ctx, tx, after, `SELECT id, octet_length(COALESCE(dialogue_text, content)) + octet_length(thinking_text)
+		FROM messages WHERE id > ? ORDER BY id LIMIT ?`)
 	if err != nil {
 		return false, err
 	}
@@ -768,10 +769,8 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 // substringBatchEndTx returns the last message ID of the batch after the given
 // ID, or that ID when no message is left. The limits match the tool index, and
 // a larger message gets a batch of its own.
-func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64) (int64, error) {
-	// octet_length reads the record header without loading overflow pages.
-	rows, err := tx.QueryContext(ctx, `SELECT id, octet_length(COALESCE(dialogue_text, content)) + octet_length(thinking_text)
-		FROM messages WHERE id > ? ORDER BY id LIMIT ?`, after, ToolSubstringBatchRows)
+func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64, query string) (int64, error) {
+	rows, err := tx.QueryContext(ctx, query, after, ToolSubstringBatchRows)
 	if err != nil {
 		return 0, err
 	}

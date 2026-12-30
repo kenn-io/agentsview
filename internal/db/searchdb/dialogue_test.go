@@ -358,3 +358,94 @@ func TestPromptImageFTSUpgrade(t *testing.T) {
 	require.Len(t, page.Results, 1)
 	assert.NotContains(t, page.Results[0].Snippet, "asset://")
 }
+
+func TestMessageFTSBuildSurvivesChangesBetweenBatches(t *testing.T) {
+	t.Cleanup(db.SetToolSubstringBatchRowsForTest(6))
+	for _, mode := range []string{"one run", "restart", "older corpus"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "archive.db")
+			d := New(coretest.OpenAt(t, path))
+			coretest.SeedSearchSession(t, d.DB, "s", "project", nil)
+			require.NoError(t, d.DropFTS(ctx))
+			exec := func(query string, args ...any) {
+				_, err := d.Writer().Exec(ctx, query, args...)
+				require.NoError(t, err)
+			}
+			const message = `INSERT INTO messages(id,session_id,ordinal,role,content,content_length) VALUES(?1,'s',?1,'user','messageword',11)`
+			const image = `INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text) VALUES(?1,?1,'p','','','','imageword')`
+			for i := 1; i <= 18; i++ {
+				exec(message, i)
+				if i <= 12 {
+					exec(image, -i)
+				}
+			}
+			d.MessageFTSRepairPending.Store(true)
+			run, cancel := context.WithCancel(ctx)
+			defer cancel()
+			var saved, changed, retired bool
+			d.SetRepairBatchHookForTest(func() {
+				if !d.MessageFTSRepairPending.Load() {
+					return
+				}
+				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='messages_fts_retired_data')").Scan(&retired))
+				require.False(t, retired)
+				require.False(t, d.HasFTS(ctx))
+				if !saved {
+					coretest.SeedSearchSession(t, d.DB, "new", "project", nil)
+					coretest.InsertMessages(t, d.DB, db.Message{SessionID: "new", Role: "user", Content: "newconversation"})
+					saved = true
+					exec("UPDATE image_text_cache SET text='editedimage' WHERE id IN (-10,-4)")
+					exec("DELETE FROM image_text_cache WHERE id IN (-11,-3)")
+					exec(image, -11)
+					exec(image, -3)
+				}
+				var cursor int64
+				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key='message_fts_build_"+db.SearchCorpusVersion+"'").Scan(&cursor))
+				if !changed && cursor > 0 {
+					changed = true
+					exec("UPDATE messages SET content='editedmessage' WHERE id IN (2,15)")
+					exec("DELETE FROM messages WHERE id IN (3,16)")
+					exec(message, 3)
+					exec(message, 16)
+					if mode != "one run" {
+						cancel()
+					}
+				}
+			})
+			err := d.RepairMessageFTS(run)
+			if mode == "one run" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, context.Canceled)
+				if mode == "older corpus" {
+					exec("UPDATE stats SET key='message_fts_build_0' WHERE key GLOB 'message_fts_build_*'")
+				}
+				require.NoError(t, d.Close())
+				d = New(coretest.OpenDaemonArchive(t, path))
+				d.SetRepairBatchHookForTest(func() {
+					if !retired {
+						require.NoError(t, d.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='messages_fts_retired_data')").Scan(&retired))
+						if retired {
+							coretest.SeedSearchSession(t, d.DB, "duringcleanup", "project", nil)
+							coretest.InsertMessages(t, d.DB, db.Message{SessionID: "duringcleanup", Role: "user", Content: "cleanupword"})
+						}
+					}
+				})
+				require.NoError(t, d.RepairMessageFTS(ctx))
+				require.Equal(t, mode == "older corpus", retired)
+			}
+			require.True(t, saved)
+			require.True(t, changed)
+			exec("INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)")
+			for word, count := range map[string]int{"editedimage": 2, "editedmessage": 2, "newconversation": 1} {
+				var n int
+				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?", word).Scan(&n))
+				require.Equal(t, count, n, word)
+			}
+			for object := range coretest.ArchiveSchema(t, d.DB) {
+				require.NotContains(t, object, "fts_build")
+			}
+		})
+	}
+}
