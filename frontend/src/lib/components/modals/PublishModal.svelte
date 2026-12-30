@@ -23,6 +23,12 @@
   let tokenInput: string = $state("");
   let errorMessage: string = $state("");
   let result: PublishResponse | null = $state(null);
+  // The server answers within its 30s write timeout. A request still open
+  // after this long is stuck, so the dialog can be closed again; a late answer
+  // still shows if it is left open.
+  const STUCK_AFTER_MS = 35_000;
+  // While a request can still answer, closing would hide its link or error.
+  let locked = $state(false);
   let closed = false;
   let confirmed = false;
   const configRead = new LatestRead();
@@ -40,6 +46,21 @@
   function closeModal() {
     closed = true;
     ui.activeModal = null;
+  }
+
+  function handleClose() {
+    if (!locked) closeModal();
+  }
+
+  async function lockWhile<T>(request: Promise<T>): Promise<T> {
+    locked = true;
+    const stuck = setTimeout(() => (locked = false), STUCK_AFTER_MS);
+    try {
+      return await request;
+    } finally {
+      clearTimeout(stuck);
+      locked = false;
+    }
   }
 
   async function init() {
@@ -66,7 +87,7 @@
 
     view = "progress";
     try {
-      await ConfigService.postApiV1ConfigGithub({ token });
+      await lockWhile(ConfigService.postApiV1ConfigGithub({ token }));
       if (isClosed()) return;
       await startPublish();
     } catch (err) {
@@ -103,9 +124,11 @@
     if (target.kind === "insight") {
       view = "progress";
       try {
-        result = await InsightsService.postApiV1InsightsByIdPublish(
-          { id: target.id },
-          { secret: publishSecret },
+        result = await lockWhile(
+          InsightsService.postApiV1InsightsByIdPublish(
+            { id: target.id },
+            { secret: publishSecret },
+          ),
         );
         if (isClosed()) return;
         view = "success";
@@ -120,9 +143,11 @@
 
     view = "progress";
     try {
-      result = await SessionsService.postApiV1SessionsByIdPublish(
-        { id: target.id },
-        { secret: publishSecret },
+      result = await lockWhile(
+        SessionsService.postApiV1SessionsByIdPublish(
+          { id: target.id },
+          { secret: publishSecret },
+        ),
       );
       if (isClosed()) return;
       view = "success";
@@ -205,7 +230,9 @@
   title={publishSecret ? m.publish_title_secret() : m.publish_title_public()}
   closeLabel={m.publish_close()}
   width="440px"
-  onclose={closeModal}
+  closable={locked ? false : undefined}
+  closeOnOverlayClick={!locked}
+  onclose={handleClose}
   footer={view === "progress" ? undefined : actions}
 >
   {#if view === "setup"}
