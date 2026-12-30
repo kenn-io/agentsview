@@ -2982,7 +2982,7 @@ const ToolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_
 
 const toolCallFilesCursorKey = "tool_call_files_cursor"
 
-var toolCallFilesBatchSize = 5000
+var toolCallFilesBatchSize = 500
 
 func nextToolCallBatch(ctx context.Context, w *WriteHandle, cursor int64) (maxID int64, done bool, err error) {
 	var count int
