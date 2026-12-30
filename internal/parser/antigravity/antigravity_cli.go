@@ -1022,7 +1022,16 @@ var antigravityT3RequestRegex = regexp.MustCompile(
 		antigravityT3Request + `\s*` + antigravityT3Instructions + `)\s*(?:<|$)`,
 )
 
+// antigravityT3ContextRegex matches the app context that T3 Code sends before a
+// request, one element per entry.
+var antigravityT3ContextRegex = regexp.MustCompile(`(?s)^(?:\s*<external_[^>]*>.*?</external_[^>]+>\s*)+`)
+
+func withoutAntigravityT3Context(text string) string {
+	return antigravityT3ContextRegex.ReplaceAllString(text, "")
+}
+
 func antigravityFirstMessage(content string) string {
+	content = cmp.Or(withoutAntigravityT3Context(content), content)
 	if match := antigravityT3RequestRegex.FindStringSubmatch(content); match != nil {
 		content = strings.ReplaceAll(cmp.Or(match[1], match[2]), "\r\n", "\n")
 		if line, rest, _ := strings.Cut(content, "\n"); strings.HasPrefix(line, "[T3 Code: ") && parser.IsHarnessMessage(line) {
@@ -1035,7 +1044,7 @@ func antigravityFirstMessage(content string) string {
 // antigravityNameFromMessage names a session from m, and keeps a request a
 // person sent through T3 Code out of built-in automation patterns.
 func antigravityNameFromMessage(m *parser.ParsedMessage) string {
-	if antigravityT3RequestRegex.MatchString(m.Content) {
+	if antigravityT3RequestRegex.MatchString(withoutAntigravityT3Context(m.Content)) {
 		m.SourceSubtype = parser.SourceSubtypeAcceptedPlan
 	}
 	return antigravityFirstMessage(m.Content)

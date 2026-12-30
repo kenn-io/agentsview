@@ -4656,6 +4656,9 @@ func TestAntigravityFirstMessage(t *testing.T) {
 		{"sender note only", prefix + note + "\r\n  </user_request>", note},
 		{"instructions then request and prose", complete + " Explain this", complete + " Explain this"},
 		{"request then instructions and prose", pasted, pasted},
+		{"app context before wrapped request", agTestT3Context + "<external_ide>file</external_ide>" + complete, "Request"},
+		{"app context before plain request", agTestT3Context + "Request", "Request"},
+		{"app context alone", agTestT3Context, agTestT3Context},
 		{"incomplete", prefix + "Request", prefix + "Request"},
 		{"blank", prefix + "  </user_request>", prefix + "  </user_request>"},
 	} {
