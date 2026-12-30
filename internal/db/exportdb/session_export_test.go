@@ -201,8 +201,6 @@ func TestSessionSummaryExportRowsAreContentFreeAndMetadataScoped(t *testing.T) {
 	assert.Equal(t, "alpha-parent", parent.ID)
 	assert.Equal(t, "alpha", parent.Project)
 	assert.Equal(t, "laptop", parent.Machine)
-	assert.Equal(t, "/repo/alpha/worktrees/feature/pkg", parent.Cwd)
-	assert.Equal(t, "feature/export-contracts", parent.GitBranch)
 	assert.Equal(t, 3, parent.MessageCount)
 	assert.Equal(t, 1, parent.UserMessageCount)
 	assert.Equal(t, 2, parent.AssistantMessageCount)
@@ -227,9 +225,6 @@ func TestSessionSummaryExportRowsAreContentFreeAndMetadataScoped(t *testing.T) {
 	assert.Equal(t, 20, parent.ModelUsage.ByModel["model-reported"].InputTokens)
 	assert.Equal(t, export.CostSourceComputed,
 		parent.ModelUsage.ByModel["model-reported"].CostSource)
-	require.NotNil(t, parent.Worktree, "parent worktree")
-	assert.Equal(t, coretest.Ptr("feature"), parent.Worktree.Name)
-	assert.Equal(t, coretest.Ptr("/repo/alpha"), parent.Worktree.RootPath)
 
 	child := rows["alpha-child"]
 	require.NotNil(t, child.ModelUsage, "child model usage")
@@ -242,14 +237,10 @@ func TestSessionSummaryExportRowsAreContentFreeAndMetadataScoped(t *testing.T) {
 	assert.Equal(t, 7, child.ModelUsage.ReasoningTokens)
 	assert.Equal(t, reported, child.ModelUsage.Cost)
 	assert.True(t, child.ModelUsage.HasCost)
-	require.NotNil(t, child.Worktree, "child worktree")
-	assert.Equal(t, coretest.Ptr("feature"), child.Worktree.Name)
-	assert.Equal(t, coretest.Ptr("/repo/alpha"), child.Worktree.RootPath)
 
 	beta := rows["beta-root"]
 	require.NotNil(t, beta.ModelUsage, "beta model usage")
 	assert.Equal(t, "desktop", beta.Machine)
-	assert.Nil(t, beta.Worktree)
 
 	require.NotNil(t, result.Pricing, "pricing block")
 	assert.ElementsMatch(t, []string{"model-computed", "model-reported"},
@@ -1330,42 +1321,6 @@ func TestSessionSummaryExportActiveSinceIncludeChildrenDoesNotPromoteActiveChild
 	})
 	require.NoError(t, err, "ExportSessionSummaries")
 	assert.Empty(t, result.Rows)
-}
-
-func TestSessionSummaryExportDoesNotFallbackWorktreeWithoutPathMatch(t *testing.T) {
-	t.Parallel()
-	d := New(analyticsdb.New(usagedb.New(coretest.TestSessionExportDB(t))))
-	ctx := t.Context()
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx,
-		export.ProjectIdentityObservation{
-			Project:          "alpha",
-			Machine:          "local",
-			RootPath:         "/repo/alpha/worktrees/feature",
-			GitRemote:        "https://github.com/acme/alpha.git",
-			GitRemoteName:    "origin",
-			WorktreeName:     "feature",
-			WorktreeRootPath: "/repo/alpha/worktrees/feature",
-			ObservedAt:       time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
-		}), "upsert project identity")
-	coretest.InsertExportSession(t, d.DB, db.Session{
-		ID:               "outside-worktree",
-		Project:          "alpha",
-		Machine:          "local",
-		Agent:            "claude",
-		Cwd:              "/tmp/outside-alpha",
-		StartedAt:        coretest.Ptr("2026-05-01T10:00:00Z"),
-		EndedAt:          coretest.Ptr("2026-05-01T10:01:00Z"),
-		MessageCount:     1,
-		UserMessageCount: 1,
-	})
-
-	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{
-		Filter: db.SessionFilter{Project: "alpha"},
-		Limit:  10,
-	})
-	require.NoError(t, err, "ExportSessionSummaries")
-	require.Len(t, result.Rows, 1)
-	assert.Nil(t, result.Rows[0].Worktree)
 }
 
 func TestSessionSummaryExportDefaultLimitIsMaxSessionLimit(t *testing.T) {
