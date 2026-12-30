@@ -2949,11 +2949,11 @@ func TestTranscriptScopedUpgrade(t *testing.T) {
 	condition := db.DataVersionSessionScopes[292]
 	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version - 1: {}, version: db.DataVersionScopes[292]}))
 	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{version: condition}))
-	t.Run("check during sync", func(t *testing.T) { testTranscriptScopedUpgrade(t, version-2, version-2) })
-	t.Run("check at open", func(t *testing.T) { testTranscriptScopedUpgrade(t, version-1, version) })
+	t.Run("check during sync", func(t *testing.T) { testTranscriptScopedUpgrade(t, version-2, 2) })
+	t.Run("retry version", func(t *testing.T) { testTranscriptScopedUpgrade(t, version-1, 4) })
 }
 
-func testTranscriptScopedUpgrade(t *testing.T, from, wantAtOpen int) {
+func testTranscriptScopedUpgrade(t *testing.T, from, wantSynced int) {
 	ctx := t.Context()
 	version := db.CurrentDataVersion()
 	root := filepath.Join(t.TempDir(), "project#2")
@@ -2992,12 +2992,12 @@ func testTranscriptScopedUpgrade(t *testing.T, from, wantAtOpen int) {
 	database, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	assert.Equal(t, wantAtOpen, database.GetSessionDataVersion(ctx, ids[2]))
+	assert.Equal(t, from, database.GetSessionDataVersion(ctx, ids[2]))
 	engine = sync.NewEngine(ctx, database, cfg)
 	require.NoError(t, engine.SyncPathsContext(ctx, []string{database.GetSessionFilePath(ctx, ids[2])}))
 	engine.Close()
 	require.Equal(t, version, database.GetSessionDataVersion(ctx, ids[2]))
-	require.Equal(t, wantAtOpen, database.GetSessionDataVersion(ctx, ids[3]))
+	require.Equal(t, from, database.GetSessionDataVersion(ctx, ids[3]))
 	require.NoError(t, database.Close())
 	database, err = archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
@@ -3006,8 +3006,8 @@ func testTranscriptScopedUpgrade(t *testing.T, from, wantAtOpen int) {
 	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	assert.Equal(t, 2, stats.Synced)
-	assert.Equal(t, 3, stats.Skipped)
+	assert.Equal(t, wantSynced, stats.Synced)
+	assert.Equal(t, len(ids)-wantSynced, stats.Skipped)
 	fresh := dbtest.OpenTestDB(t)
 	freshEngine := sync.NewEngine(ctx, fresh, cfg)
 	require.Equal(t, 5, freshEngine.SyncAll(ctx, nil).Synced)

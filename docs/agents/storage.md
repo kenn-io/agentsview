@@ -126,7 +126,7 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `DataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change. Reserve an empty data version before each
-  new transcript check so it runs during sync.
+  new transcript check so sync can distinguish unchecked sessions from retries.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
@@ -145,9 +145,10 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   `TestValidateDataVersionScopes` enforces these limits.
 
 A writable open stamps sessions from unaffected agents and checks members of
-shared databases. When the archive is at least two versions behind, sync checks
-each transcript as it reaches the file and stamps unaffected sessions without
-reparsing them.
+shared databases. Sync checks individual transcripts as it reaches them and
+stamps unaffected sessions without reparsing them. If the archive is only one
+version behind, its version also marks failed writes for retry. Sync reparses
+all transcripts from the affected providers in the background in that case.
 
 Keep `scoped_upgrade_from` in `stats` after a full sync and across restarts.
 When a disabled provider returns, sync can still check its sessions without

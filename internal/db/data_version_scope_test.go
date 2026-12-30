@@ -522,9 +522,10 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 }
 
 func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(212))
 	d := coretest.Open(t)
 	ctx := t.Context()
+	path := "/conversations.db"
 
 	rows := []struct {
 		id           string
@@ -534,24 +535,25 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 	}{
 		{"antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
 		{"remote-a~antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
-		{"antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
-		{"remote-a~antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
-		{"antigravity-cli:conv-1", parser.AgentAntigravityCLI, 0, 212},
-		{"codex:unrelated", parser.AgentCodex, 1, 212},
+		{"antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, db.DataVersion},
+		{"remote-a~antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, db.DataVersion},
+		{"antigravity-cli:conv-1", parser.AgentAntigravityCLI, 0, db.DataVersion},
+		{"codex:unrelated", parser.AgentCodex, 1, db.DataVersion},
 	}
 	for _, row := range rows {
 		coretest.InsertSession(t, d, row.id, "example", func(s *db.Session) {
 			s.Agent = string(row.agent)
+			s.FilePath = &path
 			s.MessageCount = row.messageCount
 		})
 		require.NoError(t, d.SetSessionDataVersion(ctx, row.id, 211))
 	}
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := db.WriteUserVersion(ctx, tx, 211); err != nil {
-			return err
-		}
-		return db.AdvanceDataVersionForArchive(ctx, tx, 212, false)
+		return db.WriteUserVersion(ctx, tx, 211)
 	}))
+	require.NoError(t, d.SetDataVersion(ctx))
+	_, err := d.SettleUnaffectedSource(ctx, parser.AgentAntigravityCLI, path)
+	require.NoError(t, err)
 	for _, row := range rows {
 		assert.Equal(t, row.wantVersion, d.GetSessionDataVersion(ctx, row.id), row.id)
 	}

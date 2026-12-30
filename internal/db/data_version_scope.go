@@ -582,17 +582,13 @@ func AdvanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 				return fmt.Errorf("recording pending scoped upgrade: %w", err)
 			}
 		}
-		// One version back, unchecked rows would be indistinguishable from retries.
-		deferChecks := conditioned && current < target-1
-		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly, deferChecks); err != nil {
+		if err := promoteUnaffectedSessions(ctx, tx, current, target, usageOnly); err != nil {
 			return err
 		}
-		if deferChecks {
+		if conditioned {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO stats(key, value) VALUES (?, ?)", scopedUpgradeFromKey, current); err != nil {
 				return err
 			}
-		}
-		if conditioned {
 			if err := invalidateStaleSkippedFiles(ctx, tx, target); err != nil {
 				return err
 			}
@@ -666,8 +662,8 @@ func affectedSessions(current, target int, usageOnly, deferChecks bool) (string,
 	return strings.Join(affected, " OR "), args
 }
 
-func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int, usageOnly, deferChecks bool) error {
-	affected, args := affectedSessions(current, target, usageOnly, deferChecks)
+func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target int, usageOnly bool) error {
+	affected, args := affectedSessions(current, target, usageOnly, true)
 	query := `UPDATE sessions SET data_version = ? WHERE data_version >= ? AND data_version < ? AND NOT (` + affected + ")"
 	if _, err := tx.ExecContext(ctx, query, append([]any{target, current, target}, args...)...); err != nil {
 		return fmt.Errorf("advancing unaffected parser versions: %w", err)
@@ -681,7 +677,7 @@ const uncheckedVersionBounds = "data_version >= ? AND data_version < ?"
 // Rows below the original version and at DataVersion-1 are retries, not candidates.
 func (db *DB) SettleUnaffectedSource(ctx context.Context, provider parser.AgentType, path string) (bool, error) {
 	from := int(db.scopedUpgradeFrom.Load())
-	if from == 0 {
+	if from == 0 || from >= DataVersion-1 {
 		return false, nil
 	}
 	usageOnly := db.UsageOnlyStorage()
