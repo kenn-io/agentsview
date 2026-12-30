@@ -34,6 +34,18 @@ func TestMaintenanceStepsThatHoldTheWriter(t *testing.T) {
 	assert.Contains(t, output.String(), "RunDeferredMaintenance")
 }
 
+func TestOpenWriterStep(t *testing.T) {
+	after := db.WriterHoldLogAfterForTest
+	previous := *after
+	t.Cleanup(func() { *after = previous })
+	output := coretest.CaptureLog(t)
+	*after = 0
+	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	assert.Regexp(t, `archive writer held for .*: step=.+ callers=db\.\(\*DB\)\.init:`, output.String())
+}
+
 func TestWriterHoldDiagnostics(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		output := coretest.CaptureLog(t)

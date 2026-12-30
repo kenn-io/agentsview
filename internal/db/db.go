@@ -995,6 +995,15 @@ type OpenProgress struct {
 // Callbacks run synchronously and must not write to the archive.
 type OpenProgressFunc func(OpenProgress)
 
+func (db *DB) writerProgress(progress OpenProgressFunc) OpenProgressFunc {
+	return func(p OpenProgress) {
+		db.Mu.setStep(p.Detail)
+		if progress != nil {
+			progress(p)
+		}
+	}
+}
+
 func (progress OpenProgressFunc) report(detail string) {
 	if progress != nil {
 		progress(OpenProgress{Detail: detail})
@@ -1251,7 +1260,7 @@ func open(
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
-	if err := d.MigrateColumns(ctx, progress, options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
+	if err := d.MigrateColumns(ctx, d.writerProgress(progress), options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
 		return closeOnError(fmt.Errorf("migrating columns: %w", err))
 	}
 	progress.report("Finalizing database setup")
@@ -5488,7 +5497,7 @@ func openAndInitDSN(
 			return nil, err
 		}
 		db.Mu.Lock()
-		err = RepairLegacySchemaBeforeInit(ctx, db.Writer(), progress)
+		err = RepairLegacySchemaBeforeInit(ctx, db.Writer(), db.writerProgress(progress))
 		db.Mu.Unlock()
 		if err != nil {
 			_ = db.CloseContext(ctx)
@@ -5512,7 +5521,7 @@ func openAndInitDSN(
 		)
 	}
 
-	if err := db.init(ctx, progress, options.deferMessageFTSRepair); err != nil {
+	if err := db.init(ctx, db.writerProgress(progress), options.deferMessageFTSRepair); err != nil {
 		_ = db.CloseContext(ctx)
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}

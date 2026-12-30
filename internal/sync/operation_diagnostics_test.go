@@ -271,6 +271,19 @@ func TestStartupBackfillLockOwner(t *testing.T) {
 	assert.Contains(t, logs.Take(), "active_kind=project_identity_backfill")
 }
 
+func TestStartupBackfillLogsWithoutWaiter(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.operationDiagnostics.reportAfter = reportEveryOperation
+	engine.ReleaseStartupMaintenance()
+	require.NoError(t, engine.RunStartupProjectIdentityBackfill(t.Context()))
+	records := operationLogRecords(t, logs.Take())
+	require.Len(t, records, 1)
+	assert.Equal(t, "project_identity_backfill", records[0]["kind"])
+	assert.Equal(t, "finished", records[0]["state"])
+}
+
 func TestWriteTurnLogsSuccessfulRemoteImport(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := testutil.CaptureLog(t)

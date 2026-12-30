@@ -3401,10 +3401,10 @@ func (e *Engine) RunStartupMaintenance(
 
 // RunStartupProjectIdentityBackfill identifies the startup job to waiting saves.
 func (e *Engine) RunStartupProjectIdentityBackfill(ctx context.Context) error {
-	return e.RunStartupMaintenance(ctx, func() error {
-		owner := *e.syncMu.owner.Load()
-		owner.kind = "project_identity_backfill"
-		e.syncMu.owner.Store(&owner)
+	if err := e.awaitStartupMaintenance(ctx); err != nil {
+		return err
+	}
+	return e.runExclusiveCtx(ctx, "project_identity_backfill", func() error {
 		return e.BackfillProjectIdentitySnapshots(ctx)
 	})
 }
