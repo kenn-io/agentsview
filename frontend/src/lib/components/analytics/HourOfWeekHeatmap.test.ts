@@ -227,27 +227,21 @@ describe("HourOfWeekHeatmap", () => {
     await drag([7, 7.6], [7, 7.6]);
     expect(selected()).toEqual([24 + 9]);
 
-    // A drag off a label reaches the hour beside it: left past the edge, or
-    // out and back.
-    analytics.selectedWeekHours = new Set();
-    await drag([7, 0], [7, -2]);
-    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24, d * 24 + 1]));
-    analytics.selectedWeekHours = new Set();
-    await drag([-1, 0], [-1, 1], {
-      via: [
-        [-1, 4],
-        [-1, 0],
-      ],
-    });
-    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24, d * 24 + 1]));
-    analytics.selectedWeekHours = new Set();
-    await drag([-1, 10], [-1, 11], {
-      via: [
-        [-1, 7],
-        [-1, 10],
-      ],
-    });
-    expect(selected()).toEqual([0, 1, 2, 3, 4, 5, 6].flatMap((d) => [d * 24 + 10, d * 24 + 11]));
+    // Once a drag leaves its label, it can end on the hour beside it, whichever
+    // way it left and whatever it crossed on the way back.
+    for (const [row, from, via, to, hours] of [
+      [7, 0, [], -2, [0, 1]],
+      [-1, 0, [4, 0], 1, [0, 1]],
+      [-1, 0, [-2], 1, [0, 1]],
+      [-1, 10, [7, 10], 11, [10, 11]],
+      [7, 23, [25], 22, [22, 23]],
+    ] as const) {
+      analytics.selectedWeekHours = new Set();
+      await drag([row, from], [row, to], { via: via.map((hour) => [row, hour]) });
+      expect(selected(), `${from} via ${via} to ${to}`).toEqual(
+        [0, 1, 2, 3, 4, 5, 6].flatMap((d) => hours.map((h) => d * 24 + h)),
+      );
+    }
 
     // Small movements on the outermost labels still pick one hour.
     for (const [row, from, to, hour] of [

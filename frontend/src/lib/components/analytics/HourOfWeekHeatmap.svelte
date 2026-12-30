@@ -36,8 +36,9 @@
     to: GridPoint;
     add: boolean;
     pointerId: number | null;
-    /** An hour-label drag has moved off the label it started on. */
-    leftLabel?: boolean;
+    /** Columns in which an hour-label press still means that label. Null once
+     * the drag has left them. */
+    label: { from: number; to: number } | null;
   } | null>(null);
 
   const draftBlock = $derived.by(() => {
@@ -151,52 +152,49 @@
   }
 
   function selectCell(point: GridPoint, add: boolean) {
-    draft = { zone: "cell", from: point, to: point, add, pointerId: null };
+    draft = { zone: "cell", from: point, to: point, add, pointerId: null, label: null };
     commitDraft();
   }
 
-  // Even hours are labeled above the grid and odd hours below it, so every
-  // label gets a pair of columns.
-  function labelHour(column: number, below: boolean): number {
-    const pair = Math.min(11, Math.max(0, Math.floor(column / 2)));
-    return pair * 2 + (below ? 1 : 0);
-  }
-
-  function locate(event: PointerEvent): { zone: Zone | null; point: GridPoint } {
+  /** The zone and nearest cell under the pointer. `column` is its exact
+   * horizontal position in hours, which may lie outside the grid. */
+  function locate(event: PointerEvent): { zone: Zone | null; point: GridPoint; column: number } {
     const rect = chartEl!.getBoundingClientRect();
     // The app's zoom setting scales the rendered size but not chart units.
     const scale = rect.width > 0 ? rect.width / chartWidth : 1;
-    const x = (event.clientX - rect.left) / scale - ROW_LABEL_WIDTH;
-    const y = (event.clientY - rect.top) / scale - COL_LABEL_HEIGHT;
+    const column = ((event.clientX - rect.left) / scale - ROW_LABEL_WIDTH) / cellStep;
+    const row = ((event.clientY - rect.top) / scale - COL_LABEL_HEIGHT) / ROW_STEP;
     const clamp = (value: number, max: number) => Math.min(max, Math.max(0, Math.floor(value)));
-    const inRows = y >= 0 && y < 7 * ROW_STEP;
-    const zone = x >= 0 ? (inRows ? "cell" : "hour") : inRows ? "day" : null;
-    const point = { row: clamp(y / ROW_STEP, 6), hour: clamp(x / cellStep, 23) };
-    if (draft?.zone === "hour") {
-      // Until the drag leaves the pressed label, with half a column to spare
-      // for an unsteady finger, it still means that label.
-      const pressed = draft.from.hour;
-      const column = x / cellStep - Math.floor(pressed / 2) * 2;
-      if (!draft.leftLabel && column >= -0.5 && column < 2.5) point.hour = pressed;
-    } else if (zone === "hour" && !draft) {
-      point.hour = labelHour(x / cellStep, y >= 0);
-    }
-    return { zone, point };
+    const inRows = row >= 0 && row < 7;
+    return {
+      zone: column >= 0 ? (inRows ? "cell" : "hour") : inRows ? "day" : null,
+      point: { row: clamp(row, 6), hour: clamp(column, 23) },
+      column,
+    };
   }
 
   function handlePointerDown(event: PointerEvent) {
     if (event.button !== 0 || !event.isPrimary) return;
-    const { zone, point } = locate(event);
+    const { zone, point, column } = locate(event);
     if (!zone) return;
     event.preventDefault();
     chartEl!.setPointerCapture?.(event.pointerId);
     tooltip = null;
+    // Even hours are labeled above the grid and odd hours below it, so every
+    // label gets a pair of columns.
+    const pair = Math.floor(point.hour / 2) * 2;
+    if (zone === "hour") point.hour = point.row === 0 ? pair : pair + 1;
     draft = {
       zone,
       from: point,
       to: point,
       add: event.metaKey || event.ctrlKey,
       pointerId: event.pointerId,
+      // Half a column to spare on each side, for an unsteady finger.
+      label:
+        zone === "hour"
+          ? { from: Math.min(pair, column) - 0.5, to: Math.max(pair + 2, column) + 0.5 }
+          : null,
     };
     if (zone === "cell") focusCell(point.row, point.hour);
     showDraftTooltip();
@@ -204,10 +202,11 @@
 
   function handlePointerMove(event: PointerEvent) {
     if (!draft || draft.pointerId !== event.pointerId) return;
-    const { point } = locate(event);
-    if (point.row === draft.to.row && point.hour === draft.to.hour) return;
-    const leftLabel = draft.leftLabel || point.hour !== draft.from.hour;
-    draft = { ...draft, to: point, leftLabel };
+    const { point, column } = locate(event);
+    if (draft.label && column >= draft.label.from && column < draft.label.to) return;
+    if (!draft.label && point.row === draft.to.row && point.hour === draft.to.hour) return;
+    // Once off its label, a drag follows single columns, even back over it.
+    draft = { ...draft, to: point, label: null };
     showDraftTooltip();
   }
 
@@ -284,6 +283,7 @@
         to,
         add: event.metaKey || event.ctrlKey,
         pointerId: null,
+        label: null,
       };
     }
     focusCell(to.row, to.hour);
