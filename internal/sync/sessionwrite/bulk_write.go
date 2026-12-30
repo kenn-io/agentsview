@@ -105,7 +105,7 @@ func (w *Writer) writeStagedFullParse(
 				}
 				verdicts = finalVerdicts
 			}
-			update, findings, err := w.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts, imagePolicy)
+			update, findings, err := w.computeFullSignalsAndSecretsForStorage(ctx, s, msgs, verdicts, imagePolicy)
 			if err != nil {
 				return db.SessionSignalUpdate{}, nil, err
 			}

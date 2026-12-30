@@ -245,7 +245,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	if derive && pw.Staged == nil && !w.DisableSignalRecompute {
 		prepared.Signals, prepared.Findings = w.computeSignalsAndSecretsForStorage(
-			prepared.Session, prepared.Messages, imagePolicy,
+			ctx, prepared.Session, prepared.Messages, imagePolicy,
 		)
 	}
 	if recordAnomalies {

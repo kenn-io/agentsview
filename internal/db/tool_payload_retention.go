@@ -9,16 +9,13 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// Before the tool-output marker, RooCode and Kilo Legacy flagged output
-// as system content. gptme recorded it as an assistant row without a model.
-// Do not apply the transcript-only fallback for indistinguishable prompts
-// and replies to a full archive.
+// Before the tool-output marker, RooCode and Kilo Legacy flagged both
+// unpaired output and compaction summaries as system content.
 var storedToolOutput = `(m.role = 'tool' OR m.source_subtype = '` + parser.SourceSubtypeToolResult + `'
- OR ((m.is_system = 1 OR (m.role = 'assistant' AND m.model = '')) AND EXISTS (
+ OR (m.is_system = 1 AND m.is_compact_boundary = 0 AND EXISTS (
     SELECT 1 FROM sessions s WHERE s.id = m.session_id
     AND s.data_version < ` + strconv.Itoa(ToolOutputMarkerDataVersion) + `
-    AND ((m.is_system = 1 AND s.agent IN ('` + string(parser.AgentRooCode) + `','` + string(parser.AgentKiloLegacy) + `'))
-     OR (m.role = 'assistant' AND m.model = '' AND s.agent = '` + string(parser.AgentGptme) + `'))
+    AND s.agent IN ('` + string(parser.AgentRooCode) + `','` + string(parser.AgentKiloLegacy) + `')
  )))`
 
 // Use the same owner for the call, its summary and every result event, even

@@ -832,6 +832,12 @@ func dropCopiedToolContentTx(
 			inUnmarked(`'`+string(parser.AgentCodex)+`', '`+
 				string(parser.AgentTraeX)+`', '`+
 				string(parser.AgentAugureCode)+`'`)},
+		// Older gptme output and ordinary replies can both lack a model.
+		// Only transcript-only copies use this broader fallback.
+		{"unmarked gptme tool output", `
+			UPDATE messages SET content = '', dialogue_text = NULL, dialogue_is_content = 0, content_length = 0
+			WHERE role = 'assistant' AND model = '' AND session_id` +
+			inUnmarked(`'`+string(parser.AgentGptme)+`'`)},
 		// OpenHands stored unpaired observations as user rows that are
 		// indistinguishable from prompts, so every user row loses its text.
 		{"unmarked OpenHands tool output", `
@@ -1127,16 +1133,12 @@ func redactCopiedToolSummaries(content, dialogue string, calls []ToolCall, agent
 	// text blocks separately. A distinct dialogue projection identifies
 	// quoted labels even at the start of a line. The exact replacement
 	// pass still removes quoted commands from both fields.
-	var prose map[string]int
+	var prose []string
 	if agent == parser.AgentClaude || agent == parser.AgentOpenClaude ||
 		agent == parser.AgentCowork || agent == parser.AgentClaudeAI {
-		prose = make(map[string]int)
-		if dialogue != content {
-			for line := range strings.SplitSeq(dialogue, "\n") {
-				if strings.HasPrefix(line, "[") {
-					prose[line]++
-				}
-			}
+		prose = []string{}
+		if dialogue != "" && dialogue != content {
+			prose = strings.Split(dialogue, "\n")
 		}
 	}
 	clean := redactCopiedUnrecoverableToolRenderings(content, calls, agent, prose)
@@ -1152,9 +1154,8 @@ func redactCopiedToolSummaries(content, dialogue string, calls []ToolCall, agent
 // Legacy rows and imported sessions lack exact rendering boundaries.
 // Some providers store event summaries outside the arguments.
 // Keep exact renderings on the normal replacement path; for an unrecognized
-// rendering, retain preceding prose and the tool label, discarding the tail
-// because arguments and subsequent prose cannot be separated reliably.
-func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType, prose map[string]int) string {
+// rendering, retain the label and any subsequent classified dialogue.
+func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, agent parser.AgentType, prose []string) string {
 	type knownRendering struct {
 		full     string
 		complete bool
@@ -1218,28 +1219,32 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 		return cmp.Compare(len(b.full), len(a.full))
 	})
 	for offset := 0; offset < len(content); {
-		index := strings.IndexByte(content[offset:], '[')
-		if index < 0 {
-			break
-		}
-		index += offset
-		tail := content[index:]
+		index := offset
 		if prose != nil {
-			line, next, _ := strings.Cut(tail, "\n")
-			if index > 0 && content[index-1] != '\n' {
-				offset = index + len(line)
-				continue
-			}
-			// A quoted header protects one occurrence, never the real
-			// command or question block sharing that header.
+			// Claude dialogue is an ordered subset of the content lines.
+			// A quoted header only covers a command or question if the
+			// continuation is also part of that dialogue.
+			line, next, _ := strings.Cut(content[index:], "\n")
+			offset += len(line) + 1
 			continuation := strings.HasPrefix(line, "[Bash") && strings.HasPrefix(next, "$ ") ||
 				strings.HasPrefix(line, "[Question:") && strings.HasPrefix(next, "  ")
-			if prose[line] > 0 && !continuation {
-				prose[line]--
-				offset = index + len(line)
+			second, _, _ := strings.Cut(next, "\n")
+			if len(prose) > 0 && line == prose[0] && (!continuation || len(prose) > 1 && second == prose[1]) {
+				prose = prose[1:]
 				continue
 			}
+			if !strings.HasPrefix(line, "[") {
+				continue
+			}
+		} else {
+			i := strings.IndexByte(content[offset:], '[')
+			if i < 0 {
+				break
+			}
+			index += i
+			offset = index + 1
 		}
+		tail := content[index:]
 		matched := false
 		for _, rendering := range known {
 			// A bare header can be a prefix of an unknown rendering.
@@ -1250,7 +1255,7 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 				continue
 			}
 			if rest == "" || rendering.complete && rest[0] == '\n' {
-				offset, matched = index+len(rendering.full), true
+				offset, matched = index+len(rendering.full)+1, true
 				break
 			}
 		}
@@ -1261,10 +1266,13 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall, a
 			if label != "" && (strings.HasPrefix(tail, "["+label+":") ||
 				strings.HasPrefix(tail, "["+label+"]\n$ ") ||
 				strings.HasPrefix(tail, "["+label+"] ")) {
-				return content[:index] + "[" + label + "]"
+				redacted := content[:index] + "[" + label + "]"
+				if len(prose) > 0 {
+					redacted += "\n" + strings.Join(prose, "\n")
+				}
+				return redacted
 			}
 		}
-		offset = index + 1
 	}
 	return content
 }

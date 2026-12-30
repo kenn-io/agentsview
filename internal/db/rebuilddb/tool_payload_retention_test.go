@@ -25,7 +25,6 @@ func TestToolPayloadRetentionLegacyOutput(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	d.ToolPayloadRetentionDays = 30
 	now := time.Now().UTC()
 	cases := []struct {
 		agent, role string
@@ -40,7 +39,7 @@ func TestToolPayloadRetentionLegacyOutput(t *testing.T) {
 			id := tc.agent + strconv.Itoa(version)
 			coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.Agent = tc.agent })
 			require.NoError(t, d.SetSessionDataVersion(ctx, id, version))
-			for i, stamp := range []string{coretest.TsZero, now.Format(time.RFC3339), "", coretest.TsZero} {
+			for i, stamp := range []string{coretest.TsZero, now.Format(time.RFC3339), "", coretest.TsZero, coretest.TsZero} {
 				m := db.Message{
 					SessionID: id, Ordinal: i, Role: tc.role, IsSystem: tc.system, Content: "body",
 					DialogueText: new("body"), ContentLength: 4, Timestamp: stamp,
@@ -48,21 +47,28 @@ func TestToolPayloadRetentionLegacyOutput(t *testing.T) {
 				if i == 3 {
 					m.IsSystem, m.Model = false, "model"
 				}
+				if i == 4 && tc.system {
+					m.Role, m.IsCompactBoundary = "system", true
+				}
+				if i == 0 && !tc.system {
+					m.SourceSubtype = parser.SourceSubtypeToolResult
+				}
 				coretest.InsertMessages(t, d.DB, m)
 			}
 		}
 	}
+	d.ToolPayloadRetentionDays = 30
 	n, err := d.ExpireToolPayloads(ctx, now)
 	require.NoError(t, err)
-	assert.Equal(t, len(cases), n)
+	assert.Equal(t, 4, n) // Two legacy sessions and both marked gptme sessions.
 	for _, tc := range cases {
 		for _, version := range []int{104, 105} {
 			id := tc.agent + strconv.Itoa(version)
 			rows, err := d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
-			require.Len(t, rows, 4)
+			require.Len(t, rows, 5)
 			for i, row := range rows {
-				if version == 104 && i == 0 {
+				if i == 0 && (version == 104 || !tc.system) {
 					assert.Empty(t, row.Content, id)
 					assert.Nil(t, row.DialogueText, id)
 					assert.Zero(t, row.ContentLength, id)
@@ -525,6 +531,10 @@ func TestToolPayloadRetentionImportedProse(t *testing.T) {
 		{"rovo", "mcp__example__lookup", "Tool", `{"query":"private"}`, generic, "Before.\nAfter.", "", generic},
 		{"claude", "Bash", "Bash", `{"command":"echo test"}`, prose + "\n[Bash]\n$ echo test", prose, "", prose + "\n[Bash]"},
 		{"claude", "Bash", "Bash", "", "[Bash]\n[Bash]\n$ private-command", "[Bash]", "", "[Bash]\n[Bash]"},
+		{"claude", "Bash", "Bash", "", "[Bash]\n$ example\nExplanation\n[Bash]\n$ private", "[Bash]\n$ example\nExplanation", "", "[Bash]\n$ example\nExplanation\n[Bash]"},
+		{"claude", "Bash", "Bash", "", "Before\n[Bash]\n$ private\nAfter\n[Bash]\n$ example", "Before\nAfter\n[Bash]\n$ example", "", "Before\n[Bash]\nAfter\n[Bash]\n$ example"},
+		{"claude", "Bash", "Bash", `{"command":"private"}`, "[Bash]\n$ example\nExplanation\n[Bash]\n$ private", "[Bash]\n$ example\nExplanation", "", "[Bash]\n$ example\nExplanation\n[Bash]"},
+		{"claude", "AskUserQuestion", "Tool", "", "[Question: AskUserQuestion]\n  example\nExplanation\n[Question: AskUserQuestion]\n  private", "[Question: AskUserQuestion]\n  example\nExplanation", "", "[Question: AskUserQuestion]\n  example\nExplanation\n[Question]"},
 		{"claude", "AskUserQuestion", "Tool", "", "[Question: AskUserQuestion]\n[Question: AskUserQuestion]\n  private question\n    - option", "[Question: AskUserQuestion]", "", "[Question: AskUserQuestion]\n[Question]"},
 		{"piebald", "Bash", "Bash", `{"command":"echo test"}`, "Answer.", "Answer.", "Reasoning.", "Answer."},
 	} {
