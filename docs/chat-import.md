@@ -160,16 +160,19 @@ Claude.ai session, including Google sign-in.
 
 ![Claude.ai Sync with Chrome connected](/docs/assets/generated/screenshots/import-claude-sync.png)
 
-If Sync needs authentication, the card shows **Signed out**. Click **Sign in**,
-complete sign-in in the Chrome profile that has the AgentsView extension, then
-return and click **Sync**. Enable the extension in only one Chrome profile.
-Sync uses the first profile that connects. **Update needed** means the
-extension doesn't match this version of AgentsView. Click **Set up Chrome**,
-then reload the extension at `chrome://extensions`. **Sync** stays enabled
-while Chrome is connected. While Sync runs, progress replaces the file
-upload area and **Stop** cancels the run. Finished runs show the new, updated,
-unchanged, and error counts. Other failures show **Sync failed** with a
-**Retry** button.
+**Sync** stays enabled while Chrome is connected. You can also see these states
+on the card:
+
+- **Signed out.** Sync needs authentication. Click **Sign in**, complete sign-in
+  in the Chrome profile that has the AgentsView extension, then return and click
+  **Sync**. Enable the extension in only one Chrome profile. Sync uses the first
+  profile that connects.
+- **Update needed.** The extension does not match this version of AgentsView.
+  Click **Set up Chrome**, then reload the extension at `chrome://extensions`.
+- **Sync failed.** Other failures show this state alongside a **Retry** button.
+
+While Sync runs, progress replaces the file upload area, and **Stop** cancels
+the run. Finished runs show the new, updated, unchanged, and error counts.
 
 Closing the dialog does not stop Sync. While it runs, the **Import** button in
 the header shows a spinner, and you can reopen the dialog to check progress,
