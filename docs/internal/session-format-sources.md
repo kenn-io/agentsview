@@ -8869,8 +8869,8 @@ schemas keep their existing ordering behavior.
   `message_history`, which is pydantic-ai's message serialization.
 - **Evidence:** `source`.
 - **Upstream:** Rovo's own code is not public. Release 202612.18.1 bundles
-  `pydantic_ai_slim` 1.96.1, so the source cited here is that library. Clone
-  `https://github.com/pydantic/pydantic-ai.git` at
+  `pydantic_ai_slim` 1.96.1, so the source cited here is that public library.
+  Clone `https://github.com/pydantic/pydantic-ai.git` at
   `c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6` (tag `v1.96.1`) and read
   [`messages.py`](https://github.com/pydantic/pydantic-ai/blob/c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6/pydantic_ai_slim/pydantic_ai/messages.py)
   and
