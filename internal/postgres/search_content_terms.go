@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // jitResetTimeout bounds restoring a borrowed transaction's JIT setting.
@@ -21,10 +22,10 @@ const jitResetTimeout = 5 * time.Second
 func (s *Store) searchContentTermsPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	if err := db.ValidateTermsFilter(f); err != nil {
+	if err := searchdb.ValidateTermsFilter(f); err != nil {
 		return db.ContentSearchPage{}, err
 	}
-	terms := db.ParseContentSearchTerms(f.Pattern)
+	terms := searchdb.ParseContentSearchTerms(f.Pattern)
 	if len(terms) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
@@ -46,14 +47,14 @@ func (s *Store) searchContentTermsPG(
 			defer restore(ctx)
 		}
 	}
-	query, args := db.BuildTermsSearchSQLPG(f, terms, s.sessionDialect())
+	query, args := searchdb.BuildTermsSearchSQLPG(f, terms, s.sessionDialect())
 	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), args...)
 	if err != nil {
 		return db.ContentSearchPage{}, fmt.Errorf("pg terms search: %w", err)
 	}
 	defer rows.Close()
 	var timestamp *time.Time
-	return db.ScanTermsMatches(rows, f, terms, &timestamp, func() string {
+	return searchdb.ScanTermsMatches(rows, f, terms, &timestamp, func() string {
 		if timestamp == nil {
 			return ""
 		}

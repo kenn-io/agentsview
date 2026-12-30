@@ -11,13 +11,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -133,7 +138,7 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 	require.Zero(t, resyncStats.Failed)
 
 	for _, agent := range []string{"claude", "codex"} {
-		filter := db.UsageFilter{
+		filter := usagedb.UsageFilter{
 			From: "2026-08-31", To: "2026-08-31",
 			Agent: agent, Timezone: "UTC", Breakdowns: true,
 		}
@@ -433,7 +438,7 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 	assert.Nil(t, stored.FirstMessage)
 	assert.True(t, stored.HasTotalOutputTokens)
 	assert.Equal(t, 10, stored.TotalOutputTokens)
-	messages := fetchMessages(t, database, sessionID)
+	messages := syncenv.FetchMessages(t, database, sessionID)
 	require.NotEmpty(t, messages)
 	for _, message := range messages {
 		assert.Empty(t, message.Content)
@@ -447,7 +452,7 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-usage.db")
-	seedDatabase, err := db.Open(t.Context(), path)
+	seedDatabase, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	startedAt := "2026-08-31T10:00:00Z"
 	require.NoError(t, seedDatabase.UpsertSession(t.Context(), db.Session{
@@ -473,7 +478,7 @@ func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 	))
 	require.NoError(t, seedDatabase.Close())
 
-	database, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -516,7 +521,7 @@ func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	usageDB := dbtest.OpenTestDB(t)
 	usageDB.SetArchiveContent(config.ArchiveContentUsage)
 
-	for _, database := range []*db.DB{fullDB, usageDB} {
+	for _, database := range []*archivedb.DB{fullDB, usageDB} {
 		seedUsageOnlySubagentUsage(t, database)
 		require.NoError(t, database.LinkSubagentSessions())
 	}
@@ -557,7 +562,7 @@ func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	}
 }
 
-func seedUsageOnlySubagentUsage(t *testing.T, database *db.DB) {
+func seedUsageOnlySubagentUsage(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
@@ -738,7 +743,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			}
 
 			dbPath := filepath.Join(t.TempDir(), "sessions.db")
-			full, err := db.Open(t.Context(), dbPath)
+			full, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			fullEngine := sync.NewEngine(t.Context(), full, sync.EngineConfig{
 				AgentDirs: agentDirs, Machine: "local",
@@ -748,7 +753,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			require.NoError(t, full.Close())
 			require.NoError(t, os.Remove(sourcePath))
 
-			database, err := db.OpenWithArchiveContent(t.Context(), dbPath, policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -821,19 +826,19 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			}
 
 			dbPath := filepath.Join(t.TempDir(), "sessions.db")
-			full, err := db.Open(t.Context(), dbPath)
+			full, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			fullEngine := sync.NewEngine(t.Context(), full, sync.EngineConfig{
 				AgentDirs: agentDirs, Machine: "local",
 			})
 			require.Equal(t, 1, fullEngine.SyncAll(t.Context(), nil).Synced)
 			fullEngine.Close()
-			_, err = full.InsertInsight(t.Context(), db.Insight{
+			_, err = full.InsertInsight(t.Context(), annotationdb.Insight{
 				Type: "daily", DateFrom: "2026-08-31", DateTo: "2026-08-31",
 				Agent: "claude", Content: "summary quoting private transcript text",
 			})
 			require.NoError(t, err)
-			_, err = full.InsertRecallEntry(t.Context(), db.RecallEntry{
+			_, err = full.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 				ID: "entry-1", Type: "fact", Scope: "project", Status: "accepted",
 				Title: "build tool", Body: "the build tool is missing",
 				Project: "project", Agent: "claude", SourceSessionID: sessionID,
@@ -841,7 +846,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, full.Close())
 
-			database, err := db.OpenWithArchiveContent(t.Context(), dbPath, tc.policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, tc.policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -851,7 +856,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			stats := engine.ResyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
 
-			insights, err := database.ListInsights(t.Context(), db.InsightFilter{})
+			insights, err := database.ListInsights(t.Context(), annotationdb.InsightFilter{})
 			require.NoError(t, err)
 			entry, err := database.GetRecallEntry(t.Context(), "entry-1")
 			require.NoError(t, err)

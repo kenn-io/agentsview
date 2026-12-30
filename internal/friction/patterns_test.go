@@ -121,9 +121,9 @@ func TestDetectPatterns(t *testing.T) {
 		}
 		win := `C:\\Users\\user\\app\\main.go`
 		calls := []signals.ToolCallRow{
-			mk("/home/user/app/internal/db/store.go", 1), mk(win, 2),
-			mk("/home/user/app/internal/db/store.go", 3), mk(win, 4),
-			mk("/home/user/app/internal/db/store.go", 5), mk(win, 6),
+			mk("/home/user/app/internal/db/listingdb/store.go", 1), mk(win, 2),
+			mk("/home/user/app/internal/db/listingdb/store.go", 3), mk(win, 4),
+			mk("/home/user/app/internal/db/listingdb/store.go", 5), mk(win, 6),
 		}
 		got := DetectPatterns("s1", false, patternInput(calls, base))
 		require.Len(t, got, 2)

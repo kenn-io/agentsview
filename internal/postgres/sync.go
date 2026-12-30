@@ -16,7 +16,9 @@ import (
 	"github.com/cenkalti/backoff/v7"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -27,14 +29,14 @@ type syncStateStore = storage.SyncStateStore
 // runs, and a daemon push runs outside the sync lock, so a handoff can start
 // during a push. A write that hits a closed writer waits for it to reopen and
 // tries again.
-type handoffSyncState struct{ local *db.DB }
+type handoffSyncState struct{ local *archivedb.DB }
 
 func (h handoffSyncState) GetSyncState(ctx context.Context, key string) (string, error) {
 	return h.local.GetSyncState(ctx, key)
 }
 
 func (h handoffSyncState) SetSyncState(ctx context.Context, key, value string) error {
-	_, err := db.RetryAcrossHandoff(ctx, h.local, func() (struct{}, error) {
+	_, err := db.RetryAcrossHandoff(ctx, h.local.DB, func() (struct{}, error) {
 		return struct{}{}, h.local.SetSyncState(ctx, key, value)
 	})
 	return err
@@ -43,7 +45,7 @@ func (h handoffSyncState) SetSyncState(ctx context.Context, key, value string) e
 func (h handoffSyncState) GetOrCreateSyncState(
 	ctx context.Context, key, defaultValue string,
 ) (string, error) {
-	return db.RetryAcrossHandoff(ctx, h.local, func() (string, error) {
+	return db.RetryAcrossHandoff(ctx, h.local.DB, func() (string, error) {
 		return h.local.GetOrCreateSyncState(ctx, key, defaultValue)
 	})
 }
@@ -57,7 +59,7 @@ type databaseSyncStateWriter interface {
 func (h handoffSyncState) SetSyncStatesForDatabase(
 	ctx context.Context, databaseID string, values map[string]string,
 ) error {
-	_, err := db.RetryAcrossHandoff(ctx, h.local, func() (struct{}, error) {
+	_, err := db.RetryAcrossHandoff(ctx, h.local.DB, func() (struct{}, error) {
 		return struct{}{}, h.local.SetSyncStatesForDatabase(ctx, databaseID, values)
 	})
 	return err
@@ -246,7 +248,7 @@ func isInsufficientPrivilege(err error) bool {
 // PostgreSQL database.
 type Sync struct {
 	pg                     *sql.DB
-	local                  *db.DB
+	local                  *archivedb.DB
 	syncState              syncStateStore
 	aliasBackfillState     syncStateStore
 	machine                string
@@ -262,6 +264,8 @@ type Sync struct {
 	// databaseGeneration identifies the exact local database generation that
 	// produced each pushed session and its identity snapshot.
 	databaseGeneration string
+	// removals is the count under removalsPrefix that this push knows of.
+	removals string
 	// fullVectorSessions holds PushOptions.FullVectorSessions for the push
 	// in progress.
 	fullVectorSessions map[string]struct{}
@@ -355,7 +359,7 @@ func (s *Sync) aliasBackfillSyncStateOrDefault() syncStateStore {
 // When allowInsecure is true, non-loopback connections without TLS
 // produce a warning instead of failing.
 func New(
-	ctx context.Context, pgURL, schema string, local *db.DB,
+	ctx context.Context, pgURL, schema string, local *archivedb.DB,
 	machine string, allowInsecure bool,
 	opts storage.PusherOptions,
 ) (*Sync, error) {
@@ -381,6 +385,8 @@ func New(
 	); err != nil {
 		return nil, err
 	}
+	projects := projectdb.ProjectFilterNames(opts.Projects)
+	excludeProjects := projectdb.ProjectFilterNames(opts.ExcludeProjects)
 
 	pg, err := Open(ctx, pgURL, schema, allowInsecure)
 	if err != nil {
@@ -399,12 +405,12 @@ func New(
 	}
 	syncStateScope := pushSyncStateScope(
 		opts.SyncStateTarget,
-		opts.Projects,
-		opts.ExcludeProjects,
+		projects,
+		excludeProjects,
 	)
 	aliasBackfillStateScope := opts.SyncStateTarget
 	migrateLegacySyncState := opts.MigrateLegacySyncState &&
-		!hasProjectFilter(opts.Projects, opts.ExcludeProjects)
+		!hasProjectFilter(projects, excludeProjects)
 
 	return &Sync{
 		pg:    pg,
@@ -424,8 +430,8 @@ func New(
 		targetFingerprint:      targetFingerprint,
 		syncStateTarget:        syncStateScope,
 		migrateLegacySyncState: migrateLegacySyncState,
-		projects:               opts.Projects,
-		excludeProjects:        opts.ExcludeProjects,
+		projects:               projects,
+		excludeProjects:        excludeProjects,
 		vectorSource:           opts.VectorSource,
 	}, nil
 }
@@ -466,7 +472,7 @@ func pushSyncStateScope(
 }
 
 func normalizeProjectFilterValues(values []string) []string {
-	out := append([]string{}, values...)
+	out := append([]string{}, projectdb.ProjectFilterNames(values)...)
 	sort.Strings(out)
 	return slicesCompact(out)
 }

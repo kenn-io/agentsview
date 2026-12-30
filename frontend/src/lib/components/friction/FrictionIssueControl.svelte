@@ -94,7 +94,10 @@
         onkeydown={(event) => {
           if (isComposingKey(event)) return;
           if (event.key === "Enter") void link();
-          if (event.key === "Escape") cancel();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            cancel();
+          }
         }}
       />
       <Button size="sm" label={m.friction_issue_link_submit()} {busy} onclick={() => void link()} />

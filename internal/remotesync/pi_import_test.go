@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -17,7 +18,7 @@ import (
 // machine-qualified StoredPathResolver, so cross-directory header parents and
 // structural subagent parents keep their links.
 func TestImporterKeepsPiParentLinks(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -65,7 +66,7 @@ func TestImporterKeepsPiParentLinks(t *testing.T) {
 func TestImporterUpgradeReparsesUnchangedPiParentLinks(t *testing.T) {
 	const previous = 217
 	archivePath := filepath.Join(t.TempDir(), "test.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 
 	tmp := t.TempDir()
@@ -118,7 +119,7 @@ func TestImporterUpgradeReparsesUnchangedPiParentLinks(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, fullRebuild, "version 218 must reparse Pi-family sources in place")
 
-	reopened, err := db.OpenIsolated(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 

@@ -10,7 +10,8 @@ import { parseMessageContent } from "./content-parser.js";
 // is injected by tooling. Treating them as turn boundaries split one
 // exchange into many and promoted every "still waiting" status line before
 // them to a final answer.
-const MID_TURN_SYSTEM_SUBTYPES = new Set(["task_notification", "stop_hook", ...HOOK_SUBTYPES]);
+const REPORT_SUBTYPES = ["task_notification", "task_report", "hook_reply"];
+const MID_TURN_SYSTEM_SUBTYPES = new Set([...REPORT_SUBTYPES, "stop_hook", ...HOOK_SUBTYPES]);
 
 function isMidTurnSystemMessage(m: Message): boolean {
   return (

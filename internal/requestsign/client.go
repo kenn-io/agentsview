@@ -110,9 +110,25 @@ func (s *Signer) Client(client *http.Client) (*http.Client, error) {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	c := *client
-	transport := c.Transport
+	transport, err := s.Transport(c.Transport)
+	if err != nil {
+		return nil, err
+	}
+	c.Transport = transport
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c, nil
+}
+
+// Transport signs after any per-request credentials have been selected.
+// Authorization is required and covered by the signature.
+func (s *Signer) Transport(transport http.RoundTripper) (http.RoundTripper, error) {
 	if transport == nil {
 		transport = http.DefaultTransport
+	}
+	if auth, ok := transport.(interface {
+		WithRequestSigner(*Signer) (http.RoundTripper, error)
+	}); ok {
+		return auth.WithRequestSigner(s)
 	}
 	if standard, ok := transport.(*http.Transport); ok {
 		cfg := standard.TLSClientConfig
@@ -120,9 +136,7 @@ func (s *Signer) Client(client *http.Client) (*http.Client, error) {
 			return nil, errors.New("signing requires TLS certificate verification")
 		}
 	}
-	c.Transport = signedTransport{s, transport}
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &c, nil
+	return signedTransport{s, transport}, nil
 }
 
 // ClientFromEnvironment signs requests to the origin configured by

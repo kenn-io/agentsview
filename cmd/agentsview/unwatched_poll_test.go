@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -174,7 +175,7 @@ func TestFormatUnwatchedPollScopes(t *testing.T) {
 }
 
 func TestUnwatchedPollLogsPolledScopesAndDuration(t *testing.T) {
-	var output syncBuffer
+	var output clitest.SyncBuffer
 	originalWriter := log.Writer()
 	originalFlags := log.Flags()
 	originalPrefix := log.Prefix()

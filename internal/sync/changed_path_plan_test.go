@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -610,13 +611,13 @@ func TestPlanChangedPathsOmnigentIncludesStoredDescendants(t *testing.T) {
 		Provider: parser.AgentOmnigent, Key: physicalChild,
 		DisplayPath: physicalChild, FingerprintKey: physicalChild,
 	}
-	parentResult := processFixtureResult(
+	parentResult := syncfixture.FixtureResult(
 		"omnigent:parent", parser.AgentOmnigent, "project",
 		physicalParent, parser.SourceFingerprint{Key: physicalParent, MTimeNS: 2},
 	)
 	parentResult.Session.Cwd = "/workspace/new"
 	parentResult.Session.GitBranch = "feature"
-	childResult := processFixtureResult(
+	childResult := syncfixture.FixtureResult(
 		"omnigent:child", parser.AgentOmnigent, "project",
 		physicalChild, parser.SourceFingerprint{Key: physicalChild, MTimeNS: 2},
 	)
@@ -867,7 +868,7 @@ func TestPlanChangedPathsTranslatesStoredHintsOrFallsBack(t *testing.T) {
 	require.Len(t, requests, 1)
 	assert.Equal(t, []string{physicalHint}, requests[0].StoredSourcePaths)
 
-	engine.storedPathResolver = func(string) (string, bool) { return "", false }
+	engine.files.StoredPathResolver = func(string) (string, bool) { return "", false }
 	requests = nil
 	plan, err = engine.PlanChangedPathsContext(t.Context(), []string{changedPath})
 	require.NoError(t, err)
@@ -895,7 +896,7 @@ func TestPlanChangedPathsRejectsUntrustedInputAndOwnership(t *testing.T) {
 
 	mismatched := factory
 	mismatched.agent = "different-owner"
-	engine.sources().providerFactories[factory.agent] = mismatched
+	engine.writer.Sources().ProviderFactories[factory.agent] = mismatched
 	plan, err = engine.PlanChangedPathsContext(
 		t.Context(), []string{filepath.Join(root, "changed.jsonl")},
 	)

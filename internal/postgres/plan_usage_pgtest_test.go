@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -20,7 +21,7 @@ const planUsageRootID = "codex-cloud:root-thread"
 // planUsagePushFixture is a local archive holding one codex-cloud session
 // and a Sync that pushes it into a fresh PG schema.
 type planUsagePushFixture struct {
-	local *db.DB
+	local *archivedb.DB
 	sync  *Sync
 	store *Store
 }
@@ -37,7 +38,7 @@ func newPlanUsagePushFixture(t *testing.T, schema string) planUsagePushFixture {
 		require.NoError(t, EnsureSchema(t.Context(), pg, schema))
 	}
 
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, local.Close()) })
 	started := "2026-10-01T09:00:00Z"

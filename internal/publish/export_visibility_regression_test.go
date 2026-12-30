@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"html"
 	"strings"
 	"testing"
 
@@ -8,6 +9,30 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 )
+
+func TestExportRequestFirstHarnessEnvelope(t *testing.T) {
+	t.Parallel()
+	session := &db.Session{ID: "session", Project: "demo"}
+	const request = "<user_request>\nExplain </user_request> here\n</user_request>"
+	const instructions = "<t3_code_instructions>\nUse short sentences.\n\n[T3 Code a26600e6ef9f2f8a]\n</t3_code_instructions>"
+	const turn = request + "\n\n" + instructions
+	const runtime = "<runtime_info>harness</runtime_info>\n<pull_request_linking>links</pull_request_linking>"
+	invalid := strings.Replace(turn, "a266", "xxxx", 1)
+	for _, tc := range []struct {
+		content, visible string
+	}{
+		{turn, request},
+		{turn + "\n" + runtime + "\nFeedback", request + "\nFeedback"},
+		{turn + "\nExplain this.", turn + "\nExplain this."},
+		{invalid, invalid},
+		{"<user_request>\n" + turn + "\n</user_request>\n\n" + instructions, "<user_request>\n" + turn + "\n</user_request>"},
+	} {
+		message := db.Message{Role: "user", Content: tc.content}
+		out := generateExportMarkdown(session, []db.Message{message}, MarkdownOptions{Hide: map[string]bool{"system": true}})
+		assert.Contains(t, html.UnescapeString(out), tc.visible)
+		assert.Equal(t, strings.Count(tc.visible, "Use short sentences."), strings.Count(out, "Use short sentences."))
+	}
+}
 
 func TestExportHiddenHarnessEnvelope(t *testing.T) {
 	session := &db.Session{ID: "session", Project: "demo", Agent: "grok"}

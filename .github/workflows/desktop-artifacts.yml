@@ -23,7 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # github.ref names the pull request, so one never cancels the run of another.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Timeout p99 measurements: https://github.com/kenn-io/agentsview/pull/2547
@@ -42,7 +43,7 @@ jobs:
         with:
           bun-version: "1.4.5"
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - run: make frontend
 

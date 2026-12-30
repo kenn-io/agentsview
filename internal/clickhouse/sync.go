@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -18,7 +20,7 @@ import (
 // one-way: it never reads content back into SQLite.
 type Sync struct {
 	target          Target
-	local           *db.DB
+	local           *archivedb.DB
 	machine         string
 	projects        []string
 	excludeProjects []string
@@ -117,7 +119,7 @@ type SyncStatus struct {
 // mirror database does not exist yet, New still verifies server reachability
 // and leaves database creation to EnsureSchema.
 func New(
-	ctx context.Context, target Target, local *db.DB, machine string,
+	ctx context.Context, target Target, local *archivedb.DB, machine string,
 	opts storage.PusherOptions,
 ) (*Sync, error) {
 	if local == nil {
@@ -148,8 +150,8 @@ func New(
 		target:          target,
 		local:           local,
 		machine:         machine,
-		projects:        append([]string(nil), opts.Projects...),
-		excludeProjects: append([]string(nil), opts.ExcludeProjects...),
+		projects:        projectdb.ProjectFilterNames(opts.Projects),
+		excludeProjects: projectdb.ProjectFilterNames(opts.ExcludeProjects),
 		vectorSource:    opts.VectorSource,
 		conn:            conn,
 		archiveID:       archiveID,
@@ -248,7 +250,7 @@ func (s *Sync) isFiltered() bool {
 }
 
 func (s *Sync) scopeString() string {
-	return db.CanonicalPushScope(s.projects, s.excludeProjects)
+	return projectdb.CanonicalPushScope(s.projects, s.excludeProjects)
 }
 
 // Status reads this archive's push state and the mirror's row counts.
@@ -294,7 +296,9 @@ func ReadStatus(
 	sessionSQL := `SELECT COUNT(*) FROM sessions`
 	messageSQL := `SELECT COUNT(*) FROM messages`
 	var sessionArgs, messageArgs []any
-	if pred, args := statusProjectPredicate(projects, exclude); pred != "" {
+	if pred, args := statusProjectPredicate(
+		projectdb.ProjectFilterNames(projects), projectdb.ProjectFilterNames(exclude),
+	); pred != "" {
 		sessionSQL += " WHERE " + pred
 		messageSQL += " WHERE session_id IN (SELECT id FROM sessions WHERE " + pred + ")"
 		sessionArgs = args

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
@@ -104,8 +105,8 @@ func TestRemoteMachineWorktreeMappingsAPI(t *testing.T) {
 
 func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
 	for _, tc := range []struct{ layout, pattern string }{
-		{db.WorktreeMappingLayoutRepoDotWorktrees, ""},
-		{db.WorktreeMappingLayoutPattern, "{repo}/*"},
+		{projectdb.WorktreeMappingLayoutRepoDotWorktrees, ""},
+		{projectdb.WorktreeMappingLayoutPattern, "{repo}/*"},
 	} {
 		layout := tc.layout
 		t.Run(layout, func(t *testing.T) {
@@ -157,7 +158,7 @@ func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
 			}
 			w = postRawWorktreeMapping(t, te, map[string]any{
 				"path_prefix": root + "/invalid",
-				"layout":      db.WorktreeMappingLayoutPattern,
+				"layout":      projectdb.WorktreeMappingLayoutPattern,
 				"pattern":     "*/*",
 			})
 			assertStatus(t, w, http.StatusBadRequest)
@@ -244,7 +245,7 @@ func TestWorktreeMappingsAPIApplyWithoutStoredRules(t *testing.T) {
 
 			w := te.get(t, "/api/v1/data/project-rules?machine=test")
 			assertStatus(t, w, http.StatusOK)
-			listed := decode[db.ProjectRules](t, w).Rules
+			listed := decode[projectdb.ProjectRules](t, w).Rules
 			require.Len(t, listed, len(tc.rules), "config rules are listed read-only")
 			for _, rule := range listed {
 				assert.True(t, rule.FromConfig)
@@ -254,9 +255,9 @@ func TestWorktreeMappingsAPIApplyWithoutStoredRules(t *testing.T) {
 
 			w = te.post(t, "/api/v1/settings/worktree-mappings/apply", `{"machine":"test"}`)
 			assertStatus(t, w, http.StatusOK)
-			assert.Equal(t, db.ApplyWorktreeProjectMappingsResult{
+			assert.Equal(t, projectdb.ApplyWorktreeProjectMappingsResult{
 				MatchedSessions: tc.count, UpdatedSessions: tc.count,
-			}, decode[db.ApplyWorktreeProjectMappingsResult](t, w))
+			}, decode[projectdb.ApplyWorktreeProjectMappingsResult](t, w))
 			session, err := te.db.GetSession(t.Context(), "session")
 			require.NoError(t, err)
 			require.NotNil(t, session)
@@ -319,7 +320,7 @@ func TestWorktreePreviewAPIUsesFullArchiveAndBoundsSamples(t *testing.T) {
 		"original_project": "branch-label"
 	}`)
 	assertStatus(t, w, http.StatusOK)
-	preview := decode[db.WorktreeReclassificationPreview](t, w)
+	preview := decode[projectdb.WorktreeReclassificationPreview](t, w)
 	assert.Equal(t, 12, preview.MatchedSessions)
 	assert.Equal(t, 12, preview.UpdatedSessions)
 	assert.Equal(t, 12, preview.DistinctProjects)
@@ -350,7 +351,7 @@ func TestWorktreeReclassificationAPILocalNoSyncMode(t *testing.T) {
 		"original_project": "branch-label"
 	}`)
 	assertStatus(t, previewW, http.StatusOK)
-	preview := decode[db.WorktreeReclassificationPreview](t, previewW)
+	preview := decode[projectdb.WorktreeReclassificationPreview](t, previewW)
 	require.NotEmpty(t, preview.MappingToken)
 
 	w := te.post(t, "/api/v1/settings/worktree-mappings/reclassify", `{
@@ -379,7 +380,7 @@ func TestSessionProjectAssignmentAPILocalNoSyncMode(t *testing.T) {
 		`{"project":"real-project"}`,
 	)
 	assertStatus(t, w, http.StatusOK)
-	assignment := decode[db.SessionProjectAssignment](t, w)
+	assignment := decode[projectdb.SessionProjectAssignment](t, w)
 	assert.Equal(t, "temporary-session", assignment.SessionID)
 	assert.Equal(t, "real_project", assignment.Project)
 
@@ -412,7 +413,7 @@ func TestClearSessionProjectAssignmentAPILocalNoSyncMode(t *testing.T) {
 	w = te.del(t,
 		"/api/v1/settings/session-project-assignments/temporary-session")
 	assertStatus(t, w, http.StatusOK)
-	cleared := decode[db.ClearedSessionProjectAssignment](t, w)
+	cleared := decode[projectdb.ClearedSessionProjectAssignment](t, w)
 	assert.Equal(t, "temporary-session", cleared.SessionID)
 	assert.Equal(t, "mapped_project", cleared.Project)
 	session, err := te.db.GetSession(t.Context(), "temporary-session")
@@ -443,7 +444,7 @@ func TestActivityProjectReclassificationAPIRejectsStaleToken(t *testing.T) {
 		"original_project": "branch-label"
 	}`)
 	assertStatus(t, previewW, http.StatusOK)
-	preview := decode[db.WorktreeReclassificationPreview](t, previewW)
+	preview := decode[projectdb.WorktreeReclassificationPreview](t, previewW)
 	_ = postWorktreeMapping(t, te, map[string]any{
 		"machine": "host-a.example", "path_prefix": "/another/root",
 		"project": "another-project",
@@ -465,7 +466,7 @@ func TestActivityProjectReclassificationAPIRejectsStaleToken(t *testing.T) {
 		"original_project": "branch-label"
 	}`)
 	assertStatus(t, w, http.StatusOK)
-	preview = decode[db.WorktreeReclassificationPreview](t, w)
+	preview = decode[projectdb.WorktreeReclassificationPreview](t, w)
 	events, unsubscribe := te.broadcaster.Subscribe()
 	defer unsubscribe()
 	w = te.post(t, "/api/v1/settings/worktree-mappings/reclassify", `{
@@ -477,8 +478,8 @@ func TestActivityProjectReclassificationAPIRejectsStaleToken(t *testing.T) {
 	}`)
 	assertStatus(t, w, http.StatusOK)
 	var applied struct {
-		Mapping db.WorktreeProjectMapping          `json:"mapping"`
-		Result  db.WorktreeReclassificationPreview `json:"result"`
+		Mapping db.WorktreeProjectMapping                 `json:"mapping"`
+		Result  projectdb.WorktreeReclassificationPreview `json:"result"`
 	}
 	decodeInto(t, w, &applied)
 	assert.Equal(t, "canonical_example", applied.Mapping.Project)

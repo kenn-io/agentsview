@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -146,7 +147,7 @@ var runRemoteHostSync = func(
 	ctx context.Context,
 	cfg config.Config,
 	version string,
-	local *db.DB,
+	local *archivedb.DB,
 	rh config.RemoteHost,
 	full bool,
 	progress func(syncpkg.Progress),
@@ -222,7 +223,7 @@ func (s *Server) humaSyncStatus(
 	_ *emptyInput,
 ) (*jsonOutput[syncStatusResponse], error) {
 	remoteHosts := make([]remoteHostStatus, 0, len(s.cfg.RemoteHosts))
-	if local, ok := s.db.(*db.DB); ok && len(s.cfg.RemoteHosts) > 0 {
+	if local, ok := s.db.(*archivedb.DB); ok && len(s.cfg.RemoteHosts) > 0 {
 		statuses, err := local.RemoteSyncStatuses(ctx)
 		if err != nil {
 			return nil, internalError("reading remote sync status", err)
@@ -307,7 +308,7 @@ func (s *Server) requireSourceSync(ctx context.Context) error {
 	if s.cfg.HostedRawMode() {
 		return apiError(http.StatusForbidden, config.ErrHostedRawMode.Error())
 	}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
 		if err := local.RequireSourceSync(ctx); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return err
@@ -328,14 +329,14 @@ func (s *Server) syncEngineForRequest(ctx context.Context) (*syncpkg.Engine, err
 	if s.engine != nil {
 		return s.engine, nil
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	return s.syncEngineForLocal(ctx, local), nil
 }
 
-func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.Engine {
+func (s *Server) syncEngineForLocal(ctx context.Context, local *archivedb.DB) *syncpkg.Engine {
 	if s.engine != nil {
 		return s.engine
 	}
@@ -348,7 +349,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 // drains through, creating it on first use, or nil where this server never
 // syncs sources or has shut down.
 func (s *Server) frictionSyncEngine() *syncpkg.Engine {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() {
 		return nil
 	}
@@ -370,7 +371,7 @@ func (s *Server) frictionSyncEngine() *syncpkg.Engine {
 	return s.onDemandEngineLocked(ctx, local)
 }
 
-func (s *Server) onDemandEngineLocked(ctx context.Context, local *db.DB) *syncpkg.Engine {
+func (s *Server) onDemandEngineLocked(ctx context.Context, local *archivedb.DB) *syncpkg.Engine {
 	if s.onDemandEngine != nil {
 		return s.onDemandEngine
 	}
@@ -413,7 +414,7 @@ func (s *Server) onDemandEngineLocked(ctx context.Context, local *db.DB) *syncpk
 // have already passed requireSourceSync, so archive-only archives never read
 // T3 state.
 func (s *Server) replayT3Delegations(ctx context.Context) {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || s.engine != nil {
 		return
 	}
@@ -533,12 +534,12 @@ func (s *Server) syncPending() bool {
 }
 
 func (s *Server) archiveStale() bool {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	return ok && local.NeedsResync()
 }
 
 func (s *Server) scopedUpgradePending(ctx context.Context) bool {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return false
 	}
@@ -551,7 +552,7 @@ func (s *Server) scopedUpgradePending(ctx context.Context) bool {
 }
 
 func (s *Server) archiveWritesPaused() bool {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	return ok && local.WriterClosed()
 }
 
@@ -565,7 +566,7 @@ func (s *Server) rejectStaleArchiveForSync() error {
 	if s.localSyncRunner == nil {
 		return nil
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok || !local.NeedsResync() {
 		return nil
 	}
@@ -692,7 +693,7 @@ func (s *Server) finishLocalSync(
 		if len(cfg.ArchiveSources) == 0 {
 			return stats, nil
 		}
-		local, ok := s.db.(*db.DB)
+		local, ok := s.db.(*archivedb.DB)
 		if !ok {
 			return stats, errors.New("archive sources require a local archive")
 		}
@@ -750,7 +751,7 @@ func (s *Server) humaSyncRemotes(
 	if err := s.requireSourceSync(ctx); err != nil {
 		return nil, err
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
@@ -825,7 +826,7 @@ func (s *Server) resolveRemoteSyncHosts(
 
 func (s *Server) runRemoteSyncRequest(
 	ctx context.Context,
-	local *db.DB,
+	local *archivedb.DB,
 	engine *syncpkg.Engine,
 	req remoteSyncRequest,
 	progress func(syncpkg.Progress),
@@ -969,6 +970,9 @@ func (s *Server) runRemoteSyncRequest(
 		} else if localStats != nil && localStats.ProcessingCompleteOrRetrying() {
 			// The manager takes the engine lock per source, after coordination releases it.
 			*localStats, blocked = s.finishLocalSync(ctx, engine, *localStats, progress, false)
+			if blocked == nil && localStats.ProcessingComplete() && s.ingestionFreshness != nil {
+				s.ingestionFreshness.RecordFullSync()
+			}
 		}
 	} else {
 		exclusiveRun := func() (remotesync.SyncStats, error) {
@@ -1172,7 +1176,7 @@ func prepareRemoteHosts(
 	ctx context.Context,
 	cfg config.Config,
 	version string,
-	local *db.DB,
+	local *archivedb.DB,
 	hosts []config.RemoteHost,
 	fullReason remotesync.FullImportReason,
 	progress func(syncpkg.Progress),
@@ -1288,7 +1292,7 @@ type httpCleanupRetrier interface {
 // Retryable cleanup errors return immediately so that owner can retain them.
 func (s *Server) runRemoteSyncHosts(
 	ctx context.Context,
-	local *db.DB,
+	local *archivedb.DB,
 	hosts []config.RemoteHost,
 	full bool,
 	progress func(syncpkg.Progress),
@@ -1410,7 +1414,7 @@ func (s *Server) emitRemoteSyncChanged(stats remotesync.SyncStats) {
 
 func (s *Server) sessionSyncService(ctx context.Context) service.SessionService {
 	if s.engine == nil {
-		if local, ok := s.db.(*db.DB); ok {
+		if local, ok := s.db.(*archivedb.DB); ok {
 			var opts []service.DirectBackendOption
 			if s.collectionOff() {
 				// A server that doesn't collect indexes only sessions it
@@ -1445,7 +1449,7 @@ func (s *Server) humaSyncSession(
 	if err := service.ValidateUsageRefresh(in.Body); err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
-	if local, ok := s.db.(*db.DB); ok && local.NeedsResync() {
+	if local, ok := s.db.(*archivedb.DB); ok && local.NeedsResync() {
 		return nil, huma.ErrorWithHeaders(
 			apiError(http.StatusConflict,
 				"archive is stale; wait for the rebuild or run 'agentsview source sync --full' before syncing this session"),

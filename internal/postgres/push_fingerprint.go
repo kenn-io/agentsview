@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -69,7 +70,7 @@ type pushLocalMessageFingerprint struct {
 
 func localSessionDependencyPushFingerprint(
 	ctx context.Context,
-	local *db.DB,
+	local *archivedb.DB,
 	sessionID string,
 	usageEventFingerprint string,
 	usageKnown bool,
@@ -144,7 +145,7 @@ type localPushDependencyState struct {
 }
 
 func readLocalPushDependencyState(
-	ctx context.Context, local *db.DB, sessionIDs []string,
+	ctx context.Context, local *archivedb.DB, sessionIDs []string,
 ) (*localPushDependencyState, error) {
 	st := &localPushDependencyState{}
 	var err error
@@ -225,7 +226,7 @@ func readLocalPushDependencyState(
 // takes (it prefetches usage fingerprints for every candidate).
 func (st *localPushDependencyState) dependencyFingerprint(
 	ctx context.Context,
-	local *db.DB,
+	local *archivedb.DB,
 	sessionID string,
 	usageEventFingerprint string,
 	usageKnown bool,
@@ -267,7 +268,7 @@ func (st *localPushDependencyState) dependencyFingerprint(
 }
 
 func localPushMessageFingerprint(ctx context.Context,
-	local *db.DB,
+	local *archivedb.DB,
 	sessionID string,
 	usageEventFingerprint string,
 	usageKnown bool,
@@ -940,7 +941,7 @@ func pushMessageDialogueQuery(
 }
 
 func localToolResultEventPGFingerprint(ctx context.Context,
-	local *db.DB, sessionID string,
+	local *archivedb.DB, sessionID string,
 ) (string, error) {
 	return local.ToolResultEventFingerprintWithTimestampNormalizer(ctx,
 		sessionID,

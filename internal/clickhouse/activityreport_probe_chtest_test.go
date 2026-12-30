@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -89,7 +90,7 @@ func TestActivitySourceProbeTracksLauncherLinksAcrossMerges(t *testing.T) {
 	ctx := t.Context()
 	dsn, database := chtest.FreshDatabase(t)
 	target := Target{URL: dsn, Database: database}
-	local, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	syncer := newTestSync(t, local, target, storage.PusherOptions{})

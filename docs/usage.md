@@ -32,7 +32,7 @@ The dashboard header gives you quick access to common controls:
   navigate, press Enter to select, and press Escape to close.
 - **Search bar.** Opens the command palette (`Cmd+K`).
 - **Sync button.** Runs a manual sync of your session files.
-- **Theme toggle.** Switches between light and dark mode.
+- **Theme button.** Cycles through light, dark, and matching your device.
 - **More actions → Import conversations.** Opens the
   [Chat Import](/docs/chat-import/) dialog.
 - **Shortcuts button (`?`).** Shows all keyboard shortcuts.
@@ -435,12 +435,12 @@ directory, AgentsView does not find it. Names take precedence in this order:
 2. A non-blank database title.
 3. A file-side name, with a sidecar title ahead of an in-chat rename.
 
-Renames appear at the next sync pass: a watched change in any agent root, a
-manual `agentsview source sync`, or startup. For these two roots, blank database
-titles or read errors preserve the archived name. A missing database, schema, or
-session row falls back to non-empty file-side names, while an empty file-side
-name preserves the archived title. Other Qoder roots use file-side names and
-clear the archived title when empty.
+Renames appear at the next sync pass: a watched change to session data in any
+agent root, a manual `agentsview source sync`, or startup. For these two roots,
+blank database titles or read errors preserve the archived name. A missing
+database, schema, or session row falls back to non-empty file-side names, while
+an empty file-side name preserves the archived title. Other Qoder roots use
+file-side names and clear the archived title when empty.
 
 When a session has a native resume target, the sidebar also shows a direct
 native session link so supported agents can reopen their own session instead of
@@ -881,18 +881,23 @@ in-session search until you turn **Code blocks** back on.
 
 System boundary cards are the compact rows that mark a session continuation or
 resume, an interrupted request, a task notification, or stop hook feedback.
-Hiding **System boundaries** removes all of them without affecting the rest of
-the transcript.
+Messages that T3 Code writes into a session also show as cards: task reports,
+pull request updates, subagent and background command notices, messages from
+other agents, and scheduled prompts. Open a card to read its full text. The
+session's first prompt, any message with an image, and typed text that T3 Code
+joined to another agent's message stay user messages. Text you type while a
+scheduled prompt's turn is still starting is stored joined to that prompt, so it
+shows inside the **Scheduled prompt** card. Hiding **System boundaries** removes
+all of these cards without affecting the rest of the transcript.
 
 T3 Code writes its own agent instructions into user messages for Antigravity
-CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
-`<runtime_info>`, and `<pull_request_linking>` elements. These blocks show
+CLI, Copilot, fx, Grok, Kiro, Muse, and ACP Registry agents. AgentsView folds
+these instructions whether they come before or after your request. The
+`<t3_code_instructions>`, `<runtime_info>`, and `<pull_request_linking>` blocks show
 folded, as `<t3_code_instructions ... />`. Click one to read its raw text
 between its opening and closing tags, and click the opening tag to fold it
 again. In-session search skips them. Turning off **System boundaries** hides
 them, and turning off **User messages** hides them with the rest of the turn.
-Only the exact layout T3 Code writes folds, so the same tags typed or pasted
-into a message stay ordinary text.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
@@ -1182,7 +1187,7 @@ one page.
 Select a result to open that session and scroll straight to the matching
 message. Reopening `Cmd+K` before reloading the page restores your previous
 query and filters and highlights your pick if results had finished loading;
-click the clear button or press `Esc` after clearing to start a fresh search.
+click the clear button or press `Esc` to start a fresh search.
 
 ### Project and date filters
 
@@ -1199,7 +1204,7 @@ to Full text, Semantic, and Hybrid searches.
 
 - **`↑` / `↓`.** Navigate results.
 - **`Enter`.** Select the current result.
-- **`Esc`.** Close the palette.
+- **`Esc`.** Clear the search. With nothing typed, close the palette.
 
 ______________________________________________________________________
 
@@ -1230,10 +1235,10 @@ Click **Trash** in the header navigation to view trashed sessions. From the
 trash page, you can restore individual sessions or delete them permanently.
 Click **Empty Trash** to permanently delete every trashed session at once. If
 Trash has gained sessions since the page listed them, the first click shows them
-and deletes nothing. After restoring a Claude session in a watched local root,
-ordinary sync picks up changes made while it was in Trash. For polled roots, the
-next fallback poll picks up those changes. If the source is gone, the saved copy
-remains.
+and deletes nothing. After restoring a session that has a file of its own in a
+watched local root, ordinary sync picks up changes made while it was in Trash.
+For polled roots, the next fallback poll picks up those changes. If the source
+is gone, the saved copy remains.
 
 ### Batch selection
 
@@ -1241,8 +1246,8 @@ Click the **Multi-select** toggle in the sidebar header to enter selection mode.
 A checkbox appears beside each session. Click sessions to check them, click
 **All** to select every visible session, or click **Clear** to deselect. The
 batch toolbar shows how many sessions are selected and provides a **Delete**
-action that moves the entire selection to the trash at once. Turn off
-**Multi-select** to return to normal browsing.
+action that moves the entire selection to the trash at once. Press `Esc` or
+turn off **Multi-select** to clear the selection and return to normal browsing.
 
 ### Pinned messages
 
@@ -1453,7 +1458,8 @@ AgentsView UI.
 HTML and Markdown exports mask detected secrets such as API keys, tokens, and
 private keys. They use the same detector and masked format as search results,
 for example `AKIA…PLJM` for an AWS access key. Message text, thinking text, and
-tool input and output are all masked. Detection is best-effort; see
+tool input and output are all masked, and so is the text of an exported insight.
+Detection is best-effort; see
 [SECURITY.md](https://github.com/kenn-io/agentsview/blob/main/SECURITY.md#secrets-subsystem)
 for its limits.
 
@@ -1464,9 +1470,10 @@ curl "http://127.0.0.1:8080/api/v1/sessions/<session-id>/md?depth=all&reveal=tru
   -o session-context.md
 ```
 
-Only a request made directly from localhost can use `reveal`. A remote or
-proxied request that asks for it receives HTTP 403, the same rule as revealing
-secrets in search and the secrets list.
+Only a direct localhost request can use `reveal=true`. Remote requests and
+requests with [proxy headers](/docs/remote-access/#local-access-behind-a-reverse-proxy)
+such as `Via` or any `X-Forwarded-*` header receive HTTP 403. This rule also
+applies to revealing secrets in search, the secrets list, and Gist publishing.
 
 ______________________________________________________________________
 
@@ -1483,7 +1490,9 @@ contents, with only detected secrets masked.
 For local publishing, AgentsView prefers your existing GitHub CLI login. If no
 token is saved in AgentsView and `AGENTSVIEW_GITHUB_TOKEN` is not set, it runs
 `gh auth token` and uses that token to create the gist. If the GitHub CLI is not
-authenticated yet, run `gh auth login` once.
+authenticated yet, run `gh auth login` once. Publishing uses the new login at
+once. The **Settings** page and the pull request totals in Analytics can take up
+to five minutes to show it.
 
 For remote or proxied AgentsView access, save a GitHub token in AgentsView
 before publishing. Remote requests do not fall back to the server process
@@ -1498,6 +1507,9 @@ file and reuses it for future publishes.
 
     Secret gists are unlisted, not access-controlled: they don't appear in your
     public gist list or in search, but anyone who has the URL can read them.
+
+The dialog stays open while a request runs, so you see the result. If there is no
+answer after 35 seconds, you can close it.
 
 After publishing, the modal displays two URLs:
 
@@ -1529,6 +1541,10 @@ files. Database rows follow the selected archive content policy.
 Uploading a file with no Claude Code messages, such as an empty file or a Codex
 session, returns `400 Bad Request` and saves nothing.
 
+An upload can replace an earlier upload of the same session. When the archive
+already has the session from another source, such as this machine's own agent
+folder, the upload returns `409 Conflict` and changes nothing.
+
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add
 `allow_shorter=true` to the upload query.
@@ -1544,7 +1560,7 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Cmd+K`   | Open command palette              |
 | `Cmd+G`   | Open a session by ID or UUID       |
 | `Cmd+F`   | Search within current session     |
-| `Esc`     | Close modal / deselect session    |
+| `Esc`     | Close modal / clear selection / deselect session |
 | `j` / `↓` | Next message                      |
 | `k` / `↑` | Previous message                  |
 | `Shift+J` | Next user prompt                  |
@@ -1671,8 +1687,9 @@ ______________________________________________________________________
 Open **Settings > Appearance > Theme** to choose **Match device**, **Light**, or
 **Dark**. **Match device** follows the light or dark setting reported by your
 browser or desktop app and switches live when that setting changes. You can also
-click the theme toggle in the header to switch directly between light and dark
-mode. Your choice persists across sessions.
+click the theme button in the header to cycle through **Light**, **Dark**, and
+**Match device**; its icon shows the current choice. Your choice persists across
+sessions.
 
 ![Light theme](/docs/assets/generated/screenshots/theme-light.png)
 

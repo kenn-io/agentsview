@@ -1,10 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
@@ -143,7 +143,7 @@ func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatus
 	if s.db.ReadOnly() {
 		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
 	}
-	if _, ok := s.db.(*db.DB); !ok {
+	if _, ok := s.db.(*archivedb.DB); !ok {
 		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
 	out := &chromeStatusOutput{}
@@ -208,7 +208,7 @@ func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, resu
 	if err := s.rejectImport(ctx); err != nil {
 		return nil, err
 	}
-	store, ok := s.db.(*db.DB)
+	store, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
@@ -340,7 +340,7 @@ func (s *Server) humaImportClaudeAI(
 		if err != nil {
 			return nil, err
 		}
-		return jsonStreamResponse(stats), nil
+		return jsonStreamResponse(stats)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -489,7 +489,7 @@ func (s *Server) humaImportChatGPT(
 		if err != nil {
 			return nil, err
 		}
-		return jsonStreamResponse(stats), nil
+		return jsonStreamResponse(stats)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -557,11 +557,15 @@ func (s *Server) importChatGPTFromFile(
 	return stats, nil
 }
 
-func jsonStreamResponse(value any) *huma.StreamResponse {
+func jsonStreamResponse(value any) (*huma.StreamResponse, error) {
+	var body bytes.Buffer
+	if err := sjson(&body, value); err != nil {
+		return nil, internalError("encode response error", err)
+	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		hctx.SetHeader("Content-Type", "application/json")
-		_ = json.MarshalEncode(jsontext.NewEncoder(hctx.BodyWriter()), value)
-	}}
+		_, _ = hctx.BodyWriter().Write(body.Bytes()) // The client may have gone away.
+	}}, nil
 }
 
 type importPathRequest struct {
@@ -588,7 +592,7 @@ func (s *Server) humaImportPath(ctx context.Context, in *struct{ Body importPath
 	if err := s.rejectImport(ctx); err != nil {
 		return nil, err
 	}
-	store, ok := s.db.(*db.DB)
+	store, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "import requires a local archive")
 	}

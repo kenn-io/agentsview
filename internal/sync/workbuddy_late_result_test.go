@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -84,7 +85,7 @@ func testWorkBuddyVersionUpgrade(t *testing.T, prev int) {
 	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(content), 0o600))
 	require.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, db.ScopedDataVersionProviders(prev, prev+1))
 	archive := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(ctx, archive)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, archive))
 	require.NoError(t, err)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWorkBuddy: {root}}, Machine: "local", DisableSignalRecomputation: true}
 	engine := NewEngine(ctx, database, cfg)
@@ -108,7 +109,7 @@ func testWorkBuddyVersionUpgrade(t *testing.T, prev int) {
 	require.Len(t, stale, 3)
 	require.Equal(t, 150, stale[2].ContextTokens)
 	require.NoError(t, database.Close())
-	reopened, err := db.OpenIsolated(ctx, archive)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archive))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	upgraded := NewEngine(ctx, reopened, cfg)

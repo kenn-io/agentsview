@@ -2,6 +2,10 @@ name: CJK FTS
 
 env:
   GOTRACEBACK: all
+  # A stalled git download fails after 30 seconds instead of hanging until the
+  # job times out. The checkout action then tries again, up to three times.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
   # "|" falls back to direct on any proxy error (e.g. HTTP/2 INTERNAL_ERROR), not just 404/410.
   GOPROXY: "https://proxy.golang.org|direct"
   # Compile with module-relative source paths so identical source shares one
@@ -38,7 +42,8 @@ on:
       - "scripts/build-simple-fts.sh"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # github.ref names the pull request, so one never cancels the run of another.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -52,7 +57,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-go@v7.0.0
@@ -65,7 +69,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       # Match the flags of the Linux test job that saves this Go cache.
       - name: Prepare SQLite header
@@ -83,7 +87,7 @@ jobs:
         env:
           AGENTSVIEW_SIMPLE_DIR: ${{ github.workspace }}/dist/agentsview-simple
           CGO_ENABLED: "1"
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --packages "./internal/db ./internal/service ./internal/mcp" -- -tags "fts5" -count=1 -timeout=20m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/cjk-fts.json --packages "./internal/db/... ./internal/archivedb ./internal/service ./internal/mcp" -- -tags "fts5" -count=1 -timeout=20m
 
       - name: Upload gotestsum cjk-fts results
         if: failure() || github.run_attempt > 1

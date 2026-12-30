@@ -101,7 +101,15 @@ PG_FAILED=/work/pg-setup-failed
   t=$(date +%s%N)
   cp -R /opt/postgresql /state/postgresql
   chmod -R go= /state/postgresql
-  /opt/postgresql-bin/pg_ctl -D /state/postgresql -l /state/postgresql.log -o '-k /state' start
+  as_server=()
+  if [[ $(id -u) == 0 ]]; then
+    # The worker is root here under rootless Docker, and PostgreSQL refuses root.
+    chmod go+x /state
+    chown -R postgres: /state/postgresql
+    as_server=(setpriv --reuid=postgres --regid=postgres --clear-groups)
+  fi
+  "${as_server[@]}" /opt/postgresql-bin/pg_ctl -D /state/postgresql \
+    -l /state/postgresql/server.log -o '-k /state/postgresql' start
   createuser -h 127.0.0.1 -U postgres agentsview
   createdb -h 127.0.0.1 -U postgres -O agentsview agentsview
   span "start postgresql" "$t"

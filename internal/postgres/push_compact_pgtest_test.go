@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -225,12 +226,14 @@ func compactPushResponseBytes(t *testing.T, size int) int64 {
 	local := testDB(t)
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "sample-model"}}))
 	require.NoError(t, local.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
-		Version: "test", SourceRef: "test", Source: db.GenAIPricingSourceFetched, Data: []byte(`[]`),
+		Version: "test", SourceRef: "test", Source: usagedb.GenAIPricingSourceFetched, Data: []byte(`[]`),
 	}))
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "growing", FileMtime: new(time.Now().Add(time.Hour).UnixNano()), FileHash: new("initial"), Agent: "claude", Project: "sample", Machine: "machine", MessageCount: 1}))
 	body := strings.Repeat("c", size)
-	edited := []db.Message{{SessionID: "growing", Ordinal: 0, Role: "assistant", Content: body, ThinkingText: strings.Repeat("t", size), DialogueText: new(strings.Repeat("d", size)), HasThinking: true, HasToolUse: true,
-		ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "file", ToolUseID: "call", InputJSON: strings.Repeat("i", size), ResultContent: strings.Repeat("r", size), ResultContentLength: size, FilePath: "example.txt",
+	edited := []db.Message{{
+		SessionID: "growing", Ordinal: 0, Role: "assistant", Content: body, ThinkingText: strings.Repeat("t", size), DialogueText: new(strings.Repeat("d", size)), HasThinking: true, HasToolUse: true,
+		ToolCalls: []db.ToolCall{{
+			ToolName: "Read", Category: "file", ToolUseID: "call", InputJSON: strings.Repeat("i", size), ResultContent: strings.Repeat("r", size), ResultContentLength: size, FilePath: "example.txt",
 			ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Status: "completed", Content: strings.Repeat("e", size), ContentLength: size}},
 		}},
 	}}

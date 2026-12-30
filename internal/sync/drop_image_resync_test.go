@@ -7,9 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -17,7 +18,7 @@ const dropResyncPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42
 
 // resyncUnderDrop syncs path under keep, loses it, rebuilds the archive under
 // drop, and puts returned back at the same path.
-func resyncUnderDrop(t *testing.T, agent parser.AgentType, root, path, original, returned string) (*Engine, *db.DB) {
+func resyncUnderDrop(t *testing.T, agent parser.AgentType, root, path, original, returned string) (*Engine, *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
@@ -49,13 +50,13 @@ func TestClaudeTruncatedReturnUnderDropKeepsArchivedMessages(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "present.jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUser(ts, "hello").String()), 0o600))
 	engine, database := resyncUnderDrop(t, parser.AgentClaude, root, path, original, prompt+`{"type":"assistant","timest`)
-	before := messageContents(t, database, id)
+	before := syncfixture.MessageContents(t, database, id)
 	require.Len(t, before, 4)
 	require.Contains(t, before[0], "![image](")
 
 	require.NoError(t, engine.SyncSingleSession(id))
 
-	assert.Equal(t, before, messageContents(t, database, id))
+	assert.Equal(t, before, syncfixture.MessageContents(t, database, id))
 }
 
 func TestCodexForkReturnUnderDropDoesNotDuplicateImagePrompt(t *testing.T) {
@@ -72,11 +73,11 @@ func TestCodexForkReturnUnderDropDoesNotDuplicateImagePrompt(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
 	engine, database := resyncUnderDrop(t, parser.AgentCodex, root, path, source, source)
-	before := messageContents(t, database, "codex:"+child)
+	before := syncfixture.MessageContents(t, database, "codex:"+child)
 	require.Len(t, before, 2)
 	require.Contains(t, before[0], "![image](")
 
 	require.NoError(t, engine.SyncSingleSession("codex:"+child))
 
-	assert.Len(t, messageContents(t, database, "codex:"+child), 2)
+	assert.Len(t, syncfixture.MessageContents(t, database, "codex:"+child), 2)
 }

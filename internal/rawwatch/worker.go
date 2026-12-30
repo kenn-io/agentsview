@@ -9,10 +9,11 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawupload"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 // ErrFullSyncIncomplete keeps a full-sync marker retryable when outbox
@@ -112,7 +113,7 @@ func (w *Worker) recordAuditResultLocked(provider parser.AgentType, result Audit
 // uncertain or removal-shaped batches to bounded audit, then drains uploads.
 func (w *Worker) HandleBatch(
 	ctx context.Context,
-	batch syncpkg.WatchBatch,
+	batch filewatch.WatchBatch,
 ) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -201,8 +202,11 @@ func (w *Worker) HandleBatch(
 							needsAudit = true
 							continue
 						}
-						w.recordCaptureErrorLocked(ctx, providerType, err)
-						return fmt.Errorf("rawwatch: capture changed source: %w", err)
+						if !w.auditor.skipUnusableSource(source, false, err) {
+							w.recordCaptureErrorLocked(ctx, providerType, err)
+							return fmt.Errorf("rawwatch: capture changed source: %w", err)
+						}
+						capture.Status = rawcapture.StatusRejected
 					}
 					if capture.Status == rawcapture.StatusRejected {
 						rejected = true
@@ -257,7 +261,10 @@ func (w *Worker) Drain(ctx context.Context) error {
 	return w.drainLocked(ctx)
 }
 
+// auditAllLocked audits every provider, so an error in one does not hold up the
+// others, and returns all errors together.
 func (w *Worker) auditAllLocked(ctx context.Context) error {
+	var errs []error
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -266,15 +273,20 @@ func (w *Worker) auditAllLocked(ctx context.Context) error {
 		result, err := w.auditor.AuditProvider(ctx, provider)
 		if err != nil {
 			w.recordCaptureErrorLocked(ctx, providerType, err)
-			return fmt.Errorf("rawwatch: audit %s: %w", providerType, err)
+			errs = append(errs, fmt.Errorf("rawwatch: audit %s: %w", providerType, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 		w.recordAuditResultLocked(providerType, result)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error) {
 	status := fullAuditStatus{complete: true}
+	var errs []error
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -283,15 +295,17 @@ func (w *Worker) auditAllFullLocked(ctx context.Context) (fullAuditStatus, error
 		result, err := w.auditor.AuditProviderFull(ctx, provider)
 		if err != nil {
 			w.recordCaptureErrorLocked(ctx, providerType, err)
-			return status, fmt.Errorf(
-				"rawwatch: full audit %s: %w", providerType, err,
-			)
+			errs = append(errs, fmt.Errorf("rawwatch: full audit %s: %w", providerType, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 		w.recordAuditResultLocked(providerType, result)
 		status.degraded += result.Degraded
 		status.complete = status.complete && result.Complete
 	}
-	return status, nil
+	return status, errors.Join(errs...)
 }
 
 func (w *Worker) drainLocked(ctx context.Context) error {
@@ -323,7 +337,7 @@ func sqliteReaderEvent(path string) bool {
 		return parser.IsRegularFile(dbPath)
 	}
 	if dbPath, ok := strings.CutSuffix(path, "-wal"); ok {
-		_, match := parser.SQLiteContainerPathForEvent(
+		_, match := sourceset.SQLiteContainerPathForEvent(
 			filepath.Dir(dbPath), path, filepath.Base(dbPath), true,
 		)
 		return !match

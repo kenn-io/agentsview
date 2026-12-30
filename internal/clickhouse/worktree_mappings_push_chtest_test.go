@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/agentsview/internal/worktree"
@@ -26,7 +27,7 @@ func TestPushPublishesConfiguredWorktreeProjectNotRule(t *testing.T) {
 	})
 	_, err := local.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: fixtureMachine, PathPrefix: "/other",
-		Layout: db.WorktreeMappingLayoutPattern, Pattern: "{repo}/*", Enabled: true,
+		Layout: projectdb.WorktreeMappingLayoutPattern, Pattern: "{repo}/*", Enabled: true,
 	})
 	require.NoError(t, err)
 	require.NoError(t, local.UpsertSession(ctx, db.Session{
@@ -51,6 +52,6 @@ func TestPushPublishesConfiguredWorktreeProjectNotRule(t *testing.T) {
 		`SELECT count(), min(layout), min(pattern) FROM source_worktree_project_mappings`,
 	).Scan(&count, &layout, &pattern))
 	assert.EqualValues(t, 1, count, "only the archive rule reaches the replica")
-	assert.Equal(t, db.WorktreeMappingLayoutPattern, layout)
+	assert.Equal(t, projectdb.WorktreeMappingLayoutPattern, layout)
 	assert.Equal(t, "{repo}/*", pattern)
 }

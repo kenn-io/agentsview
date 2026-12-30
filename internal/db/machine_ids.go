@@ -7,13 +7,13 @@ import (
 
 // MatchingMachineIDs returns stored identities that exactly match candidates.
 // Queries are deduplicated and chunked to stay within backend parameter limits.
-func MatchingMachineIDs(ctx context.Context, reader messageRowsQuerier, dialect QueryDialect, candidates []string,
+func MatchingMachineIDs(ctx context.Context, reader MessageRowsQuerier, dialect QueryDialect, candidates []string,
 ) ([]string, error) {
 	candidates = slices.Clone(candidates)
 	slices.Sort(candidates)
 	candidates = slices.Compact(candidates)
 	var ids []string
-	err := queryChunked(candidates, func(chunk []string) error {
+	err := QueryChunked(candidates, func(chunk []string) error {
 		b := NewQueryBuilder(dialect, 0)
 		predicate := b.ValuesPredicate("machine", chunk, true)
 		rows, err := reader.QueryContext(ctx, "SELECT DISTINCT machine FROM sessions WHERE "+predicate+" ORDER BY machine", b.Args()...)
@@ -35,5 +35,5 @@ func MatchingMachineIDs(ctx context.Context, reader messageRowsQuerier, dialect 
 
 // GetMatchingMachineIDs includes matching identities from trashed and orphaned sessions.
 func (db *DB) GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error) {
-	return MatchingMachineIDs(ctx, db.getReader(), SQLiteQueryDialect(), candidates)
+	return MatchingMachineIDs(ctx, db.Reader(), SQLiteQueryDialect(), candidates)
 }

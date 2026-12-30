@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -126,7 +127,7 @@ func TestIcodemateCLIForkSessionsReconcileAcrossSourceReparse(t *testing.T) {
 		t.Context(), "icodemate:fork-session-fork",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 }
 
 func TestIcodemateCLIShortenedTranscriptReplacesArchivedMessages(t *testing.T) {
@@ -606,7 +607,7 @@ func TestIcodemateCLIReconcilePreservesMovedSessionAcrossRoots(t *testing.T) {
 		t.Context(), "icodemate:moved-fork",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 }
 
 func TestIcodemateCLIResyncAllTombstonesRemovedFork(t *testing.T) {
@@ -648,5 +649,5 @@ func TestIcodemateCLIResyncAllTombstonesRemovedFork(t *testing.T) {
 		t.Context(), "icodemate:resync-fork-fork",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 }

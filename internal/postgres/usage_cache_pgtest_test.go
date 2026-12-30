@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/usagefacts"
@@ -54,7 +55,7 @@ VALUES ('batch-1','provider','paid-a',20,'2026-01-01','shared'),
 		}
 		return nil
 	}
-	_, err = store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+	_, err = store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 	require.ErrorIs(t, err, interrupted)
 	require.NoError(t, store.usageCache.Close())
 	files, err := filepath.Glob(filepath.Join(directory, "usage-cache-v*.db"))
@@ -85,7 +86,7 @@ VALUES ('batch-1','provider','paid-a',20,'2026-01-01','shared'),
 	probe.afterCapture = func(context.Context) error { captures.Add(1); return nil }
 	hold := store.usageCache.HoldWarm()
 	t.Cleanup(hold)
-	_, err = store.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+	_, err = store.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err, "restart should serve the direct read while the fill is blocked")
 	assert.Zero(t, captures.Load(), "an incomplete cache must bypass request preparation")
 	hold()
@@ -94,7 +95,7 @@ VALUES ('batch-1','provider','paid-a',20,'2026-01-01','shared'),
 	for _, id := range probe.takeExtracted() {
 		assert.NotContains(t, completed, id)
 	}
-	requireCachedUsageMatchesDirect(t, store, db.UsageFilter{Timezone: "UTC"})
+	requireCachedUsageMatchesDirect(t, store, usagedb.UsageFilter{Timezone: "UTC"})
 }
 
 func TestPGUsageCacheLaunchResumesInterruptedFill(t *testing.T) {
@@ -102,7 +103,7 @@ func TestPGUsageCacheLaunchResumesInterruptedFill(t *testing.T) {
 	_, _, store, _ := keptUsageFixture(t)
 	ctx := t.Context()
 	zone := "Pacific/Honolulu"
-	if (db.UsageFilter{}).Location().String() == zone {
+	if (usagedb.UsageFilter{}).Location().String() == zone {
 		zone = "America/New_York"
 	}
 	directory := t.TempDir()
@@ -115,15 +116,15 @@ func TestPGUsageCacheLaunchResumesInterruptedFill(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	_, err := store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
-	require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+	_, err := store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
+	require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
 		t.Fatal("first timezone did not start warming")
 	}
-	_, err = store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: zone})
-	require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+	_, err = store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: zone})
+	require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 	files, err := filepath.Glob(filepath.Join(directory, "usage-cache-v*.db"))
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -142,9 +143,9 @@ func TestPGUsageCacheLaunchResumesInterruptedFill(t *testing.T) {
 	require.NoError(t, store.usageCache.WaitWarm(ctx))
 	require.NoError(t, cached.QueryRowContext(ctx, `SELECT count(*) FROM usage_rollup_timezones WHERE timezone_name = ? AND change_revision IS NOT NULL`, zone).Scan(&count))
 	require.Equal(t, 1, count)
-	_, err = store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: zone})
+	_, err = store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: zone})
 	require.NoError(t, err)
-	requireCachedUsageMatchesDirect(t, store, db.UsageFilter{Timezone: zone})
+	requireCachedUsageMatchesDirect(t, store, usagedb.UsageFilter{Timezone: zone})
 }
 
 func TestPGUsageCacheLaunchRetriesDiscovery(t *testing.T) {
@@ -165,9 +166,9 @@ func TestPGUsageCacheLaunchRetriesDiscovery(t *testing.T) {
 	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	require.NoError(t, store.WaitUsageCacheWarm(waitCtx))
-	_, err := store.usageCache.GetDailyUsage(ctx, db.UsageFilter{})
+	_, err := store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{})
 	require.NoError(t, err, "launch should finish the fill before the first read")
-	requireCachedUsageMatchesDirect(t, store, db.UsageFilter{})
+	requireCachedUsageMatchesDirect(t, store, usagedb.UsageFilter{})
 }
 
 func TestPGUsageCacheLaunchRetriesUnavailableOnce(t *testing.T) {
@@ -179,9 +180,9 @@ func TestPGUsageCacheLaunchRetriesUnavailableOnce(t *testing.T) {
 	var captures atomic.Int64
 	probe.afterCapture = func(context.Context) error {
 		captures.Add(1)
-		return db.ErrUsageSourceUnavailable
+		return usagedb.ErrUsageSourceUnavailable
 	}
-	require.ErrorIs(t, store.WarmUsageCache(t.Context()), db.ErrUsageSourceUnavailable)
+	require.ErrorIs(t, store.WarmUsageCache(t.Context()), usagedb.ErrUsageSourceUnavailable)
 	require.NoError(t, store.WaitUsageCacheWarm(t.Context()))
 	assert.Equal(t, int64(2), captures.Load())
 }
@@ -196,12 +197,12 @@ func TestPGUsageCacheLaunchPreservesRequestRecency(t *testing.T) {
 			_, _, store, _ := keptUsageFixture(t)
 			ctx := t.Context()
 			zone := "Pacific/Honolulu"
-			if (db.UsageFilter{}).Location().String() == zone {
+			if (usagedb.UsageFilter{}).Location().String() == zone {
 				zone = "America/New_York"
 			}
 			directory := t.TempDir()
 			attachUsageCacheProbe(t, store, directory)
-			for _, filter := range []db.UsageFilter{{}, {Timezone: zone}} {
+			for _, filter := range []usagedb.UsageFilter{{}, {Timezone: zone}} {
 				_, err := store.usageCache.GetDailyUsage(ctx, filter)
 				require.NoError(t, err)
 			}
@@ -230,7 +231,7 @@ func TestPGUsageCacheLaunchPreservesRequestRecency(t *testing.T) {
 			t.Cleanup(hold)
 			require.NoError(t, store.WarmUsageCache(ctx))
 			if tc.requested {
-				_, err := store.GetDailyUsage(ctx, db.UsageFilter{Timezone: zone})
+				_, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: zone})
 				require.NoError(t, err)
 			}
 			hold()
@@ -254,7 +255,7 @@ func TestPGUsageCacheDeferredReadWithBusyCacheWriter(t *testing.T) {
 	t.Parallel()
 	_, _, store, _ := keptUsageFixture(t)
 	ctx := t.Context()
-	filter := db.UsageFilter{Timezone: "Pacific/Honolulu"}
+	filter := usagedb.UsageFilter{Timezone: "Pacific/Honolulu"}
 	directory := t.TempDir()
 	attachUsageCacheProbe(t, store, directory)
 	require.NoError(t, store.usageCache.LoadReadiness(ctx))
@@ -300,7 +301,7 @@ func TestPGUsageCacheDeferredReadsReuseDirectResults(t *testing.T) {
 			probe := attachUsageCacheProbe(t, store, t.TempDir())
 			store.usageCache.DeferWork()
 			t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
-			filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+			filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 			if state == "fill in progress" {
 				started, release := make(chan struct{}), make(chan struct{})
 				signal := sync.OnceFunc(func() { close(started) })
@@ -314,7 +315,7 @@ func TestPGUsageCacheDeferredReadsReuseDirectResults(t *testing.T) {
 					}
 				}
 				_, err := store.usageCache.GetDailyUsage(ctx, filter)
-				require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+				require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 				t.Cleanup(func() { close(release) })
 				select {
 				case <-started:
@@ -363,7 +364,7 @@ func TestPGUsageCacheDeferredReadChangesHistory(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
 	release := store.usageCache.HoldWarm()
 	t.Cleanup(release)
-	filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 	before, err := store.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	require.Equal(t, 1250, before.Totals.OutputTokens)
@@ -400,9 +401,9 @@ func TestPGUsageCacheDeferredReadUsesSnapshot(t *testing.T) {
 	t.Cleanup(release)
 	unblock := sync.OnceFunc(func() { close(trace.release) })
 	t.Cleanup(unblock)
-	filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 	type result struct {
-		usage db.DailyUsageResult
+		usage usagedb.DailyUsageResult
 		err   error
 	}
 	done := make(chan result, 1)
@@ -443,8 +444,8 @@ FROM generate_series(1, 1100) n`)
 	probe.before = func(context.Context, []string) error { signal(); return nil }
 	release := store.usageCache.HoldWarm()
 	t.Cleanup(release)
-	_, err = store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
-	require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+	_, err = store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
+	require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 	select {
 	case <-started:
 		require.FailNow(t, "warm pass started while the direct read was held")
@@ -485,7 +486,7 @@ func TestPGUsageCacheRetriesFailedWarmWithoutAnotherRequest(t *testing.T) {
 		}
 		return nil
 	}
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	_, err := store.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -505,7 +506,7 @@ func TestPGUsageCacheInterruptedAccountStreamKeepsLastCompleteResult(t *testing.
 	directory := t.TempDir()
 	probe := attachUsageCacheProbe(t, store, directory)
 	t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	requireCachedUsageMatchesDirect(t, store, filter)
 	_, err = store.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET charged_microdollars=400 WHERE id=1`)
 	require.NoError(t, err)
@@ -540,7 +541,7 @@ FROM generate_series(1, 1100) n`)
 	require.NoError(t, err)
 	attachUsageCacheProbe(t, store, t.TempDir())
 	t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	requireCachedUsageMatchesDirect(t, store, filter)
 	before, err := store.usageCache.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
@@ -581,7 +582,7 @@ func (held *heldKeptRevision) QueryRowContext(ctx context.Context, query string,
 	return row
 }
 
-func (probe *usageCacheProbe) CaptureUsage(ctx context.Context, request db.UsageSourceRequest) (db.UsageSourceSnapshot, error) {
+func (probe *usageCacheProbe) CaptureUsage(ctx context.Context, request usagedb.UsageSourceRequest) (usagedb.UsageSourceSnapshot, error) {
 	snapshot, err := probe.pgUsageCacheSource.CaptureUsage(ctx, request)
 	if err == nil && probe.afterCapture != nil {
 		err = probe.afterCapture(ctx)
@@ -589,13 +590,13 @@ func (probe *usageCacheProbe) CaptureUsage(ctx context.Context, request db.Usage
 	return snapshot, err
 }
 
-func (probe *usageCacheProbe) StreamUsageAccounts(ctx context.Context, emit func(db.UsageSourceAccount) error) (string, int64, error) {
+func (probe *usageCacheProbe) StreamUsageAccounts(ctx context.Context, emit func(usagedb.UsageSourceAccount) error) (string, int64, error) {
 	if probe.beforeAccounts != nil {
 		if err := probe.beforeAccounts(ctx); err != nil {
 			return "", 0, err
 		}
 	}
-	return probe.pgUsageCacheSource.StreamUsageAccounts(ctx, func(account db.UsageSourceAccount) error {
+	return probe.pgUsageCacheSource.StreamUsageAccounts(ctx, func(account usagedb.UsageSourceAccount) error {
 		if err := emit(account); err != nil {
 			return err
 		}
@@ -606,14 +607,14 @@ func (probe *usageCacheProbe) StreamUsageAccounts(ctx context.Context, emit func
 	})
 }
 
-func (probe *usageCacheProbe) StreamUsage(ctx context.Context, ids []string, emit func(string, usagefacts.Fact) error) (db.UsageSourceSnapshot, error) {
+func (probe *usageCacheProbe) StreamUsage(ctx context.Context, ids []string, emit func(string, usagefacts.Fact) error) (usagedb.UsageSourceSnapshot, error) {
 	probe.mu.Lock()
 	probe.extracted = append(probe.extracted, ids...)
 	before, after := probe.before, probe.after
 	probe.mu.Unlock()
 	if before != nil {
 		if err := before(ctx, ids); err != nil {
-			return db.UsageSourceSnapshot{}, err
+			return usagedb.UsageSourceSnapshot{}, err
 		}
 	}
 	snapshot, err := probe.pgUsageCacheSource.StreamUsage(ctx, ids, emit)
@@ -635,7 +636,7 @@ func (probe *usageCacheProbe) takeExtracted() []string {
 func attachUsageCacheProbe(t *testing.T, store *Store, directory string) *usageCacheProbe {
 	t.Helper()
 	probe := &usageCacheProbe{pgUsageCacheSource: &pgUsageCacheSource{Store: store, target: "cache-test-target"}}
-	reader, err := db.NewUsageCacheReader(directory, probe)
+	reader, err := usagedb.NewUsageCacheReader(directory, probe)
 	require.NoError(t, err)
 	reader.SetWarmRetryDelayForTest(10 * time.Millisecond)
 	store.usageCache = reader
@@ -643,13 +644,13 @@ func attachUsageCacheProbe(t *testing.T, store *Store, directory string) *usageC
 }
 
 type usageAggregateReader interface {
-	GetDailyUsage(context.Context, db.UsageFilter) (db.DailyUsageResult, error)
-	GetTopSessionsByCost(context.Context, db.UsageFilter, int) ([]db.TopSessionEntry, error)
-	GetUsageSessionCounts(context.Context, db.UsageFilter) (db.UsageSessionCounts, error)
-	GetUsageMatchingSessionCount(context.Context, db.UsageFilter) (int, error)
+	GetDailyUsage(context.Context, usagedb.UsageFilter) (usagedb.DailyUsageResult, error)
+	GetTopSessionsByCost(context.Context, usagedb.UsageFilter, int) ([]usagedb.TopSessionEntry, error)
+	GetUsageSessionCounts(context.Context, usagedb.UsageFilter) (usagedb.UsageSessionCounts, error)
+	GetUsageMatchingSessionCount(context.Context, usagedb.UsageFilter) (int, error)
 }
 
-func normalizeUsageTopTimes(rows []db.TopSessionEntry) {
+func normalizeUsageTopTimes(rows []usagedb.TopSessionEntry) {
 	for i := range rows {
 		if stamp, err := time.Parse(time.RFC3339Nano, rows[i].StartedAt); err == nil {
 			rows[i].StartedAt = stamp.UTC().Format(time.RFC3339Nano)
@@ -657,7 +658,7 @@ func normalizeUsageTopTimes(rows []db.TopSessionEntry) {
 	}
 }
 
-func requireCachedUsageMatchesDirect(t *testing.T, store *Store, filter db.UsageFilter) {
+func requireCachedUsageMatchesDirect(t *testing.T, store *Store, filter usagedb.UsageFilter) {
 	t.Helper()
 	direct := &Store{pg: store.pg}
 	store.runtimeState().pricingMu.Lock()
@@ -668,13 +669,13 @@ func requireCachedUsageMatchesDirect(t *testing.T, store *Store, filter db.Usage
 
 // readWarmedUsage reads daily usage from a configured cache, waiting once
 // for the background pass that a deferring read queues.
-func readWarmedUsage(t *testing.T, store *Store, filter db.UsageFilter) db.DailyUsageResult {
+func readWarmedUsage(t *testing.T, store *Store, filter usagedb.UsageFilter) usagedb.DailyUsageResult {
 	t.Helper()
-	var got db.DailyUsageResult
+	var got usagedb.DailyUsageResult
 	var err error
 	require.Eventually(t, func() bool {
 		got, err = store.usageCache.GetDailyUsage(t.Context(), filter)
-		if errors.Is(err, db.ErrUsageCacheWarming) {
+		if errors.Is(err, usagedb.ErrUsageCacheWarming) {
 			err = store.usageCache.WaitWarm(t.Context())
 			return false
 		}
@@ -692,7 +693,7 @@ func TestPGUsageCacheWindowRestartAndSmallPush(t *testing.T) {
 	require.NoError(t, err)
 	directory := t.TempDir()
 	probe := attachUsageCacheProbe(t, store, directory)
-	bounded := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+	bounded := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 	var extractions atomic.Int64
 	probe.before = func(ctx context.Context, _ []string) error {
 		extractions.Add(1)
@@ -708,7 +709,7 @@ func TestPGUsageCacheWindowRestartAndSmallPush(t *testing.T) {
 	probe = attachUsageCacheProbe(t, store, directory)
 	requireCachedUsageMatchesDirect(t, store, bounded)
 	require.Empty(t, probe.takeExtracted(), "restart must reuse persisted token facts")
-	all := db.UsageFilter{Timezone: "UTC"}
+	all := usagedb.UsageFilter{Timezone: "UTC"}
 	requireCachedUsageMatchesDirect(t, store, all)
 	require.Equal(t, []string{"older"}, probe.takeExtracted(), "widening fills missing candidates")
 	require.NoError(t, local.ReplaceSessionUsageEvents(ctx, "paid-a", []db.UsageEvent{{SessionID: "paid-a", Source: "provider", Model: "paid-a", OutputTokens: 900, DedupKey: "event", OccurredAt: "2026-01-01T09:00:00Z"}}))
@@ -738,7 +739,7 @@ func TestPGUsageCacheWindowRestartAndSmallPush(t *testing.T) {
 		}
 		for _, window := range []struct{ from, to string }{{"2026-09-06", "2026-09-06"}, {"2026-09-05", "2026-09-07"}, {"2026-08-10", "2026-09-08"}} {
 			t.Run(fmt.Sprintf("%s..%s/restart=%t", window.from, window.to, restart), func(t *testing.T) {
-				requireCachedUsageMatchesDirect(t, store, db.UsageFilter{From: window.from, To: window.to, Timezone: "America/Santiago"})
+				requireCachedUsageMatchesDirect(t, store, usagedb.UsageFilter{From: window.from, To: window.to, Timezone: "America/Santiago"})
 			})
 		}
 	}
@@ -760,7 +761,7 @@ func TestPGUsageCacheRestartDefaultPairwiseParity(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, want.Left.Value)
 	require.NotEmpty(t, want.Right.Value)
-	_, err = store.usageCache.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
+	_, err = store.usageCache.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
 	require.NoError(t, err)
 	require.NoError(t, store.usageCache.Close())
 	reopened := &Store{pg: store.pg, ownedDB: store.DB()}
@@ -796,7 +797,7 @@ func TestPGUsageCacheAccountReplacementAndPricing(t *testing.T) {
 	require.NoError(t, err)
 	directory := t.TempDir()
 	probe := attachUsageCacheProbe(t, store, directory)
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	requireCachedUsageMatchesDirect(t, store, filter)
 	probe.takeExtracted()
 	var accountReads atomic.Int64
@@ -871,7 +872,7 @@ CREATE OR REPLACE FUNCTION mark_usage_cursor_usage_events() RETURNS trigger LANG
 	require.NoError(t, store.pg.QueryRowContext(ctx, `SELECT (SELECT value::bigint FROM sync_metadata WHERE key='usage_account_revision'), (SELECT value::bigint FROM sync_metadata WHERE key='usage_change_revision')`).Scan(&accountRevision, &changeRevision))
 	require.Equal(t, changeRevision, accountRevision)
 	attachUsageCacheProbe(t, store, t.TempDir())
-	requireCachedUsageMatchesDirect(t, store, db.UsageFilter{Timezone: "UTC"})
+	requireCachedUsageMatchesDirect(t, store, usagedb.UsageFilter{Timezone: "UTC"})
 }
 
 func TestPGUsageCacheSnapshotPeersAndRanking(t *testing.T) {
@@ -884,7 +885,7 @@ func TestPGUsageCacheSnapshotPeersAndRanking(t *testing.T) {
  ('second',0,'assistant','','2026-01-01 09:00:00.000002','paid-b','{"input_tokens":4,"output_tokens":10}','snapshot','request')`)
 	require.NoError(t, err)
 	attachUsageCacheProbe(t, store, t.TempDir())
-	filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Project: "first-project"}
+	filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Project: "first-project"}
 	requireCachedUsageMatchesDirect(t, store, filter)
 	daily, err := store.usageCache.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
@@ -901,7 +902,7 @@ func TestPGUsageCacheCloseFill(t *testing.T) {
 	_, _, store, _ := keptUsageFixture(t)
 	directory := t.TempDir()
 	probe := attachUsageCacheProbe(t, store, directory)
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	started, release := make(chan struct{}), make(chan struct{})
 	once := sync.Once{}
 	probe.before = func(ctx context.Context, _ []string) error {
@@ -947,9 +948,9 @@ func TestPGUsageCacheConcurrentHandlesFillSameWindow(t *testing.T) {
 	}
 	finishRelease := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(finishRelease)
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	type outcome struct {
-		result db.DailyUsageResult
+		result usagedb.DailyUsageResult
 		err    error
 	}
 	done := make(chan outcome, 1)
@@ -986,10 +987,10 @@ func TestPGUsageCacheTopRankingControlsAndGroupedRemainder(t *testing.T) {
 	require.NoError(t, err)
 	attachUsageCacheProbe(t, store, t.TempDir())
 	direct := &Store{pg: store.pg}
-	filter := db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"}
 	for _, grouped := range []bool{false, true} {
 		filter.TopSessionsByGroup = grouped
-		for _, selection := range []db.UsageTokenTypes{0, db.UsageTokenTypeOutput, db.UsageTokenTypeInput} {
+		for _, selection := range []usagedb.UsageTokenTypes{0, usagedb.UsageTokenTypeOutput, usagedb.UsageTokenTypeInput} {
 			filter.TopSessionsSort = "cost"
 			if selection != 0 {
 				filter.TopSessionsSort = "tokens"
@@ -1006,7 +1007,7 @@ func TestPGUsageCacheTopRankingControlsAndGroupedRemainder(t *testing.T) {
 	}
 	// Limit changes share the same selection but need their complete ranked rows.
 	filter.TopSessionsSort = "tokens"
-	filter.TopSessionsTokenTypes = db.UsageTokenTypeOutput
+	filter.TopSessionsTokenTypes = usagedb.UsageTokenTypeOutput
 	want, err := direct.GetTopSessionsByCost(ctx, filter, 3)
 	require.NoError(t, err)
 	got, err := store.GetTopSessionsByCost(ctx, filter, 3)
@@ -1027,12 +1028,12 @@ func TestPGUsageCacheSessionFilters(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, mutation string
-		filter         db.UsageFilter
+		filter         usagedb.UsageFilter
 		wantTokens     int
 	}{
-		{"termination", `UPDATE sessions SET termination_status=CASE WHEN id='paid-a' THEN 'clean' ELSE NULL END`, db.UsageFilter{Termination: "clean", Timezone: "UTC"}, 500},
-		{"recency", `UPDATE sessions SET created_at=NULL,started_at=NULL,ended_at=NULL WHERE id!='paid-a'`, db.UsageFilter{ActiveSince: "2026-01-01T00:00:00Z", Timezone: "UTC"}, 500},
-		{"local activity day", `INSERT INTO sessions(id,project,machine,agent,started_at) VALUES('activity-midnight','activity-project','test-machine','codex','2026-01-01'); INSERT INTO messages(session_id,ordinal,role,content,timestamp,model) VALUES('activity-midnight',0,'assistant','','2026-01-02 00:30:00+00','activity')`, db.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "America/New_York"}, 1250},
+		{"termination", `UPDATE sessions SET termination_status=CASE WHEN id='paid-a' THEN 'clean' ELSE NULL END`, usagedb.UsageFilter{Termination: "clean", Timezone: "UTC"}, 500},
+		{"recency", `UPDATE sessions SET created_at=NULL,started_at=NULL,ended_at=NULL WHERE id!='paid-a'`, usagedb.UsageFilter{ActiveSince: "2026-01-01T00:00:00Z", Timezone: "UTC"}, 500},
+		{"local activity day", `INSERT INTO sessions(id,project,machine,agent,started_at) VALUES('activity-midnight','activity-project','test-machine','codex','2026-01-01'); INSERT INTO messages(session_id,ordinal,role,content,timestamp,model) VALUES('activity-midnight',0,'assistant','','2026-01-02 00:30:00+00','activity')`, usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-01", Timezone: "America/New_York"}, 1250},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, store, _ := keptUsageFixture(t)
@@ -1085,10 +1086,14 @@ func TestPGUsageCacheChronologicalTimestamps(t *testing.T) {
 				require.NoError(t, local.InsertMessages(ctx, messages))
 			} else {
 				for _, session := range []struct{ id, started string }{
-					{"undated", ""}, {"dated", "2026-01-01T09:00:00.000001Z"},
-					{"fallback-a", "2026-01-01T09:00:00Z"}, {"fallback-b", "2026-01-01T09:00:00.000001Z"},
-					{"fraction-a", "2026-01-01T09:00:00Z"}, {"fraction-b", "2026-01-01T09:00:00.000001Z"},
-					{"fractional", "2026-01-01T09:00:00Z"}, {"reported", ""},
+					{"undated", ""},
+					{"dated", "2026-01-01T09:00:00.000001Z"},
+					{"fallback-a", "2026-01-01T09:00:00Z"},
+					{"fallback-b", "2026-01-01T09:00:00.000001Z"},
+					{"fraction-a", "2026-01-01T09:00:00Z"},
+					{"fraction-b", "2026-01-01T09:00:00.000001Z"},
+					{"fractional", "2026-01-01T09:00:00Z"},
+					{"reported", ""},
 				} {
 					var started *string
 					if session.started != "" {
@@ -1105,18 +1110,18 @@ func TestPGUsageCacheChronologicalTimestamps(t *testing.T) {
 					{SessionID: "fraction-b", Ordinal: 0, Role: "assistant", Model: "model-a", Timestamp: "2026-01-01T09:00:00.000001Z", TokenUsage: []byte(`{"output_tokens":30}`), SourceUUID: "fraction-uuid"},
 				}))
 				require.NoError(t, local.ReplaceSessionUsageEvents(ctx, "fractional", []db.UsageEvent{
-					{SessionID: "fractional", Source: "session", Model: "model-a", Cost: new(money.Money{Microdollars: 100}), CostSource: db.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00Z", DedupKey: "first-cost"},
-					{SessionID: "fractional", Source: "session", Model: "model-a", Cost: new(money.Money{Microdollars: 200}), CostSource: db.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00.000001Z", DedupKey: "last-cost"},
+					{SessionID: "fractional", Source: "session", Model: "model-a", Cost: new(money.Money{Microdollars: 100}), CostSource: usagedb.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00Z", DedupKey: "first-cost"},
+					{SessionID: "fractional", Source: "session", Model: "model-a", Cost: new(money.Money{Microdollars: 200}), CostSource: usagedb.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00.000001Z", DedupKey: "last-cost"},
 				}))
 				require.NoError(t, local.ReplaceSessionUsageEvents(ctx, "reported", []db.UsageEvent{
-					{SessionID: "reported", Source: "message", Model: "model-a", OutputTokens: 10, Cost: new(money.Money{Microdollars: 100}), CostSource: db.CopilotReportedCostSource, DedupKey: "undated"},
-					{SessionID: "reported", Source: "message", Model: "model-a", OutputTokens: 30, Cost: new(money.Money{Microdollars: 200}), CostSource: db.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00Z", DedupKey: "dated"},
+					{SessionID: "reported", Source: "message", Model: "model-a", OutputTokens: 10, Cost: new(money.Money{Microdollars: 100}), CostSource: usagedb.CopilotReportedCostSource, DedupKey: "undated"},
+					{SessionID: "reported", Source: "message", Model: "model-a", OutputTokens: 30, Cost: new(money.Money{Microdollars: 200}), CostSource: usagedb.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00Z", DedupKey: "dated"},
 				}))
 			}
 			pushed, err := syncer.Push(ctx, false, nil)
 			require.NoError(t, err)
 			require.Empty(t, pushed.Errors)
-			filter := db.UsageFilter{Timezone: "UTC"}
+			filter := usagedb.UsageFilter{Timezone: "UTC"}
 			if tc.toOnly != "" {
 				filter.To = "2026-01-01"
 			}
@@ -1127,7 +1132,7 @@ func TestPGUsageCacheChronologicalTimestamps(t *testing.T) {
 			}
 			attachUsageCacheProbe(t, store, t.TempDir())
 			if tc.warm {
-				all, err := store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+				all, err := store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 				require.NoError(t, err)
 				require.Equal(t, want.Totals.OutputTokens+10, all.Totals.OutputTokens)
 			}
@@ -1148,13 +1153,13 @@ func TestPGUsageCacheUnreadableJournalStopsWarming(t *testing.T) {
 	var systemID string
 	require.NoError(t, reader.pg.QueryRowContext(ctx, `SELECT (pg_control_system()).system_identifier::text`).Scan(&systemID))
 	for _, after := range []*int64{nil, new(int64)} {
-		_, err := source.CaptureUsage(ctx, db.UsageSourceRequest{Filter: db.UsageFilter{Timezone: "UTC"}, AfterRevision: after})
-		require.ErrorIs(t, err, db.ErrUsageSourceUnavailable)
+		_, err := source.CaptureUsage(ctx, usagedb.UsageSourceRequest{Filter: usagedb.UsageFilter{Timezone: "UTC"}, AfterRevision: after})
+		require.ErrorIs(t, err, usagedb.ErrUsageSourceUnavailable)
 		require.True(t, isInsufficientPrivilege(err))
 	}
 	require.NoError(t, reader.ConfigureUsageCache(ctx, t.TempDir(), roleURL, syncer.schema))
 	t.Cleanup(func() { require.NoError(t, reader.usageCache.Close()) })
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	got, err := reader.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	require.Equal(t, 1250, got.Totals.OutputTokens)
@@ -1190,7 +1195,7 @@ func TestPGUsageCacheDirectFallbackAndRecovery(t *testing.T) {
 				require.NoError(t, err)
 			}
 			directory := t.TempDir()
-			filter := db.UsageFilter{Timezone: "UTC"}
+			filter := usagedb.UsageFilter{Timezone: "UTC"}
 			if name == "cancelled caller" {
 				attachUsageCacheProbe(t, reader, directory)
 				cancelled, cancel := context.WithCancel(ctx)
@@ -1274,7 +1279,7 @@ func TestPGUsageCacheDirectFallbackAndRecovery(t *testing.T) {
 			}
 			if name == "granted role" {
 				source := &pgUsageCacheSource{Store: reader, target: "read-only-target"}
-				snapshot, err := source.CaptureUsage(ctx, db.UsageSourceRequest{Filter: filter})
+				snapshot, err := source.CaptureUsage(ctx, usagedb.UsageSourceRequest{Filter: filter})
 				require.NoError(t, err)
 				var systemID, timeline string
 				require.NoError(t, reader.pg.QueryRowContext(ctx, `SELECT (pg_control_system()).system_identifier::text, substring(pg_walfile_name(pg_current_wal_lsn()), 1, 8)`).Scan(&systemID, &timeline))
@@ -1298,7 +1303,7 @@ func TestPGUsageCacheDirectFallbackAndRecovery(t *testing.T) {
 				_, err = owner.pg.ExecContext(ctx, `INSERT INTO cursor_usage_events(id,agent,occurred_at,model,output_tokens,charged_microdollars,dedup_key) VALUES(1,'cursor','2026-01-01','paid-a',10,100,'read-only-account')`)
 				require.NoError(t, err)
 				_, err = reader.usageCache.GetDailyUsage(ctx, filter)
-				require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+				require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 				want, err := (&Store{pg: reader.pg}).GetDailyUsage(ctx, filter)
 				require.NoError(t, err)
 				got, err := reader.GetDailyUsage(ctx, filter)
@@ -1337,10 +1342,10 @@ func TestPGUsageCacheDirectFallbackAndRecovery(t *testing.T) {
 			}
 			if name == "initial denial" {
 				_, err := (&pgUsageCacheSource{Store: reader}).SummarizeUsageChanges(ctx, 0)
-				require.ErrorIs(t, err, db.ErrUsageSourceUnavailable)
+				require.ErrorIs(t, err, usagedb.ErrUsageSourceUnavailable)
 			} else {
 				_, err := reader.usageCache.GetDailyUsage(ctx, filter)
-				require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+				require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 			}
 			for _, grouped := range []bool{false, true} {
 				filter.TopSessionsByGroup = grouped
@@ -1376,7 +1381,7 @@ func TestPGUsageCacheAccountTotalsMatchDirect(t *testing.T) {
 	local, syncer, store := newUsageJournalFixture(t)
 	ctx := t.Context()
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "session-a", Project: "project-a", Machine: "test-machine", Agent: "copilot", StartedAt: new("2026-01-01T09:00:00Z")}))
-	require.NoError(t, local.ReplaceSessionUsageEvents(ctx, "session-a", []db.UsageEvent{{SessionID: "session-a", Source: "provider", Model: "model-a", OutputTokens: 30, Cost: new(money.Money{Microdollars: 300}), CostSource: db.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00Z", DedupKey: "event"}}))
+	require.NoError(t, local.ReplaceSessionUsageEvents(ctx, "session-a", []db.UsageEvent{{SessionID: "session-a", Source: "provider", Model: "model-a", OutputTokens: 30, Cost: new(money.Money{Microdollars: 300}), CostSource: usagedb.CopilotReportedCostSource, OccurredAt: "2026-01-01T09:00:00Z", DedupKey: "event"}}))
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("10")}, {ModelPattern: "model-b", OutputPerMTok: money.MustParseDollars("5")}}))
 	require.NoError(t, local.InsertCursorUsageEvents(ctx, []db.CursorUsageEvent{
 		{OccurredAt: "2026-01-01T08:00:00Z", Model: "model-a", OutputTokens: 10, Charged: money.Money{Microdollars: 100}, DedupKey: "session-a:provider:event"},
@@ -1390,7 +1395,7 @@ func TestPGUsageCacheAccountTotalsMatchDirect(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, pushed.Errors)
 	attachUsageCacheProbe(t, store, t.TempDir())
-	filters := []db.UsageFilter{
+	filters := []usagedb.UsageFilter{
 		{Timezone: "UTC"},
 		{From: "2026-01-01", To: "2026-01-01", Timezone: "UTC", Breakdowns: true},
 		{Timezone: "America/New_York"},
@@ -1405,7 +1410,7 @@ func TestPGUsageCacheAccountTotalsMatchDirect(t *testing.T) {
 	for _, filter := range filters {
 		requireCachedUsageMatchesDirect(t, store, filter)
 	}
-	top, err := store.usageCache.GetTopSessionsByCost(ctx, db.UsageFilter{Timezone: "UTC"}, 20)
+	top, err := store.usageCache.GetTopSessionsByCost(ctx, usagedb.UsageFilter{Timezone: "UTC"}, 20)
 	require.NoError(t, err)
 	require.Len(t, top, 1)
 	require.Equal(t, "session-a", top[0].SessionID)
@@ -1434,7 +1439,7 @@ func TestPGUsageCacheRecoversRewoundJournal(t *testing.T) {
 	peer := &Store{pg: store.pg, ownedDB: store.DB()}
 	attachUsageCacheProbe(t, peer, directory)
 	t.Cleanup(func() { require.NoError(t, peer.usageCache.Close()) })
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	before, err := store.usageCache.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	_, err = peer.usageCache.GetDailyUsage(ctx, filter)
@@ -1487,7 +1492,7 @@ func TestPGUsageCacheRecoversRewoundJournal(t *testing.T) {
 	require.Equal(t, int64(4200), want.Totals.TotalCost.Microdollars-before.Totals.TotalCost.Microdollars)
 	store.usageCache.DeferWork()
 	_, err = store.usageCache.GetDailyUsage(ctx, filter)
-	require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+	require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 	got, err := store.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
@@ -1534,17 +1539,17 @@ func TestPGUsageCacheRewindWithUnclaimedTimezone(t *testing.T) {
 	require.NoError(t, err)
 	directory := t.TempDir()
 	attachUsageCacheProbe(t, store, directory)
-	_, err = store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+	_, err = store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	_, err = store.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET charged_microdollars=300 WHERE id=1`)
 	require.NoError(t, err)
-	_, err = store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+	_, err = store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	_, err = store.pg.ExecContext(ctx, `UPDATE sync_metadata SET value=(value::bigint - 100)::text WHERE key IN ('usage_change_revision','usage_account_revision')`)
 	require.NoError(t, err)
 	store.usageCache.DeferWork()
 	t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
-	filter := db.UsageFilter{Timezone: "America/Los_Angeles"}
+	filter := usagedb.UsageFilter{Timezone: "America/Los_Angeles"}
 	want, err := (&Store{pg: store.pg}).GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	got, err := store.GetDailyUsage(ctx, filter)
@@ -1568,7 +1573,7 @@ func TestPGUsageCacheNewerClaimDoesNotResetOlderSnapshot(t *testing.T) {
 	attachUsageCacheProbe(t, peer, directory)
 	t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
 	t.Cleanup(func() { require.NoError(t, peer.usageCache.Close()) })
-	_, err := store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+	_, err := store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	files, err := filepath.Glob(filepath.Join(directory, "usage-cache-v*.db"))
 	require.NoError(t, err)
@@ -1593,7 +1598,7 @@ func TestPGUsageCacheNewerClaimDoesNotResetOlderSnapshot(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := store.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "America/Los_Angeles"})
+		_, err := store.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "America/Los_Angeles"})
 		done <- err
 	}()
 	select {
@@ -1603,7 +1608,7 @@ func TestPGUsageCacheNewerClaimDoesNotResetOlderSnapshot(t *testing.T) {
 	}
 	_, err = store.pg.ExecContext(ctx, `UPDATE usage_events SET output_tokens=output_tokens+10 WHERE session_id='paid-a'`)
 	require.NoError(t, err)
-	_, err = peer.usageCache.GetDailyUsage(ctx, db.UsageFilter{Timezone: "UTC"})
+	_, err = peer.usageCache.GetDailyUsage(ctx, usagedb.UsageFilter{Timezone: "UTC"})
 	require.NoError(t, err)
 	unblock()
 	select {
@@ -1622,7 +1627,7 @@ func TestPGUsageCacheDefersAccountChange(t *testing.T) {
 	attachUsageCacheProbe(t, store, t.TempDir())
 	var output bytes.Buffer
 	store.usageCache.SetLogger(log.New(&output, "", 0))
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	requireCachedUsageMatchesDirect(t, store, filter)
 	require.NoError(t, store.usageCache.LoadReadiness(ctx))
 	store.usageCache.DeferWork()
@@ -1631,7 +1636,7 @@ func TestPGUsageCacheDefersAccountChange(t *testing.T) {
 	_, err = store.pg.ExecContext(ctx, `INSERT INTO cursor_usage_events(id,agent,occurred_at,model,output_tokens,charged_microdollars,dedup_key) VALUES(1,'cursor','2026-01-01','paid-a',3,300,'account-two')`)
 	require.NoError(t, err)
 	_, err = store.usageCache.GetDailyUsage(ctx, filter)
-	require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+	require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 	want, err := (&Store{pg: store.pg}).GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	got, err := store.GetDailyUsage(ctx, filter)
@@ -1654,7 +1659,7 @@ func TestPGUsageCacheKeepsAccountFactsAfterIdentityWrite(t *testing.T) {
 	require.NoError(t, err)
 	probe := attachUsageCacheProbe(t, store, t.TempDir())
 	t.Cleanup(func() { require.NoError(t, store.usageCache.Close()) })
-	filter := db.UsageFilter{Timezone: "UTC"}
+	filter := usagedb.UsageFilter{Timezone: "UTC"}
 	requireCachedUsageMatchesDirect(t, store, filter)
 	require.NoError(t, store.usageCache.LoadReadiness(ctx))
 	store.usageCache.DeferWork()
@@ -1675,7 +1680,7 @@ func TestPGUsageCacheKeepsAccountFactsAfterIdentityWrite(t *testing.T) {
 	_, err = store.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET charged_microdollars=500 WHERE id=1`)
 	require.NoError(t, err)
 	_, err = store.usageCache.GetDailyUsage(ctx, filter)
-	require.ErrorIs(t, err, db.ErrUsageCacheWarming)
+	require.ErrorIs(t, err, usagedb.ErrUsageCacheWarming)
 	got = readWarmedUsage(t, store, filter)
 	want, err = (&Store{pg: store.pg}).GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
@@ -1687,15 +1692,15 @@ func TestPGUsageAccountsStreamConversationsAndTrackCommittedChanges(t *testing.T
 	_, syncer, store, _ := keptUsageFixture(t)
 	ctx := t.Context()
 	source := &pgUsageCacheSource{Store: store, target: "account-revision-test"}
-	_, before, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
+	_, before, err := source.StreamUsageAccounts(ctx, func(usagedb.UsageSourceAccount) error { return nil })
 	require.NoError(t, err)
 	tx, err := syncer.pg.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	_, err = tx.ExecContext(ctx, `INSERT INTO cursor_usage_events(id,agent,occurred_at,model,charged_microdollars,dedup_key) VALUES(1,'cursor','2026-01-01','paid-a',100,'one'); SET CONSTRAINTS ALL IMMEDIATE; UPDATE cursor_usage_events SET charged_microdollars=200 WHERE id=1`)
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
-	var rows []db.UsageSourceAccount
-	collect := func(account db.UsageSourceAccount) error { rows = append(rows, account); return nil }
+	var rows []usagedb.UsageSourceAccount
+	collect := func(account usagedb.UsageSourceAccount) error { rows = append(rows, account); return nil }
 	_, after, err := source.StreamUsageAccounts(ctx, collect)
 	require.NoError(t, err)
 	require.Greater(t, after, before)
@@ -1704,13 +1709,13 @@ func TestPGUsageAccountsStreamConversationsAndTrackCommittedChanges(t *testing.T
 	fingerprint := db.CursorUsageEventDedupKey(db.CursorUsageEvent{OccurredAt: "2026-01-01T00:00:00Z", Model: "paid-a"})
 	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_events(id, agent, occurred_at, model, dedup_key) VALUES(2, 'cursor', '2026-01-01', 'paid-a', $1)`, fingerprint)
 	require.NoError(t, err)
-	_, legacyRevision, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
+	_, legacyRevision, err := source.StreamUsageAccounts(ctx, func(usagedb.UsageSourceAccount) error { return nil })
 	require.NoError(t, err)
 	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_conversations(id, occurred_at, model, dedup_key, fingerprint) VALUES(1, '2026-01-01', 'paid-a', $1, $2)`, fingerprint+":conversation-one", fingerprint)
 	require.NoError(t, err)
 	ids := map[int64]bool{}
 	keys := map[string]bool{}
-	_, conversationRevision, err := source.StreamUsageAccounts(ctx, func(account db.UsageSourceAccount) error {
+	_, conversationRevision, err := source.StreamUsageAccounts(ctx, func(account usagedb.UsageSourceAccount) error {
 		assert.False(t, ids[account.ID])
 		ids[account.ID] = true
 		keys[account.DedupKey] = true
@@ -1723,12 +1728,12 @@ func TestPGUsageAccountsStreamConversationsAndTrackCommittedChanges(t *testing.T
 	after = conversationRevision
 	_, err = syncer.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET charged_microdollars=charged_microdollars WHERE id=1`)
 	require.NoError(t, err)
-	_, unchanged, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
+	_, unchanged, err := source.StreamUsageAccounts(ctx, func(usagedb.UsageSourceAccount) error { return nil })
 	require.NoError(t, err)
 	assert.Equal(t, after, unchanged)
 	_, err = syncer.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET user_email='updated@example.invalid' WHERE id=1`)
 	require.NoError(t, err)
-	_, unchanged, err = source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
+	_, unchanged, err = source.StreamUsageAccounts(ctx, func(usagedb.UsageSourceAccount) error { return nil })
 	require.NoError(t, err)
 	assert.Equal(t, after, unchanged)
 	tx, err = syncer.pg.BeginTx(ctx, nil)
@@ -1743,7 +1748,7 @@ func TestPGUsageAccountsStreamConversationsAndTrackCommittedChanges(t *testing.T
 	require.Len(t, rows, 2)
 	_, err = syncer.pg.ExecContext(ctx, `DELETE FROM cursor_usage_events WHERE id=1`)
 	require.NoError(t, err)
-	_, deleted, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
+	_, deleted, err := source.StreamUsageAccounts(ctx, func(usagedb.UsageSourceAccount) error { return nil })
 	require.NoError(t, err)
 	assert.Greater(t, deleted, after)
 }
@@ -1783,5 +1788,5 @@ func TestPGUsageCacheIdentityPermissionUnavailable(t *testing.T) {
 	_, err = tx.ExecContext(ctx, `SET LOCAL ROLE `+role)
 	require.NoError(t, err)
 	_, err = (&pgUsageCacheSource{Store: owner}).snapshot(ctx, owner.readView(tx))
-	require.ErrorIs(t, err, db.ErrUsageSourceUnavailable)
+	require.ErrorIs(t, err, usagedb.ErrUsageSourceUnavailable)
 }

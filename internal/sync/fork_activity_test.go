@@ -12,13 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
-func forkActivity(t *testing.T, database *db.DB, day string, turns, output int) {
+func forkActivity(t *testing.T, database *archivedb.DB, day string, turns, output int) {
 	t.Helper()
 	q, err := activity.ResolveQuery(activity.QueryInput{Preset: "day", Date: day, Timezone: "UTC"}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
@@ -99,10 +101,10 @@ func TestPiForkActivity(t *testing.T) {
 		engine.SyncPaths([]string{path})
 	}
 	forkActivity(t, database, "2026-10-14", 1, 1000)
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-10-14", To: "2026-10-14", Project: "writer"})
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-10-14", To: "2026-10-14", Project: "writer"})
 	require.NoError(t, err)
 	assert.Zero(t, daily.Totals.TotalCost.Microdollars)
-	daily, err = database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-10-15", To: "2026-10-15", Project: "writer"})
+	daily, err = database.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-10-15", To: "2026-10-15", Project: "writer"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 35000, daily.Totals.TotalCost.Microdollars)
 	assert.Equal(t, 1000, daily.Totals.OutputTokens)

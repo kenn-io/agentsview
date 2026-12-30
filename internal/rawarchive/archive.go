@@ -10,6 +10,7 @@ import (
 	"io"
 	"path/filepath"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
@@ -26,7 +27,7 @@ var ErrArchiveOnlyRequired = errors.New("archive commands require an archive-onl
 
 // Archive shares the caller's database and exclusively owns its raw vault.
 type Archive struct {
-	database   *db.DB
+	database   *archivedb.DB
 	repository *artifact.Repository
 	objects    rawsync.ObjectStore
 	tenant     string
@@ -34,7 +35,7 @@ type Archive struct {
 	progress   func(string)
 }
 
-func Open(ctx context.Context, database *db.DB, dataDir string, progress func(string)) (*Archive, error) {
+func Open(ctx context.Context, database *archivedb.DB, dataDir string, progress func(string)) (*Archive, error) {
 	if database == nil {
 		return nil, errors.New("archive database is required")
 	}

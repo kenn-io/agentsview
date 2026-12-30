@@ -27,7 +27,8 @@ const USER_REQUEST_CLOSE = "</user_request>";
 /**
  * Finds envelopes only in the layouts T3 Code writes:
  *
- * - Antigravity CLI, Copilot, and Grok: `<t3_code_instructions>` at the very
+ * - Current ACP: the request first, then instructions with a T3 Code digest.
+ * - Older Antigravity CLI, Copilot, and Grok: `<t3_code_instructions>` at the very
  *   start, then `<user_request>`. Copilot and Grok end the message with
  *   `<runtime_info>` and `<pull_request_linking>` after `</user_request>`.
  * - Muse: `<runtime_info>` and `<pull_request_linking>` at the very start.
@@ -35,11 +36,25 @@ const USER_REQUEST_CLOSE = "</user_request>";
  *   start the typed text on that same line, and T3 Code can add a feedback
  *   line there, so no shape is required after it.
  *
- * The request ends at its first `</user_request>` at a line start. If a person
- * typed that tag themselves, the rest no longer matches a layout and nothing
- * folds. Markdown and markers inside the request are never scanned here.
+ * A quoted closing tag alone can't end a request. The remaining text must
+ * match the layout for that order.
  */
 function foldedXmlMatches(text: string): Match[] {
+  if (/^<user_request>\r?\n/.test(text)) {
+    // A request can quote an entire turn. Only consider the final block.
+    const open = "<t3_code_instructions>";
+    const start = text.lastIndexOf(open);
+    if (start < 0 || !/\n<\/user_request>\r?\n\r?\n$/.test(text.slice(0, start))) return [];
+    const head = envelopeRun(text, start, T3_HEAD, "head");
+    if (!head) return [];
+    const end = head[0]!.end;
+    const body = text.slice(start + open.length, end - "</t3_code_instructions>".length);
+    if (!/^\r?\n/.test(body) || !/\r?\n\r?\n\[T3 Code [0-9a-f]{16}\]\r?\n$/.test(body)) return [];
+    const next = end + leadingSpace(text, end);
+    if (next === text.length) return head;
+    if (!text.startsWith("<runtime_info>", next)) return [];
+    return head.concat(envelopeRun(text, next, T3_TAIL, "head") ?? []);
+  }
   const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
   if (muse) return muse;
   const head = envelopeRun(text, 0, T3_HEAD, "head");
@@ -70,6 +85,19 @@ function foldedXmlMatches(text: string): Match[] {
     at = text.indexOf(closeLine, afterRequest);
   }
   return [];
+}
+
+/** Splits off T3 Code's instructions; only that layout wraps the request in <user_request>. */
+export function splitHarnessFolds(text: string): { blocks: ContentSegment[]; text: string } {
+  const folds = foldedXmlMatches(text);
+  if (folds.length === 0) return { blocks: [], text };
+  let rest = text;
+  for (const fold of [...folds].reverse()) rest = rest.slice(0, fold.start) + rest.slice(fold.end);
+  rest = rest.replace(/^\s*\n/, "").trimEnd();
+  if (folds[0]!.segment.label === T3_HEAD[0]) {
+    rest = rest.replace(/^<user_request>\r?\n|\r?\n<\/user_request>$/g, "");
+  }
+  return { blocks: folds.map((fold) => fold.segment), text: rest };
 }
 
 const SPACE_RE = /\s*/y;
@@ -690,8 +718,7 @@ function typedSegments(text: string, afterBlock: boolean): PromptSegment[] {
 export function parseTypedPrompt(text: string): PromptSegment[] {
   const folds = foldedXmlMatches(text);
   if (folds.length === 0) return typedSegments(text, false);
-  // Folds start the message, so any other text follows one, and whitespace
-  // alone between them is the harness's.
+  // Whitespace alone between folds belongs to the harness.
   return segmentsAroundFolds(text, folds, (gap) => (gap.trim() ? typedSegments(gap, true) : []));
 }
 

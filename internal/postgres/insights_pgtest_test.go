@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 func TestStoreInsightCRUD(t *testing.T) {
@@ -25,7 +25,7 @@ func TestStoreInsightCRUD(t *testing.T) {
 	project := "insight-project"
 	cacheKey := "insight-cache-key"
 
-	firstID, err := store.InsertInsight(t.Context(), db.Insight{
+	firstID, err := store.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:        "daily_activity",
 		DateFrom:    "2026-03-12",
 		DateTo:      "2026-03-12",
@@ -40,7 +40,7 @@ func TestStoreInsightCRUD(t *testing.T) {
 
 	time.Sleep(10 * time.Millisecond)
 
-	secondID, err := store.InsertInsight(t.Context(), db.Insight{
+	secondID, err := store.InsertInsight(t.Context(), annotationdb.Insight{
 		Type:        "daily_activity",
 		DateFrom:    "2026-03-12",
 		DateTo:      "2026-03-12",
@@ -54,7 +54,7 @@ func TestStoreInsightCRUD(t *testing.T) {
 	require.NotZero(t, secondID)
 	assert.NotEqual(t, firstID, secondID)
 
-	listed, err := store.ListInsights(ctx, db.InsightFilter{
+	listed, err := store.ListInsights(ctx, annotationdb.InsightFilter{
 		Type:    "daily_activity",
 		Project: project,
 	})

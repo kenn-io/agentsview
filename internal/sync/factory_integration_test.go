@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const factoryIntegrationID = "0f9c1c2e-6f7d-4b3a-9c2e-1a2b3c4d5e6f"
@@ -44,7 +45,7 @@ func TestSyncFactoryTranscript(t *testing.T) {
 
 	runSyncAndAssert(t, engine, SyncStats{
 		TotalSessions: 1, Synced: 1, Skipped: 0,
-		Anomalies: AnomalyStats{
+		Anomalies: sessionwrite.AnomalyStats{
 			MalformedLinesByAgent: map[string]int{"factory": 1},
 			MalformedLinesTotal:   1,
 		},
@@ -213,7 +214,7 @@ func TestSyncFactorySameSizeSettingsRewriteResyncs(t *testing.T) {
 	})
 	runSyncAndAssert(t, engine, SyncStats{
 		TotalSessions: 1, Synced: 1,
-		Anomalies: AnomalyStats{
+		Anomalies: sessionwrite.AnomalyStats{
 			MalformedLinesByAgent: map[string]int{"factory": 1},
 			MalformedLinesTotal:   1,
 		},
@@ -224,7 +225,7 @@ func TestSyncFactorySameSizeSettingsRewriteResyncs(t *testing.T) {
 	require.NoError(t, os.Chtimes(settings, info.ModTime(), info.ModTime()))
 	runSyncAndAssert(t, engine, SyncStats{
 		TotalSessions: 1, Synced: 1,
-		Anomalies: AnomalyStats{
+		Anomalies: sessionwrite.AnomalyStats{
 			MalformedLinesByAgent: map[string]int{"factory": 1},
 			MalformedLinesTotal:   1,
 		},

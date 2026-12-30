@@ -1,9 +1,11 @@
 <script lang="ts">
   import { m } from "../../i18n/index.js";
   import {
+    backdropCloses,
     Button,
     CopyValue,
     EmptyState,
+    escapeLayer,
     foldText,
     IconButton,
     KbdBadge,
@@ -19,7 +21,7 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
-  import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
+  import { protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
@@ -47,8 +49,11 @@
 
   let paletteEl = $state<HTMLDivElement>();
   let hintStatus = $state<VectorBuildStatus | null>(null);
+  // The Turn on hint sits under keyword results: Full text's, or Hybrid's
+  // when search by meaning couldn't serve.
+  const keywordResults = $derived(searchStore.mode === "fulltext" || !!searchStore.note);
   $effect(() => {
-    if (searchStore.mode !== "fulltext") return;
+    if (!keywordResults) return;
     hintStatus = null;
     const controller = new AbortController();
     void EmbeddingsService.getApiV1EmbeddingsStatus({}, { signal: controller.signal })
@@ -272,14 +277,10 @@
     if (button) button.tabIndex = -1;
   }
 
-  // The range picker claims Escape at document level. Handle the outer
-  // palette at window level so one keypress dismisses only the top layer.
-  function handleEscape(e: KeyboardEvent) {
-    if (e.key === "Escape" && !ignoreShortcut(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
+  // A typed query is a layer too: the first press clears it, the next closes.
+  function handleEscape() {
+    if (inputValue) clearSearch();
+    else close();
   }
 
   // Selects the more row's single cell before loading, so a click without a
@@ -342,27 +343,6 @@
     ui.activeModal = null;
   }
 
-  // A click event targets the common ancestor of its mousedown and mouseup, so a
-  // drag crossing the palette edge (selecting the query text, say) targets the
-  // overlay. Dismiss only when press and release both land on the overlay.
-  let pressedOverlay = false;
-
-  function isOverlay(e: MouseEvent) {
-    return (e.target as HTMLElement).classList.contains("palette-overlay");
-  }
-
-  function handleOverlayMousedown(e: MouseEvent) {
-    pressedOverlay = isOverlay(e);
-  }
-
-  function handleOverlayMouseup(e: MouseEvent) {
-    const pressed = pressedOverlay;
-    pressedOverlay = false;
-    if (pressed && isOverlay(e)) {
-      close();
-    }
-  }
-
   $effect(() => {
     if (inputRef) {
       inputRef.focus();
@@ -382,8 +362,6 @@
     });
   });
 </script>
-
-<svelte:window onkeydown={handleEscape} />
 
 <!-- A snippet is one line, so it starts near its first match to keep it in view. -->
 {#snippet snippetText(result: PaletteSearchResult)}
@@ -414,12 +392,13 @@
 {/snippet}
 
 <!-- The backdrop: a press that starts and ends on it closes the palette;
-     keyboard users close it with Escape (handled on the window). -->
+     keyboard users clear it, then close it, with Escape. Both share kit-ui's
+     layer stack, so a list open in the palette closes first. -->
 <div
   class="palette-overlay"
   role="presentation"
-  onmousedown={handleOverlayMousedown}
-  onmouseup={handleOverlayMouseup}
+  {@attach (overlay) => escapeLayer(handleEscape, overlay)}
+  {@attach backdropCloses(close)}
 >
   <!-- trapFocus keeps Tab inside the modal and restores focus on close. -->
   <div
@@ -521,8 +500,14 @@
     </div>
 
     {#if utcDateFilter}
-      <div class="palette-date-note">
+      <div class="palette-note">
         <StateNotice role="status" description={m.command_palette_local_date_unsupported()} />
+      </div>
+    {/if}
+
+    {#if showSearchResults && !searchStore.isSearching && searchStore.note}
+      <div class="palette-note">
+        <StateNotice role="status" description={searchStore.note} />
       </div>
     {/if}
 
@@ -720,7 +705,7 @@
           </div>
         {/if}
       {/if}
-      {#if showSearchResults && !searchStore.isSearching && !searchStore.error && searchStore.mode === "fulltext"}
+      {#if showSearchResults && !searchStore.isSearching && !searchStore.error && keywordResults && hintStatus?.setup?.action === "turn-on"}
         <div class="meaning-hint"><SearchByMeaningControl status={hintStatus} hint onchange={() => { hintStatus = null; searchStore.setMode("semantic"); }} /></div>
       {/if}
     </div>
@@ -729,12 +714,12 @@
 
 <style>
   .meaning-hint { padding: 8px 16px; }
-  .palette-date-note {
+  .palette-note {
     padding: 6px 14px;
     border-bottom: 1px solid var(--border-default);
     font-size: 12px;
   }
-  .palette-date-note :global(.state-notice__body) { font-size: 12px; }
+  .palette-note :global(.state-notice__body) { font-size: 12px; }
   .palette-overlay {
     position: fixed;
     /* kit-ui-check-ignore: top-aligned command-palette overlay with palette-owned focus handling; kit-ui Modal's centered dialog chrome does not apply — adopting kit-ui CommandPalette wholesale is tracked as a follow-up */

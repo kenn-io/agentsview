@@ -35,7 +35,7 @@
     UsersRoundIcon,
     XIcon,
   } from "../../icons.js";
-  import { Button, HarnessIcon, IconButton, showFlash, StatusDot, isComposingKey } from "@kenn-io/kit-ui";
+  import { Button, escapeLayer, HarnessIcon, IconButton, InlineRename, showFlash, StatusDot } from "@kenn-io/kit-ui";
   import { sessionStatusLabel } from "../../utils/sessionStatus.js";
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -259,14 +259,6 @@
 
   // Rename state
   let renaming = $state(false);
-  let renameValue = $state("");
-  let renameError = $state("");
-
-  /** Focus the rename input and select its text as soon as it mounts. */
-  function focusRenameInput(node: HTMLInputElement) {
-    node.focus();
-    node.select();
-  }
 
   function mountOverlay(node: HTMLElement) {
     document.body.appendChild(node);
@@ -396,24 +388,15 @@
   }
 
   function startRename() {
-    renameError = "";
-    renameValue =
-      session.display_name
-      ?? normalizeMessagePreview(sessions.view(session).first_message)
-      ?? "";
     renaming = true;
     closeContextMenu();
   }
 
-  async function submitRename() {
-    if (!renaming) return;
-    renaming = false;
-    const name = renameValue.trim() || null;
+  async function saveRename(name: string): Promise<string | void> {
     try {
-      await sessions.renameSession(session.id, name);
+      await sessions.renameSession(session.id, name || null);
     } catch (error) {
-      renameError = failureMessage(error);
-      renaming = true;
+      return failureMessage(error);
     }
   }
 
@@ -493,19 +476,12 @@
 
   $effect(() => {
     if (!contextMenu && !projectEditor) return;
-    function handler(e: KeyboardEvent) {
-      if (e.key === "Escape" && !e.defaultPrevented && !isComposingKey(e)) {
-        // Claim Escape so the window-level shortcut handler does not also
-        // deselect the open session transcript.
-        e.preventDefault();
-        const restore = !!contextMenu;
-        contextMenu = null;
-        projectEditor = null;
-        if (restore) sessionLinkRef?.focus();
-      }
-    }
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
+    return escapeLayer(() => {
+      const restore = !!contextMenu;
+      contextMenu = null;
+      projectEditor = null;
+      if (restore) sessionLinkRef?.focus();
+    });
   });
 </script>
 
@@ -565,26 +541,16 @@
 
   <div class="session-info">
     {#if renaming}
-      <input
-        bind:value={renameValue}
-        class="rename-input"
-        aria-label={m.sidebar_row_rename()}
-        {@attach focusRenameInput}
-        onclick={(e) => e.stopPropagation()}
-        onblur={submitRename}
-        onkeydown={(e) => {
-          if (isComposingKey(e)) return;
-          if (e.key === "Enter") {
-            e.stopPropagation();
-            submitRename();
-          }
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            renaming = false;
-          }
-        }}
+      <InlineRename
+        name={session.display_name
+          ?? normalizeMessagePreview(sessions.view(session).first_message)
+          ?? ""}
+        ariaLabel={m.sidebar_row_rename()}
+        saveOnBlur
+        onsave={saveRename}
+        onclose={() => (renaming = false)}
+        returnFocus={() => sessionLinkRef}
       />
-      {#if renameError}<span class="rename-error" role="alert" title={renameError}>{renameError}</span>{/if}
     {:else}
       <!-- The link is the row's one primary control: its ::before stretches
            over the whole row, so a click anywhere opens the session. The
@@ -1152,28 +1118,16 @@
 
   /* The row keeps its fixed height for the virtual list, so the error
      stays on one line under the input; the full text is in its title. */
-  .rename-error {
-    display: block;
-    margin-top: 2px;
-    color: var(--accent-red);
-    font-size: 11px;
+  /* The compact row is 34px tall and has to fit the field and an error. */
+  .session-info :global(.kit-inline-rename) {
+    --control-height-sm: 19px;
+  }
+
+  .session-info :global(.kit-inline-rename__error) {
     line-height: 13px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .rename-input {
-    font-size: 12px;
-    font-weight: 450;
-    color: var(--text-primary);
-    background: var(--bg-surface-hover);
-    border: 1px solid var(--accent-blue);
-    border-radius: 3px;
-    padding: 1px 4px;
-    width: 100%;
-    outline: none;
-    line-height: 1.3;
   }
 
   .session-meta {

@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 type pgSearchKey struct {
@@ -67,9 +68,9 @@ func (s *Store) keepSearchKeys(f db.SearchFilter) {
 	})
 }
 
-func (s *Store) searchKept(ctx context.Context, view *Store, f db.SearchFilter) (db.SearchPage, error) {
-	if db.StripFTSQuotes(db.PrepareFTSQuery(f.Query)) == "" {
-		return db.SearchPage{}, nil
+func (s *Store) searchKept(ctx context.Context, view *Store, f db.SearchFilter) (searchdb.SearchPage, error) {
+	if searchdb.StripFTSQuotes(db.PrepareFTSQuery(f.Query)) == "" {
+		return searchdb.SearchPage{}, nil
 	}
 	slot := searchKeySlot(f)
 	memo := &s.runtimeState().searchKept
@@ -89,14 +90,14 @@ func (s *Store) searchKept(ctx context.Context, view *Store, f db.SearchFilter) 
 	}
 	through, changed, err := view.searchUsageChanges(ctx, after)
 	if err != nil {
-		return db.SearchPage{}, err
+		return searchdb.SearchPage{}, err
 	}
 	if through == 0 {
 		return view.search(ctx, f)
 	}
 	currentToken, previousToken, err := usageHistoryCheckpoints(ctx, view.pg, through, entry.Revision)
 	if err != nil {
-		return db.SearchPage{}, err
+		return searchdb.SearchPage{}, err
 	}
 	reusable := entry.Token != "" && entry.Token == previousToken && through >= entry.Revision
 	keys := entry.Keys
@@ -121,7 +122,7 @@ func (s *Store) searchKept(ctx context.Context, view *Store, f db.SearchFilter) 
 		}
 	}
 	if err != nil {
-		return db.SearchPage{}, err
+		return searchdb.SearchPage{}, err
 	}
 	if currentToken != "" {
 		updated := pgSearchEntry{through, currentToken, keys}
@@ -134,12 +135,12 @@ func (s *Store) searchKept(ctx context.Context, view *Store, f db.SearchFilter) 
 	}
 	start := max(f.Cursor, 0)
 	if start >= len(keys) {
-		return db.SearchPage{Results: []db.SearchResult{}}, nil
+		return searchdb.SearchPage{Results: []searchdb.SearchResult{}}, nil
 	}
 	end := min(start+f.Limit, len(keys))
 	page, err := view.hydrateSearchKeys(ctx, f, keys[start:end])
 	if err != nil {
-		return db.SearchPage{}, err
+		return searchdb.SearchPage{}, err
 	}
 	if end < len(keys) {
 		page.NextCursor = end
@@ -244,17 +245,17 @@ func (s *Store) sortSearchKeys(ctx context.Context, sort string, keys []pgSearch
 	return scanSearchKeys(rows)
 }
 
-func (s *Store) hydrateSearchKeys(ctx context.Context, f db.SearchFilter, keys []pgSearchKey) (db.SearchPage, error) {
+func (s *Store) hydrateSearchKeys(ctx context.Context, f db.SearchFilter, keys []pgSearchKey) (searchdb.SearchPage, error) {
 	query := `WITH page AS (SELECT * FROM ` + searchKeyUnnest(3) + ` WITH ORDINALITY AS k(` + searchKeyColumns + `, rank_order)) ` + searchRowsTail("p.rank_order")
 	prepared := db.PrepareFTSQuery(f.Query)
 	terms := db.FTSTerms(prepared)
 	if len(terms) == 0 {
-		return db.SearchPage{}, nil
+		return searchdb.SearchPage{}, nil
 	}
-	args := append([]any{escapeLike(db.StripFTSQuotes(prepared)), terms[0]}, searchKeyArgs(keys)...)
+	args := append([]any{escapeLike(searchdb.StripFTSQuotes(prepared)), terms[0]}, searchKeyArgs(keys)...)
 	rows, err := s.pg.QueryContext(ctx, query, args...)
 	if err != nil {
-		return db.SearchPage{}, fmt.Errorf("hydrating search: %w", err)
+		return searchdb.SearchPage{}, fmt.Errorf("hydrating search: %w", err)
 	}
 	defer rows.Close()
 	return scanSearchRows(rows, f)

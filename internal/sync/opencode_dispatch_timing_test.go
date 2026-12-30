@@ -11,51 +11,52 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestOpenCodeDispatchTiming(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
-	oc.addProject(t, "project-a", "/workspace/project-a")
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	oc.AddProject(t, "project-a", "/workspace/project-a")
 
 	const base = int64(1700000000000)
-	oc.addSession(t, "dispatch-timing", "project-a", base, base+32000)
-	oc.addMessage(t, "msg_user_wait", "dispatch-timing", "user", base)
-	oc.addTextPart(t, "part_user_wait", "dispatch-timing", "msg_user_wait", "run the tool", base)
-	oc.addMessage(t, "msg_assistant_wait", "dispatch-timing", "assistant", base+1000)
-	oc.mustExec(t, "insert waiting tool",
+	oc.AddSession(t, "dispatch-timing", "project-a", base, base+32000)
+	oc.AddMessage(t, "msg_user_wait", "dispatch-timing", "user", base)
+	oc.AddTextPart(t, "part_user_wait", "dispatch-timing", "msg_user_wait", "run the tool", base)
+	oc.AddMessage(t, "msg_assistant_wait", "dispatch-timing", "assistant", base+1000)
+	oc.MustExec(t, "insert waiting tool",
 		`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		"part_wait", "dispatch-timing", "msg_assistant_wait",
 		fmt.Sprintf(`{"type":"tool","tool":"read","callID":"call_wait","state":{"status":"completed","input":{"path":"wait.txt"},"time":{"start":%d,"end":%d}}}`, base+5000, base+27000),
 		base+1000, base+1000)
 
-	oc.addMessage(t, "msg_user_missing", "dispatch-timing", "user", base+28000)
-	oc.addTextPart(t, "part_user_missing", "dispatch-timing", "msg_user_missing", "run another tool", base+28000)
-	oc.addMessage(t, "msg_assistant_missing", "dispatch-timing", "assistant", base+29000)
-	oc.mustExec(t, "insert missing-start tool",
+	oc.AddMessage(t, "msg_user_missing", "dispatch-timing", "user", base+28000)
+	oc.AddTextPart(t, "part_user_missing", "dispatch-timing", "msg_user_missing", "run another tool", base+28000)
+	oc.AddMessage(t, "msg_assistant_missing", "dispatch-timing", "assistant", base+29000)
+	oc.MustExec(t, "insert missing-start tool",
 		`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		"part_missing", "dispatch-timing", "msg_assistant_missing",
 		fmt.Sprintf(`{"type":"tool","tool":"read","callID":"call_missing","state":{"status":"completed","input":{"path":"missing.txt"},"time":{"end":%d}}}`, base+30000),
 		base+29000, base+29000)
 
-	oc.addMessage(t, "msg_user_interrupted", "dispatch-timing", "user", base+30001)
-	oc.addTextPart(t, "part_user_interrupted", "dispatch-timing", "msg_user_interrupted", "run the cancelled tool", base+30001)
-	oc.addMessage(t, "msg_assistant_interrupted", "dispatch-timing", "assistant", base+30500)
-	oc.mustExec(t, "insert interrupted tool",
+	oc.AddMessage(t, "msg_user_interrupted", "dispatch-timing", "user", base+30001)
+	oc.AddTextPart(t, "part_user_interrupted", "dispatch-timing", "msg_user_interrupted", "run the cancelled tool", base+30001)
+	oc.AddMessage(t, "msg_assistant_interrupted", "dispatch-timing", "assistant", base+30500)
+	oc.MustExec(t, "insert interrupted tool",
 		`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		"part_interrupted", "dispatch-timing", "msg_assistant_interrupted",
 		fmt.Sprintf(`{"type":"tool","tool":"read","callID":"call_interrupted","state":{"status":"error","input":{"path":"cancelled.txt"},"error":"interrupted","metadata":{"interrupted":true},"time":{"start":%d,"end":%d}}}`, base+31000, base+31000),
 		base+30500, base+30500)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	assert.Equal(t, 1, stats.Synced)
 
-	messages, err := env.db.GetAllMessages(t.Context(), "opencode:dispatch-timing")
+	messages, err := env.DB.GetAllMessages(t.Context(), "opencode:dispatch-timing")
 	require.NoError(t, err)
 	require.Len(t, messages, 6)
 	for _, message := range messages {
@@ -78,7 +79,7 @@ func TestOpenCodeDispatchTiming(t *testing.T) {
 		}
 	}
 
-	timing, err := env.db.GetSessionTiming(t.Context(), "opencode:dispatch-timing")
+	timing, err := env.DB.GetSessionTiming(t.Context(), "opencode:dispatch-timing")
 	require.NoError(t, err)
 	require.NotNil(t, timing)
 	require.Len(t, timing.Turns, 3)
@@ -109,21 +110,21 @@ func TestOpenCodeDispatchTiming(t *testing.T) {
 	assert.True(t, foundInterrupted)
 
 	// Simulate an archive written before timing pairs while the native source stays unchanged.
-	sourceBefore, err := os.ReadFile(oc.path)
+	sourceBefore, err := os.ReadFile(oc.Path)
 	require.NoError(t, err)
-	require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `DELETE FROM tool_result_events WHERE session_id = ?`, "opencode:dispatch-timing")
 		return err
 	}))
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), "opencode:dispatch-timing", db.CurrentDataVersion()-1))
-	stats = env.engine.SyncAll(t.Context(), nil)
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), "opencode:dispatch-timing", db.CurrentDataVersion()-1))
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	assert.Equal(t, 1, stats.Synced)
-	sourceAfter, err := os.ReadFile(oc.path)
+	sourceAfter, err := os.ReadFile(oc.Path)
 	require.NoError(t, err)
 	assert.Equal(t, sourceBefore, sourceAfter)
-	assert.Equal(t, db.CurrentDataVersion(), env.db.GetSessionDataVersion(t.Context(), "opencode:dispatch-timing"))
-	messages, err = env.db.GetAllMessages(t.Context(), "opencode:dispatch-timing")
+	assert.Equal(t, db.CurrentDataVersion(), env.DB.GetSessionDataVersion(t.Context(), "opencode:dispatch-timing"))
+	messages, err = env.DB.GetAllMessages(t.Context(), "opencode:dispatch-timing")
 	require.NoError(t, err)
 	var eventCount int
 	for _, message := range messages {
@@ -132,29 +133,29 @@ func TestOpenCodeDispatchTiming(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 3, eventCount)
-	revision, err := env.db.TranscriptRevision(t.Context(), "opencode:dispatch-timing")
+	revision, err := env.DB.TranscriptRevision(t.Context(), "opencode:dispatch-timing")
 	require.NoError(t, err)
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	assert.Zero(t, stats.Synced)
-	again, err := env.db.TranscriptRevision(t.Context(), "opencode:dispatch-timing")
+	again, err := env.DB.TranscriptRevision(t.Context(), "opencode:dispatch-timing")
 	require.NoError(t, err)
 	assert.Equal(t, revision, again)
 
 	orphanPath := filepath.Join(t.TempDir(), "removed-opencode.db")
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID: "opencode:orphan", Project: "project-a", Machine: "local", Agent: "opencode",
 		FilePath: &orphanPath, MessageCount: 1,
 	}))
-	require.NoError(t, env.db.InsertMessages(t.Context(), []db.Message{{
+	require.NoError(t, env.DB.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "opencode:orphan", Ordinal: 0, Role: "user", Content: "archived prompt",
 	}}))
-	rebuild := env.engine.ResyncAll(t.Context(), nil)
+	rebuild := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, rebuild.Aborted)
-	orphan, err := env.db.GetSession(t.Context(), "opencode:orphan")
+	orphan, err := env.DB.GetSession(t.Context(), "opencode:orphan")
 	require.NoError(t, err)
 	require.NotNil(t, orphan)
-	orphanMessages, err := env.db.GetAllMessages(t.Context(), "opencode:orphan")
+	orphanMessages, err := env.DB.GetAllMessages(t.Context(), "opencode:orphan")
 	require.NoError(t, err)
 	require.Len(t, orphanMessages, 1)
 	assert.Equal(t, "archived prompt", orphanMessages[0].Content)

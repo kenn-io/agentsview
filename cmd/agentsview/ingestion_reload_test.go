@@ -17,6 +17,11 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/server"
 
 	"github.com/stretchr/testify/assert"
@@ -58,10 +63,10 @@ func pauseAfterStartup(t *testing.T, ingestion *daemonIngestion) {
 // collectWhilePaused hands the watcher the paths a native change event would
 // report, so a test does not wait out the platform's delivery latency.
 func collectWhilePaused(ingestion *daemonIngestion, paths ...string) {
-	ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: paths})
+	ingestion.QueueWatchRetry(filewatch.WatchBatch{Paths: paths})
 }
 
-func sessionImported(t *testing.T, database *db.DB, id string) bool {
+func sessionImported(t *testing.T, database *archivedb.DB, id string) bool {
 	t.Helper()
 	stored, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
@@ -78,7 +83,7 @@ func searchIngestionArchive(t *testing.T, endpoint, query string) (http.Header, 
 	return response.HTTPResponse.Header, string(response.Body)
 }
 
-func serveIngestionArchive(t *testing.T, cfg config.Config, database *db.DB, engine *agentsync.Engine, ingestion *daemonIngestion, options ...server.Option) *httptest.Server {
+func serveIngestionArchive(t *testing.T, cfg config.Config, database *archivedb.DB, engine *agentsync.Engine, ingestion *daemonIngestion, options ...server.Option) *httptest.Server {
 	t.Helper()
 	ts := httptest.NewUnstartedServer(nil)
 	cfg.Port = ts.Listener.Addr().(*net.TCPAddr).Port
@@ -94,44 +99,44 @@ func serveIngestionArchive(t *testing.T, cfg config.Config, database *db.DB, eng
 
 func TestQueueWatchRetryTransfersAfterWatcherReplacement(t *testing.T) {
 	t.Parallel()
-	batch := agentsync.WatchBatch{Paths: []string{"session.json"}}
-	var received []agentsync.WatchBatch
-	replacement := &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) {
+	batch := filewatch.WatchBatch{Paths: []string{"session.json"}}
+	var received []filewatch.WatchBatch
+	replacement := &ingestionWatchers{queueRetry: func(batch filewatch.WatchBatch) {
 		received = append(received, batch)
 	}}
 	ingestion := &daemonIngestion{}
-	ingestion.watchers = &ingestionWatchers{queueRetry: func(agentsync.WatchBatch) {
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(filewatch.WatchBatch) {
 		ingestion.mu.Lock()
 		ingestion.watchers = replacement
 		ingestion.mu.Unlock()
 	}}
 
 	assert.True(t, ingestion.QueueWatchRetry(batch))
-	assert.Equal(t, []agentsync.WatchBatch{batch}, received)
+	assert.Equal(t, []filewatch.WatchBatch{batch}, received)
 }
 
 func TestQueueWatchRetryStopsDuringEnqueue(t *testing.T) {
 	t.Parallel()
 	ingestion := &daemonIngestion{}
-	ingestion.watchers = &ingestionWatchers{queueRetry: func(agentsync.WatchBatch) {
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(filewatch.WatchBatch) {
 		ingestion.mu.Lock()
 		ingestion.stopped = true
 		ingestion.mu.Unlock()
 	}}
 
-	assert.False(t, ingestion.QueueWatchRetry(agentsync.WatchBatch{FullSync: true}))
+	assert.False(t, ingestion.QueueWatchRetry(filewatch.WatchBatch{FullSync: true}))
 }
 
 func TestQueueWatchRetryWhenWatcherCollectionFails(t *testing.T) {
 	t.Setenv("T3CODE_HOME", t.TempDir())
 	original := startFileWatcherCollection
 	t.Cleanup(func() { startFileWatcherCollection = original })
-	startFileWatcherCollection = func(*agentsync.Watcher) error { return errors.New("collection failed") }
+	startFileWatcherCollection = func(*filewatch.Watcher) error { return errors.New("collection failed") }
 
-	watcher := startFileWatcher(config.Config{}, time.Second, nil, func(context.Context, agentsync.WatchBatch) error { return nil }, agentsync.WatcherOptions{})
+	watcher := startFileWatcher(config.Config{}, time.Second, nil, func(context.Context, filewatch.WatchBatch) error { return nil }, filewatch.WatcherOptions{})
 	t.Cleanup(watcher.stop)
 	ingestion := &daemonIngestion{watchers: &ingestionWatchers{queueRetry: watcher.queueRetry}}
-	assert.False(t, ingestion.QueueWatchRetry(agentsync.WatchBatch{FullSync: true}))
+	assert.False(t, ingestion.QueueWatchRetry(filewatch.WatchBatch{FullSync: true}))
 }
 
 func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
@@ -194,7 +199,7 @@ func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
 
 type ingestionLifecycleFixture struct {
 	cfg       config.Config
-	database  *db.DB
+	database  *archivedb.DB
 	root      string
 	engine    *agentsync.Engine
 	tracker   *server.IdleTracker
@@ -282,7 +287,7 @@ func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	client, err := apiclient.NewHTTPClient(ts.URL, "", http.DefaultClient)
 	require.NoError(t, err)
 	var later *apiclient.GetAPIV1SearchResp
-	requireReturns(t, "a later reader during the blocked catch-up", func() {
+	clitest.RequireReturns(t, "a later reader during the blocked catch-up", func() {
 		later, err = client.GetAPIV1SearchWithResponse(t.Context(), &apiclient.GetAPIV1SearchRequestOptions{Query: &apiclient.GetAPIV1SearchQuery{Q: "overnight"}})
 	})
 	require.NoError(t, err)
@@ -373,7 +378,7 @@ func TestReadHoldsLiveIntervalSoLaterReadsSkipCatchUp(t *testing.T) {
 	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	require.Equal(t, int64(1), polls.Load(), "the first read catches up on the changes the background interval held")
-	assert.Equal(t, agentsync.LiveInterval, override.Value(), "the read holds the live interval")
+	assert.Equal(t, filewatch.LiveInterval, override.Value(), "the read holds the live interval")
 
 	// Without the hold, a read this long after the last catch-up would start
 	// another one.
@@ -608,7 +613,7 @@ func TestDaemonSyncChangesOnly(t *testing.T) {
 	t.Cleanup(engine.Close)
 	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, nil, nil)
 	t.Cleanup(ingestion.Stop)
-	tr := transport{URL: serveIngestionArchive(t, cfg, database, engine, ingestion).URL}
+	tr := daemonctl.Transport{URL: serveIngestionArchive(t, cfg, database, engine, ingestion).URL}
 
 	stats, err := runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
@@ -617,14 +622,14 @@ func TestDaemonSyncChangesOnly(t *testing.T) {
 
 	ingestion.OpenWatcherDispatch()
 	writeReloadGeminiSession(t, root, "second")
-	ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "second")}})
+	ingestion.QueueWatchRetry(filewatch.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "second")}})
 	stats, err = runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
 	assert.True(t, stats.ChangesOnly)
 	assert.True(t, sessionImported(t, database, "gemini:second"))
 
 	writeReloadGeminiSession(t, root, "third")
-	ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "third")}})
+	ingestion.QueueWatchRetry(filewatch.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "third")}})
 	failures, err := runDaemonRemoteSync(t.Context(), tr, "", cfg.RemoteHosts, false, true, true, nil)
 	require.NoError(t, err)
 	assert.Empty(t, failures, "an offline host is skipped as it is after a discovery pass")
@@ -656,7 +661,7 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 		func() (config.Config, error) { return enabled, nil })
 	t.Cleanup(ingestion.Stop)
 	ingestion.OpenWatcherDispatch()
-	tr := transport{URL: serveIngestionArchive(t, startup, database, engine, ingestion).URL}
+	tr := daemonctl.Transport{URL: serveIngestionArchive(t, startup, database, engine, ingestion).URL}
 	_, err := ingestion.ReloadProviders(t.Context())
 	require.NoError(t, err)
 	ingestion.applying.Wait()
@@ -670,12 +675,86 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 	assert.True(t, stats.ChangesOnly, "the full pass covered the new roots")
 }
 
+func TestFolderExchangeAfterForegroundSync(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		remote    bool
+		stats     agentsync.SyncStats
+		err       error
+		wantStale bool
+	}{
+		{name: "complete"},
+		{name: "complete with remote", remote: true},
+		{name: "incomplete", stats: agentsync.SyncStats{Deferred: 1}, wantStale: true},
+		{name: "failed during repair", err: os.ErrPermission, wantStale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newIngestionLifecycleFixture(t)
+			f.cfg.AuthToken = "test-token"
+			f.cfg.SyncInterval, f.cfg.BackgroundSyncInterval = time.Hour, 2*time.Hour
+			if tc.remote {
+				remote := httptest.NewServer(server.New(config.Config{
+					Host: "127.0.0.1", DataDir: t.TempDir(), AuthToken: "remote-token",
+				}, dbtest.OpenTestDB(t), nil).Handler())
+				t.Cleanup(remote.Close)
+				f.cfg.RemoteHosts = []config.RemoteHost{{Host: "remote", Transport: config.RemoteTransportHTTP, URL: remote.URL, Token: "remote-token"}}
+			}
+			d := f.ingestion
+			d.cfg.Store(&f.cfg)
+			exchange := func(context.Context, server.ArtifactExchangeRequest) (artifact.SyncResult, error) {
+				return artifact.SyncResult{}, nil
+			}
+			ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, d, server.WithArtifactExchangeRunner(exchange))
+			tr := daemonctl.Transport{URL: ts.URL}
+			if tc.remote {
+				failures, err := runDaemonRemoteSync(t.Context(), tr, f.cfg.AuthToken, f.cfg.RemoteHosts, false, true, true, nil)
+				require.NoError(t, err)
+				require.Empty(t, failures)
+				// The request's read hold can expire during a long remote sync.
+				d.mu.Lock()
+				d.releaseReadHoldLocked()
+				d.mu.Unlock()
+			} else {
+				run := d.foregroundSync(func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
+					return tc.stats, tc.err
+				})
+				_, err := run(t.Context(), nil)
+				require.ErrorIs(t, err, tc.err)
+			}
+
+			// The watcher's startup pass won't finish within the reader budget.
+			release := make(chan struct{})
+			defer close(release)
+			var flushed atomic.Bool
+			d.watchers.flushPending = func(context.Context) error {
+				flushed.Store(true)
+				<-release
+				return tc.err
+			}
+			d.OpenWatcherDispatch()
+			if tc.err != nil {
+				require.NoError(t, f.database.ResumeImportIndexes(t.Context()))
+				require.True(t, f.database.BlockingSearchRepairPending())
+			}
+			ctx, stale := apiclient.TrackArchiveFreshness(t.Context(), nil)
+			_, err := runDaemonArtifactExchange(ctx, tr, f.cfg.AuthToken, t.TempDir(), false)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStale, stale())
+			if !tc.wantStale {
+				assert.False(t, flushed.Load())
+			}
+		})
+	}
+}
+
 func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "gemini")
 	path := filepath.Join(dir, "archive.db")
 	cfg := config.Config{Host: "127.0.0.1", DBPath: path, DataDir: dir, ArchiveContent: config.ArchiveContentFull, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
-	database, err := db.Open(t.Context(), path)
+	database, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	dbtest.SeedSession(t, database, "existing", "project", func(s *db.Session) { s.UserMessageCount = 2 })
 	require.NoError(t, database.Close())
@@ -692,7 +771,7 @@ func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {
 	_, err = raw.ExecContext(t.Context(), "DELETE FROM stats WHERE key='tool_substring_index_ready'")
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, err = db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.True(t, database.SearchRepairPending())
@@ -750,6 +829,43 @@ func blockReloadEngine(t *testing.T, engine *agentsync.Engine) (func(), <-chan s
 	return releaseOnce, finished
 }
 
+func TestDaemonWatchBatchSkipsOpenCodeSHMDuringSync(t *testing.T) {
+	t.Parallel()
+	openCode, gemini := t.TempDir(), t.TempDir()
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
+		parser.AgentOpenCode: {openCode},
+		parser.AgentGemini:   {gemini},
+	}}
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+
+	release, finished := blockReloadEngine(t, engine)
+	shm := filepath.Join(openCode, "opencode.db-shm")
+	result := make(chan error, 1)
+	go func() {
+		result <- ingestion.syncWatchBatch(t.Context(), filewatch.WatchBatch{Paths: []string{shm}})
+	}()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		release()
+		<-result
+		require.FailNow(t, "OpenCode shared memory change waited for the running sync")
+	}
+	release()
+	<-finished
+
+	writeReloadGeminiSession(t, gemini, "new")
+	require.NoError(t, ingestion.syncWatchBatch(t.Context(), filewatch.WatchBatch{
+		Paths: []string{shm, reloadGeminiSessionPath(gemini, "new")},
+	}))
+	assert.True(t, sessionImported(t, database, "gemini:new"))
+}
+
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 	t.Run("returns without waiting for sync", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
@@ -776,7 +892,7 @@ func TestStartupIntervalReloadKeepsCollectedChanges(t *testing.T) {
 	next.SyncInterval = 2 * time.Second
 	f.ingestion.load = func() (config.Config, error) { return next, nil }
 	writeReloadGeminiSession(t, f.root, "startup")
-	f.ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(f.root, "startup")}})
+	f.ingestion.QueueWatchRetry(filewatch.WatchBatch{Paths: []string{reloadGeminiSessionPath(f.root, "startup")}})
 	require.False(t, sessionImported(t, f.database, "gemini:startup"))
 
 	_, err := f.ingestion.ReloadProviders(t.Context())
@@ -787,7 +903,7 @@ func TestStartupIntervalReloadKeepsCollectedChanges(t *testing.T) {
 }
 
 func TestIntervalReload(t *testing.T) {
-	setup := func(t *testing.T) (*db.DB, string, *agentsync.Engine, *daemonIngestion, config.Config) {
+	setup := func(t *testing.T) (*archivedb.DB, string, *agentsync.Engine, *daemonIngestion, config.Config) {
 		t.Helper()
 		database := dbtest.OpenTestDB(t)
 		root := t.TempDir()
@@ -865,7 +981,7 @@ func TestReloadDrainsRemovedRoot(t *testing.T) {
 	contents, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from pending", "updated session")), 0o644))
-	old.queueRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "pending")}})
+	old.queueRetry(filewatch.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "pending")}})
 	flush := old.flushRetry
 	old.flushRetry = func(ctx context.Context) error {
 		old.openDispatch()
@@ -934,10 +1050,10 @@ func TestCollectionGapFollowsSyncInterval(t *testing.T) {
 		want         time.Duration
 	}{
 		{"background", time.Hour, 0, false, 2 * time.Hour},
-		{"read hold keeps a long sync interval", time.Hour, agentsync.LiveInterval, false, time.Hour},
-		{"read hold with default sync interval", 5 * time.Second, agentsync.LiveInterval, false, 5 * time.Second},
+		{"read hold keeps a long sync interval", time.Hour, filewatch.LiveInterval, false, time.Hour},
+		{"read hold with default sync interval", 5 * time.Second, filewatch.LiveInterval, false, 5 * time.Second},
 		{"shorter held interval", time.Hour, time.Second, false, time.Second},
-		{"paused", time.Hour, agentsync.LiveInterval, true, collectionPaused},
+		{"paused", time.Hour, filewatch.LiveInterval, true, collectionPaused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Config{SyncInterval: tc.syncInterval, BackgroundSyncInterval: 2 * time.Hour}

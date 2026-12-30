@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
@@ -66,7 +68,7 @@ output_microdollars_per_mtok = 2000000
 
 func TestEmbeddedCodexServiceTierPricingCLI(t *testing.T) {
 	// 90K uncached input, 10K cached input, and 10K output tokens.
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	root := t.TempDir()
 	const uuid = "019f0000-0000-7000-8000-00000000c001"
@@ -95,7 +97,7 @@ func TestEmbeddedCodexServiceTierPricingCLI(t *testing.T) {
 
 func seedUnpricedPiSession(t *testing.T, model string, input, output, write, read, requests int) string {
 	t.Helper()
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	root := t.TempDir()
 	path := filepath.Join(root, "2026-10-01T10-00-00-000Z_fixture.jsonl")
@@ -121,12 +123,12 @@ func seedUnpricedPiSession(t *testing.T, model string, input, output, write, rea
 
 func assertEmbeddedCLIUsage(t *testing.T, model string, want int64) {
 	t.Helper()
-	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(),
+	stdout, stderr, err := clitest.ExecuteExportSessionsCommand(newRootCommand(),
 		"export", "sessions", "--all", "--include-one-shot", "--format", "json",
 		"--date-from", "2026-09-30", "--date-to", "2026-10-02")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	doc := decodeExportSessionsDocument(t, stdout)
+	doc := clitest.DecodeExportSessionsDocument(t, stdout)
 	require.Len(t, doc.Sessions, 1)
 	usage := doc.Sessions[0].ModelUsage
 	require.NotNil(t, usage)
@@ -140,9 +142,9 @@ func assertEmbeddedCLIUsage(t *testing.T, model string, want int64) {
 		"usage", "daily", "--json", "--offline", "--no-sync",
 		"--since", "2026-10-01", "--until", "2026-10-01", "--timezone", "UTC",
 	})
-	stdout = captureStdout(t, func() { _, err = cmd.ExecuteC() })
+	stdout = clitest.CaptureStdout(t, func() { _, err = cmd.ExecuteC() })
 	require.NoError(t, err)
-	var report db.DailyUsageResult
+	var report usagedb.DailyUsageResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
 	assert.Equal(t, want, report.Totals.TotalCost.Microdollars)
 }
@@ -157,7 +159,7 @@ func TestEmbeddedClaudeFastPricingCLI(t *testing.T) {
 		{"claude-sonnet-4-5", "fast", 1050, true},
 	} {
 		t.Run(tc.model+"-"+tc.speed, func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 			root := t.TempDir()
 			const id = "11111111-1111-4111-8111-111111111111"
@@ -182,7 +184,7 @@ func TestEmbeddedClaudeFastPricingCLI(t *testing.T) {
 			prices, err := pricing.ParseGenAIPrices(data)
 			require.NoError(t, err)
 			require.NoError(t, database.UpsertGenAIPricing(t.Context(), db.GenAIPricingDocument{
-				Version: prices.Version(), Source: db.GenAIPricingSourceFetched, Data: data,
+				Version: prices.Version(), Source: usagedb.GenAIPricingSourceFetched, Data: data,
 			}))
 			require.NoError(t, database.Close())
 			args := []string{"report", "usage", "daily", "--offline", "--no-sync", "--since", "2026-12-22", "--until", "2026-12-22", "--timezone", "UTC"}
@@ -194,9 +196,9 @@ func TestEmbeddedClaudeFastPricingCLI(t *testing.T) {
 					marker = "standard_rate_estimate"
 				}
 				cmd.SetArgs(args)
-				stdout := captureStdout(t, func() { _, err := cmd.ExecuteC(); require.NoError(t, err) })
+				stdout := clitest.CaptureStdout(t, func() { _, err := cmd.ExecuteC(); require.NoError(t, err) })
 				if asJSON {
-					var report db.DailyUsageResult
+					var report usagedb.DailyUsageResult
 					require.NoError(t, json.Unmarshal([]byte(stdout), &report))
 					assert.Equal(t, tc.cost, report.Totals.TotalCost.Microdollars)
 				}

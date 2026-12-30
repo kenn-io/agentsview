@@ -1,7 +1,7 @@
 package server
 
 import (
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
@@ -81,14 +81,14 @@ type UnsupportedUsage struct {
 
 // UsageHourlyResponse is the public OpenAPI schema for GET /api/v1/usage/hourly.
 type UsageHourlyResponse struct {
-	SchemaVersion int                   `json:"schema_version,omitempty,omitzero"`
-	Pricing       *export.PricingBlock  `json:"pricing,omitempty"`
-	From          string                `json:"from"`
-	To            string                `json:"to"`
-	Timezone      string                `json:"timezone"`
-	Totals        db.UsageTotals        `json:"totals"`
-	Hourly        []db.HourlyUsageEntry `json:"hourly"`
-	AgentTotals   []AgentTotal          `json:"agentTotals"`
+	SchemaVersion int                        `json:"schema_version,omitempty,omitzero"`
+	Pricing       *export.PricingBlock       `json:"pricing,omitempty"`
+	From          string                     `json:"from"`
+	To            string                     `json:"to"`
+	Timezone      string                     `json:"timezone"`
+	Totals        usagedb.UsageTotals        `json:"totals"`
+	Hourly        []usagedb.HourlyUsageEntry `json:"hourly"`
+	AgentTotals   []AgentTotal               `json:"agentTotals"`
 }
 
 func usageHourlyResponseFromService(
@@ -116,13 +116,13 @@ type UsageSummaryResponse struct {
 	Projects         map[string]export.ProjectMapEntry `json:"projects"`
 	From             string                            `json:"from"`
 	To               string                            `json:"to"`
-	Totals           db.UsageTotals                    `json:"totals"`
-	Daily            []db.DailyUsageEntry              `json:"daily"`
+	Totals           usagedb.UsageTotals               `json:"totals"`
+	Daily            []usagedb.DailyUsageEntry         `json:"daily"`
 	ProjectTotals    []ProjectTotal                    `json:"projectTotals"`
 	ModelTotals      []ModelTotal                      `json:"modelTotals"`
 	AgentTotals      []AgentTotal                      `json:"agentTotals"`
 	BranchTotals     []BranchTotal                     `json:"branchTotals"`
-	SessionCounts    db.UsageSessionCounts             `json:"sessionCounts"`
+	SessionCounts    usagedb.UsageSessionCounts        `json:"sessionCounts"`
 	CacheStats       CacheStats                        `json:"cacheStats"`
 	UnsupportedUsage *UnsupportedUsage                 `json:"unsupportedUsage,omitempty"`
 	Comparison       *Comparison                       `json:"comparison,omitempty"`

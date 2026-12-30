@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -57,7 +58,7 @@ func TestEnsureSchemaReusesSchemaThisProcessPrepared(t *testing.T) {
 	ctx := t.Context()
 	const schema = pgPushTestSchema
 	pgURL := testPGSchemaURL(t, schema)
-	local, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	newSync := func() (*Sync, *statementLog) {
@@ -97,7 +98,7 @@ func TestEnsureSchemaReusesSchemaThisProcessPrepared(t *testing.T) {
 }
 
 // newCacheTestSync opens a Sync for schema on a database that test owns.
-func newCacheTestSync(t *testing.T, pgURL, schema string, local *db.DB) *Sync {
+func newCacheTestSync(t *testing.T, pgURL, schema string, local *archivedb.DB) *Sync {
 	t.Helper()
 	s, err := New(t.Context(), pgURL, schema, local, "machine-a", true, storage.PusherOptions{})
 	require.NoError(t, err)
@@ -113,7 +114,7 @@ func TestEnsureSchemaReuseStillRejectsNewerData(t *testing.T) {
 	ctx := t.Context()
 	const schema = pgPushTestSchema
 	pgURL := testPGSchemaURL(t, schema)
-	local, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 
@@ -134,7 +135,7 @@ func TestEnsureSchemaFailedOptionalSetupIsNotRecorded(t *testing.T) {
 	ctx := t.Context()
 	const schema = pgPushTestSchema
 	pgURL := testPGSchemaURL(t, schema)
-	local, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -40,7 +41,7 @@ func TestClickHouseStoredUsageUpgrade(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	// Before background maintenance runs, usage reads must return ErrDataPreparing
 	// instead of silently serving partial zeroed totals.
-	_, err = store.GetDailyUsage(ctx, db.UsageFilter{})
+	_, err = store.GetDailyUsage(ctx, usagedb.UsageFilter{})
 	require.ErrorIs(t, err, db.ErrDataPreparing)
 	chStore, ok := store.(*Store)
 	require.True(t, ok)

@@ -521,6 +521,24 @@ describe("RecentEditsPage", () => {
     expect(calls.map((call) => call[0].offset)).toEqual([0, 2, 4]);
   });
 
+  it("offers Load more when a page comes back empty but more files remain", async () => {
+    // The server does this when the page's session is trashed mid-request.
+    mocks.getApiV1RecentEdits
+      .mockResolvedValueOnce({ files: [], has_more: true })
+      .mockResolvedValueOnce({ files: [fileAt("/x/c.go")], has_more: false });
+
+    component = mount(RecentEditsPage, { target: document.body });
+    const loadMore = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>(".re-load-more");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(document.body.textContent).not.toContain("No file edits found yet.");
+
+    loadMore.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("x/c.go"));
+  });
+
   it("shows a failed first page with Retry instead of the empty state", async () => {
     mocks.getApiV1RecentEdits.mockRejectedValueOnce(new Error("database is locked"));
 

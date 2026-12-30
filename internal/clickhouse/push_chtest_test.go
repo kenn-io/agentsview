@@ -202,7 +202,7 @@ func TestPushReplacesChangedSessionsWithoutLeavingOldRows(t *testing.T) {
 	_, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 
-	appendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
+	editAndAppendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
 	res, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.SessionsPushed, "only the changed session is rewritten")

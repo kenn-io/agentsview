@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestSessionAnnotationWritesDuringSync(t *testing.T) {
@@ -42,15 +43,15 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					fx := newEngineFixture(t)
-					databases := []*db.DB{fx.db}
-					var replacement *db.DB
+					databases := []*archivedb.DB{fx.db}
+					var replacement *archivedb.DB
 					release := make(chan struct{})
 					releaseLock := sync.OnceFunc(func() { close(release) })
 					if condition == "swapped handle" {
 						replacement = openTestDB(t)
 						databases = append(databases, replacement)
 						// In-process rebuilds temporarily point the engine at the replacement.
-						fx.engine.db = replacement
+						fx.engine.writer.DB = replacement
 					} else {
 						held := make(chan struct{})
 						exclusive := make(chan error, 1)
@@ -143,7 +144,7 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	ctx := t.Context()
 	for _, id := range []string{"manager", "worker"} {
@@ -151,11 +152,9 @@ func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
 	}
 	expectEmits := func(t *testing.T, want int, step string) {
 		t.Helper()
-		got := emitter.got()
+		got := emitter.Scopes()
 		assert.Len(t, got, want, step)
-		emitter.mu.Lock()
-		emitter.scopes = nil
-		emitter.mu.Unlock()
+		emitter.Reset()
 	}
 
 	_, err := fx.engine.UpdateSessionLabels(ctx, "worker", []string{"ticket=A"}, nil)
