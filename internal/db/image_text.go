@@ -144,41 +144,7 @@ func (db *DB) requireImageTextStorage() error {
 	return nil
 }
 
-// ImageTextFailure returns the last reader error for the archive, including local
-// setup failures that don't count as attempts against a particular image.
-func (db *DB) ImageTextFailure(ctx context.Context) (string, error) {
-	return SessionExportMetadataValue(ctx, db.Reader(), "image_text_failure", nil, "image text failure")
-}
-
-func (db *DB) SaveImageTextFailure(ctx context.Context, value string) error {
-	if err := db.requireImageTextStorage(); err != nil {
-		return err
-	}
-	return db.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO archive_metadata(key,value) VALUES ('image_text_failure',?)`, value)
-		return err
-	})
-}
-
-// An empty previous value clears unconditionally on pause. A status read
-// must not clear a newer failure that arrived while it counted screenshots.
-func (db *DB) ClearImageTextFailure(ctx context.Context, previous string) error {
-	return db.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key='image_text_failure' AND (?='' OR value=?)`, previous, previous)
-		return err
-	})
-}
-
-// SkipImageText records a terminal input without treating it as a successful read.
-func (db *DB) SkipImageText(ctx context.Context, hash string, identity ocr.Identity) error {
-	return db.saveImageText(ctx, hash, identity, "", false, true)
-}
-
 func (db *DB) SaveImageText(ctx context.Context, hash string, identity ocr.Identity, text string, failure bool) error {
-	return db.saveImageText(ctx, hash, identity, text, failure, false)
-}
-
-func (db *DB) saveImageText(ctx context.Context, hash string, identity ocr.Identity, text string, failure, skipped bool) error {
 	if err := db.requireImageTextStorage(); err != nil {
 		return err
 	}
@@ -202,11 +168,6 @@ func (db *DB) saveImageText(ctx context.Context, hash string, identity ocr.Ident
 	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache WHERE image_hash=? AND processor<>? AND EXISTS (SELECT 1 FROM image_text_cache WHERE image_hash=? AND processor=? AND succeeded=1 AND text<>'')`, hash, identity.Fingerprint, hash, identity.Fingerprint); err != nil {
 		return err
 	}
-	if !skipped {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key='image_text_failure'`); err != nil {
-			return err
-		}
-	}
 	// Advance the mirror cursor without invalidating Recall's content stamp.
 	if _, err = tx.ExecContext(ctx, `UPDATE sessions
 		SET sync_marker = MAX(COALESCE(sync_marker, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -228,7 +189,6 @@ func (db *DB) HasImageTextData(ctx context.Context) (bool, error) {
 	var has bool
 	err := db.Reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM image_text_cache)
 		OR EXISTS(SELECT 1 FROM image_text_occurrences)
-		OR EXISTS(SELECT 1 FROM archive_metadata WHERE key='image_text_failure')
 		OR EXISTS(SELECT 1 FROM stats WHERE key=?)`, ImageTextBackfillKey).Scan(&has)
 	return has, err
 }
@@ -254,9 +214,6 @@ func (db *DB) ClearImageText(ctx context.Context) error {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, ImageTextBackfillKey); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key='image_text_failure'`); err != nil {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, `DELETE FROM image_text_cache`)

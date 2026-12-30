@@ -10,7 +10,7 @@ import (
 
 type ImageTextRuntime interface {
 	Status(context.Context) (imagetext.ImageTextStatus, error)
-	SetPaused(context.Context, bool) error
+	SetPaused(bool) error
 }
 
 func WithImageTextRuntime(runtime ImageTextRuntime) Option {
@@ -32,7 +32,7 @@ func (s *Server) registerImageTextRoutes() {
 
 func (s *Server) humaSetImageText(ctx context.Context, in *imageTextInput) (*jsonOutput[imagetext.ImageTextStatus], error) {
 	if s.imageTextRuntime != nil {
-		if err := s.imageTextRuntime.SetPaused(ctx, in.Body.Paused); err != nil {
+		if err := s.imageTextRuntime.SetPaused(in.Body.Paused); err != nil {
 			return nil, apiError(http.StatusInternalServerError, err.Error())
 		}
 	}

@@ -154,7 +154,7 @@ func TestImageTextTimeout(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT failures FROM image_text_cache WHERE image_hash=?`, hash).Scan(&failures))
 		require.Equal(t, 1, failures)
 		require.NoError(t, manager.Run(ctx))
-		status, err := (&Manager{DB: d, Client: client}).Status(ctx)
+		status, err := manager.Status(ctx)
 		require.NoError(t, err)
 		require.Equal(t, 1, status.Left)
 		require.Nil(t, status.LastFailure)
@@ -598,25 +598,15 @@ func TestImageTextServerUnreachable(t *testing.T) {
 		failure := status.LastFailure
 		time.Sleep(time.Second)
 
-		// Restart while the failed screenshot is still waiting for its retry.
-		restarted := Manager{DB: m.DB, Client: client}
-		require.NoError(t, restarted.Run(ctx))
-		status, err = restarted.Status(ctx)
+		require.NoError(t, m.Run(ctx)) // The retry isn't due yet.
+		status, err = m.Status(ctx)
 		require.NoError(t, err)
-		require.NotNil(t, status.LastFailure)
-		require.Equal(t, failure.Message, status.LastFailure.Message)
-		require.True(t, failure.At.Equal(status.LastFailure.At))
+		require.Equal(t, failure, status.LastFailure)
 
 		require.NoError(t, m.DB.DeleteSession(ctx, "session0"))
 		status, err = m.Status(ctx)
 		require.NoError(t, err)
 		require.Zero(t, status.Left)
-		require.Nil(t, status.LastFailure)
-		require.NoError(t, m.DB.UpsertSession(ctx, db.Session{ID: "new", Project: "demo", Agent: "test"}))
-		require.NoError(t, m.DB.InsertMessages(ctx, []db.Message{{SessionID: "new", Role: "user", Content: "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte(pngHeader+"two")) + ")"}}))
-		status, err = (&Manager{DB: m.DB, Client: client}).Status(ctx)
-		require.NoError(t, err)
-		require.Equal(t, 1, status.Left)
 		require.Nil(t, status.LastFailure)
 	})
 }
