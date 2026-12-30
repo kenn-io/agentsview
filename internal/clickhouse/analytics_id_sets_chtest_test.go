@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/readbase"
@@ -23,10 +24,10 @@ import (
 // and assistant. Assistant message 1 uses model "shared" and calls a tool
 // when i is even; assistant message 3 uses model "solo-<i%soloModels>" and
 // calls a tool when i%3 is 0. Later assistant messages repeat that pattern.
-func seedIDSetMirror(tb testing.TB, sessions, messagesPerSession, soloModels int) (*Store, *db.DB) {
+func seedIDSetMirror(tb testing.TB, sessions, messagesPerSession, soloModels int) (*Store, *archivedb.DB) {
 	tb.Helper()
 	ctx := tb.Context()
-	local, err := db.Open(ctx, filepath.Join(tb.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(tb.TempDir(), "local.db")))
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, local.Close()) })
 
@@ -133,6 +134,7 @@ func TestAnalyticsIDSetReadsMatchSQLite(t *testing.T) {
 			got, err := store.GetAnalyticsSummary(ctx, tc.filter)
 			require.NoError(t, err)
 			assert.Equal(t, want.Models, got.Models)
+			assert.InDelta(t, want.Concentration, got.Concentration, 0)
 			assert.Len(t, got.Models, tc.models)
 			if tc.name == "model_and_hour_filter" {
 				assert.Equal(t, want.TotalSessions, got.TotalSessions)

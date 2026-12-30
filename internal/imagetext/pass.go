@@ -21,11 +21,11 @@ import (
 
 type Manager struct {
 	DB        *db.DB
-	Client    *glmocr.Client
+	Client    ocr.Processor
 	Processor string
 }
 
-// passBudget bounds when a pass starts requests; Docbank's request timeout bounds the one in flight.
+// passBudget bounds when a pass starts requests; the reader's timeout bounds the one in flight.
 var passBudget = 2 * time.Minute
 
 const pageSize = 20
@@ -50,6 +50,9 @@ func (m *Manager) Run(ctx context.Context) error {
 				return nil
 			}
 			if err := m.processImage(ctx, identity, hash); err != nil {
+				if errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
+					return nil
+				}
 				return err
 			}
 		}
@@ -98,6 +101,9 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 		}
 		result, err := m.Client.Process(ctx, source)
 		if err != nil {
+			if errors.Is(err, errReaderNotReady) {
+				return err
+			}
 			if ocr.ErrorKindOf(err) == ocr.ErrorInvalidInput {
 				return m.DB.SaveImageText(ctx, hash, identity, "", false)
 			}

@@ -9,14 +9,14 @@ import (
 	"sort"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type SyncStats struct {
 	SessionsSynced       int              `json:"sessions_synced"`
 	SessionsTotal        int              `json:"sessions_total"`
@@ -73,6 +73,7 @@ func (s *SyncStats) UnmarshalJSONFrom(in *jsontext.Decoder) error {
 }
 
 type TargetSet struct {
+	UnsupportedAgents  []string                      `json:"unsupported_agents,omitempty"`
 	Dirs               map[parser.AgentType][]string `json:"dirs"`
 	Files              map[parser.AgentType][]string `json:"files,omitempty"`
 	ExtraFiles         []string                      `json:"extra_files,omitempty"`
@@ -375,16 +376,16 @@ type Importer struct {
 	Full                     bool
 	ForceFullParseAfterCache bool
 	RequireComplete          bool
-	DB                       *db.DB
+	DB                       *archivedb.DB
 	BlockedResultCategories  []string
 	Progress                 syncpkg.ProgressFunc
 	Targets                  TargetSet
 	Root                     string
-	OriginMetadata           syncpkg.OriginMetadataProvider
+	OriginMetadata           sessionwrite.OriginMetadataProvider
 	// Only HTTP preparation establishes complete export coverage. Full and
 	// RequireComplete control parsing, not which source files were transferred.
 	completeSourceMirror      bool
 	replaceRemoteSkippedFiles func(context.Context, string, map[string]int64) error
 	applyRemoteSkippedChanges func(context.Context, string, []string, map[string]int64) error
-	saveSkipCache             func(*db.DB, *syncpkg.Engine, remotePathMap) error
+	saveSkipCache             func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error
 }

@@ -16,8 +16,14 @@ service.
   disposable cache. Schema and parser changes must migrate in place and resync
   selectively—never delete, drop, truncate, or recreate SQLite to handle
   data-version changes.
+- **Archive packages (`internal/archivedb/`, `internal/db/`):** `archivedb.DB`
+  is the open archive that the daemon and CLI pass around. It combines the
+  core in `internal/db` with query areas such as `internal/db/usagedb` and
+  `internal/db/searchdb`. Put a query in its area, and only connections,
+  schema, and session writes in the core; see
+  [Archive packages](docs/agents/storage.md#archive-packages).
 - **Single-process daemon (`cmd/agentsview/`, `internal/sync/`,
-  `internal/parser/`, `internal/server/`):** Session discovery, file watching,
+  `internal/filewatch/`, `internal/parser/`, `internal/server/`):** Session discovery, file watching,
   fallback polling, incremental parsing, usage-cache backfill, and the
   HTTP/SSE API share one process. The embedded Svelte 5 UI (`frontend/`), CLI
   commands, MCP tools, and Tauri desktop app (`desktop/`) talk to this daemon
@@ -29,9 +35,10 @@ service.
   read-only serving. Shared replica catalog, analytics, and transcript read
   contracts live in `internal/readbase/` so mirror backends stay aligned with
   SQLite behavior.
-- **Full-text and semantic search (`internal/db/`, `internal/vector/`):**
-  Full-text search relies on SQLite FTS5 (`-tags fts5`), with optional local
-  embeddings for semantic and hybrid search.
+- **Full-text and semantic search (`internal/db/searchdb/`,
+  `internal/vector/`):** Full-text search relies on SQLite FTS5
+  (`-tags fts5`), with optional local embeddings for semantic and hybrid
+  search.
 - **Local-first trust and privacy:** The daemon binds loopback by default and
   validates `Host` headers against DNS rebinding. Because real archives hold
   private codebases, prompts, and credentials, tracked code, tests, fixtures,
@@ -92,11 +99,12 @@ handle their own toolchain setup.
 
 - Prefer the standard library over new dependencies, and keep emojis out of code
   and output so CLI, logs, and UI stay technical and predictable.
-- **UTF-8 truncation**: use `internal/stringutil.SafeTruncate` for byte-limited
-  display text (add suffixes at the call site and reserve their bytes when the
-  limit includes them) and `internal/stringutil.TruncateRunes` for rune-count
-  limits (the limit excludes the suffix). Keep byte and rune limits distinct;
-  both assume valid UTF-8 and do not sanitize malformed input.
+- **Text truncation**: in Go, cut to a byte or rune limit with
+  `go.kenn.io/kit/textcut` (`PrefixBytes`, `PrefixRunes`), which keeps whole
+  characters. Use `internal/stringutil.TruncateRunes` to add a suffix to a
+  rune-limited cut; its limit excludes the suffix. In the frontend, use
+  `truncate` from `frontend/src/lib/utils/format.ts`; its limit includes the
+  ellipsis.
 - **Go contexts**: any function that does I/O, queries a database, calls a
   process or service, sleeps, retries, or waits on a channel takes
   `ctx context.Context` first and forwards it. Cobra commands start from
@@ -110,6 +118,10 @@ handle their own toolchain setup.
   [usage cache backfill](docs/agents/background-work.md#usage-cache-backfill));
   bound detached work and comment why. Because `make lint` compiles only
   `fts5` files, review `pgtest`, `chtest`, and `s3test` files by hand.
+- **Parser packages**: each agent parser has its own package below
+  `internal/parser/`, with its tests, and is registered in
+  `internal/parser/providers`. Only that package may import all of them. Code
+  that needs session types or registry facts imports `internal/parser`.
 - **Provider parsers**: parse what the producer writes. Read the producer's
   source, shipped bundle, or a recorded artifact before handling a field: a
   NOT NULL column needs no NULL handling, a field the producer always sets

@@ -3,11 +3,8 @@
      the localized trigger label) and maps it onto kit-ui's sectioned
      item model; all popover markup and behavior live in kit-ui. -->
 <script lang="ts">
-  import { formatCount } from "../../utils/format.js";
-  import {
-    FilterDropdown,
-    type FilterDropdownItem,
-  } from "@kenn-io/kit-ui";
+  import { formatCount, truncate } from "../../utils/format.js";
+  import { FilterDropdown, type FilterDropdownItem } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
 
   interface FilterItem {
@@ -54,34 +51,21 @@
     return item.id ?? item.name;
   }
 
-  const filterSet = $derived(
-    new Set(excludedCsv ? excludedCsv.split(separator) : []),
-  );
+  const filterSet = $derived(new Set(excludedCsv ? excludedCsv.split(separator) : []));
 
   const listedFilteredCount = $derived(
-    items.reduce(
-      (count, item) => count + (filterSet.has(itemId(item)) ? 1 : 0),
-      0,
-    ),
+    items.reduce((count, item) => count + (filterSet.has(itemId(item)) ? 1 : 0), 0),
   );
-  const filteredCount = $derived(
-    filterSet.size + Math.max(0, unlistedExcludedCount),
-  );
+  const filteredCount = $derived(filterSet.size + Math.max(0, unlistedExcludedCount));
   const unlistedFilteredCount = $derived(
-    Math.max(0, filterSet.size - listedFilteredCount) +
-      Math.max(0, unlistedExcludedCount),
+    Math.max(0, filterSet.size - listedFilteredCount) + Math.max(0, unlistedExcludedCount),
   );
-  const visibleCount = $derived(
-    items.length - listedFilteredCount,
-  );
+  const visibleCount = $derived(items.length - listedFilteredCount);
 
   function singleItemLabel(item: FilterItem): string {
     const display = item.label ?? item.name;
     const maxLen = 20;
-    if (display.length > maxLen) {
-      return `${label}: ${display.slice(0, maxLen)}...`;
-    }
-    return `${label}: ${display}`;
+    return `${label}: ${truncate(display, maxLen + 1)}`;
   }
 
   const buttonLabel = $derived.by(() => {
@@ -100,9 +84,7 @@
       });
     }
     if (visibleCount === 1 && unlistedFilteredCount === 0) {
-      const visible = items.find(
-        (item) => !filterSet.has(itemId(item)),
-      );
+      const visible = items.find((item) => !filterSet.has(itemId(item)));
       if (visible) return singleItemLabel(visible);
     }
     if (visibleCount === 0 && unlistedFilteredCount === 0) {
@@ -119,11 +101,7 @@
   const SIZER_CAP = 32;
   const sizerLabels = $derived.by(() => {
     const countLabel = formatCount(items.length);
-    const names = items.map((item) =>
-      item.name.length > 20
-        ? `${label}: ${item.name.slice(0, 20)}...`
-        : `${label}: ${item.name}`,
-    );
+    const names = items.map((item) => `${label}: ${truncate(item.name, 21)}`);
     names.sort((a, b) => b.length - a.length);
     return [
       buttonLabel,
@@ -142,10 +120,7 @@
   const dropdownItems = $derived.by((): FilterDropdownItem[] => {
     const mapped = items.map((item): FilterDropdownItem => {
       const id = itemId(item);
-      const included =
-        mode === "include"
-          ? filterSet.has(id)
-          : !filterSet.has(id);
+      const included = mode === "include" ? filterSet.has(id) : !filterSet.has(id);
       return {
         id,
         label: item.label ?? item.name,
@@ -174,25 +149,25 @@
 </script>
 
 <div class="filter-chip-dropdown" bind:clientWidth={buttonWidth}>
-<span class="sizer" aria-hidden="true">
-  {#each sizerLabels as text, i (i)}
-    <span>{text}</span>
-  {/each}
-</span>
-<FilterDropdown
-  label={buttonLabel}
-  minWidth="{buttonWidth}px"
-  active={filteredCount > 0 || selectedLabel !== ""}
-  showBadge={false}
-  sections={[{ items: dropdownItems }]}
-  searchable={items.length > 8}
-  searchPlaceholder={m.usage_filter_search()}
-  emptyLabel={m.sidebar_filters_no_match()}
-  onSelectAll={mode === "exclude" ? onSelectAll : undefined}
-  onDeselectAll={mode === "exclude" ? onDeselectAll : undefined}
-  selectAllLabel={m.usage_filter_select_all()}
-  deselectAllLabel={m.usage_filter_deselect_all()}
-/>
+  <span class="sizer" aria-hidden="true">
+    {#each sizerLabels as text, i (i)}
+      <span>{text}</span>
+    {/each}
+  </span>
+  <FilterDropdown
+    label={buttonLabel}
+    minWidth="{buttonWidth}px"
+    active={filteredCount > 0 || selectedLabel !== ""}
+    showBadge={false}
+    sections={[{ items: dropdownItems }]}
+    searchable={items.length > 8}
+    searchPlaceholder={m.usage_filter_search()}
+    emptyLabel={m.sidebar_filters_no_match()}
+    onSelectAll={mode === "exclude" ? onSelectAll : undefined}
+    onDeselectAll={mode === "exclude" ? onDeselectAll : undefined}
+    selectAllLabel={m.usage_filter_select_all()}
+    deselectAllLabel={m.usage_filter_deselect_all()}
+  />
 </div>
 
 <style>
@@ -248,7 +223,9 @@
     margin-inline-start: -1px;
     background: var(--text-muted);
     opacity: 0.8;
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      center / 12px 12px no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+      center / 12px 12px no-repeat;
   }
 </style>

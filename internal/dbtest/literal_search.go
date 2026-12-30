@@ -6,13 +6,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 const literalPattern = `model_reasoning_effort = "xhigh"`
 
 // SeedLiteralSearch writes plain and encoded versions of the same assignment.
-func SeedLiteralSearch(t *testing.T, d *db.DB) {
+func SeedLiteralSearch(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	SeedSession(t, d, "literal-search", "literal-search", func(s *db.Session) { s.UserMessageCount = 1; s.MessageCount = 17 })
 	wrap := func(key, text string) string {
@@ -70,7 +71,7 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 }
 
 // AssertLiteralSearch verifies decoded hits and unchanged substring behavior.
-func AssertLiteralSearch(t *testing.T, store db.Store) {
+func AssertLiteralSearch(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{IncludeOneShot: true, RevealSecrets: true, Pattern: "abc", Mode: "literal", Sources: []string{"tool_input"}, Limit: 50})
 	require.NoError(t, err)
@@ -129,7 +130,7 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 }
 
 // AssertLiteralSnippets checks decoded text with default secret redaction.
-func AssertLiteralSnippets(t *testing.T, store db.Store) {
+func AssertLiteralSnippets(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	assertLiteralSecretSnippets(t, store)
 	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{IncludeOneShot: true, Pattern: literalPattern, Mode: "literal", SessionID: "literal-search", Sources: []string{"tool_input", "tool_result"}, Limit: 50})
@@ -140,7 +141,7 @@ func AssertLiteralSnippets(t *testing.T, store db.Store) {
 	}
 }
 
-func assertLiteralSecretSnippets(t *testing.T, store db.Store) {
+func assertLiteralSecretSnippets(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, mode := range []string{"literal", "substring"} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{IncludeOneShot: true, Pattern: "vZ7fK2mQ", Mode: mode, SessionID: "literal-search", Sources: []string{"tool_input"}, Limit: 50})

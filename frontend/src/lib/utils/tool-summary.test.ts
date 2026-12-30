@@ -108,6 +108,18 @@ describe("summarizeToolCall", () => {
   });
 
   describe("Read", () => {
+    it.each([{ pattern: "*.go" }, { path: "src", pattern: "*.go" }])(
+      "shows the Pi find pattern for %j",
+      (input) => {
+        const find = call({
+          tool_name: "find",
+          category: "Read",
+          input_json: JSON.stringify(input),
+        });
+        expect(summarizeToolCall(find)).toBe("*.go");
+      },
+    );
+
     it("appends a line count from result_content", () => {
       expect(
         summarizeToolCall(
@@ -648,7 +660,7 @@ describe("summarizeToolCall", () => {
             input_json: JSON.stringify({ file_path: path }),
           }),
         ),
-      ).toBe(path.slice(0, 100) + "…");
+      ).toBe(path.slice(0, 99) + "…");
     });
 
     it("preserves short and root-marked absolute paths", () => {

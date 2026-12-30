@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/timeutil"
 
@@ -63,7 +64,7 @@ type analyticsSummaryInput struct {
 }
 
 type analyticsSummaryResponse struct {
-	db.AnalyticsSummary
+	analyticsdb.AnalyticsSummary
 	ModelAliases map[string]string `json:"model_aliases,omitempty"`
 }
 
@@ -164,7 +165,7 @@ func (s *Server) humaAnalyticsSummary(
 func (s *Server) humaAnalyticsActivity(
 	ctx context.Context,
 	in *analyticsActivityInput,
-) (*jsonOutput[db.ActivityResponse], error) {
+) (*jsonOutput[analyticsdb.ActivityResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, in.AnalyticsFilterInput)
 	if err != nil {
 		return nil, err
@@ -173,13 +174,13 @@ func (s *Server) humaAnalyticsActivity(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.ActivityResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.ActivityResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsHeatmap(
 	ctx context.Context,
 	in *analyticsHeatmapInput,
-) (*jsonOutput[db.HeatmapResponse], error) {
+) (*jsonOutput[analyticsdb.HeatmapResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, in.AnalyticsFilterInput)
 	if err != nil {
 		return nil, err
@@ -188,13 +189,13 @@ func (s *Server) humaAnalyticsHeatmap(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.HeatmapResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.HeatmapResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsProjects(
 	ctx context.Context,
 	in *AnalyticsFilterInput,
-) (*jsonOutput[db.ProjectsAnalyticsResponse], error) {
+) (*jsonOutput[analyticsdb.ProjectsAnalyticsResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, *in)
 	if err != nil {
 		return nil, err
@@ -203,13 +204,13 @@ func (s *Server) humaAnalyticsProjects(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.ProjectsAnalyticsResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.ProjectsAnalyticsResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsHourOfWeek(
 	ctx context.Context,
 	in *AnalyticsFilterInput,
-) (*jsonOutput[db.HourOfWeekResponse], error) {
+) (*jsonOutput[analyticsdb.HourOfWeekResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, *in)
 	if err != nil {
 		return nil, err
@@ -218,13 +219,13 @@ func (s *Server) humaAnalyticsHourOfWeek(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.HourOfWeekResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.HourOfWeekResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsSessionShape(
 	ctx context.Context,
 	in *AnalyticsFilterInput,
-) (*jsonOutput[db.SessionShapeResponse], error) {
+) (*jsonOutput[analyticsdb.SessionShapeResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, *in)
 	if err != nil {
 		return nil, err
@@ -233,13 +234,13 @@ func (s *Server) humaAnalyticsSessionShape(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.SessionShapeResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.SessionShapeResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsVelocity(
 	ctx context.Context,
 	in *AnalyticsFilterInput,
-) (*jsonOutput[db.VelocityResponse], error) {
+) (*jsonOutput[analyticsdb.VelocityResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, *in)
 	if err != nil {
 		return nil, err
@@ -248,13 +249,13 @@ func (s *Server) humaAnalyticsVelocity(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.VelocityResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.VelocityResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsTools(
 	ctx context.Context,
 	in *AnalyticsFilterInput,
-) (*jsonOutput[db.ToolsAnalyticsResponse], error) {
+) (*jsonOutput[analyticsdb.ToolsAnalyticsResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, *in)
 	if err != nil {
 		return nil, err
@@ -263,13 +264,13 @@ func (s *Server) humaAnalyticsTools(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.ToolsAnalyticsResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.ToolsAnalyticsResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsSkills(
 	ctx context.Context,
 	in *analyticsSkillsInput,
-) (*jsonOutput[db.SkillsAnalyticsResponse], error) {
+) (*jsonOutput[analyticsdb.SkillsAnalyticsResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, in.AnalyticsFilterInput)
 	if err != nil {
 		return nil, err
@@ -278,13 +279,13 @@ func (s *Server) humaAnalyticsSkills(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.SkillsAnalyticsResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.SkillsAnalyticsResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsTopSessions(
 	ctx context.Context,
 	in *analyticsTopSessionsInput,
-) (*jsonOutput[db.TopSessionsResponse], error) {
+) (*jsonOutput[analyticsdb.TopSessionsResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, in.AnalyticsFilterInput)
 	if err != nil {
 		return nil, err
@@ -293,13 +294,13 @@ func (s *Server) humaAnalyticsTopSessions(
 	if err != nil {
 		return nil, internalError("analytics error", err)
 	}
-	return &jsonOutput[db.TopSessionsResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.TopSessionsResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsSignals(
 	ctx context.Context,
 	in *AnalyticsFilterInput,
-) (*jsonOutput[db.SignalsAnalyticsResponse], error) {
+) (*jsonOutput[analyticsdb.SignalsAnalyticsResponse], error) {
 	f, err := s.analyticsFilterFromInput(ctx, *in)
 	if err != nil {
 		return nil, err
@@ -308,14 +309,14 @@ func (s *Server) humaAnalyticsSignals(
 	if err != nil {
 		return nil, internalError("analytics signals error", err)
 	}
-	return &jsonOutput[db.SignalsAnalyticsResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.SignalsAnalyticsResponse]{Body: result}, nil
 }
 
 func (s *Server) humaAnalyticsSignalSessions(
 	ctx context.Context,
 	in *analyticsSignalSessionsInput,
-) (*jsonOutput[db.SignalSessionsResponse], error) {
-	if !db.IsToolMetric(in.Signal) && (in.Offset > 0 || in.ToolName != "" || in.ToolCategory != "") {
+) (*jsonOutput[analyticsdb.SignalSessionsResponse], error) {
+	if !analyticsdb.IsToolMetric(in.Signal) && (in.Offset > 0 || in.ToolName != "" || in.ToolCategory != "") {
 		return nil, apiError(http.StatusBadRequest, "offset and tool filters require a tool rate signal")
 	}
 	f, err := s.analyticsFilterFromInput(ctx, in.AnalyticsFilterInput)
@@ -327,11 +328,11 @@ func (s *Server) humaAnalyticsSignalSessions(
 		ctx, f, in.Signal, in.Limit,
 	)
 	if err != nil {
-		if errors.Is(err, db.ErrUnsupportedAnalyticsSignal) {
+		if errors.Is(err, analyticsdb.ErrUnsupportedAnalyticsSignal) {
 			return nil, apiError(http.StatusBadRequest,
 				"unsupported signal")
 		}
 		return nil, internalError("analytics signal sessions error", err)
 	}
-	return &jsonOutput[db.SignalSessionsResponse]{Body: result}, nil
+	return &jsonOutput[analyticsdb.SignalSessionsResponse]{Body: result}, nil
 }

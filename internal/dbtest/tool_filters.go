@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -19,12 +20,12 @@ const toolFilterProject = "tool-filters"
 
 // SeedToolFilters writes failed, successful, and statusless tool results from
 // several tools for AssertToolFilters.
-func SeedToolFilters(t *testing.T, d *db.DB) {
+func SeedToolFilters(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const id = "tool-filters"
 	SeedSession(t, d, id, toolFilterProject, func(s *db.Session) {
 		s.UserMessageCount = 2
-		s.MessageCount = 3
+		s.MessageCount = 4
 		s.StartedAt = new("2024-06-15T10:00:00Z")
 		s.EndedAt = new("2024-06-15T11:00:00Z")
 	})
@@ -34,6 +35,10 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	call := func(tool, useID, input string) db.ToolCall {
 		return db.ToolCall{ToolName: tool, Category: tool, ToolUseID: useID, InputJSON: input}
 	}
+	// The next message reuses the ID at the same call index.
+	earlier := call("Edit", "bash-failed", `{}`)
+	earlier.ResultContent = "TS2322 edit earlier message"
+	earlier.ResultContentLength = len(earlier.ResultContent)
 	bashFailed := call("Bash", "bash-failed", `{"command":"tsc"}`)
 	bashFailed.ResultEvents = event("bash-failed", "errored", "main.ts: error TS2322 bash failed")
 	bashOK := call("Bash", "bash-ok", `{"command":"grep"}`)
@@ -42,25 +47,32 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	readFailed.ResultEvents = event("read-failed", "errored", "TS2322 read failed")
 	emptyID := call("Bash", "", `{"command":"npm test"}`)
 	emptyID.ResultEvents = event("", "errored", "TS2322 bash empty id")
-	// Codex can reuse a call ID; the event belongs to the Read call.
+	emptyID.ResultContent = "TS2322 bash summary replaced by event"
+	emptyID.ResultContentLength = len(emptyID.ResultContent)
+	// The Read event must not hide the Edit result with the same ID.
 	reusedEdit := call("Edit", "reused", `{"note":"other"}`)
+	reusedEdit.ResultContent = "TS2322 edit legacy result"
+	reusedEdit.ResultContentLength = len(reusedEdit.ResultContent)
 	reusedRead := call("Read", "reused", `{"path":"b.ts"}`)
 	reusedRead.ResultEvents = event("reused", "errored", "TS2322 read reused id")
-	legacy := call("Bash", "bash-legacy", `{"command":"make"}`)
+	// A different empty-ID call still needs its legacy result.
+	legacy := call("Bash", "", `{"command":"make"}`)
 	legacy.ResultContent = "TS2322 bash legacy result"
 	legacy.ResultContentLength = len(legacy.ResultContent)
+	legacy.ResultEvents = []db.ToolResultEvent{{Source: "tool_execution", Status: "started"}}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "fix the build"},
-		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "trying", HasToolUse: true, ToolCalls: []db.ToolCall{
+		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "editing", HasToolUse: true, ToolCalls: []db.ToolCall{earlier}},
+		{SessionID: id, Ordinal: 2, Role: "assistant", Content: "trying", HasToolUse: true, ToolCalls: []db.ToolCall{
 			bashFailed, bashOK, readFailed, emptyID, reusedEdit, reusedRead, legacy,
 			call("Edit", "edit", `{"note":"TS2322 edit input"}`),
 		}},
-		{SessionID: id, Ordinal: 2, Role: "user", Content: "thanks"},
+		{SessionID: id, Ordinal: 3, Role: "user", Content: "thanks"},
 	}))
 }
 
 // AssertToolFilters checks the failed and tool content-search filters.
-func AssertToolFilters(t *testing.T, store db.Store) {
+func AssertToolFilters(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, mode := range []string{"substring", "regex"} {
 		for _, session := range []string{"", "tool-filters"} {
@@ -72,6 +84,9 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 					require.NoError(t, err)
 					var got []string
 					for _, m := range page.Matches {
+						if f.Tool != "" {
+							assert.Equal(t, f.Tool, m.ToolName, "tool for %q", m.Snippet)
+						}
 						_, after, _ := strings.Cut(m.Snippet, "TS2322 ")
 						got = append(got, m.Location+": "+after)
 					}
@@ -96,6 +111,8 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 				}, search(db.ContentSearchFilter{Tool: "Bash"}))
 				assert.Equal(t, []string{
 					"tool_input: edit input\"}",
+					"tool_result: edit earlier message",
+					"tool_result: edit legacy result",
 				}, search(db.ContentSearchFilter{Tool: "Edit"}), "a reused call ID does not lend its result to another tool")
 				assert.Equal(t, []string{
 					"tool_result: read failed",
@@ -121,7 +138,7 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 }
 
 // SeedOperationFilters records reads, writes, and shell calls with the same text.
-func SeedOperationFilters(t *testing.T, d *db.DB) {
+func SeedOperationFilters(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	SeedSession(t, d, "operation-escapes", "operation-escapes", WithMessageCount(1), func(s *db.Session) { s.UserMessageCount = 2 })
 	escapeCalls := []db.ToolCall{
@@ -157,7 +174,7 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 }
 
 // AssertOperationFilters exercises category filtering before pagination.
-func AssertOperationFilters(t *testing.T, store db.Store) {
+func AssertOperationFilters(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct {
 		pattern, mode string
@@ -225,7 +242,7 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 }
 
 // Seed full recorded inputs without source transcripts, as in retained archives.
-func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
+func seedArchivedOperationFilters(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	SeedSession(t, d, "quoted-operations", "quoted-operations", WithMessageCount(2), func(s *db.Session) { s.UserMessageCount = 2 })
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "quoted-operations", []db.Message{
@@ -255,7 +272,7 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 	}
 }
 
-func assertArchivedOperationFilters(t *testing.T, store db.Store) {
+func assertArchivedOperationFilters(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	for _, tc := range []struct{ operation, pattern string }{
 		{"write", `"alpha beta"`},
@@ -315,7 +332,7 @@ func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 }
 
 // seedOperationSession records one assistant turn of tool calls after a prompt.
-func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Message) {
+func seedOperationSession(t *testing.T, d *archivedb.DB, id string, assistant ...db.Message) {
 	t.Helper()
 	SeedSession(t, d, id, id, func(s *db.Session) {
 		s.UserMessageCount = 2
@@ -333,7 +350,7 @@ func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Mes
 
 // seedCodeModePatches records the patch event Codex writes after a code-mode
 // exec script applies a patch.
-func seedCodeModePatches(t *testing.T, d *db.DB) {
+func seedCodeModePatches(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	script := "await tools.apply_patch(`*** Begin Patch\n*** Update File: event.txt\n@@\n+shared-value event-only\n*** End Patch`)"
 	exec := db.Message{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script, ObservedOutcome: new("success")}}}
@@ -342,7 +359,7 @@ func seedCodeModePatches(t *testing.T, d *db.DB) {
 	seedOperationSession(t, d, "escaped-slash", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\/path\/file.go"}`}}})
 }
 
-func assertCodeModePatches(t *testing.T, store db.Store) {
+func assertCodeModePatches(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	search := func(session, pattern string) db.ContentSearchPage {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: session, Operation: "write", Pattern: pattern, Limit: 10})

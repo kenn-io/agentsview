@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -283,7 +284,10 @@ func testUsagePriceContextReplaysPricingBlock(t *testing.T, groupEvents int) {
 		}
 		stored, err := decodeUsagePriceContext(contexts[contextID])
 		require.NoError(t, err)
-		require.NoError(t, stored.record(replayed, e.wantKind, rec.bandAbove, groupEvents))
+		group := chDailyUsageGroupRow{InputTok: in.inputTok, ContextID: contextID, Kind: e.wantKind, BandAbove: rec.bandAbove, Events: groupEvents}
+		_, _, missing, err := chUsageGroupCost(group, map[string]chUsagePriceContext{contextID: stored}, "", replayed)
+		require.NoError(t, err)
+		assert.Equal(t, e.input.model == "unknown-model", missing)
 	}
 
 	want, err := direct.BuildBlock()
@@ -309,10 +313,10 @@ func chBillable(in chUsagePriceInput, tokens int) int {
 // models as a long-lived mirror prices. Every push and every reader catalog
 // reload pays this.
 func BenchmarkUsagePricingDigest(b *testing.B) {
-	embedded := db.EmbeddedGenAIPricingDocument()
+	embedded := usagedb.EmbeddedGenAIPricingDocument()
 	genAI, err := db.GenAIEffectivePricingRow(&embedded)
 	require.NoError(b, err)
-	rows := append(db.MirrorPricingRows(db.FallbackRateMap()), genAI)
+	rows := append(usagedb.MirrorPricingRows(db.FallbackRateMap()), genAI)
 	patterns := make([]string, 0, len(rows))
 	for _, row := range rows {
 		if row.ModelPattern != "" {
@@ -352,7 +356,7 @@ func genAIHistoryDocument(t *testing.T, histBase, otherBase string) db.GenAIPric
 	require.NoError(t, err)
 	return db.GenAIPricingDocument{
 		Version: prices.Version(), SourceRef: "test",
-		Source: db.GenAIPricingSourceFetched, Data: data,
+		Source: usagedb.GenAIPricingSourceFetched, Data: data,
 		UpdatedAt: "2026-01-01T00:00:00Z",
 	}
 }
@@ -413,4 +417,13 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 		usagePriceTestDigest(t, rows(8_500_000_000_000_000_000), model),
 		"another overflowing rate changes the records' contexts")
 	assert.NotEqual(t, overflowing, usagePriceTestDigest(t, rows(1_000_000), model))
+}
+
+func TestUnpricedReasoningOnlyGroup(t *testing.T) {
+	t.Parallel()
+	row := chDailyUsageGroupRow{Kind: chUsagePriceKindAggregate, Events: 1, BillableOutput: 42}
+	contexts := map[string]chUsagePriceContext{"": {ReportedModel: "unknown-gateway"}}
+	_, _, missing, err := chPricedUsageGroupCost(row, contexts, "", export.NewPricingResolver(nil))
+	require.NoError(t, err)
+	assert.True(t, missing)
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import { m } from "../../i18n/index.js";
   import { router } from "../../stores/router.svelte.js";
   import type { KeyMinutes, Report } from "../../api/types.js";
@@ -11,10 +11,7 @@
     projectWorkspaceEnabled?: boolean;
   }
 
-  let {
-    report,
-    projectWorkspaceEnabled = PROJECT_MAPPING_WORKSPACE_ENABLED,
-  }: Props = $props();
+  let { report, projectWorkspaceEnabled = PROJECT_MAPPING_WORKSPACE_ENABLED }: Props = $props();
 
   type Metric = "minutes" | "cost";
   let metric = $state<Metric>("minutes");
@@ -25,9 +22,7 @@
 
   // Each session belongs to one class, so the three segments sum to the row.
   function interactiveValue(row: KeyMinutes): number {
-    return metric === "cost"
-      ? row.interactive_cost.microdollars
-      : row.interactive_agent_minutes;
+    return metric === "cost" ? row.interactive_cost.microdollars : row.interactive_agent_minutes;
   }
 
   function subagentValue(row: KeyMinutes): number {
@@ -43,9 +38,7 @@
   // render as an empty "0" bar), and a zero-cost row drops from the cost view.
   // The backend pre-sorts by minutes, so re-sort for the cost view.
   function rankedRows(arr: KeyMinutes[]): KeyMinutes[] {
-    return arr
-      .filter((r) => rowValue(r) > 0)
-      .sort((a, b) => rowValue(b) - rowValue(a));
+    return arr.filter((r) => rowValue(r) > 0).sort((a, b) => rowValue(b) - rowValue(a));
   }
 
   const byProject = $derived(rankedRows(report.by_project));
@@ -65,7 +58,7 @@
   ]);
 
   function rowIdentity(row: KeyMinutes, projectRows: boolean): string {
-    return projectRows ? (row.project_key || row.key) : row.key;
+    return projectRows ? row.project_key || row.key : row.key;
   }
 
   function projectKeyOf(row: KeyMinutes): string {
@@ -107,11 +100,6 @@
     return metric === "cost" ? formatMoney(moneyFromMicrodollars(v)) : fmtMinutes(v);
   }
 
-  function truncate(name: string, max: number): string {
-    if (name.length <= max) return name;
-    return name.slice(0, max - 1) + "…";
-  }
-
   let tooltip = $state<{ x: number; y: number; text: string } | null>(null);
 
   function sumValue(rows: KeyMinutes[]): number {
@@ -124,7 +112,11 @@
   function rowSummary(row: KeyMinutes, total: number): string {
     const pct = total > 0 ? Math.round((rowValue(row) / total) * 100) : 0;
     const unit = metric === "cost" ? "" : m.activity_min_unit();
-    const split = m.activity_class_split({ int: fmtSeg(interactiveValue(row)), sub: fmtSeg(subagentValue(row)), auto: fmtSeg(automatedValue(row)) });
+    const split = m.activity_class_split({
+      int: fmtSeg(interactiveValue(row)),
+      sub: fmtSeg(subagentValue(row)),
+      auto: fmtSeg(automatedValue(row)),
+    });
     return `${row.key} · ${fmtValue(row)}${unit} · ${pct}% · ${split}`;
   }
 
@@ -158,24 +150,24 @@
         </span>
       </div>
       <div class="metric-toggle" role="group" aria-label={m.activity_breakdown_metric()}>
-      <button
-        type="button"
-        class="metric-btn"
-        class:active={metric === "minutes"}
-        aria-pressed={metric === "minutes"}
-        onclick={() => (metric = "minutes")}
-      >
-        {m.activity_agent_min()}
-      </button>
-      <button
-        type="button"
-        class="metric-btn"
-        class:active={metric === "cost"}
-        aria-pressed={metric === "cost"}
-        onclick={() => (metric = "cost")}
-      >
-        {m.activity_cost()}
-      </button>
+        <button
+          type="button"
+          class="metric-btn"
+          class:active={metric === "minutes"}
+          aria-pressed={metric === "minutes"}
+          onclick={() => (metric = "minutes")}
+        >
+          {m.activity_agent_min()}
+        </button>
+        <button
+          type="button"
+          class="metric-btn"
+          class:active={metric === "cost"}
+          aria-pressed={metric === "cost"}
+          onclick={() => (metric = "cost")}
+        >
+          {m.activity_cost()}
+        </button>
       </div>
     </div>
   </div>
@@ -340,10 +332,7 @@
 
   .breakdown-grid {
     display: grid;
-    grid-template-columns: repeat(
-      auto-fit,
-      minmax(220px, 1fr)
-    );
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 16px;
   }
 

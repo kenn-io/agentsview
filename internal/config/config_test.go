@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const configFileName = "config.toml"
@@ -564,7 +566,7 @@ func TestLoadEnv_GoosePathRootUsesProducerLayout(t *testing.T) {
 			cfg, err := Default()
 			require.NoError(t, err)
 			cfg.loadEnv()
-			provider, ok := parser.NewProvider(parser.AgentGoose, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentGoose, parser.ProviderConfig{
 				Roots: cfg.ResolveDirs(parser.AgentGoose),
 			})
 			require.True(t, ok)
@@ -3414,6 +3416,19 @@ func TestSaveVectorSetupPreservesSettings(t *testing.T) {
 			_, err = toml.DecodeFile(path, &saved)
 			require.NoError(t, err)
 			assert.Equal(t, expected, saved)
+			for _, disabled := range []bool{true, false} {
+				require.NoError(t, cfg.SetVectorDisabled(disabled))
+				section := expected["vector"].(map[string]any)
+				if disabled {
+					section["enabled"] = false
+				} else {
+					delete(section, "enabled")
+				}
+				saved = nil
+				_, err = toml.DecodeFile(path, &saved)
+				require.NoError(t, err)
+				assert.Equal(t, expected, saved)
+			}
 		})
 	}
 }
@@ -3459,6 +3474,33 @@ func TestAuthFlagRetiredOnlyBySuccessfulAuthSave(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, saved, 0o600))
 	require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": false}))
 	assert.True(t, cfg.AuthSettingsSaved)
+}
+
+func TestAlmaFollowsMovedFolders(t *testing.T) {
+	configVar, position := "XDG_CONFIG_HOME", 1
+	switch runtime.GOOS {
+	case "windows":
+		configVar, position = "APPDATA", 2
+	case "darwin":
+		t.Skip("macOS has no variable for this folder")
+	}
+	writeConfig(t, setupTestEnv(t), map[string]any{})
+	home, configHome, dataHome := canonicalTempDir(t), canonicalTempDir(t), canonicalTempDir(t)
+	setTestHome(t, home)
+	t.Setenv("ALMA_DATA_DIR", "")
+	t.Setenv(configVar, configHome)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+
+	want := []string{
+		filepath.Join(home, "Library", "Application Support", "alma"),
+		filepath.Join(home, ".config", "alma"),
+		filepath.Join(home, "AppData", "Roaming", "alma"),
+		filepath.Join(dataHome, "alma"),
+	}
+	want[position] = filepath.Join(configHome, "alma")
+	assert.Equal(t, want, cfg.ResolveDirs(parser.AgentAlma))
 }
 
 func TestMusePersonalRootResolution(t *testing.T) {
@@ -3526,7 +3568,7 @@ func TestCursorMaxTranscriptMBSetsParserCap(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, parser.CursorMaxTranscriptBytes())
+			assert.Equal(t, tt.want, cursor.CursorMaxTranscriptBytes())
 		})
 	}
 }
@@ -3555,5 +3597,19 @@ func TestAssetsMaxMB(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, cfg.AssetsMaxMB)
 		})
+	}
+}
+
+func TestResolveDirs_QwenPawDefaults(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Setenv("QWENPAW_DIR", "")
+	def, ok := parser.AgentByType(parser.AgentQwenPaw)
+	require.True(t, ok)
+	for _, folder := range []string{".qwenpaw", ".copaw"} {
+		require.NoError(t, os.Mkdir(filepath.Join(home, folder), 0o755))
+		cfg, err := Default()
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join(home, folder, "workspaces")}, cfg.ResolveDirs(def.Type))
 	}
 }

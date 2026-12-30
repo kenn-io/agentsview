@@ -1,0 +1,3 @@
+{"timestamp":"2026-06-01T10:00:00Z","payload":{"type":"user","content":"Read the notes"}}
+{"timestamp":"2026-06-01T10:00:01Z","payload":{"type":"tool_call","toolName":"read","toolCallId":"current_failed","args":{"path":"notes.txt"}}}
+{"timestamp":"2026-06-01T10:00:02Z","payload":{"type":"tool_result","toolCallId":"current_failed","success":false,"content":"No such file"}}

@@ -358,6 +358,46 @@ describe("CostTimeSeriesChart", () => {
     unmount(component);
   });
 
+  it("keeps a small day split across many projects visible beside a large one", async () => {
+    usage.toggles.timeSeries.view = "bars";
+    const split = (index: number, costs: number[]) => {
+      const entry = dailyEntry(index);
+      entry.projectBreakdowns = costs.map((cost, i) => ({
+        ...entry.projectBreakdowns![0]!,
+        project_key: `project-${i}`,
+        project: `project-${i}`,
+        cost: testMoney(cost),
+      }));
+      entry.totalCost = testMoney(costs.reduce((sum, cost) => sum + cost, 0));
+      return entry;
+    };
+    // The axis tops out at $10,000 over 160px, so $100 is 1.6px and $300 is 4.8px.
+    usage.summary = usageSummary([
+      split(0, [5_000, 5_000]),
+      split(1, [25, 25, 25, 25]),
+      split(2, [100, 100, 100]),
+    ]);
+
+    const component = mountChart();
+    await tick();
+
+    const heightOf = (bar: Element, selector: string) =>
+      Array.from(bar.querySelectorAll(selector)).reduce(
+        (sum, rect) => sum + Number(rect.getAttribute("height")),
+        0,
+      );
+    // Seams paint over the segments, so what shows is the difference.
+    const painted = Array.from(
+      document.querySelectorAll("g[data-cost-bar]"),
+      (bar) => heightOf(bar, "rect.cost-seg") - heightOf(bar, "rect.cost-seam"),
+    );
+    expect(painted[0]).toBeCloseTo(159, 5);
+    expect(painted[1]).toBeCloseTo(2, 5);
+    expect(painted[2]).toBeCloseTo(4.8, 5);
+
+    unmount(component);
+  });
+
   it("draws smooth areas by default without dipping below zero or above the peak", async () => {
     usage.summary = usageSummary(
       Array.from({ length: 6 }, (_, index) => {

@@ -10,9 +10,7 @@
   );
 
   function formatMs(value: number): string {
-    return value >= 1000
-      ? `${(value / 1000).toFixed(2)}s`
-      : `${Math.round(value)}ms`;
+    return value >= 1000 ? `${(value / 1000).toFixed(2)}s` : `${Math.round(value)}ms`;
   }
 
   function formatBytes(value: number | undefined): string {
@@ -33,22 +31,14 @@
 </script>
 
 {#if perf.panelOpen}
-  <section
-    class="perf-panel kit-popover-card"
-    aria-label={m.perf_aria_label()}
-    bind:this={panelEl}
-  >
+  <section class="perf-panel kit-popover-card" aria-label={m.perf_aria_label()} bind:this={panelEl}>
     <header class="perf-header">
       <div>
         <div class="title">{m.perf_title()}</div>
         <div class="subtitle">{m.perf_samples({ count: perf.entries.length })}</div>
       </div>
       <div class="header-actions">
-        <button
-          class="text-btn"
-          onclick={() => perf.clear()}
-          disabled={perf.entries.length === 0}
-        >
+        <button class="text-btn" onclick={() => perf.clear()} disabled={perf.entries.length === 0}>
           {m.perf_clear()}
         </button>
         <IconButton

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,272 +16,10 @@ import (
 )
 
 const (
-	archiveMetadataDatabaseIDKey              = "database_id"
-	archiveMetadataArchiveIDKey               = "archive_id"
-	archiveMetadataArchiveSaltKey             = "archive_salt"
-	archiveMetadataProjectIdentityRevisionKey = "project_identity_publication_revision"
+	ArchiveMetadataDatabaseIDKey  = "database_id"
+	ArchiveMetadataArchiveIDKey   = "archive_id"
+	ArchiveMetadataArchiveSaltKey = "archive_salt"
 )
-
-// ProjectIdentityPublicationRevision is an O(1) change token for the complete
-// local identity publication. SQLite triggers advance it whenever an aggregate
-// observation or immutable session snapshot changes.
-func (db *DB) ProjectIdentityPublicationRevision(ctx context.Context) (int64, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var raw string
-	err := db.getReader().QueryRowContext(ctx,
-		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataProjectIdentityRevisionKey,
-	).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("reading project identity publication revision: %w", err)
-	}
-	revision, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	if err != nil || revision < 0 {
-		return 0, fmt.Errorf("invalid project identity publication revision %q", raw)
-	}
-	return revision, nil
-}
-
-// ProjectIdentityObservationKey identifies one aggregate observation row in a
-// downstream publication. SourceArchiveID is supplied by the publisher.
-type ProjectIdentityObservationKey struct {
-	Project   string
-	Machine   string
-	RootPath  string
-	GitRemote string
-}
-
-// SessionProjectIdentitySnapshotKey identifies one immutable snapshot that a
-// downstream publication must remove.
-type SessionProjectIdentitySnapshotKey struct {
-	SessionID string
-	Project   string
-}
-
-// ProjectIdentityPublicationDelta contains current rows and durable tombstones
-// whose latest local change falls inside one publication revision window.
-type ProjectIdentityPublicationDelta struct {
-	Observations       []export.ProjectIdentityObservation
-	ObservationDeletes []ProjectIdentityObservationKey
-	Snapshots          []export.ProjectIdentityObservation
-	SnapshotDeletes    []SessionProjectIdentitySnapshotKey
-}
-
-// LoadProjectIdentityPublicationDelta returns the compact identity changes in
-// (afterRevision, throughRevision]. Project filters apply to current rows and
-// aggregate-observation tombstones. Snapshot tombstones remain unfiltered
-// because current rows are scoped by the owning session project while their
-// deletion journal retains the immutable snapshot project. Destinations decide
-// whether a tombstone applies from their resident rows or publication owners.
-func (db *DB) LoadProjectIdentityPublicationDelta(
-	ctx context.Context,
-	afterRevision, throughRevision int64,
-	projects, excludeProjects []string,
-) (ProjectIdentityPublicationDelta, error) {
-	var delta ProjectIdentityPublicationDelta
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if afterRevision < 0 || throughRevision < afterRevision {
-		return delta, fmt.Errorf(
-			"invalid project identity publication window (%d, %d]",
-			afterRevision, throughRevision,
-		)
-	}
-	if afterRevision == throughRevision {
-		return delta, nil
-	}
-
-	where, args := projectIdentityPublicationChangeWhere(
-		"c", "c.project", afterRevision, throughRevision,
-		projects, excludeProjects,
-	)
-	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT o.source_archive_id, o.source_archive_salt,
-			o.project, o.machine, o.root_path, o.git_remote, o.git_remote_name,
-			o.repository_path, o.worktree_name, o.worktree_root_path,
-			o.worktree_relationship, o.checkout_state, o.git_branch,
-			o.remote_resolution, o.remote_candidate_count, o.observed_at,
-			o.normalized_remote, o.key_source, o.key
-		FROM project_identity_observation_changes c
-		JOIN project_identity_observations o
-		  ON o.project = c.project AND o.machine = c.machine
-		 AND o.root_path = c.root_path AND o.git_remote = c.git_remote
-		`+where+` AND c.deleted = 0
-		ORDER BY c.project, c.machine, c.root_path, c.git_remote`, args...)
-	if err != nil {
-		return delta, fmt.Errorf("listing changed project identity observations: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var obs export.ProjectIdentityObservation
-		var observedAt string
-		if err := rows.Scan(
-			&obs.SourceArchiveID, &obs.SourceArchiveSalt,
-			&obs.Project, &obs.Machine, &obs.RootPath, &obs.GitRemote,
-			&obs.GitRemoteName, &obs.RepositoryPath, &obs.WorktreeName,
-			&obs.WorktreeRootPath, &obs.WorktreeRelationship, &obs.CheckoutState,
-			&obs.GitBranch, &obs.RemoteResolution, &obs.RemoteCandidateCount,
-			&observedAt, &obs.NormalizedRemote, &obs.KeySource, &obs.Key,
-		); err != nil {
-			rows.Close()
-			return delta, fmt.Errorf("scanning changed project identity observation: %w", err)
-		}
-		obs.ObservedAt, err = time.Parse(time.RFC3339Nano, observedAt)
-		if err != nil {
-			rows.Close()
-			return delta, fmt.Errorf("parsing changed project identity timestamp: %w", err)
-		}
-		delta.Observations = append(delta.Observations, obs)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return delta, fmt.Errorf("iterating changed project identity observations: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return delta, fmt.Errorf("closing changed project identity observations: %w", err)
-	}
-
-	rows, err = db.getReader().QueryContext(ctx, `
-		SELECT c.project, c.machine, c.root_path, c.git_remote
-		FROM project_identity_observation_changes c
-		`+where+` AND c.deleted = 1
-		ORDER BY c.project, c.machine, c.root_path, c.git_remote`, args...)
-	if err != nil {
-		return delta, fmt.Errorf("listing project identity observation tombstones: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key ProjectIdentityObservationKey
-		if err := rows.Scan(
-			&key.Project, &key.Machine, &key.RootPath, &key.GitRemote,
-		); err != nil {
-			rows.Close()
-			return delta, fmt.Errorf("scanning project identity observation tombstone: %w", err)
-		}
-		delta.ObservationDeletes = append(delta.ObservationDeletes, key)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return delta, fmt.Errorf("iterating project identity observation tombstones: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return delta, fmt.Errorf("closing project identity observation tombstones: %w", err)
-	}
-
-	snapshotWhere, snapshotArgs := projectIdentityPublicationChangeWhere(
-		"c", "owner.project", afterRevision, throughRevision,
-		projects, excludeProjects,
-	)
-	rows, err = db.getReader().QueryContext(ctx, `
-		SELECT s.session_id, s.project, s.machine, s.root_path, s.git_remote,
-			s.git_remote_name, s.repository_path, s.worktree_name,
-			s.worktree_root_path, s.worktree_relationship, s.checkout_state,
-			s.git_branch, s.remote_resolution, s.remote_candidate_count,
-			s.observed_at, s.normalized_remote, s.key_source, s.key
-		FROM session_project_identity_snapshot_changes c
-		JOIN session_project_identity_snapshots s
-		  ON s.session_id = c.session_id AND s.project = c.project
-		JOIN sessions owner
-		  ON owner.id = s.session_id AND owner.deleted_at IS NULL
-		`+snapshotWhere+` AND c.deleted = 0
-		  AND (TRIM(s.key_source) != '' OR TRIM(s.worktree_root_path) != '')
-		ORDER BY c.session_id, c.project`, snapshotArgs...)
-	if err != nil {
-		return delta, fmt.Errorf("listing changed session project identity snapshots: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var snapshot export.ProjectIdentityObservation
-		var observedAt string
-		if err := rows.Scan(
-			&snapshot.SessionID, &snapshot.Project, &snapshot.Machine,
-			&snapshot.RootPath, &snapshot.GitRemote, &snapshot.GitRemoteName,
-			&snapshot.RepositoryPath, &snapshot.WorktreeName,
-			&snapshot.WorktreeRootPath, &snapshot.WorktreeRelationship,
-			&snapshot.CheckoutState, &snapshot.GitBranch,
-			&snapshot.RemoteResolution, &snapshot.RemoteCandidateCount,
-			&observedAt, &snapshot.NormalizedRemote,
-			&snapshot.KeySource, &snapshot.Key,
-		); err != nil {
-			rows.Close()
-			return delta, fmt.Errorf("scanning changed session project identity snapshot: %w", err)
-		}
-		snapshot.ObservedAt, err = time.Parse(time.RFC3339Nano, observedAt)
-		if err != nil {
-			rows.Close()
-			return delta, fmt.Errorf("parsing changed session identity timestamp: %w", err)
-		}
-		delta.Snapshots = append(delta.Snapshots, snapshot)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return delta, fmt.Errorf("iterating changed session project identity snapshots: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return delta, fmt.Errorf("closing changed session project identity snapshots: %w", err)
-	}
-
-	tombstoneWhere, tombstoneArgs := projectIdentityPublicationChangeWhere(
-		"c", "c.project", afterRevision, throughRevision,
-		nil, nil,
-	)
-	rows, err = db.getReader().QueryContext(ctx, `
-		SELECT c.session_id, c.project
-		FROM session_project_identity_snapshot_changes c
-		`+tombstoneWhere+` AND c.deleted = 1
-		ORDER BY c.session_id, c.project`, tombstoneArgs...)
-	if err != nil {
-		return delta, fmt.Errorf("listing session project identity snapshot tombstones: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key SessionProjectIdentitySnapshotKey
-		if err := rows.Scan(&key.SessionID, &key.Project); err != nil {
-			return delta, fmt.Errorf("scanning session project identity snapshot tombstone: %w", err)
-		}
-		delta.SnapshotDeletes = append(delta.SnapshotDeletes, key)
-	}
-	if err := rows.Err(); err != nil {
-		return delta, fmt.Errorf("iterating session project identity snapshot tombstones: %w", err)
-	}
-	return delta, nil
-}
-
-func projectIdentityPublicationChangeWhere(
-	revisionAlias string,
-	projectExpression string,
-	afterRevision, throughRevision int64,
-	projects, excludeProjects []string,
-) (string, []any) {
-	where := "WHERE " + revisionAlias + ".revision > ? AND " +
-		revisionAlias + ".revision <= ?"
-	args := []any{afterRevision, throughRevision}
-	appendProjects := func(values []string, negate bool) {
-		if len(values) == 0 {
-			return
-		}
-		placeholders := make([]string, len(values))
-		for i, value := range values {
-			placeholders[i] = "?"
-			args = append(args, value)
-		}
-		op := " IN "
-		if negate {
-			op = " NOT IN "
-		}
-		where += " AND " + projectExpression + op +
-			"(" + strings.Join(placeholders, ",") + ")"
-	}
-	appendProjects(projects, false)
-	appendProjects(excludeProjects, true)
-	return where, args
-}
 
 var (
 	ErrDatabaseIDMissing  = errors.New("database id is missing")
@@ -291,7 +28,7 @@ var (
 	ErrArchiveSaltInvalid = errors.New("archive salt is invalid")
 )
 
-func validateArchiveSalt(salt string) (string, error) {
+func ValidateArchiveSalt(salt string) (string, error) {
 	salt = strings.TrimSpace(salt)
 	if salt == "" {
 		return "", ErrArchiveSaltMissing
@@ -304,130 +41,11 @@ func validateArchiveSalt(salt string) (string, error) {
 	return salt, nil
 }
 
-// CopyArchiveIdentityFrom preserves the logical archive identity in a fresh
-// resync database before any session is parsed. The database ID is deliberately
-// not copied because it identifies the new physical generation.
-func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	conn, err := db.getWriter().Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("acquiring archive identity connection: %w", err)
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS identity_source", sourcePath); err != nil {
-		return fmt.Errorf("attaching archive identity source: %w", err)
-	}
-	defer func() {
-		_, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE identity_source")
-	}()
-
-	type metadataRow struct {
-		value     string
-		createdAt string
-		updatedAt string
-	}
-	metadata := make(map[string]metadataRow, 3)
-	// A rebuilt archive stays as cold or active as the archive it replaces.
-	rows, err := conn.QueryContext(ctx, `
-		SELECT key, value, created_at, updated_at
-		FROM identity_source.archive_metadata
-		WHERE key IN (?, ?, ?)`,
-		archiveMetadataArchiveIDKey, archiveMetadataArchiveSaltKey, conversationExportInitializedKey,
-	)
-	if err != nil {
-		return fmt.Errorf("reading archive identity source: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key string
-		var row metadataRow
-		if err := rows.Scan(&key, &row.value, &row.createdAt, &row.updatedAt); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("scanning archive identity source: %w", err)
-		}
-		metadata[key] = row
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return fmt.Errorf("iterating archive identity source: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("closing archive identity source rows: %w", err)
-	}
-	if strings.TrimSpace(metadata[archiveMetadataArchiveIDKey].value) == "" {
-		return ErrArchiveIDMissing
-	}
-	if _, err := validateArchiveSalt(
-		metadata[archiveMetadataArchiveSaltKey].value,
-	); err != nil {
-		return err
-	}
-
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("beginning archive identity copy: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, key := range []string{
-		archiveMetadataArchiveIDKey,
-		archiveMetadataArchiveSaltKey,
-		conversationExportInitializedKey,
-	} {
-		row, ok := metadata[key]
-		if !ok {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO archive_metadata (key, value, created_at, updated_at)
-			VALUES (?, ?, ?, ?)
-			ON CONFLICT(key) DO UPDATE SET
-				value = excluded.value,
-				created_at = excluded.created_at,
-				updated_at = excluded.updated_at`,
-			key, row.value, row.createdAt, row.updatedAt,
-		); err != nil {
-			return fmt.Errorf("copying archive identity %s: %w", key, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing archive identity copy: %w", err)
-	}
-
-	for _, key := range []string{
-		archiveMetadataArchiveIDKey,
-		archiveMetadataArchiveSaltKey,
-	} {
-		var persisted string
-		if err := conn.QueryRowContext(ctx,
-			`SELECT value FROM archive_metadata WHERE key = ?`, key,
-		).Scan(&persisted); err != nil {
-			return fmt.Errorf("verifying archive identity %s: %w", key, err)
-		}
-		if persisted != metadata[key].value {
-			return fmt.Errorf("verifying archive identity %s: value mismatch", key)
-		}
-	}
-	return nil
-}
-
 func (db *DB) GetDatabaseID(ctx context.Context) (string, error) {
-	if db.usageSource != nil {
-		// Every capture refreshes this identity and every prepared window
-		// compares it with its capture, so a changed source is retried.
-		if id := db.usageSourceDatabaseID.Load(); id != nil {
-			return *id, nil
-		}
-		probe, err := db.usageSource.CaptureUsage(ctx, UsageSourceRequest{IDs: &[]string{}})
-		if err == nil && probe.DatabaseID != "" {
-			if !db.usageSourceDatabaseID.CompareAndSwap(nil, &probe.DatabaseID) {
-				return *db.usageSourceDatabaseID.Load(), nil
-			}
-		}
-		return probe.DatabaseID, err
+	if db.externalDatabaseID != nil {
+		return db.externalDatabaseID(ctx)
 	}
-	id, _, err := db.databaseIDAndUsagePricingRevision(ctx)
+	id, _, err := db.DatabaseIDAndUsagePricingRevision(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -437,11 +55,11 @@ func (db *DB) GetDatabaseID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-func (db *DB) databaseIDAndUsagePricingRevision(ctx context.Context) (string, int64, error) {
-	return databaseIDAndUsagePricingRevisionFrom(ctx, db.getReader())
+func (db *DB) DatabaseIDAndUsagePricingRevision(ctx context.Context) (string, int64, error) {
+	return DatabaseIDAndUsagePricingRevisionFrom(ctx, db.Reader())
 }
 
-func databaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
+func DatabaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 },
 ) (string, int64, error) {
@@ -453,7 +71,7 @@ func databaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
 	err := conn.QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), ''),
 		COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key = ?), 0)`,
-		archiveMetadataDatabaseIDKey, archiveMetadataUsagePricingRevisionKey,
+		ArchiveMetadataDatabaseIDKey, ArchiveMetadataUsagePricingRevisionKey,
 	).Scan(&id, &pricingRevision)
 	if err != nil {
 		return "", 0, fmt.Errorf("reading database id: %w", err)
@@ -473,16 +91,16 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 	if !errors.Is(err, ErrDatabaseIDMissing) {
 		return "", err
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", ErrDatabaseIDMissing
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	err = db.getWriter().QueryRowContext(ctx,
+	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&id)
 	if err == nil && strings.TrimSpace(id) != "" {
 		return id, nil
@@ -490,25 +108,25 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("reading database id: %w", err)
 	}
-	id, err = newUUIDv4()
+	id, err = NewUUIDv4()
 	if err != nil {
 		return "", err
 	}
-	if _, err := db.getWriter().ExecContext(ctx, `
+	if _, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
 			value = excluded.value,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE trim(archive_metadata.value) = ''`,
-		archiveMetadataDatabaseIDKey, id,
+		ArchiveMetadataDatabaseIDKey, id,
 	); err != nil {
 		return "", fmt.Errorf("creating database id: %w", err)
 	}
 	var persisted string
-	if err := db.getWriter().QueryRowContext(ctx,
+	if err := db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&persisted); err != nil {
 		return "", fmt.Errorf("rereading database id: %w", err)
 	}
@@ -520,9 +138,9 @@ func (db *DB) GetArchiveID(ctx context.Context) (string, error) {
 		ctx = context.Background()
 	}
 	var id string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 	).Scan(&id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -548,16 +166,16 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 	if !errors.Is(err, ErrArchiveIDMissing) {
 		return "", err
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", ErrArchiveIDMissing
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	err = db.getWriter().QueryRowContext(ctx,
+	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 	).Scan(&id)
 	if err == nil && strings.TrimSpace(id) != "" {
 		return id, nil
@@ -565,25 +183,25 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("reading archive id: %w", err)
 	}
-	id, err = newUUIDv4()
+	id, err = NewUUIDv4()
 	if err != nil {
 		return "", err
 	}
-	if _, err := db.getWriter().ExecContext(ctx, `
+	if _, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
 			value = excluded.value,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE trim(archive_metadata.value) = ''`,
-		archiveMetadataArchiveIDKey, id,
+		ArchiveMetadataArchiveIDKey, id,
 	); err != nil {
 		return "", fmt.Errorf("creating archive id: %w", err)
 	}
 	var persisted string
-	if err := db.getWriter().QueryRowContext(ctx,
+	if err := db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 	).Scan(&persisted); err != nil {
 		return "", fmt.Errorf("rereading archive id: %w", err)
 	}
@@ -595,9 +213,9 @@ func (db *DB) GetArchiveSalt(ctx context.Context) (string, error) {
 		ctx = context.Background()
 	}
 	var salt string
-	err := db.getReader().QueryRowContext(ctx,
+	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveSaltKey,
+		ArchiveMetadataArchiveSaltKey,
 	).Scan(&salt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -605,7 +223,7 @@ func (db *DB) GetArchiveSalt(ctx context.Context) (string, error) {
 		}
 		return "", fmt.Errorf("reading archive salt: %w", err)
 	}
-	return validateArchiveSalt(salt)
+	return ValidateArchiveSalt(salt)
 }
 
 func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
@@ -619,18 +237,18 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 	if !errors.Is(err, ErrArchiveSaltMissing) {
 		return "", err
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", ErrArchiveSaltMissing
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	err = db.getWriter().QueryRowContext(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveSaltKey,
+		ArchiveMetadataArchiveSaltKey,
 	).Scan(&salt)
 	if err == nil && strings.TrimSpace(salt) != "" {
-		return validateArchiveSalt(salt)
+		return ValidateArchiveSalt(salt)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("reading archive salt: %w", err)
@@ -640,14 +258,14 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("generating archive salt: %w", err)
 	}
 	salt = hex.EncodeToString(random)
-	if _, err := db.getWriter().ExecContext(ctx, `
+	if _, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
 			value = excluded.value,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE trim(archive_metadata.value) = ''`,
-		archiveMetadataArchiveSaltKey, salt,
+		ArchiveMetadataArchiveSaltKey, salt,
 	); err != nil {
 		return "", fmt.Errorf("creating archive salt: %w", err)
 	}
@@ -655,7 +273,7 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 }
 
 func (db *DB) SetDatabaseIDForTest(ctx context.Context, id string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if ctx == nil {
@@ -666,15 +284,15 @@ func (db *DB) SetDatabaseIDForTest(ctx context.Context, id string) error {
 		return errors.New("database id is required")
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET
 			value = excluded.value,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-		archiveMetadataDatabaseIDKey, id,
+		ArchiveMetadataDatabaseIDKey, id,
 	)
 	if err != nil {
 		return fmt.Errorf("setting database id: %w", err)
@@ -683,7 +301,7 @@ func (db *DB) SetDatabaseIDForTest(ctx context.Context, id string) error {
 }
 
 func (db *DB) SetArchiveIdentityForTest(ctx context.Context, id, salt string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if ctx == nil {
@@ -694,12 +312,12 @@ func (db *DB) SetArchiveIdentityForTest(ctx context.Context, id, salt string) er
 	if id == "" || salt == "" {
 		return errors.New("archive id and salt are required")
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	for key, value := range map[string]string{
-		archiveMetadataArchiveIDKey: id, archiveMetadataArchiveSaltKey: salt,
+		ArchiveMetadataArchiveIDKey: id, ArchiveMetadataArchiveSaltKey: salt,
 	} {
-		if _, err := db.getWriter().ExecContext(ctx, `
+		if _, err := db.Writer().ExecContext(ctx, `
 			INSERT INTO archive_metadata (key, value)
 			VALUES (?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value,
@@ -758,25 +376,25 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProject(
 	snapshotProject string,
 	allowSnapshotProjectCorrection bool,
 ) (bool, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	obs, err := normalizeProjectIdentityObservation(obs)
+	obs, err := NormalizeProjectIdentityObservation(obs)
 	if err != nil {
 		return false, err
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("beginning project identity observation upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	applied, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+	applied, err := db.UpsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		ctx, tx, obs, snapshotProject, false, allowSnapshotProjectCorrection, false,
 	)
 	if err != nil {
@@ -788,132 +406,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProject(
 	return applied, nil
 }
 
-// UpsertSessionWithProjectIdentity atomically writes the current session and
-// aggregate identity while preserving parser-time snapshot evidence. The
-// transaction-local insert result permits removal of only the fallback created
-// by this session write.
-func (db *DB) UpsertSessionWithProjectIdentity(ctx context.Context,
-	s Session,
-	obs export.ProjectIdentityObservation,
-	snapshotProject string,
-) error {
-	_, err := db.upsertSessionWithProjectIdentity(ctx,
-		s, obs, snapshotProject, true,
-	)
-	return err
-}
-
-// UpsertSessionPendingContentWithProjectIdentity atomically updates a session
-// and its parser-time project identity without reviving a source-missing
-// tombstone. The returned bool reports whether retained content must be
-// replaced before the caller makes the session visible again.
-func (db *DB) UpsertSessionPendingContentWithProjectIdentity(ctx context.Context,
-	s Session,
-	obs export.ProjectIdentityObservation,
-	snapshotProject string,
-) (bool, error) {
-	result, err := db.upsertSessionWithProjectIdentity(ctx,
-		s, obs, snapshotProject, false,
-	)
-	return result.sourceMissing, err
-}
-
-func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
-	s Session,
-	obs export.ProjectIdentityObservation,
-	snapshotProject string,
-	reviveSourceMissing bool,
-) (sessionUpsertResult, error) {
-	s = db.sessionForStorage(s)
-	if err := db.requireWritable(); err != nil {
-		return sessionUpsertResult{}, err
-	}
-	if strings.TrimSpace(s.ID) == "" {
-		return sessionUpsertResult{}, errors.New("session id is required")
-	}
-	normalized, err := normalizeProjectIdentityObservation(obs)
-	if err != nil {
-		return sessionUpsertResult{}, err
-	}
-	if normalized.SessionID == "" {
-		return sessionUpsertResult{},
-			errors.New("identity observation session id is required")
-	}
-	if normalized.SessionID != s.ID {
-		return sessionUpsertResult{}, fmt.Errorf(
-			"identity observation session id %q does not match session id %q",
-			normalized.SessionID, s.ID,
-		)
-	}
-	obs = normalized
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
-	if err != nil {
-		return sessionUpsertResult{},
-			fmt.Errorf("beginning session identity upsert: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: s}); err != nil {
-		return sessionUpsertResult{}, err
-	}
-
-	if strings.TrimSpace(s.GitBranch) == "" {
-		fallbackBranch := ""
-		if obs.Project != "" && strings.TrimSpace(snapshotProject) != "" {
-			fallbackBranch = strings.TrimSpace(obs.GitBranch)
-		}
-		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, fallbackBranch); err != nil {
-			return sessionUpsertResult{}, err
-		}
-	}
-
-	result, err := upsertSessionExec(ctx, tx,
-		s,
-		reviveSourceMissing,
-	)
-	if err != nil {
-		return sessionUpsertResult{}, err
-	}
-	if result.structuredPRLinksChanged && !db.usageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
-			return result, err
-		}
-	}
-	if db.usageOnlyStorage() {
-		if err := settleUsageOnlySessionTx(tx, s.ID); err != nil {
-			return sessionUpsertResult{}, err
-		}
-	}
-	if obs.Project != "" {
-		if _, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-			ctx, tx, obs, snapshotProject, result.inserted, true, s.RecordedProject,
-		); err != nil {
-			return sessionUpsertResult{}, err
-		}
-	}
-	if err := result.reconcileProjectIdentityTx(ctx, tx, s, obs.Project); err != nil {
-		return sessionUpsertResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return sessionUpsertResult{},
-			fmt.Errorf("committing session identity upsert: %w", err)
-	}
-	return result, nil
-}
-
-func (db *DB) upsertProjectIdentityObservationTxContext(
-	ctx context.Context,
-	tx *sql.Tx,
-	obs export.ProjectIdentityObservation,
-) error {
-	_, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-		ctx, tx, obs, obs.Project, false, false, false,
-	)
-	return err
-}
-
-func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+func (db *DB) UpsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	ctx context.Context,
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
@@ -922,7 +415,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	allowSnapshotProjectCorrection bool,
 	recordedProject bool,
 ) (bool, error) {
-	normalized, err := normalizeProjectIdentityObservation(obs)
+	normalized, err := NormalizeProjectIdentityObservation(obs)
 	if err != nil {
 		return false, err
 	}
@@ -956,14 +449,14 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		normalized.NormalizedRemote = ""
 		normalized.KeySource = ""
 		normalized.Key = ""
-		normalized, err = normalizeProjectIdentityObservation(normalized)
+		normalized, err = NormalizeProjectIdentityObservation(normalized)
 		if err != nil {
 			return false, err
 		}
 	}
 	if err := upsertProjectIdentityObservationExec(
 		ctx, tx,
-		func(ctx context.Context, query string, args ...any) rowScanner {
+		func(ctx context.Context, query string, args ...any) RowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		normalized,
@@ -972,7 +465,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	}
 	if err := writeSessionProjectIdentitySnapshotExec(
 		ctx, tx,
-		func(ctx context.Context, query string, args ...any) rowScanner {
+		func(ctx context.Context, query string, args ...any) RowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		},
 		normalized, snapshotProject, sessionInserted,
@@ -1088,150 +581,28 @@ func writeSessionProjectIdentitySnapshotExec(
 	}
 	snapshot := obs
 	snapshot.Project = snapshotProject
-	snapshot, err := normalizeProjectIdentityObservation(snapshot)
+	snapshot, err := NormalizeProjectIdentityObservation(snapshot)
 	if err != nil {
 		return err
 	}
-	return upsertSessionProjectIdentitySnapshotExec(
+	return UpsertSessionProjectIdentitySnapshotExec(
 		ctx, tx, queryRow, snapshot, allowProjectCorrection,
 	)
 }
 
-// RestoreSessionProjectsFromIdentitySnapshots resets current project labels to
-// resolved Git-backed parser-source snapshots. Full resync calls this after
-// copying snapshots from the old archive and before reapplying active worktree
-// mappings, so a missing checkout cannot replace resolved historical identity
-// with a basename fallback.
-func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
-	ctx context.Context,
-) (int, error) {
-	if err := db.requireWritable(); err != nil {
-		return 0, err
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf(
-			"beginning session project identity restore: %w", err,
-		)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	type projectRestore struct {
-		sessionID       string
-		previousProject string
-		currentProject  string
-	}
-	var restores []projectRestore
-	rows, err := tx.QueryContext(ctx, `
-		SELECT s.id, s.project, snap.project
-		FROM sessions s
-		JOIN session_project_identity_snapshots snap
-		  ON snap.session_id = s.id
-		WHERE snap.project != ''
-		  AND snap.remote_resolution = 'resolved'
-		  AND snap.git_remote != ''
-		  AND s.deleted_at IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = s.id)
-		  AND s.project != snap.project`)
-	if err != nil {
-		return 0, fmt.Errorf(
-			"listing session project identity restores: %w", err,
-		)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var restore projectRestore
-		if err := rows.Scan(
-			&restore.sessionID,
-			&restore.previousProject,
-			&restore.currentProject,
-		); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf(
-				"scanning session project identity restore: %w", err,
-			)
-		}
-		restores = append(restores, restore)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, fmt.Errorf(
-			"iterating session project identity restores: %w", err,
-		)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, fmt.Errorf(
-			"closing session project identity restores: %w", err,
-		)
-	}
-
-	result, err := tx.ExecContext(ctx, `
-		UPDATE sessions
-		SET project = (
-			SELECT snap.project
-			FROM session_project_identity_snapshots snap
-			WHERE snap.session_id = sessions.id
-		)
-		WHERE sessions.deleted_at IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM session_project_assignments a WHERE a.session_id = sessions.id)
-		  AND EXISTS (
-			SELECT 1
-			FROM session_project_identity_snapshots snap
-			WHERE snap.session_id = sessions.id
-			  AND snap.project != ''
-			  AND snap.remote_resolution = 'resolved'
-			  AND snap.git_remote != ''
-			  AND snap.project != sessions.project
-		)`)
-	if err != nil {
-		return 0, fmt.Errorf(
-			"restoring session projects from identity snapshots: %w", err,
-		)
-	}
-	restored, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf(
-			"counting restored session projects: %w", err,
-		)
-	}
-	for _, restore := range restores {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
-			ctx, tx, restore.sessionID,
-			[]string{restore.previousProject, restore.currentProject},
-		); err != nil {
-			return 0, err
-		}
-	}
-	if _, err := db.repairRepositoryProjectsTx(ctx, tx, "", true); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf(
-			"committing session project identity restore: %w", err,
-		)
-	}
-	return int(restored), nil
-}
-
-func (r sessionUpsertResult) reconcileProjectIdentityTx(ctx context.Context, tx *sql.Tx, s Session, observed string) error {
-	if (r.inserted || r.previousProject == r.currentProject) && s.Project == r.currentProject &&
+func (r SessionUpsertResult) ReconcileProjectIdentityTx(ctx context.Context, tx *sql.Tx, s Session, observed string) error {
+	if (r.Inserted || r.previousProject == r.currentProject) && s.Project == r.currentProject &&
 		(observed == "" || observed == r.currentProject) {
 		return nil
 	}
-	return reconcileSessionProjectIdentityAggregatesTx(ctx, tx, s.ID,
+	return ReconcileSessionProjectIdentityAggregatesTx(ctx, tx, s.ID,
 		[]string{r.previousProject, s.Project, observed, r.currentProject})
 }
 
-// reconcileSessionProjectIdentityAggregatesTx republishes only the immutable
+// ReconcileSessionProjectIdentityAggregatesTx republishes only the immutable
 // evidence key carried by sessionID under the supplied current project labels.
 // Aggregate-only legacy evidence has no session snapshot and remains untouched.
-func reconcileSessionProjectIdentityAggregatesTx(
+func ReconcileSessionProjectIdentityAggregatesTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	sessionID string,
@@ -1249,14 +620,14 @@ func reconcileSessionProjectIdentityAggregatesTx(
 	if err != nil {
 		return fmt.Errorf("reading session project identity key: %w", err)
 	}
-	return reconcileProjectIdentityAggregateKeyExec(
+	return ReconcileProjectIdentityAggregateKeyExec(
 		ctx, tx, machine, rootPath, gitRemote, projects,
 	)
 }
 
-func reconcileProjectIdentityAggregateKeyExec(
+func ReconcileProjectIdentityAggregateKeyExec(
 	ctx context.Context,
-	exec sqlContextExecer,
+	exec SQLContextExecer,
 	machine, rootPath, gitRemote string,
 	projects []string,
 ) error {
@@ -1328,7 +699,7 @@ func reconcileProjectIdentityAggregateKeyExec(
 	return nil
 }
 
-func upsertSessionProjectIdentitySnapshotExec(
+func UpsertSessionProjectIdentitySnapshotExec(
 	ctx context.Context,
 	tx *sql.Tx,
 	queryRow contextQueryRow,
@@ -1479,7 +850,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 				existingGitBranch = obs.GitBranch
 			}
 			if existingGitBranch != "" {
-				if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
+				if _, err := SyncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
 					return err
 				}
 			}
@@ -1547,13 +918,13 @@ func upsertSessionProjectIdentitySnapshotExec(
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
 	if strings.TrimSpace(obs.GitBranch) != "" {
-		if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
+		if _, err := SyncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
 			return err
 		}
 	}
 	if existingMachine != "" && obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout) {
 		// Reconcile the old evidence across source and effective labels.
-		if err := reconcileProjectIdentityAggregateKeyExec(
+		if err := ReconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
@@ -1565,14 +936,14 @@ func upsertSessionProjectIdentitySnapshotExec(
 		// itself matches. When a nested child directory gains its own .git,
 		// sibling sessions in the parent repository must keep the parent remote.
 		if exactCheckout {
-			if err := reconcileSiblingCheckoutSnapshotsTx(
+			if err := ReconcileSiblingCheckoutSnapshotsTx(
 				ctx, tx, obs, existingMachine, existingRoot, existingRepoPath,
 				existingNormalizedRemote,
 			); err != nil {
 				return fmt.Errorf("reconciling sibling checkout snapshots: %w", err)
 			}
 		}
-		if err := reconcileProjectIdentityAggregateKeyExec(
+		if err := ReconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
@@ -1582,11 +953,11 @@ func upsertSessionProjectIdentitySnapshotExec(
 	return nil
 }
 
-// resolveSessionGitBranchTx resolves a blank git_branch from checkout identity
+// ResolveSessionGitBranchTx resolves a blank git_branch from checkout identity
 // evidence for providers whose parser does not extract branch metadata,
 // preserving any historical snapshot checkout state (named branch or detached
 // HEAD) over fallbackBranch.
-func resolveSessionGitBranchTx(
+func ResolveSessionGitBranchTx(
 	ctx context.Context, tx *sql.Tx, sessionID, agent, fallbackBranch string,
 ) (string, error) {
 	if parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
@@ -1613,10 +984,10 @@ func resolveSessionGitBranchTx(
 	return strings.TrimSpace(fallbackBranch), nil
 }
 
-// syncSessionGitBranchFromSnapshotTx copies a non-empty snapshot git_branch
+// SyncSessionGitBranchFromSnapshotTx copies a non-empty snapshot git_branch
 // onto a blank sessions.git_branch for branchless providers and bumps
 // local_modified_at so replica push windows re-select the session.
-func syncSessionGitBranchFromSnapshotTx(ctx context.Context, tx *sql.Tx, sessionID, agent string) (bool, error) {
+func SyncSessionGitBranchFromSnapshotTx(ctx context.Context, tx *sql.Tx, sessionID, agent string) (bool, error) {
 	if strings.TrimSpace(sessionID) == "" || parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
 		return false, nil
 	}
@@ -1662,11 +1033,11 @@ func recordPreservedEvidenceExec(
 	return nil
 }
 
-// reconcileSiblingCheckoutSnapshotsTx updates other non-recorded session
+// ReconcileSiblingCheckoutSnapshotsTx updates other non-recorded session
 // snapshots on the same verified checkout when a live remote change is
 // observed, keeping aggregate evidence and stored touches consistent across
 // sessions sharing that checkout.
-func reconcileSiblingCheckoutSnapshotsTx(
+func ReconcileSiblingCheckoutSnapshotsTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
@@ -1738,21 +1109,21 @@ func reconcileSiblingCheckoutSnapshotsTx(
 			return fmt.Errorf("updating sibling checkout snapshot %s: %w", sib.sessionID, err)
 		}
 		projects := []string{sib.snapProject, sib.sessionProject}
-		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, obs.GitRemote, projects); err != nil {
+		if err := ReconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, obs.GitRemote, projects); err != nil {
 			return err
 		}
-		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, sib.oldRemote, projects); err != nil {
+		if err := ReconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, sib.oldRemote, projects); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-type contextQueryRow func(context.Context, string, ...any) rowScanner
+type contextQueryRow func(context.Context, string, ...any) RowScanner
 
 func upsertProjectIdentityObservationExec(
 	ctx context.Context,
-	exec sqlContextExecer,
+	exec SQLContextExecer,
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 ) error {
@@ -1762,7 +1133,7 @@ func upsertProjectIdentityObservationExec(
 
 func upsertProjectIdentityObservationExecExcludingRemote(
 	ctx context.Context,
-	exec sqlContextExecer,
+	exec SQLContextExecer,
 	queryRow contextQueryRow,
 	obs export.ProjectIdentityObservation,
 	excludeRemote string,
@@ -1841,7 +1212,7 @@ func upsertProjectIdentityObservationExecExcludingRemote(
 	return nil
 }
 
-func normalizeProjectIdentityObservation(
+func NormalizeProjectIdentityObservation(
 	obs export.ProjectIdentityObservation,
 ) (export.ProjectIdentityObservation, error) {
 	obs.Project = strings.TrimSpace(obs.Project)
@@ -1870,6 +1241,11 @@ func normalizeProjectIdentityObservation(
 	}
 	if obs.ObservedAt.IsZero() {
 		obs.ObservedAt = time.Now().UTC()
+	}
+	if year := obs.ObservedAt.UTC().Year(); year < 1 || year > 9999 {
+		// The stored text of such a date cannot be read again, which stops every
+		// push. Another machine can send one.
+		obs.ObservedAt = time.Unix(0, 0).UTC()
 	}
 	if obs.WorktreeRelationship == "" {
 		obs.WorktreeRelationship = export.WorktreeUnknown
@@ -1909,7 +1285,7 @@ func normalizeProjectIdentityObservation(
 	return obs, nil
 }
 
-func scrubProjectIdentityGitRemoteCredentialsTx(
+func ScrubProjectIdentityGitRemoteCredentialsTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
@@ -1976,13 +1352,13 @@ func scrubProjectIdentityGitRemoteCredentialsTx(
 	for _, scrub := range pending {
 		obs := scrub.obs
 		obs = export.SanitizeStoredProjectIdentityObservation(obs)
-		normalized, err := normalizeProjectIdentityObservation(obs)
+		normalized, err := NormalizeProjectIdentityObservation(obs)
 		if err != nil {
 			return fmt.Errorf("normalizing project identity remote scrub: %w", err)
 		}
 		if err := upsertProjectIdentityObservationExecExcludingRemote(
 			ctx, tx,
-			func(ctx context.Context, query string, args ...any) rowScanner {
+			func(ctx context.Context, query string, args ...any) RowScanner {
 				return tx.QueryRowContext(ctx, query, args...)
 			},
 			normalized, scrub.rawRemote,
@@ -2006,7 +1382,7 @@ func scrubProjectIdentityGitRemoteCredentialsTx(
 // observations for the given raw project labels, or every stored
 // observation when labels is nil. Rows are ordered by (project, machine,
 // root_path, git_remote). Label lists of any size are supported: labels
-// are sorted, deduplicated, and split into maxSQLVars-sized chunks so the
+// are sorted, deduplicated, and split into MaxSQLVars-sized chunks so the
 // IN list never exceeds SQLite's bind-variable limit. Because project is
 // the leading ORDER BY key, the chunks partition the sorted label list
 // into disjoint ranges, and SQLite's default BINARY collation matches
@@ -2016,12 +1392,12 @@ func (db *DB) ListProjectIdentityObservations(
 	ctx context.Context,
 	labels []string,
 ) ([]export.ProjectIdentityObservation, error) {
-	return db.listProjectIdentityObservationsFrom(ctx, db.getReader(), labels)
+	return db.ListProjectIdentityObservationsFrom(ctx, db.Reader(), labels)
 }
 
-func (db *DB) listProjectIdentityObservationsFrom(
+func (db *DB) ListProjectIdentityObservationsFrom(
 	ctx context.Context,
-	q sessionExportQuerier,
+	q SessionExportQuerier,
 	labels []string,
 ) ([]export.ProjectIdentityObservation, error) {
 	if ctx == nil {
@@ -2037,7 +1413,7 @@ func (db *DB) listProjectIdentityObservationsFrom(
 	slices.Sort(sorted)
 	sorted = slices.Compact(sorted)
 	var out []export.ProjectIdentityObservation
-	err := queryChunked(sorted, func(chunk []string) error {
+	err := QueryChunked(sorted, func(chunk []string) error {
 		part, err := listProjectIdentityObservationsChunk(ctx, q, chunk)
 		if err != nil {
 			return err
@@ -2056,7 +1432,7 @@ func (db *DB) listProjectIdentityObservationsFrom(
 // within SQLite's bind-variable budget.
 func listProjectIdentityObservationsChunk(
 	ctx context.Context,
-	q sessionExportQuerier,
+	q SessionExportQuerier,
 	labels []string,
 ) ([]export.ProjectIdentityObservation, error) {
 	query := `SELECT source_archive_id, source_archive_salt,
@@ -2121,381 +1497,26 @@ func listProjectIdentityObservationsChunk(
 	return out, nil
 }
 
-func (db *DB) listSessionProjectIdentitySnapshots(
-	ctx context.Context,
-	sessionIDs []string,
-) (map[string]export.ProjectIdentityObservation, error) {
-	return db.listSessionProjectIdentitySnapshotsFrom(
-		ctx, db.getReader(), sessionIDs)
-}
-
-// ListSessionProjectIdentitySnapshotsByID returns the durable source identity
-// for the requested sessions. The result is keyed by session ID and omits IDs
-// without a snapshot.
-func (db *DB) ListSessionProjectIdentitySnapshotsByID(
-	ctx context.Context,
-	sessionIDs []string,
-) (map[string]export.ProjectIdentityObservation, error) {
-	return db.listSessionProjectIdentitySnapshots(ctx, sessionIDs)
-}
-
-type exportArchiveIdentity struct {
-	databaseID string
-	scope      export.IdentityScope
-}
-
-func loadExportArchiveScope(
-	ctx context.Context, q sessionExportQuerier,
+func LoadExportArchiveScope(
+	ctx context.Context, q SessionExportQuerier,
 ) (export.IdentityScope, error) {
-	archiveID, err := sessionExportMetadataValue(
-		ctx, q, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id",
+	archiveID, err := SessionExportMetadataValue(
+		ctx, q, ArchiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id",
 	)
 	if err != nil {
 		return export.IdentityScope{}, err
 	}
-	archiveSalt, err := sessionExportMetadataValue(
-		ctx, q, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt",
+	archiveSalt, err := SessionExportMetadataValue(
+		ctx, q, ArchiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt",
 	)
 	if err != nil {
 		return export.IdentityScope{}, err
 	}
-	archiveSalt, err = validateArchiveSalt(archiveSalt)
+	archiveSalt, err = ValidateArchiveSalt(archiveSalt)
 	if err != nil {
 		return export.IdentityScope{}, err
 	}
 	return export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: archiveSalt}, nil
-}
-
-func loadExportArchiveIdentity(
-	ctx context.Context, q sessionExportQuerier,
-) (exportArchiveIdentity, error) {
-	databaseID, err := sessionExportMetadataValue(
-		ctx, q, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
-	)
-	if err != nil {
-		return exportArchiveIdentity{}, err
-	}
-	scope, err := loadExportArchiveScope(ctx, q)
-	if err != nil {
-		return exportArchiveIdentity{}, err
-	}
-	return exportArchiveIdentity{databaseID: databaseID, scope: scope}, nil
-}
-
-func resolveExportProjectRef(
-	obs export.ProjectIdentityObservation,
-	scope export.IdentityScope,
-	memo map[export.ProjectIdentityObservation]export.ProjectReference,
-) export.ProjectReference {
-	key := obs
-	key.SessionID = ""
-	if memo != nil {
-		if ref, ok := memo[key]; ok {
-			return ref
-		}
-	}
-	ref := export.ResolveProjectReferenceFromObservation(obs, scope)
-	if memo != nil {
-		memo[key] = ref
-	}
-	return ref
-}
-
-// loadExportProjectReferences loads session_project_identity_snapshots in
-// bounded chunks using only the columns needed by ResolveProjectReferenceFromObservation
-// and resolves each row through memo. Sessions without a snapshot are omitted.
-func loadExportProjectReferences(
-	ctx context.Context,
-	q sessionExportQuerier,
-	sessionIDs []string,
-	scope export.IdentityScope,
-	memo map[export.ProjectIdentityObservation]export.ProjectReference,
-) (map[string]export.ProjectReference, error) {
-	loaded, err := loadExportProjectReferencesWithDetails(ctx, q, sessionIDs, scope, memo, false)
-	return loaded.references, err
-}
-
-type exportProjectReferences struct {
-	references   map[string]export.ProjectReference
-	observations map[string]export.ProjectIdentityObservation
-}
-
-func loadExportProjectReferencesWithDetails(
-	ctx context.Context,
-	q sessionExportQuerier,
-	sessionIDs []string,
-	scope export.IdentityScope,
-	memo map[export.ProjectIdentityObservation]export.ProjectReference,
-	includeObservations bool,
-) (exportProjectReferences, error) {
-	out := exportProjectReferences{references: make(map[string]export.ProjectReference, len(sessionIDs))}
-	if includeObservations {
-		out.observations = make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
-	}
-	if len(sessionIDs) == 0 {
-		return out, nil
-	}
-	if memo == nil {
-		memo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
-	}
-	err := queryChunked(sessionIDs, func(chunk []string) error {
-		placeholders, args := InPlaceholders(chunk)
-		rows, err := q.QueryContext(ctx, `
-			SELECT session_id, project, machine, root_path, git_remote,
-				git_remote_name, repository_path, worktree_name,
-				worktree_root_path, worktree_relationship, checkout_state,
-				git_branch, remote_resolution, path_exact
-			FROM session_project_identity_snapshots
-			WHERE session_id IN `+placeholders, args...)
-		if err != nil {
-			return fmt.Errorf("listing session project identity snapshots: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var obs export.ProjectIdentityObservation
-			var pathExact bool
-			if err := rows.Scan(
-				&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
-				&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
-				&obs.WorktreeName, &obs.WorktreeRootPath,
-				&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
-				&obs.RemoteResolution, &pathExact,
-			); err != nil {
-				return fmt.Errorf("scanning session project identity snapshot: %w", err)
-			}
-			var withheld bool
-			if !pathExact {
-				full := resolveExportProjectRef(obs, scope, memo)
-				withheld = full.Resolution == export.ProjectResolutionResolved && full.Identity != nil
-				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = "", "", ""
-			}
-			if includeObservations {
-				out.observations[obs.SessionID] = obs
-			}
-			ref := resolveExportProjectRef(obs, scope, memo)
-			ref.PathWithheld = withheld
-			out.references[obs.SessionID] = ref
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterating session project identity snapshots: %w", err)
-		}
-		return nil
-	})
-	return out, err
-}
-
-func (db *DB) listSessionProjectIdentitySnapshotsFrom(
-	ctx context.Context,
-	q sessionExportQuerier,
-	sessionIDs []string,
-) (map[string]export.ProjectIdentityObservation, error) {
-	out := make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
-	if len(sessionIDs) == 0 {
-		return out, nil
-	}
-	placeholders := make([]string, len(sessionIDs))
-	args := make([]any, len(sessionIDs))
-	for i, id := range sessionIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-	rows, err := q.QueryContext(ctx, `
-		SELECT session_id, project, machine, root_path, git_remote,
-			git_remote_name, repository_path, worktree_name,
-			worktree_root_path, worktree_relationship, checkout_state,
-			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key
-		FROM session_project_identity_snapshots
-		WHERE session_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("listing session project identity snapshots: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var obs export.ProjectIdentityObservation
-		var observedAt string
-		if err := rows.Scan(
-			&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
-			&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
-			&obs.WorktreeName, &obs.WorktreeRootPath,
-			&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
-			&obs.RemoteResolution, &obs.RemoteCandidateCount, &observedAt,
-			&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
-		); err != nil {
-			return nil, fmt.Errorf("scanning session project identity snapshot: %w", err)
-		}
-		obs.ObservedAt, err = time.Parse(time.RFC3339Nano, observedAt)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"parsing session project identity snapshot timestamp: %w", err,
-			)
-		}
-		out[obs.SessionID] = obs
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating session project identity snapshots: %w", err)
-	}
-	return out, nil
-}
-
-// ListSessionProjectIdentitySnapshots returns the immutable per-session
-// identity facts used by mirror push. Aggregate observations are deliberately
-// not substituted because they lose historical worktree and remote context.
-func (db *DB) ListSessionProjectIdentitySnapshots(
-	ctx context.Context,
-) ([]export.ProjectIdentityObservation, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT session_id, project, machine, root_path, git_remote,
-			git_remote_name, repository_path, worktree_name,
-			worktree_root_path, worktree_relationship, checkout_state,
-			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key, path_exact
-		FROM session_project_identity_snapshots
-		ORDER BY session_id`)
-	if err != nil {
-		return nil, fmt.Errorf("listing all session project identity snapshots: %w", err)
-	}
-	defer rows.Close()
-	var out []export.ProjectIdentityObservation
-	for rows.Next() {
-		var obs export.ProjectIdentityObservation
-		var observedAt string
-		if err := rows.Scan(
-			&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
-			&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
-			&obs.WorktreeName, &obs.WorktreeRootPath,
-			&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
-			&obs.RemoteResolution, &obs.RemoteCandidateCount, &observedAt,
-			&obs.NormalizedRemote, &obs.KeySource, &obs.Key, &obs.PathExact,
-		); err != nil {
-			return nil, fmt.Errorf("scanning session project identity snapshot: %w", err)
-		}
-		obs.ObservedAt, err = time.Parse(time.RFC3339Nano, observedAt)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"parsing session project identity snapshot timestamp: %w", err,
-			)
-		}
-		out = append(out, obs)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating session project identity snapshots: %w", err)
-	}
-	return out, nil
-}
-
-// ListPublishableSessionProjectIdentitySnapshots returns authoritative source
-// snapshots owned by sessions in the current project scope. sessionIDs limits
-// the result when non-nil; an empty non-nil slice returns no rows. Placeholder
-// snapshots created before a session is inspected are deliberately excluded.
-func (db *DB) ListPublishableSessionProjectIdentitySnapshots(
-	ctx context.Context,
-	sessionIDs, projects, excludeProjects []string,
-) ([]export.ProjectIdentityObservation, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if sessionIDs != nil && len(sessionIDs) == 0 {
-		return nil, nil
-	}
-
-	query := func(ids []string) ([]export.ProjectIdentityObservation, error) {
-		predicates := []string{
-			"owner.deleted_at IS NULL",
-			"(TRIM(snap.key_source) != '' OR TRIM(snap.worktree_root_path) != '')",
-		}
-		var args []any
-		appendSet := func(expression string, values []string, negate bool) {
-			if len(values) == 0 {
-				return
-			}
-			placeholders := make([]string, len(values))
-			for i, value := range values {
-				placeholders[i] = "?"
-				args = append(args, value)
-			}
-			op := " IN "
-			if negate {
-				op = " NOT IN "
-			}
-			predicates = append(
-				predicates,
-				expression+op+"("+strings.Join(placeholders, ",")+")",
-			)
-		}
-		appendSet("owner.project", projects, false)
-		appendSet("owner.project", excludeProjects, true)
-		appendSet("snap.session_id", ids, false)
-
-		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT snap.session_id, snap.project, snap.machine, snap.root_path,
-				snap.git_remote, snap.git_remote_name, snap.repository_path,
-				snap.worktree_name, snap.worktree_root_path,
-				snap.worktree_relationship, snap.checkout_state,
-				snap.git_branch, snap.remote_resolution,
-				snap.remote_candidate_count, snap.observed_at,
-				snap.normalized_remote, snap.key_source, snap.key
-			FROM session_project_identity_snapshots snap
-			JOIN sessions owner ON owner.id = snap.session_id
-			WHERE `+strings.Join(predicates, " AND ")+`
-			ORDER BY snap.session_id`, args...)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"listing publishable session project identity snapshots: %w",
-				err,
-			)
-		}
-		defer rows.Close()
-
-		var out []export.ProjectIdentityObservation
-		for rows.Next() {
-			var obs export.ProjectIdentityObservation
-			var observedAt string
-			if err := rows.Scan(
-				&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
-				&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
-				&obs.WorktreeName, &obs.WorktreeRootPath,
-				&obs.WorktreeRelationship, &obs.CheckoutState,
-				&obs.GitBranch, &obs.RemoteResolution,
-				&obs.RemoteCandidateCount, &observedAt,
-				&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
-			); err != nil {
-				return nil, fmt.Errorf(
-					"scanning publishable session project identity snapshot: %w",
-					err,
-				)
-			}
-			obs.ObservedAt, err = time.Parse(time.RFC3339Nano, observedAt)
-			if err != nil {
-				return nil, fmt.Errorf(
-					"parsing publishable session identity timestamp: %w", err,
-				)
-			}
-			out = append(out, obs)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf(
-				"iterating publishable session project identity snapshots: %w",
-				err,
-			)
-		}
-		return out, nil
-	}
-
-	if sessionIDs == nil {
-		return query(nil)
-	}
-	chunkSize := max(maxSQLVars-len(projects)-len(excludeProjects), 1)
-	var out []export.ProjectIdentityObservation
-	err := QueryChunkedSize(sessionIDs, chunkSize, func(ids []string) error {
-		rows, err := query(ids)
-		if err != nil {
-			return err
-		}
-		out = append(out, rows...)
-		return nil
-	})
-	return out, err
 }
 
 func (db *DB) BuildProjectIdentityMap(
@@ -2525,7 +1546,7 @@ func (db *DB) BuildProjectIdentityMap(
 	}), nil
 }
 
-func newUUIDv4() (string, error) {
+func NewUUIDv4() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", fmt.Errorf("generating database id: %w", err)

@@ -13,29 +13,30 @@
   import { settings } from "../../stores/settings.svelte.js";
   import { readProgress } from "../../stores/read-progress.svelte.js";
   import { CircleQuestionMarkIcon, MessageSquareIcon } from "../../icons.js";
-  import { cancelScrollReconcile, createVirtualizer } from "../../virtual/createVirtualizer.svelte.js";
+  import {
+    cancelScrollReconcile,
+    createVirtualizer,
+  } from "../../virtual/createVirtualizer.svelte.js";
   import MessageContent from "./MessageContent.svelte";
   import CompactBoundaryDivider from "./CompactBoundaryDivider.svelte";
   import EmptyMessagesRow from "./EmptyMessagesRow.svelte";
   import SystemBoundaryCard from "../system/SystemBoundaryCard.svelte";
   import ToolCallGroup from "./ToolCallGroup.svelte";
-  import { messageToolCount, savedShownCalls, TOOL_GROUP_PAGE_CALLS } from "../../utils/toolGroupVisibility.js";
+  import {
+    messageToolCount,
+    savedShownCalls,
+    TOOL_GROUP_PAGE_CALLS,
+  } from "../../utils/toolGroupVisibility.js";
   import type { DbMessage as Message } from "../../api/generated/index.js";
   import { primaryOrdinal, type DisplayItem } from "../../utils/display-items.js";
-  import {
-    isSystemMessage,
-    systemBoundarySubtype,
-  } from "../../utils/messages.js";
+  import { isSystemMessage, systemBoundarySubtype } from "../../utils/messages.js";
   import { resolveMessageLayout } from "../../utils/message-layout.js";
   import { inSessionSearch, linkedOrdinal } from "../../stores/inSessionSearch.svelte.js";
   import { sessionActivity } from "../../stores/sessionActivity.svelte.js";
   import SessionFindView from "./SessionFindView.svelte";
   import LoadError from "../shared/LoadError.svelte";
   import LoadingState from "../shared/LoadingState.svelte";
-  import {
-    getLatestDisplayIndex,
-    type ScrollAlign,
-  } from "./message-scroll.js";
+  import { getLatestDisplayIndex, type ScrollAlign } from "./message-scroll.js";
   import { m } from "../../i18n/index.js";
   import { settleVirtualScroll } from "./staged-scroll.js";
   import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
@@ -62,9 +63,7 @@
   let destroyed = false;
   let activeFollowScrollRequest: number | null = null;
   let followingScrollRaf: number | null = null;
-  let followSettleTimer:
-    | ReturnType<typeof setTimeout>
-    | null = null;
+  let followSettleTimer: ReturnType<typeof setTimeout> | null = null;
   let visibleProgressSignature: string | null = $state(null);
   let visibleProgressRaf: number | null = null;
   let unreadTraversalKey: string | null = null;
@@ -96,13 +95,9 @@
 
   let normalDisplayItemsAsc = $derived(sessionScope.normalItems);
 
-  let displayedOrdinals = $derived.by(() =>
-    displayItemsAsc.flatMap((item) => item.ordinals),
-  );
+  let displayedOrdinals = $derived.by(() => displayItemsAsc.flatMap((item) => item.ordinals));
 
-  let displayedOrdinalsSignature = $derived(
-    displayedOrdinals.join(","),
-  );
+  let displayedOrdinalsSignature = $derived(displayedOrdinals.join(","));
 
   function itemAt(index: number, newestFirst = ui.sortNewestFirst) {
     if (newestFirst) {
@@ -113,7 +108,8 @@
   }
 
   function itemKey(item: DisplayItem, sid: string) {
-    if (item.kind === "tool-group") return `${sid}-tg-${item.ordinals.find((ordinal) => toolGroupShownCalls.has(ordinal)) ?? item.ordinals[0]}`;
+    if (item.kind === "tool-group")
+      return `${sid}-tg-${item.ordinals.find((ordinal) => toolGroupShownCalls.has(ordinal)) ?? item.ordinals[0]}`;
     if (item.kind === "empty-group") return `${sid}-eg-${item.ordinals[0]}`;
     return `${sid}-m-${item.message.ordinal}`;
   }
@@ -164,11 +160,7 @@
   ) {
     virt?.measureElement(node);
     return {
-      update(
-        nextVirt:
-          | Virtualizer<HTMLElement, HTMLElement>
-          | undefined,
-      ) {
+      update(nextVirt: Virtualizer<HTMLElement, HTMLElement> | undefined) {
         nextVirt?.measureElement(node);
       },
       destroy() {
@@ -186,16 +178,9 @@
     for (const vi of items) {
       if (vi.end <= scrollTop) continue;
       const item =
-        displayItemsAsc[
-          ui.sortNewestFirst
-            ? displayItemsAsc.length - 1 - vi.index
-            : vi.index
-        ];
+        displayItemsAsc[ui.sortNewestFirst ? displayItemsAsc.length - 1 - vi.index : vi.index];
       if (!item) continue;
-      const ts =
-        item.kind === "message"
-          ? item.message.timestamp
-          : item.timestamp;
+      const ts = item.kind === "message" ? item.message.timestamp : item.timestamp;
       if (ts) {
         sessionActivity.firstVisibleTimestamp = ts;
         return;
@@ -208,35 +193,19 @@
     const v = virtualizer.instance;
     const sessionId = messages.sessionId;
     const currentToken = messages.activeSessionToken;
-    const marker = sessionId
-      ? readProgress.get(sessionId)
-      : null;
-    if (
-      !v ||
-      !sessionId ||
-      !currentToken ||
-      !marker ||
-      marker.token === currentToken
-    ) {
+    const marker = sessionId ? readProgress.get(sessionId) : null;
+    if (!v || !sessionId || !currentToken || !marker || marker.token === currentToken) {
       return;
     }
 
     if (baseMessages.length === 0) {
-      readProgress.markRead(
-        sessionId,
-        currentToken,
-        latestRawLoadedOrdinal,
-      );
+      readProgress.markRead(sessionId, currentToken, latestRawLoadedOrdinal);
       return;
     }
 
     const latestDisplayedOrdinal = displayedOrdinals.at(-1);
     if (latestDisplayedOrdinal === undefined) {
-      readProgress.markRead(
-        sessionId,
-        currentToken,
-        latestLoadedOrdinal,
-      );
+      readProgress.markRead(sessionId, currentToken, latestLoadedOrdinal);
       return;
     }
 
@@ -254,36 +223,31 @@
         // A merged skill card stands for both its rows.
         for (const ordinal of item.ordinals) {
           visibleOrdinals.add(ordinal);
-          maxVisibleOrdinal = maxVisibleOrdinal === null
-            ? ordinal
-            : Math.max(maxVisibleOrdinal, ordinal);
+          maxVisibleOrdinal =
+            maxVisibleOrdinal === null ? ordinal : Math.max(maxVisibleOrdinal, ordinal);
         }
         continue;
       }
 
       // A closed empty row stands for all its members; an open one has a
       // card per member, so only cards on screen count as read.
-      const groupOrdinals = item.kind === "empty-group" && !emptyGroupOpen(item)
-        ? item.ordinals
-        : visibleToolGroupOrdinals(row.index, item.ordinals);
+      const groupOrdinals =
+        item.kind === "empty-group" && !emptyGroupOpen(item)
+          ? item.ordinals
+          : visibleToolGroupOrdinals(row.index, item.ordinals);
       for (const ordinal of groupOrdinals) {
         visibleOrdinals.add(ordinal);
-        maxVisibleOrdinal = maxVisibleOrdinal === null
-          ? ordinal
-          : Math.max(maxVisibleOrdinal, ordinal);
+        maxVisibleOrdinal =
+          maxVisibleOrdinal === null ? ordinal : Math.max(maxVisibleOrdinal, ordinal);
       }
     }
 
     if (maxVisibleOrdinal === null || latestLoadedOrdinal === null) return;
 
-    const rawUnreadBoundary = unreadBoundaryOrdinal(
-      latestLoadedOrdinal,
-    );
-    const unreadBoundary = displayedOrdinals.find((ordinal) =>
-      ordinal >= rawUnreadBoundary
-    ) ?? latestDisplayedOrdinal;
-    const traversalKey =
-      `${sessionId}|${currentToken}|${unreadBoundary}|${latestDisplayedOrdinal}`;
+    const rawUnreadBoundary = unreadBoundaryOrdinal(latestLoadedOrdinal);
+    const unreadBoundary =
+      displayedOrdinals.find((ordinal) => ordinal >= rawUnreadBoundary) ?? latestDisplayedOrdinal;
+    const traversalKey = `${sessionId}|${currentToken}|${unreadBoundary}|${latestDisplayedOrdinal}`;
     if (unreadTraversalKey !== traversalKey) {
       unreadTraversalKey = traversalKey;
       unreadBoundarySeen = false;
@@ -298,36 +262,20 @@
 
     if (ui.sortNewestFirst) {
       if (unreadBoundarySeen && unreadLatestSeen) {
-        readProgress.markRead(
-          sessionId,
-          currentToken,
-          latestLoadedOrdinal,
-        );
+        readProgress.markRead(sessionId, currentToken, latestLoadedOrdinal);
       }
       return;
     }
 
-    if (
-      unreadBoundarySeen &&
-      maxVisibleOrdinal >= latestDisplayedOrdinal
-    ) {
-      readProgress.markRead(
-        sessionId,
-        currentToken,
-        latestLoadedOrdinal,
-      );
+    if (unreadBoundarySeen && maxVisibleOrdinal >= latestDisplayedOrdinal) {
+      readProgress.markRead(sessionId, currentToken, latestLoadedOrdinal);
       return;
     }
   }
 
-  function visibleToolGroupOrdinals(
-    rowIndex: number,
-    memberOrdinals: number[],
-  ): number[] {
+  function visibleToolGroupOrdinals(rowIndex: number, memberOrdinals: number[]): number[] {
     if (!containerRef) return [];
-    const row = containerRef.querySelector<HTMLElement>(
-      `.virtual-row[data-index="${rowIndex}"]`,
-    );
+    const row = containerRef.querySelector<HTMLElement>(`.virtual-row[data-index="${rowIndex}"]`);
     if (!row) return [];
     const rootRect = containerRef.getBoundingClientRect();
     const ordinals: number[] = [];
@@ -360,31 +308,24 @@
     }
   });
 
-  let latestLoadedOrdinal = $derived(
-    baseMessages[baseMessages.length - 1]?.ordinal ?? null,
-  );
+  let latestLoadedOrdinal = $derived(baseMessages[baseMessages.length - 1]?.ordinal ?? null);
 
   let latestRawLoadedOrdinal = $derived(
     messages.messages[messages.messages.length - 1]?.ordinal ?? null,
   );
 
-  function unreadBoundaryOrdinal(
-    latestOrdinal: number,
-  ): number {
+  function unreadBoundaryOrdinal(latestOrdinal: number): number {
     const explicit = messages.activeSessionUnreadOrdinal;
     const earliestOrdinal = baseMessages[0]?.ordinal ?? latestOrdinal;
     const boundary = explicit ?? earliestOrdinal;
-    return baseMessages.find((message) =>
-      message.ordinal >= boundary
-    )?.ordinal ?? latestOrdinal;
+    return baseMessages.find((message) => message.ordinal >= boundary)?.ordinal ?? latestOrdinal;
   }
 
   $effect(() => {
     const sessionId = messages.sessionId;
     const currentToken = messages.activeSessionToken;
     const loading = messages.loading;
-    const latestOrdinal =
-      latestLoadedOrdinal ?? latestRawLoadedOrdinal;
+    const latestOrdinal = latestLoadedOrdinal ?? latestRawLoadedOrdinal;
     if (!sessionId || !currentToken || loading) return;
     readProgress.baseline(sessionId, currentToken, latestOrdinal);
   });
@@ -398,8 +339,7 @@
     const displayed = displayedOrdinalsSignature;
     const unreadOrdinal = messages.activeSessionUnreadOrdinal;
     if (!sessionId || !currentToken || loading || !containerRef) return;
-    const signature =
-      `${sessionId}|${currentToken}|${count}|${latest}|${unreadOrdinal}|${displayed}`;
+    const signature = `${sessionId}|${currentToken}|${count}|${latest}|${unreadOrdinal}|${displayed}`;
     if (
       visibleProgressSignature === null ||
       !visibleProgressSignature.startsWith(`${sessionId}|`)
@@ -413,10 +353,7 @@
     scheduleVisibleProgress(sessionId, currentToken);
   });
 
-  function scheduleVisibleProgress(
-    sessionId: string,
-    currentToken: string,
-  ) {
+  function scheduleVisibleProgress(sessionId: string, currentToken: string) {
     if (visibleProgressRaf !== null) {
       cancelAnimationFrame(visibleProgressRaf);
     }
@@ -441,7 +378,8 @@
     const row = containerRef?.querySelector<HTMLElement>(`.virtual-row[data-index="${index}"]`);
     const cards = [...(row?.querySelectorAll<HTMLElement>("[data-message-ordinal]") ?? [])];
     const top = containerRef?.getBoundingClientRect().top ?? 0;
-    const card = cards.find((c) => c.getBoundingClientRect().bottom > top) ?? cards[cards.length - 1];
+    const card =
+      cards.find((c) => c.getBoundingClientRect().bottom > top) ?? cards[cards.length - 1];
     const ordinal = Number(card?.dataset.messageOrdinal);
     return Number.isInteger(ordinal) ? ordinal : item.ordinals[0];
   }
@@ -454,7 +392,10 @@
     const rows = v.getVirtualItems();
     for (const row of rows) {
       const rendered = itemAt(row.index);
-      if (rendered?.kind === "tool-group" && savedShownCalls(toolGroupShownCalls, rendered.messages, ui.sortNewestFirst) === undefined) {
+      if (
+        rendered?.kind === "tool-group" &&
+        savedShownCalls(toolGroupShownCalls, rendered.messages, ui.sortNewestFirst) === undefined
+      ) {
         setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
       }
     }
@@ -465,7 +406,11 @@
     const ordinal = item && visible ? anchorOrdinal(visible.index, item) : undefined;
     if (!visible || ordinal === undefined) return;
     const memberOffset = getMemberOffset(visible.index, ordinal);
-    pending = { sessionId: messages.sessionId, ordinal, offset: visible.start + memberOffset - scrollOffset };
+    pending = {
+      sessionId: messages.sessionId,
+      ordinal,
+      offset: visible.start + memberOffset - scrollOffset,
+    };
     for (const row of rows) {
       const rendered = itemAt(row.index, false);
       if (rendered) {
@@ -476,22 +421,35 @@
 
   $effect(() => {
     messages.beforePrepend = capture;
-    return () => { messages.beforePrepend = null; };
+    return () => {
+      messages.beforePrepend = null;
+    };
   });
 
   $effect(() => {
     void messages.sessionId;
-    return () => { pending = null; pinned.clear(); };
+    return () => {
+      pending = null;
+      pinned.clear();
+    };
   });
 
   function restore() {
     const anchor = pending;
     pending = null;
-    if (!anchor || messages.sessionId !== anchor.sessionId || ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
+    if (
+      !anchor ||
+      messages.sessionId !== anchor.sessionId ||
+      ui.sortNewestFirst ||
+      ui.followLatest ||
+      ordinalJump !== null
+    )
+      return;
     const v = virtualizer.instance;
     const index = displayItemsAsc.findIndex((item) => item.ordinals.includes(anchor.ordinal));
     const start = index >= 0 ? v?.getOffsetForIndex(index, "start")?.[0] : undefined;
-    if (start !== undefined) v?.scrollToOffset(start + getMemberOffset(index, anchor.ordinal) - anchor.offset);
+    if (start !== undefined)
+      v?.scrollToOffset(start + getMemberOffset(index, anchor.ordinal) - anchor.offset);
   }
 
   async function keepPlace(load: () => Promise<void | boolean>) {
@@ -510,7 +468,10 @@
     if (!v || messages.loadError !== null || !messages.hasOlder || messages.loadingOlder) return;
     const firstVisible = items[0]?.index;
     const lastVisible = items[items.length - 1]?.index;
-    if (items.length === 0 || (ui.sortNewestFirst ? lastVisible! >= displayItemsAsc.length - 30 : firstVisible! <= 30)) {
+    if (
+      items.length === 0 ||
+      (ui.sortNewestFirst ? lastVisible! >= displayItemsAsc.length - 30 : firstVisible! <= 30)
+    ) {
       await keepPlace(() => messages.loadOlder());
     }
   }
@@ -529,7 +490,6 @@
       }
 
       recordVisibleProgress();
-
     });
   }
 
@@ -549,17 +509,7 @@
   function manualScrollIntent(node: HTMLElement) {
     const handleKeydown = (event: KeyboardEvent) => {
       if (event.key === " " && event.target !== node) return;
-      if (
-        [
-          "ArrowDown",
-          "ArrowUp",
-          "End",
-          "Home",
-          "PageDown",
-          "PageUp",
-          " ",
-        ].includes(event.key)
-      ) {
+      if (["ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp", " "].includes(event.key)) {
         handleManualScrollIntent();
       }
     };
@@ -573,18 +523,9 @@
     node.addEventListener("keydown", handleKeydown);
     return {
       destroy() {
-        node.removeEventListener(
-          "wheel",
-          handleManualScrollIntent,
-        );
-        node.removeEventListener(
-          "pointerdown",
-          endManualScrollOwnership,
-        );
-        node.removeEventListener(
-          "touchmove",
-          handleManualScrollIntent,
-        );
+        node.removeEventListener("wheel", handleManualScrollIntent);
+        node.removeEventListener("pointerdown", endManualScrollOwnership);
+        node.removeEventListener("touchmove", handleManualScrollIntent);
         node.removeEventListener("keydown", handleKeydown);
       },
     };
@@ -648,10 +589,7 @@
   });
 
   function cancelFollowLatestWork() {
-    if (
-      activeFollowScrollRequest !== null &&
-      activeFollowScrollRequest === lastScrollRequest
-    ) {
+    if (activeFollowScrollRequest !== null && activeFollowScrollRequest === lastScrollRequest) {
       endScrollOwnership(activeFollowScrollRequest);
     }
     activeFollowScrollRequest = null;
@@ -666,8 +604,12 @@
   }
 
   function requestIsCurrent(reqId: number, sessionId: string | null): boolean {
-    return !destroyed && reqId === lastScrollRequest &&
-      messages.sessionId === sessionId && sessions.activeSessionId === sessionId;
+    return (
+      !destroyed &&
+      reqId === lastScrollRequest &&
+      messages.sessionId === sessionId &&
+      sessions.activeSessionId === sessionId
+    );
   }
 
   function scrollToDisplayIndex(
@@ -680,7 +622,10 @@
   ): Promise<boolean> {
     const sessionId = messages.sessionId;
     return settleVirtualScroll({
-      getIndex, align, waitFrames, scrollRetries,
+      getIndex,
+      align,
+      waitFrames,
+      scrollRetries,
       getVirtualizer: () => virtualizer.instance,
       getCount: () => displayItemsAsc.length,
       isCurrent: () => requestIsCurrent(reqId, sessionId) && stillValid(),
@@ -713,8 +658,14 @@
   }
 
   function setToolGroupShownCalls(item: DisplayItem, calls: number) {
-    const key = item.ordinals.find((ordinal) => toolGroupShownCalls.has(ordinal)) ?? item.ordinals[0]!;
-    const before = ui.sortNewestFirst || item.kind !== "tool-group" ? 0 : item.messages.slice(0, item.ordinals.indexOf(key)).reduce((sum, message) => sum + messageToolCount(message), 0);
+    const key =
+      item.ordinals.find((ordinal) => toolGroupShownCalls.has(ordinal)) ?? item.ordinals[0]!;
+    const before =
+      ui.sortNewestFirst || item.kind !== "tool-group"
+        ? 0
+        : item.messages
+            .slice(0, item.ordinals.indexOf(key))
+            .reduce((sum, message) => sum + messageToolCount(message), 0);
     for (const ordinal of item.ordinals) toolGroupShownCalls.delete(ordinal);
     toolGroupShownCalls.set(key, calls - before);
   }
@@ -725,10 +676,7 @@
 
   // A click on a card inside an open empty row or a tool group selects that
   // card's message, so opening a call a jump revealed keeps it selected.
-  function clickedMemberOrdinal(
-    item: DisplayItem,
-    target: EventTarget | null,
-  ): number | undefined {
+  function clickedMemberOrdinal(item: DisplayItem, target: EventTarget | null): number | undefined {
     if (item.kind === "message" || !(target instanceof Element)) return undefined;
     const card = target.closest<HTMLElement>("[data-message-ordinal]");
     const ordinal = Number(card?.dataset.messageOrdinal);
@@ -749,7 +697,8 @@
   // A click on a tool group outside its calls selects the call shown first,
   // not the oldest, which newest-first order may have paged out of view.
   function clickedRowOrdinal(item: DisplayItem): number {
-    if (item.kind === "tool-group" && ui.sortNewestFirst) return item.ordinals[item.ordinals.length - 1]!;
+    if (item.kind === "tool-group" && ui.sortNewestFirst)
+      return item.ordinals[item.ordinals.length - 1]!;
     return primaryOrdinal(item);
   }
 
@@ -770,15 +719,20 @@
     targetHolds: () => boolean;
   } | null = $state(null);
 
-  let ordinalJumpIndex = $derived.by(() => ordinalJump ? displayIndexOf(ordinalJump.ordinal) : -1);
+  let ordinalJumpIndex = $derived.by(() =>
+    ordinalJump ? displayIndexOf(ordinalJump.ordinal) : -1,
+  );
 
   $effect(() => {
     const jump = ordinalJump;
     if (!jump || messages.loadingOlder) return;
-    const timer = setTimeout(() => {
-      if (ordinalJump !== jump) return;
-      endScrollOwnership(jump.reqId);
-    }, Math.max(0, jump.until - performance.now()));
+    const timer = setTimeout(
+      () => {
+        if (ordinalJump !== jump) return;
+        endScrollOwnership(jump.reqId);
+      },
+      Math.max(0, jump.until - performance.now()),
+    );
     return () => clearTimeout(timer);
   });
 
@@ -848,7 +802,11 @@
     const targetHolds = () => {
       if (call === undefined) return true;
       // Without a tool ID, a position can name another call after a rewrite, so the revision must still match.
-      if (!call.toolUseId && call.revision !== undefined && messages.loadedRevision !== call.revision) {
+      if (
+        !call.toolUseId &&
+        call.revision !== undefined &&
+        messages.loadedRevision !== call.revision
+      ) {
         return abandon();
       }
       if (call.index === undefined) return true;
@@ -857,8 +815,11 @@
       const held = findToolCallByIndex(message.tool_calls, call.index);
       if (held === undefined || (held.tool_use_id ?? "") !== call.toolUseId) return abandon();
       // Some agents derive tool IDs from the call's position, so a rewrite can reuse one for another call.
-      return (call.fingerprint === undefined ||
-        toolCallFingerprint(held.tool_name, held.input_json ?? "") === call.fingerprint) || abandon();
+      return (
+        call.fingerprint === undefined ||
+        toolCallFingerprint(held.tool_name, held.input_json ?? "") === call.fingerprint ||
+        abandon()
+      );
     };
     if (!isCurrent() || !targetHolds()) return endScrollOwnership(reqId);
 
@@ -888,9 +849,23 @@
       if (!isCurrent() || !targetHolds()) return endScrollOwnership(reqId);
     }
 
-    const settled = await scrollToDisplayIndex(() => displayIndexOf(ordinal), 0, 0, reqId, "start", targetHolds);
+    const settled = await scrollToDisplayIndex(
+      () => displayIndexOf(ordinal),
+      0,
+      0,
+      reqId,
+      "start",
+      targetHolds,
+    );
     if (!isCurrent() || !targetHolds() || !settled) return endScrollOwnership(reqId);
-    ordinalJump = { reqId, ordinal, sessionId, targetHolds, until: performance.now() + 5000, sawLoadingOlder: false };
+    ordinalJump = {
+      reqId,
+      ordinal,
+      sessionId,
+      targetHolds,
+      until: performance.now() + 5000,
+      sawLoadingOlder: false,
+    };
   }
 
   export function scrollToOrdinal(ordinal: number, call?: ScrollCall) {
@@ -900,26 +875,15 @@
   function scrollToLatestInternal() {
     const reqId = endScrollOwnership();
     activeFollowScrollRequest = reqId;
-    const idx = getLatestDisplayIndex(
-      displayItemsAsc.length,
-      ui.sortNewestFirst,
-    );
+    const idx = getLatestDisplayIndex(displayItemsAsc.length, ui.sortNewestFirst);
     if (idx < 0) return;
-    scrollToDisplayIndex(
-      () => idx,
-      0,
-      0,
-      reqId,
-      ui.sortNewestFirst ? "start" : "end",
-    );
+    scrollToDisplayIndex(() => idx, 0, 0, reqId, ui.sortNewestFirst ? "start" : "end");
     startFollowLatestSettle(reqId);
   }
 
   function forceLatestEdge() {
     if (!containerRef) return;
-    containerRef.scrollTop = ui.sortNewestFirst
-      ? 0
-      : containerRef.scrollHeight;
+    containerRef.scrollTop = ui.sortNewestFirst ? 0 : containerRef.scrollHeight;
   }
 
   function startFollowLatestSettle(reqId: number) {
@@ -930,11 +894,7 @@
 
     const tick = () => {
       followSettleTimer = null;
-      if (
-        reqId !== lastScrollRequest ||
-        !ui.followLatest ||
-        !containerRef
-      ) {
+      if (reqId !== lastScrollRequest || !ui.followLatest || !containerRef) {
         return;
       }
 
@@ -961,9 +921,7 @@
     const item = displayItemsAsc[displayItemsAsc.length - 1];
     if (!item) return "";
     if (item.kind !== "message") {
-      return item.messages
-        .map((m) => `${m.ordinal}:${m.content_length}:${m.timestamp}`)
-        .join("|");
+      return item.messages.map((m) => `${m.ordinal}:${m.content_length}:${m.timestamp}`).join("|");
     }
     const m = item.message;
     return `${m.ordinal}:${m.content_length}:${m.timestamp}`;
@@ -971,9 +929,7 @@
 
   function itemOrdinals(item: DisplayItem): number[] {
     if (item.kind === "message") return [item.message.ordinal];
-    const source = ui.sortNewestFirst
-      ? [...item.messages].reverse()
-      : item.messages;
+    const source = ui.sortNewestFirst ? [...item.messages].reverse() : item.messages;
     return source.map((message) => message.ordinal);
   }
 
@@ -1026,7 +982,11 @@
     return displayItemsAsc.findIndex((item) => item.ordinals.includes(ordinal));
   });
 
-  async function revealSearchMatch(match: Match, sessionId: string, reqId: number): Promise<boolean> {
+  async function revealSearchMatch(
+    match: Match,
+    sessionId: string,
+    reqId: number,
+  ): Promise<boolean> {
     return revealMatch({
       ordinal: match.ordinal,
       blockKey: match.blockKey,
@@ -1034,9 +994,8 @@
       isCurrent: () => requestIsCurrent(reqId, sessionId) && inSessionSearch.isActive,
       ensureLoaded: (ordinal) => messages.ensureOrdinalLoaded(ordinal),
       mountMessage: () => scrollToDisplayIndex(() => displayIndexOf(match.ordinal), 0, 0, reqId),
-      scrollToOffset: (offset) => virtualizer.instance?.scrollToOffset(
-        Math.round(offset), { align: "start" },
-      ),
+      scrollToOffset: (offset) =>
+        virtualizer.instance?.scrollToOffset(Math.round(offset), { align: "start" }),
       afterUpdate: tick,
       nextFrame: raf,
     });
@@ -1059,28 +1018,27 @@
       activeFollowScrollRequest = null;
       ui.selectOrdinal(match.ordinal);
       ui.setFollowLatest(false);
-      void revealSearchMatch(match, sessionId, reqId).then((revealed) => {
-        if (!revealed) endScrollOwnership(reqId);
-      }).catch((error: unknown) => {
-        if (reqId === lastScrollRequest) console.warn("Could not reveal search occurrence", error);
-        endScrollOwnership(reqId);
-      });
+      void revealSearchMatch(match, sessionId, reqId)
+        .then((revealed) => {
+          if (!revealed) endScrollOwnership(reqId);
+        })
+        .catch((error: unknown) => {
+          if (reqId === lastScrollRequest)
+            console.warn("Could not reveal search occurrence", error);
+          endScrollOwnership(reqId);
+        });
       return () => {
         endScrollOwnership(reqId);
       };
     });
   });
 
-  let effectiveLayout = $derived(
-    resolveMessageLayout(ui.messageLayout, inSessionSearch.isActive),
-  );
+  let effectiveLayout = $derived(resolveMessageLayout(ui.messageLayout, inSessionSearch.isActive));
 
   let readProgressDivider = $derived.by(() => {
     const sessionId = messages.sessionId;
     const currentToken = messages.activeSessionToken;
-    const marker = sessionId
-      ? readProgress.get(sessionId)
-      : null;
+    const marker = sessionId ? readProgress.get(sessionId) : null;
     const latestOrdinal = latestLoadedOrdinal;
     if (
       !sessionId ||
@@ -1094,18 +1052,16 @@
 
     const unreadBoundary = unreadBoundaryOrdinal(latestOrdinal);
 
-    const items = ui.sortNewestFirst
-      ? [...displayItemsAsc].reverse()
-      : displayItemsAsc;
+    const items = ui.sortNewestFirst ? [...displayItemsAsc].reverse() : displayItemsAsc;
 
     if (ui.sortNewestFirst) {
       if (messages.activeSessionUnreadOrdinal === null) {
         return null;
       }
-      const dividerBoundary = marker.ordinal !== null &&
-          unreadBoundary === marker.ordinal + 1
-        ? marker.ordinal
-        : unreadBoundary;
+      const dividerBoundary =
+        marker.ordinal !== null && unreadBoundary === marker.ordinal + 1
+          ? marker.ordinal
+          : unreadBoundary;
       for (const item of items) {
         for (const ordinal of itemOrdinals(item)) {
           if (ordinal <= dividerBoundary) {
@@ -1176,90 +1132,112 @@
     items={displayItemsAsc}
     totalSize={virtualizer.instance?.getTotalSize() ?? 0}
     newestFirst={ui.sortNewestFirst}
-    rowOffset={(index) => virtualizer.instance?.getOffsetForIndex(index, "start")?.[0] ?? index * 120}
-  >
-  <div
-    class="message-list-scroll layout-{effectiveLayout}"
-    tabindex="-1"
-    bind:this={containerRef}
-    data-session-id={sessions.activeSessionId}
-    data-messages-session-id={messages.sessionId}
-    data-loaded={!messages.loading}
-    onscroll={handleScroll}
-    use:manualScrollIntent
-    {@attach overlayScrollbars({ axis: "y", host: findViewportRef })}
+    rowOffset={(index) =>
+      virtualizer.instance?.getOffsetForIndex(index, "start")?.[0] ?? index * 120
+    }
   >
     <div
-      style="height: {virtualizer.instance?.getTotalSize() ?? 0}px; width: 100%; position: relative;"
+      class="message-list-scroll layout-{effectiveLayout}"
+      tabindex="-1"
+      bind:this={containerRef}
+      data-session-id={sessions.activeSessionId}
+      data-messages-session-id={messages.sessionId}
+      data-loaded={!messages.loading}
+      onscroll={handleScroll}
+      use:manualScrollIntent
+      {@attach overlayScrollbars({ axis: "y", host: findViewportRef })}
     >
-      {#each virtualizer.instance?.getVirtualItems() ?? [] as row (row.key)}
-        {@const item = itemForRow(row.index, row.key)}
-        {#if item}
-          {@const boundarySubtype = item.kind === "message" ? systemBoundarySubtype(item.message) : undefined}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (pointer shortcut for message selection; keyboard users select with j/k and the arrow keys, so a tab stop per message would add nothing) -->
-          <div
-            class="virtual-row"
-            class:selected={ui.selectedOrdinal !== null &&
-              item.ordinals.includes(ui.selectedOrdinal)}
-            data-index={row.index}
-            style="position: absolute; top: 0; left: 0; width: 100%; transform: translateY({row.start}px);"
-            use:measureElement={virtualizer.instance}
-            onclick={(event) => {
-              const sel = window.getSelection();
-              if (sel && sel.toString().length > 0) return;
-              ui.selectOrdinal(clickedMemberOrdinal(item, event.target) ?? clickedRowOrdinal(item));
-            }}
-          >
-            {#if item.kind !== "tool-group" && readProgressDivider !== null && item.ordinals.includes(readProgressDivider.ordinal)}
-              <div class="read-progress-divider" role="separator" aria-label={m.read_progress_boundary()}>
-                {readProgressDivider.label}
-              </div>
-            {/if}
-            {#if item.kind === "tool-group"}
-              <ToolCallGroup
-                bind:shownCalls={
-                  () => savedShownCalls(toolGroupShownCalls, item.messages, ui.sortNewestFirst)
-                    ?? TOOL_GROUP_PAGE_CALLS,
-                  (calls) => setToolGroupShownCalls(item, calls)
-                }
-                revealLatest={ui.followLatest && !ui.sortNewestFirst &&
-                  row.index === displayItemsAsc.length - 1}
-                messages={item.messages}
-                timestamp={item.timestamp}
-                searchable={true}
-                sortNewestFirst={ui.sortNewestFirst}
-                divider={readProgressDivider !== null && item.ordinals.includes(readProgressDivider.ordinal)
-                  ? readProgressDivider
-                  : undefined}
-              />
-            {:else if item.kind === "empty-group"}
-              <EmptyMessagesRow
-                messages={item.messages}
-                open={emptyGroupOpen(item)}
-                onToggle={(open) => setEmptyGroupOpen(item.ordinals, open)}
-              />
-            {:else if item.message.is_compact_boundary}
-              <CompactBoundaryDivider message={item.message} />
-            {:else if boundarySubtype}
-              <SystemBoundaryCard
-                subtype={boundarySubtype}
-                content={item.message.content}
-                timestamp={item.message.timestamp}
-                ordinal={item.message.ordinal}
-              />
-            {:else}
-              <MessageContent
-                message={item.message}
-                skillMessage={item.skill}
-                searchOrdinal={item.message.ordinal}
-                revealed={item.message.ordinal === sessionScope.revealedOrdinal}
-              />
-            {/if}
-          </div>
-        {/if}
-      {/each}
+      <div
+        style="height: {virtualizer.instance?.getTotalSize() ??
+        0}px; width: 100%; position: relative;"
+      >
+        {#each virtualizer.instance?.getVirtualItems() ?? [] as row (row.key)}
+          {@const item = itemForRow(row.index, row.key)}
+          {#if item}
+            {@const boundarySubtype =
+              item.kind === "message" ? systemBoundarySubtype(item.message) : undefined}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (pointer shortcut for message selection; keyboard users select with j/k and the arrow keys, so a tab stop per message would add nothing) -->
+            <div
+              class="virtual-row"
+              class:selected={
+                ui.selectedOrdinal !== null && item.ordinals.includes(ui.selectedOrdinal)
+              }
+              data-index={row.index}
+              style="position: absolute; top: 0; left: 0; width: 100%; transform: translateY({row.start}px);"
+              use:measureElement={virtualizer.instance}
+              onclick={(event) => {
+                const sel = window.getSelection();
+                if (sel && sel.toString().length > 0) return;
+                ui.selectOrdinal(
+                  clickedMemberOrdinal(item, event.target) ?? clickedRowOrdinal(item),
+                );
+              }}
+            >
+              {#if
+                item.kind !== "tool-group" &&
+                readProgressDivider !== null &&
+                item.ordinals.includes(readProgressDivider.ordinal)
+              }
+                <div
+                  class="read-progress-divider"
+                  role="separator"
+                  aria-label={m.read_progress_boundary()}
+                >
+                  {readProgressDivider.label}
+                </div>
+              {/if}
+              {#if item.kind === "tool-group"}
+                <ToolCallGroup
+                  bind:shownCalls={
+                    () =>
+                      savedShownCalls(toolGroupShownCalls, item.messages, ui.sortNewestFirst) ??
+                      TOOL_GROUP_PAGE_CALLS,
+                    (calls) => setToolGroupShownCalls(item, calls)
+                  }
+                  revealLatest={
+                    ui.followLatest &&
+                    !ui.sortNewestFirst &&
+                    row.index === displayItemsAsc.length - 1
+                  }
+                  messages={item.messages}
+                  timestamp={item.timestamp}
+                  searchable={true}
+                  sortNewestFirst={ui.sortNewestFirst}
+                  divider={
+                    readProgressDivider !== null &&
+                    item.ordinals.includes(readProgressDivider.ordinal)
+                      ? readProgressDivider
+                      : undefined
+                  }
+                />
+              {:else if item.kind === "empty-group"}
+                <EmptyMessagesRow
+                  messages={item.messages}
+                  open={emptyGroupOpen(item)}
+                  onToggle={(open) => setEmptyGroupOpen(item.ordinals, open)}
+                />
+              {:else if item.message.is_compact_boundary}
+                <CompactBoundaryDivider message={item.message} />
+              {:else if boundarySubtype}
+                <SystemBoundaryCard
+                  subtype={boundarySubtype}
+                  content={item.message.content}
+                  timestamp={item.message.timestamp}
+                  ordinal={item.message.ordinal}
+                />
+              {:else}
+                <MessageContent
+                  message={item.message}
+                  skillMessage={item.skill}
+                  searchOrdinal={item.message.ordinal}
+                  revealed={item.message.ordinal === sessionScope.revealedOrdinal}
+                />
+              {/if}
+            </div>
+          {/if}
+        {/each}
+      </div>
     </div>
-  </div>
   </SessionFindView>
 {/if}
 
@@ -1317,9 +1295,7 @@
     content: "";
     height: 1px;
     flex: 1;
-    background: color-mix(
-      in srgb, var(--accent-blue) 35%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 35%, transparent);
   }
 
   /* ── Compact layout ── */
@@ -1357,7 +1333,7 @@
 
   .layout-compact :global(.message-header) {
     margin-bottom: 4px;
-    gap: 6px;
+    column-gap: 6px;
   }
 
   .layout-compact :global(.role-icon) {
@@ -1424,11 +1400,7 @@
   }
 
   :global(:root.dark) .layout-stream :global(.message.is-user) {
-    background: color-mix(
-      in srgb,
-      var(--role-user-accent) 9%,
-      transparent
-    ) !important;
+    background: color-mix(in srgb, var(--role-user-accent) 9%, transparent) !important;
   }
 
   .layout-stream :global(.message:not(.is-user)) {

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -20,7 +21,7 @@ import (
 
 // seedSystemSession seeds one session with a typed question, an assistant
 // reply, and an archived system row (hook output) that repeats the marker.
-func seedSystemSession(t *testing.T, d *db.DB) {
+func seedSystemSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) {
 		s.MessageCount = 3
@@ -389,5 +390,38 @@ func TestSearchContent_ContextFromOlderServerHonoursExcludeSystem(t *testing.T) 
 			assert.Equal(t, []contextMessage{{Ordinal: 0, Role: "user", Content: "typed question"}}, out.Matches[0].ContextBefore)
 			assert.Equal(t, tc.after, out.Matches[0].ContextAfter)
 		})
+	}
+}
+
+func TestSearchContentCombinedSystemHint(t *testing.T) {
+	for _, automated := range []bool{false, true} {
+		ts, d := newTestToolset(t)
+		hook := dbtest.UserMsg("example", 2, "BUILDWAIT42")
+		hook.IsSystem = true
+		msgs := []db.Message{dbtest.UserMsg("example", 0, "build"), dbtest.AsstMsg("example", 1, "running"), hook}
+		flag := "include_one_shot"
+		if automated {
+			msgs = append(msgs, dbtest.UserMsg("example", 3, "status"))
+			flag = "include_automated"
+		}
+		dbtest.SeedSessionWithMessages(t, d, "example", "proj", msgs, func(s *db.Session) {
+			s.UserMessageCount = len(msgs) - 2
+			s.IsAutomated = automated
+			s.EndedAt = new("2024-06-15T10:00:00Z")
+		})
+		for _, mode := range []string{"substring", "regex"} {
+			in := searchContentIn{SessionID: "example", Pattern: new("BUILDWAIT42"), Mode: mode}
+			_, out, err := ts.searchContent(t.Context(), nil, in)
+			require.NoError(t, err)
+			assert.Empty(t, out.Matches)
+			if assert.Len(t, out.Hints, 1, flag+" "+mode) {
+				assert.Equal(t, "excluded_combined", out.Hints[0].Code)
+				assert.Equal(t, map[string]any{flag: true, "exclude_system": false}, out.Hints[0].RetryWith)
+			}
+			in.Pattern = new("absent")
+			_, out, err = ts.searchContent(t.Context(), nil, in)
+			require.NoError(t, err)
+			assert.Empty(t, out.Hints)
+		}
 	}
 }

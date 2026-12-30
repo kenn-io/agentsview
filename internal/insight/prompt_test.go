@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -17,7 +19,7 @@ func TestBuildPrompt(t *testing.T) {
 	tests := []struct {
 		name         string
 		req          GenerateRequest
-		seed         func(t *testing.T, d *db.DB)
+		seed         func(t *testing.T, d *archivedb.DB)
 		wantContains []string
 		wantNot      []string
 		checkPrompt  func(t *testing.T, prompt string)
@@ -29,7 +31,7 @@ func TestBuildPrompt(t *testing.T) {
 				DateFrom: "2025-01-15",
 				DateTo:   "2025-01-15",
 			},
-			seed: func(t *testing.T, d *db.DB) {
+			seed: func(t *testing.T, d *archivedb.DB) {
 				t.Helper()
 
 				dbtest.SeedSession(t, d, "s1", "my-app", func(s *db.Session) {
@@ -64,7 +66,7 @@ func TestBuildPrompt(t *testing.T) {
 				DateTo:   "2025-01-15",
 				Project:  "my-app",
 			},
-			seed: func(t *testing.T, d *db.DB) {
+			seed: func(t *testing.T, d *archivedb.DB) {
 				t.Helper()
 
 				dbtest.SeedSession(t, d, "s1", "my-app", func(s *db.Session) {
@@ -112,7 +114,7 @@ func TestBuildPrompt(t *testing.T) {
 				DateTo:    "2025-01-15",
 				SessionID: "s1",
 			},
-			seed: func(t *testing.T, d *db.DB) {
+			seed: func(t *testing.T, d *archivedb.DB) {
 				t.Helper()
 
 				dbtest.SeedSession(t, d, "s1", "my-app", func(s *db.Session) {
@@ -152,7 +154,7 @@ func TestBuildPrompt(t *testing.T) {
 				DateFrom: "2025-01-15",
 				DateTo:   "2025-01-15",
 			},
-			seed: func(t *testing.T, d *db.DB) {
+			seed: func(t *testing.T, d *archivedb.DB) {
 				t.Helper()
 
 				for i := range 55 {
@@ -183,7 +185,7 @@ func TestBuildPrompt(t *testing.T) {
 				DateTo:   "2025-01-17",
 				Timezone: "Asia/Tokyo",
 			},
-			seed: func(t *testing.T, d *db.DB) {
+			seed: func(t *testing.T, d *archivedb.DB) {
 				t.Helper()
 
 				dbtest.SeedSession(t, d, "s1", "my-app", func(s *db.Session) {
@@ -256,7 +258,7 @@ func TestBuildPrompt(t *testing.T) {
 				DateFrom: "2025-01-15",
 				DateTo:   "2025-01-15",
 			},
-			seed: func(t *testing.T, d *db.DB) {
+			seed: func(t *testing.T, d *archivedb.DB) {
 				t.Helper()
 
 				// A normal user session.
@@ -399,20 +401,20 @@ func TestBuildCannedPromptContextSetupPressureUnavailable(t *testing.T) {
 		Kind:     CannedContextSetupReview,
 		DateFrom: "2025-01-15",
 		DateTo:   "2025-01-16",
-		Signals: db.SignalsAnalyticsResponse{
-			ContextHealth: db.SignalsContextHealth{
+		Signals: analyticsdb.SignalsAnalyticsResponse{
+			ContextHealth: analyticsdb.SignalsContextHealth{
 				SessionsWithContextData:   0,
 				AvgContextPressure:        nil,
 				SessionsWithCompaction:    5,
 				MidTaskCompactionCount:    2,
 				SessionsWithMidTaskCompac: 2,
 			},
-			QualityHealth: db.SignalsQualityHealth{
+			QualityHealth: analyticsdb.SignalsQualityHealth{
 				ComputedSessions: 10,
-				Totals: db.QualitySignalTotals{
+				Totals: analyticsdb.QualitySignalTotals{
 					NoCodeContextCount: 3,
 				},
-				SessionsWithSignal: db.QualitySignalTotals{
+				SessionsWithSignal: analyticsdb.QualitySignalTotals{
 					NoCodeContextCount: 3,
 				},
 			},
@@ -542,7 +544,7 @@ func TestCannedEvidenceRefsIncludesCoachSummary(t *testing.T) {
 		},
 	}
 
-	refs := CannedEvidenceRefs(db.SignalsAnalyticsResponse{}, nil, coach)
+	refs := CannedEvidenceRefs(analyticsdb.SignalsAnalyticsResponse{}, nil, coach)
 	var ids []string
 	for _, ref := range refs {
 		ids = append(ids, ref.ID)
@@ -573,7 +575,7 @@ func TestCannedEvidenceRefsIncludesUsageModelBreakdown(t *testing.T) {
 	}
 
 	refs := CannedEvidenceRefs(
-		db.SignalsAnalyticsResponse{}, usage, nil,
+		analyticsdb.SignalsAnalyticsResponse{}, usage, nil,
 	)
 	var ids []string
 	for _, ref := range refs {
@@ -590,7 +592,7 @@ func TestCannedEvidenceRefsIncludesUsageModelBreakdown(t *testing.T) {
 	}
 }
 
-func seedSessionAnalysisGoldenSession(t *testing.T, d *db.DB) {
+func seedSessionAnalysisGoldenSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	dbtest.SeedSession(t, d, "golden", "golden-app", func(s *db.Session) {
 		s.Agent = "claude"

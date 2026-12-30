@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // contentSearchSchema is an isolated schema for content-search tests so
@@ -512,6 +513,11 @@ func TestPGSearchContentSubstringToolResult(t *testing.T) {
 	require.NoError(t, err, "SearchContent")
 	require.Len(t, got.Matches, 1, "matches=%+v", got.Matches)
 	assert.Equal(t, "tool_result", got.Matches[0].Location)
+
+	store.cockroach = true
+	got, err = store.SearchContent(ctx, db.ContentSearchFilter{Pattern: `"topsecretvalue"`, Mode: "substring", Sources: []string{"tool_result"}, Limit: 50})
+	require.NoError(t, err)
+	require.Len(t, got.Matches, 1)
 }
 
 // TestPGSearchContentToolResultEvents verifies that the tool_result_events
@@ -1537,7 +1543,7 @@ func TestPGKeywordIndexes(t *testing.T) {
 	check("tailkeyword", 5)
 	syncer := newCacheTestSync(t, testPGURL(t), contentSearchSchema, openResumeArchive(t))
 	require.NoError(t, syncer.EnsureSchema(ctx))
-	_, words, _ := db.RouteContentWords(db.ContentSearchFilter{Mode: "fts", Pattern: "color correction"})
+	_, words, _ := searchdb.RouteContentWords(db.ContentSearchFilter{Mode: "fts", Pattern: "color correction"})
 	ready, err := store.wordIndexReady(ctx, words)
 	require.NoError(t, err)
 	require.True(t, ready)
@@ -1560,7 +1566,7 @@ func TestPGKeywordIndexes(t *testing.T) {
 		check(`"a検索b"`, 2)
 		hits, err := store.fetchHybridKeywordBatchPG(ctx, db.ContentSearchFilter{
 			Mode: "hybrid", Pattern: `"搜索" NOT "absent"`,
-		}, db.ContentWords{}, false, 10, 0)
+		}, searchdb.ContentWords{}, false, 10, 0)
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
 		assert.Equal(t, 2, hits[0].ordinal)

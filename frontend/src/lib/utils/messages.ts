@@ -46,7 +46,16 @@ export function delegationSubtype(m: Message): string | undefined {
   return m.source_subtype || undefined;
 }
 
-// Subtypes the parsers promote into visible system messages. Most render via
+/** System cards whose text in-session find searches. */
+export const SEARCHABLE_CARD_SUBTYPES = new Set([
+  "peer_message",
+  "task_report",
+  "pull_request_update",
+  "scheduled_prompt",
+  "hook_reply",
+]);
+
+// Subtypes the parsers, or foldDeliveries, promote into visible system messages. Most render via
 // SystemBoundaryCard; skill_invocation renders as an ordinary message row
 // (see isSkillInvocationMessage). These must pass through the MessageList
 // filter even though is_system=true.
@@ -57,7 +66,7 @@ const VISIBLE_SYSTEM_SUBTYPES = new Set([
   "interrupted",
   "task_notification",
   "stop_hook",
-  "peer_message",
+  ...SEARCHABLE_CARD_SUBTYPES,
   ...HOOK_SUBTYPES,
 ]);
 
@@ -98,9 +107,7 @@ export function isHookSuccessMessage(m: Message): boolean {
  * then falls back to prefix detection for parsers that don't set it.
  *
  * Compact boundary messages and promoted system-subtype messages
- * (continuation, resume, interrupted, task_notification, stop_hook,
- * peer_message)
- * are system-flagged but rendered as dividers/cards, so they are
+ * (VISIBLE_SYSTEM_SUBTYPES) are system-flagged but rendered as dividers/cards, so they are
  * kept visible here. Hook output rows are system-flagged too and are
  * rendered as their own card, so they stay visible as well.
  */

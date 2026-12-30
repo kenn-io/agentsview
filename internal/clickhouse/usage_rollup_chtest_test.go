@@ -7,14 +7,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
 // usageRollupFilters cover zone, bound, filter, and breakdown shapes.
-var usageRollupFilters = []db.UsageFilter{
+var usageRollupFilters = []usagedb.UsageFilter{
 	{Timezone: "UTC", From: "2026-01-12", To: "2026-01-12", Breakdowns: true},
 	{Timezone: "America/New_York", From: "2026-01-11", To: "2026-01-14", Breakdowns: true},
 	{Timezone: "Asia/Kathmandu", Breakdowns: true},
@@ -33,9 +35,9 @@ const (
 )
 
 type usageRollupReads struct {
-	daily  []db.DailyUsageResult
-	top    [][]db.TopSessionEntry
-	counts []db.UsageSessionCounts
+	daily  []usagedb.DailyUsageResult
+	top    [][]usagedb.TopSessionEntry
+	counts []usagedb.UsageSessionCounts
 }
 
 // readUsageRollupFilters reads every filter through a new store, so no
@@ -55,7 +57,7 @@ func readUsageRollupFilters(t *testing.T, syncer *Sync) usageRollupReads {
 
 // usageRollupPlan reports how a priced read under f uses the rollup, or nil
 // when it reads without it.
-func usageRollupPlan(t *testing.T, syncer *Sync, f db.UsageFilter) *chUsageRollupRead {
+func usageRollupPlan(t *testing.T, syncer *Sync, f usagedb.UsageFilter) *chUsageRollupRead {
 	t.Helper()
 	ctx := t.Context()
 	store := newTestStore(t, syncer.conn, syncer.target)
@@ -71,7 +73,7 @@ func usageRollupPlan(t *testing.T, syncer *Sync, f db.UsageFilter) *chUsageRollu
 // newUsageRollupSync pushes the price fixture plus a Claude message in its
 // own 15-minute bucket, refreshes prepared usage, and builds the rollup. The
 // refresh view stays stopped.
-func newUsageRollupSync(t *testing.T) (*db.DB, *Sync) {
+func newUsageRollupSync(t *testing.T) (*archivedb.DB, *Sync) {
 	t.Helper()
 	ctx := t.Context()
 	local, target := seedUsagePriceFixture(t)
@@ -107,7 +109,7 @@ func TestUsageRollupReadsMatchPreparedRows(t *testing.T) {
 	assertDailyUsageParity(t, local, newTestStore(t, syncer.conn, syncer.target))
 
 	execPreparedUsage(t, newTestStore(t, syncer.conn, syncer.target), "TRUNCATE TABLE "+usageRollupTable)
-	require.Nil(t, usageRollupPlan(t, syncer, db.UsageFilter{Timezone: "UTC"}),
+	require.Nil(t, usageRollupPlan(t, syncer, usagedb.UsageFilter{Timezone: "UTC"}),
 		"reads must not use a rollup without the stamp's partition")
 	require.Equal(t, readUsageRollupFilters(t, syncer), rolled)
 }
@@ -131,7 +133,7 @@ func TestUsageRollupReadsMatchWithPushedSessions(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	pushPreparedUsage(t, syncer)
-	plan := usageRollupPlan(t, syncer, db.UsageFilter{Timezone: "UTC"})
+	plan := usageRollupPlan(t, syncer, usagedb.UsageFilter{Timezone: "UTC"})
 	require.NotNil(t, plan)
 	require.True(t, plan.delta)
 	require.True(t, plan.replaced)
@@ -144,10 +146,10 @@ func TestUsageRollupReadsMatchWithPushedSessions(t *testing.T) {
 	// A refresh prepares the pushed rows under a new stamp, and the next
 	// push that writes builds the rollup for it.
 	runPreparedUsageRefresh(t, newTestStore(t, syncer.conn, syncer.target))
-	require.Nil(t, usageRollupPlan(t, syncer, db.UsageFilter{Timezone: "UTC"}))
+	require.Nil(t, usageRollupPlan(t, syncer, usagedb.UsageFilter{Timezone: "UTC"}))
 	republishRoundSession(t, local, 11)
 	pushPreparedUsage(t, syncer)
-	require.NotNil(t, usageRollupPlan(t, syncer, db.UsageFilter{Timezone: "UTC"}))
+	require.NotNil(t, usageRollupPlan(t, syncer, usagedb.UsageFilter{Timezone: "UTC"}))
 	assertDailyUsageParity(t, local, newTestStore(t, syncer.conn, syncer.target))
 }
 
@@ -160,7 +162,7 @@ func TestUsageRollupSkippedForCustomRates(t *testing.T) {
 	store.SetCustomPricing(map[string]config.CustomModelRate{
 		"round-test": {InputMicrodollarsPerMTok: 5_000_000},
 	})
-	got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC", Agent: "hermes"})
+	got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{Timezone: "UTC", Agent: "hermes"})
 	require.NoError(t, err)
 	// $5/MTok input: 11 tokens over eight requests cost 55 microdollars.
 	require.Equal(t, money.Money{Microdollars: 55}, modelCost(t, got, "round-test"))
@@ -176,7 +178,7 @@ func TestUsageRollupSkippedForCustomRates(t *testing.T) {
 func TestUsageRollupSkippedForMisalignedZone(t *testing.T) {
 	t.Parallel()
 	_, syncer := newUsageRollupSync(t)
-	monrovia := db.UsageFilter{Timezone: "Africa/Monrovia"}
+	monrovia := usagedb.UsageFilter{Timezone: "Africa/Monrovia"}
 	require.NotNil(t, usageRollupPlan(t, syncer, monrovia))
 	// 1971-06-01 00:30 UTC was 1971-05-31 23:45:30 in Monrovia, and the
 	// bucket's last second was 1971-06-01 00:00:29.
@@ -184,7 +186,7 @@ func TestUsageRollupSkippedForMisalignedZone(t *testing.T) {
 		SELECT * REPLACE (44584200 AS bucket_key) FROM `+usageRollupTable+`
 		WHERE row_kind = 'aggregate' AND sort_key = 0 AND NOT ts_null LIMIT 1`)
 	require.Nil(t, usageRollupPlan(t, syncer, monrovia))
-	require.NotNil(t, usageRollupPlan(t, syncer, db.UsageFilter{Timezone: "UTC"}))
+	require.NotNil(t, usageRollupPlan(t, syncer, usagedb.UsageFilter{Timezone: "UTC"}))
 }
 
 // A refresh between a read taking the prepared rows' stamp and reading their
@@ -194,7 +196,7 @@ func TestUsageRollupSkippedForMisalignedZone(t *testing.T) {
 func TestUsageRollupReadSurvivesRefreshDuringStateRead(t *testing.T) {
 	// Not parallel: preparedUsageStampReadObserver is package state.
 	local, syncer := newUsageRollupSync(t)
-	f := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+	f := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 	before := readPreparedUsage(t, newTestStore(t, syncer.conn, syncer.target), f)
 	republishRoundSession(t, local, 9)
 	previous := preparedUsageStampReadObserver

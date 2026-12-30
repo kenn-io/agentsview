@@ -22,15 +22,15 @@ func TestDiscoveryDiskMapReusesLookupSQL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			index, err := newDiscoveryDiskMap(t.Context())
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, index.close()) })
+			t.Cleanup(func() { require.NoError(t, index.Close()) })
 			if tc.uncached {
 				require.NoError(t, index.db.Close())
-				index.db, err = sql.Open("sqlite3", "file:"+sqliteURIPath(index.path)+"?_journal_mode=OFF&_synchronous=OFF")
+				index.db, err = sql.Open("sqlite3", "file:"+SqliteURIPath(index.path)+"?_journal_mode=OFF&_synchronous=OFF")
 				require.NoError(t, err)
 				index.db.SetMaxOpenConns(1)
 			}
-			require.NoError(t, index.put(t.Context(), "first", "project-a", true))
-			require.NoError(t, index.put(t.Context(), "second", "project-b", true))
+			require.NoError(t, index.Put(t.Context(), "first", "project-a", true))
+			require.NoError(t, index.Put(t.Context(), "second", "project-b", true))
 
 			var preparations atomic.Int64
 			conn, err := index.db.Conn(t.Context())
@@ -48,7 +48,7 @@ func TestDiscoveryDiskMapReusesLookupSQL(t *testing.T) {
 				return nil
 			}))
 			require.NoError(t, conn.Close())
-			_, _, err = index.get(t.Context(), "first")
+			_, _, err = index.Get(t.Context(), "first")
 			require.NoError(t, err)
 			preparations.Store(0)
 
@@ -61,7 +61,7 @@ func TestDiscoveryDiskMapReusesLookupSQL(t *testing.T) {
 					{"second", "project-b", true},
 					{"missing", "", false},
 				} {
-					value, found, err := index.get(t.Context(), tc.key)
+					value, found, err := index.Get(t.Context(), tc.key)
 					require.NoError(t, err)
 					assert.Equal(t, tc.found, found)
 					assert.Equal(t, tc.value, value)

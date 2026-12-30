@@ -100,7 +100,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
     flex-shrink: 0;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .control-btn:hover {

@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 // seedInventorySession inserts a session with the fields the project
@@ -18,7 +20,7 @@ import (
 // bounds, optional file path), plus one message so the row looks like a
 // normal pushed session.
 func seedInventorySession(
-	t *testing.T, localDB *db.DB, id, project string, configure func(*db.Session),
+	t *testing.T, localDB *archivedb.DB, id, project string, configure func(*db.Session),
 ) {
 	t.Helper()
 	sess := db.Session{
@@ -58,7 +60,7 @@ func seedInventorySession(
 //     gamma-dynamic's cwd (raw project "misc") to project "gamma", which
 //     matches the real "gamma-1" session's label and sets
 //     EnabledRulesTargeting on the "gamma" row via DynamicLabelRules.
-func buildInventoryFixture(t *testing.T, localDB *db.DB, ctx context.Context) {
+func buildInventoryFixture(t *testing.T, localDB *archivedb.DB, ctx context.Context) {
 	t.Helper()
 	seedInventorySession(t, localDB, "alpha-1", "alpha", func(s *db.Session) {
 		s.Machine = "m1"
@@ -132,7 +134,7 @@ func buildInventoryFixture(t *testing.T, localDB *db.DB, ctx context.Context) {
 	_, err = localDB.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine:    "dyn-host",
 		PathPrefix: repoRoot,
-		Layout:     db.WorktreeMappingLayoutRepoDotWorktrees,
+		Layout:     projectdb.WorktreeMappingLayoutRepoDotWorktrees,
 		Enabled:    true,
 	})
 	require.NoError(t, err, "CreateWorktreeProjectMapping gamma dynamic")
@@ -141,8 +143,8 @@ func buildInventoryFixture(t *testing.T, localDB *db.DB, ctx context.Context) {
 // truncateInventoryRows truncates every activity timestamp in an inventory
 // to second precision so PG (microsecond) and SQLite (millisecond, then
 // text-round-tripped) timestamps compare equal.
-func truncateInventoryRows(rows []db.ProjectInventoryRow) []db.ProjectInventoryRow {
-	out := make([]db.ProjectInventoryRow, len(rows))
+func truncateInventoryRows(rows []projectdb.ProjectInventoryRow) []projectdb.ProjectInventoryRow {
+	out := make([]projectdb.ProjectInventoryRow, len(rows))
 	for i, row := range rows {
 		out[i] = row
 		if row.FirstActivity != nil {
@@ -172,11 +174,11 @@ func TestPGProjectInventoryMatchesSQLite(t *testing.T) {
 	_, err := sync.Push(ctx, false, nil)
 	require.NoError(t, err, "Push")
 
-	localInv, err := localDB.GetProjectInventory(ctx, db.ProjectDateFilter{})
+	localInv, err := localDB.GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 	require.NoError(t, err, "local GetProjectInventory")
 
 	pgStore := &Store{pg: pg}
-	pgInv, err := pgStore.GetProjectInventory(ctx, db.ProjectDateFilter{})
+	pgInv, err := pgStore.GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 	require.NoError(t, err, "pg GetProjectInventory")
 
 	assert.Equal(t, localInv.TotalProjects, pgInv.TotalProjects)
@@ -228,7 +230,7 @@ func TestPGProjectInventoryCrossArchiveIsolation(t *testing.T) {
 		_, err = pg.ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, cwd, source_archive_id) VALUES ($1, 'host.example', $2, 'codex', '/repos/shared', $3)`, row.id, "proj-"+row.id, row.archive)
 		require.NoError(t, err)
 	}
-	inventory, err := (&Store{pg: pg}).GetProjectInventory(ctx, db.ProjectDateFilter{})
+	inventory, err := (&Store{pg: pg}).GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 4, inventory.TotalSessions)
 	assert.Equal(t, 1, inventory.GovernedSessions)

@@ -8,6 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -22,8 +26,8 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 	const ts = "2024-01-01T10:00:00Z"
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentUsage, config.ArchiveContentFull} {
 		t.Run(string(policy), func(t *testing.T) {
-			isolateDirectCLISources(t)
-			dir := testDataDir(t)
+			clitest.IsolateDirectCLISources(t)
+			dir := clitest.DataDir(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("archive_content = '"+string(policy)+"'\n"), 0o600))
 			root := t.TempDir()
 			source := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
@@ -37,7 +41,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 			)
 			require.NoError(t, os.WriteFile(source, []byte(prefix), 0o600))
 			path := filepath.Join(dir, "sessions.db")
-			database, err := db.OpenWithArchiveContent(t.Context(), path, policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = database.Close() })
 			cfg := agentsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "oldhost.example", ArchiveContent: policy}
@@ -57,9 +61,9 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 				return err
 			}))
 			require.NoError(t, database.Close())
-			_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example")
+			_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example")
 			require.NoError(t, err)
-			database, err = db.OpenWithArchiveContent(t.Context(), path, policy)
+			database, err = archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, policy))
 			require.NoError(t, err)
 			if policy == config.ArchiveContentUsage {
 				assert.Equal(t, 203, database.GetSessionDataVersion(t.Context(), id))
@@ -80,7 +84,7 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
 			got, err := database.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
-			fresh, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "fresh.db"), policy)
+			fresh, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "fresh.db"), policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = fresh.Close() })
 			full := agentsync.NewEngine(t.Context(), fresh, cfg)
@@ -105,13 +109,13 @@ func TestDBAdoptMachinePreservesUsageClassificationRepair(t *testing.T) {
 }
 
 func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T) {
-	isolateDirectCLISources(t)
-	dir := testDataDir(t)
-	database, err := db.Open(t.Context(), filepath.Join(dir, "sessions.db"))
+	clitest.IsolateDirectCLISources(t)
+	dir := clitest.DataDir(t)
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dir, "sessions.db")))
 	require.NoError(t, err)
 	const sessionID = "codebuff:project:1704067200"
 	for id, machine := range map[string]string{
-		sessionID: "oldhost.example", "older-session": "olderhost.example", "peer-session": "peer.example",
+		sessionID: "oldhost.example", "older-session": "olderhost.example", "peer-session": clitest.WideName,
 	} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 			ID: id, Machine: machine, Project: "project", Agent: "codebuff", UserMessageCount: 2,
@@ -121,21 +125,21 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
 	// Startup records the installation without claiming unowned history.
-	database, err = openDB(t.Context(), cfg)
+	database, err = daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	history, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, "oldhost.example", history.Machine)
 	require.NoError(t, database.Close())
-	output, err := executeCommand(newRootCommand(), "db", "adopt-machine", "--list")
+	output, err := clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "--list")
 	require.NoError(t, err)
 	assert.Contains(t, output, "oldhost.example")
-	assert.Contains(t, output, "peer.example")
-	_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "misspelled.example")
+	clitest.AssertColumnAligned(t, output, "Worktree rules", "0", "0", "0")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "misspelled.example")
 	require.ErrorContains(t, err, "not recorded")
-	_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example", "olderhost.example")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example", "olderhost.example")
 	require.NoError(t, err)
-	database, err = openDB(t.Context(), cfg)
+	database, err = daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	for _, id := range []string{sessionID, "older-session"} {
@@ -145,8 +149,8 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	}
 	peer, err := database.GetSession(t.Context(), "peer-session")
 	require.NoError(t, err)
-	assert.Equal(t, "peer.example", peer.Machine)
-	resolved, err := resolveBareCodebuffID(t.Context(), service.NewDirectBackend(database, nil), &cfg, "1704067200", "local")
+	assert.Equal(t, clitest.WideName, peer.Machine)
+	resolved, err := query.ResolveBareCodebuffID(t.Context(), service.NewDirectBackend(database, nil), &cfg, "1704067200", "local")
 	require.NoError(t, err)
 	assert.Equal(t, sessionID, resolved)
 }

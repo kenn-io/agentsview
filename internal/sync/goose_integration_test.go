@@ -12,8 +12,11 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 const gooseSyncTestSchema = `
@@ -97,19 +100,19 @@ func TestSyncGooseTranscriptAndChangedDatabase(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, usage, 2)
 	assert.Equal(t, "goose-request", usage[0].Source)
-	assert.Equal(t, 100, usage[0].InputTokens)
+	assert.Equal(t, 70, usage[0].InputTokens)
 	assert.Equal(t, 20, usage[0].OutputTokens)
 	require.NotNil(t, usage[0].Cost)
 	assert.Equal(t, money.Money{Microdollars: 12_500}, *usage[0].Cost)
 	assert.Equal(t, "goose-request", usage[1].Source)
-	assert.Equal(t, 25, usage[1].InputTokens)
+	assert.Equal(t, 20, usage[1].InputTokens)
 	assert.Nil(t, usage[1].Cost)
 
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2023-11-14", To: "2023-11-14", Agent: "goose", Timezone: "UTC",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 125, daily.Totals.InputTokens)
+	assert.Equal(t, 90, daily.Totals.InputTokens)
 	assert.Equal(t, 25, daily.Totals.OutputTokens)
 	assert.Equal(t, 11, daily.Totals.CacheCreationTokens)
 	assert.Equal(t, 24, daily.Totals.CacheReadTokens)
@@ -165,7 +168,7 @@ func TestSyncGooseTranscriptAndChangedDatabase(t *testing.T) {
 	assert.NotNil(t, active)
 	archived, err := database.GetSessionFull(t.Context(), "goose:session-001")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func TestReconcileProviderRootsGooseSkipsUnchangedSession(t *testing.T) {
@@ -182,7 +185,7 @@ func TestReconcileProviderRootsGooseSkipsUnchangedSession(t *testing.T) {
 
 	writtenSessions := 0
 	engine.writeBatchOverride = func(
-		batch []pendingWrite, _ syncWriteMode, _ bool,
+		batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 	) (int, int, int, int) {
 		writtenSessions += len(batch)
 		return len(batch), 0, 0, 0
@@ -257,11 +260,11 @@ func TestProcessFileGooseChangedDatabaseUsesOneVirtualSource(t *testing.T) {
 	assert.False(t, files[0].ForceParse,
 		"goose relies on the fingerprint hash gate instead of forced parses")
 
-	result := engine.processFile(t.Context(), files[0])
-	require.NoError(t, result.err)
-	require.Len(t, result.results, 1)
-	require.Len(t, result.results[0].Messages, 3)
-	assert.Equal(t, "Changed.", result.results[0].Messages[2].Content)
+	result := engine.files.Process(t.Context(), files[0])
+	require.NoError(t, result.Err)
+	require.Len(t, result.Results, 1)
+	require.Len(t, result.Results[0].Messages, 3)
+	assert.Equal(t, "Changed.", result.Results[0].Messages[2].Content)
 }
 
 func TestSyncAllGooseMissingDBPreservesArchive(t *testing.T) {
@@ -333,10 +336,10 @@ func writeSyncGooseDB(t *testing.T) (string, string, *sql.DB) {
 			cache_write_tokens, cost, cost_source, is_compaction
 		) VALUES (
 			'session-001', 1700000010, 'claude-sonnet-4-6',
-			100, 20, 150, 20, 10, 0.0125, 'provider_reported', 0
+			100, 20, 120, 20, 10, 0.0125, 'provider_reported', 0
 		), (
 			'session-001', 1700000011, 'claude-sonnet-4-6',
-			25, 5, 35, 4, 1, NULL, '', 0
+			25, 5, 30, 4, 1, NULL, '', 0
 		)
 	`)
 	require.NoError(t, err)

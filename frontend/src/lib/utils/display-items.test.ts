@@ -279,3 +279,18 @@ describe("buildDisplayItems empty groups", () => {
     expect(items.map((item) => item.kind)).toEqual(["message", "message", "message", "message"]);
   });
 });
+
+it("groups Pi Find calls and hides them with tools off", () => {
+  const rows = [0, 1].map((ordinal) =>
+    msg({
+      ordinal,
+      content: "[Find: *.go]",
+      has_tool_use: true,
+      tool_calls: [
+        { call_index: 0, tool_name: "find", category: "Read", input_json: '{"pattern":"*.go"}' },
+      ],
+    }),
+  );
+  expect(buildDisplayItems(rows)).toMatchObject([{ kind: "tool-group" }]);
+  expect(hasVisibleSegments(rows[0]!, (type) => type === "assistant")).toBe(false);
+});

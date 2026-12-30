@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 )
 
 // ErrFrictionDigestNotFound is returned when the requested (or latest)
@@ -25,7 +26,7 @@ type FrictionCapability interface {
 // FrictionService reads stored friction digests, findings, recurrence
 // patterns, and error groups.
 type FrictionService interface {
-	db.FrictionErrorGroupReader
+	frictiondb.FrictionErrorGroupReader
 	FrictionDigest(ctx context.Context, date string) (*FrictionDigestView, error)
 	FrictionDigests(ctx context.Context, from, to string) ([]FrictionDigestListItem, error)
 	FrictionFindings(ctx context.Context, f FrictionFindingFilter) (*FrictionFindingPage, error)

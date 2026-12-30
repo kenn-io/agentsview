@@ -429,6 +429,115 @@ test.describe("Usage input cards", () => {
   }
 });
 
+test.describe("Usage cost bars", () => {
+  // One project's bar can be a fraction of a pixel tall, so only the painted
+  // result shows whether borders or separators hide it.
+  test("paints a small day split across many projects beside a large one", async ({ page }) => {
+    const day = (date: string, dollars: number[]) => {
+      const tokens = {
+        inputTokens: 100,
+        outputTokens: 50,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+      };
+      const total = dollars.reduce((sum, cost) => sum + cost, 0);
+      return {
+        date,
+        ...tokens,
+        totalCost: { microdollars: total * 1_000_000 },
+        modelsUsed: ["model"],
+        modelBreakdowns: [],
+        projectBreakdowns: dollars.map((cost, i) => ({
+          ...tokens,
+          project_key: `project-${i}`,
+          project: `project-${i}`,
+          cost: { microdollars: cost * 1_000_000 },
+        })),
+        agentBreakdowns: [],
+        machineBreakdowns: [],
+        branchBreakdowns: [],
+      };
+    };
+    const summary: UsageSummaryResponse = {
+      from: "2026-07-01",
+      to: "2026-07-03",
+      projects: {},
+      totals: {
+        inputTokens: 300,
+        outputTokens: 150,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        totalCost: { microdollars: 10_100_000_000 },
+        cacheSavings: { microdollars: 0 },
+      },
+      daily: [
+        day("2026-07-01", [2_500, 2_500, 2_500, 2_500]),
+        day("2026-07-02", [25, 25, 25, 25]),
+        day("2026-07-03", []),
+      ],
+      projectTotals: [],
+      modelTotals: [],
+      agentTotals: [],
+      branchTotals: [],
+      sessionCounts: { total: 2, byProject: {}, byAgent: {} },
+      cacheStats: {
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        uncachedInputTokens: 300,
+        outputTokens: 150,
+        hitRate: 0,
+        savingsVsUncached: { microdollars: 0 },
+      },
+    };
+    await page.route(/\/api\/v1\/usage\/summary(\?|$)/, (route) =>
+      route.fulfill({ json: summary }),
+    );
+    await page.goto("/usage");
+    const chart = page.locator(".chart-container").first();
+    await chart.getByRole("radio", { name: "Bars", exact: true }).click();
+    await expect(chart.locator("[data-cost-bar]")).toHaveCount(3);
+
+    // The bottom pixels of a day's column, down to the $0 axis line.
+    const large = (await chart.locator('[data-cost-bar="0"]').boundingBox())!;
+    const baseline = async (index: number) => {
+      const column = (await chart.locator(".slot-hit").nth(index).boundingBox())!;
+      const image = await page.screenshot({
+        clip: {
+          x: Math.round(column.x + column.width / 2) - 10,
+          y: Math.floor(large.y + large.height) - 2,
+          width: 20,
+          height: 2,
+        },
+      });
+      return page.evaluate(
+        async (source) => {
+          const picture = new Image();
+          picture.src = source;
+          await picture.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = picture.width;
+          canvas.height = picture.height;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(picture, 0, 0);
+          return Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data);
+        },
+        `data:image/png;base64,${image.toString("base64")}`,
+      );
+    };
+    const [largeDay, smallDay, emptyDay] = [
+      await baseline(0),
+      await baseline(1),
+      await baseline(2),
+    ];
+    // How far the most different pixel is from the same pixel of the empty day.
+    const contrast = (pixels: number[]) =>
+      Math.max(...pixels.map((channel, i) => Math.abs(channel - emptyDay[i]!)));
+    // Four project colors share two pixels, so they blend to a paler color than
+    // a full segment. A hidden bar leaves about a tenth of the full contrast.
+    expect(contrast(smallDay)).toBeGreaterThan(contrast(largeDay) / 3);
+  });
+});
+
 test.describe("Usage filter chips", () => {
   const agents = [
     { name: "claude", session_count: 9 },

@@ -24,7 +24,7 @@ type Reconciler struct {
 	watermark time.Time
 }
 
-// reconcileStore is the subset of *db.DB the Reconciler needs.
+// reconcileStore is the subset of *archivedb.DB the Reconciler needs.
 type reconcileStore interface {
 	ReconcileIneligibleExtractSessions(
 		ctx context.Context, changedSince time.Time,

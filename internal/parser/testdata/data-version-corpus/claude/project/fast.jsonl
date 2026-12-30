@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-10-01T10:00:00Z","uuid":"u","message":{"role":"user","content":"hi"}}
+{"type":"assistant","timestamp":"2026-10-01T10:00:01Z","uuid":"a","parentUuid":"u","message":{"id":"msg","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":100,"output_tokens":50,"speed":"fast"}}}

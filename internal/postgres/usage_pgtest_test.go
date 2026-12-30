@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -63,7 +64,7 @@ func TestStoreConfiguredAliasKimiPricing(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, `INSERT INTO messages (session_id,ordinal,role,content,timestamp,model,token_usage) VALUES ('after',0,'assistant','hi','2026-07-19T00:00:00Z','gateway-kimi','{"input_tokens":1000000}')`)
 	require.NoError(t, err)
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{From: "2026-07-19", To: "2026-07-19", Timezone: "UTC", Model: "gateway-kimi"})
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-07-19", To: "2026-07-19", Timezone: "UTC", Model: "gateway-kimi"})
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("3"), daily.Totals.TotalCost)
 	session, err := store.GetSessionUsage(ctx, "after", true)
@@ -100,7 +101,7 @@ func TestStoreGetDailyUsageUsesFallbackPricing(t *testing.T) {
 		)`)
 	require.NoError(t, err, "insert message")
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:     "2026-08-13",
 		To:       "2026-08-13",
 		Timezone: "UTC",
@@ -133,7 +134,7 @@ func TestStoreGetDailyUsageCodexBedrockPricing(t *testing.T) {
 				VALUES ($1, 0, 'assistant', 'hi', $2::timestamptz, $3,
 					'{"input_tokens":100000,"output_tokens":100000}')`, id, ts, tt.model)
 			require.NoError(t, err)
-			got, err := store.GetDailyUsage(t.Context(), db.UsageFilter{
+			got, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 				From: tt.date, To: tt.date, Timezone: "UTC", Model: tt.model,
 			})
 			require.NoError(t, err)
@@ -167,7 +168,7 @@ func TestStoreGetDailyUsageReturnsAggregateCostOverflow(t *testing.T) {
 			 '2026-07-26T12:01:00Z'::timestamptz, 'overflow-2')`)
 	require.NoError(t, err)
 
-	_, err = store.GetDailyUsage(ctx, db.UsageFilter{
+	_, err = store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-07-26", To: "2026-07-26", Timezone: "UTC",
 	})
 
@@ -212,7 +213,7 @@ func TestStoreGetDailyUsageWithBreakdowns(t *testing.T) {
 			 '{"input_tokens":500000,"output_tokens":250000}')`)
 	require.NoError(t, err, "insert messages")
 
-	withoutBranches, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	withoutBranches, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:       "2026-03-12",
 		To:         "2026-03-12",
 		Timezone:   "UTC",
@@ -223,7 +224,7 @@ func TestStoreGetDailyUsageWithBreakdowns(t *testing.T) {
 	assert.Empty(t, withoutBranches.Daily[0].BranchBreakdowns)
 	assert.NotEmpty(t, withoutBranches.Daily[0].ProjectBreakdowns)
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:             "2026-03-12",
 		To:               "2026-03-12",
 		Timezone:         "UTC",
@@ -246,7 +247,7 @@ func TestStoreGetDailyUsageWithBreakdowns(t *testing.T) {
 		day.MachineBreakdowns[0].Cost, day.MachineBreakdowns[1].Cost))
 	assert.Positive(t, day.TotalCost.Microdollars)
 
-	noCounts, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	noCounts, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:              "2026-03-12",
 		To:                "2026-03-12",
 		Timezone:          "UTC",
@@ -302,7 +303,7 @@ func TestStoreGetDailyUsageAppliesPricingBandsOnlyToRequests(t *testing.T) {
 		)`)
 	require.NoError(t, err)
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-03-12", To: "2026-03-12", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -357,7 +358,7 @@ func TestStoreGetDailyUsagePricesGooseRequestAsRequestScoped(t *testing.T) {
 		)`)
 	require.NoError(t, err)
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-03-12", To: "2026-03-12", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -425,7 +426,7 @@ func TestStoreDailyTopAndCountsDedupClaudeKeyVariants(t *testing.T) {
 				fmt.Sprintf(`{"input_tokens":%d,"output_tokens":500000,"cache_creation_input_tokens":250000,"cache_read_input_tokens":250000}`, laterInput))
 			require.NoError(t, err, "insert messages")
 
-			result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+			result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 				From:     "2026-03-12",
 				To:       "2026-03-12",
 				Timezone: "UTC",
@@ -435,7 +436,7 @@ func TestStoreDailyTopAndCountsDedupClaudeKeyVariants(t *testing.T) {
 			assert.Equal(t, laterInput, result.Daily[0].InputTokens)
 			assert.Equal(t, 500000, result.Daily[0].OutputTokens)
 
-			filter := db.UsageFilter{From: "2026-03-12", To: "2026-03-12", Timezone: "UTC"}
+			filter := usagedb.UsageFilter{From: "2026-03-12", To: "2026-03-12", Timezone: "UTC"}
 			top, err := store.GetTopSessionsByCost(ctx, filter, 20)
 			require.NoError(t, err, "GetTopSessionsByCost")
 			require.Len(t, top, 1)
@@ -492,7 +493,7 @@ func TestStoreUsageAggregatesPreferCompleteClaudeSnapshotAcrossSessions(t *testi
 			 'msg-stream', 'req-stream')`)
 	require.NoError(t, err)
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-05-20", To: "2026-05-20", Timezone: "UTC", Breakdowns: true,
 	})
 	require.NoError(t, err)
@@ -506,7 +507,7 @@ func TestStoreUsageAggregatesPreferCompleteClaudeSnapshotAcrossSessions(t *testi
 	require.Len(t, result.Daily[0].MachineBreakdowns, 1)
 	assert.Equal(t, "parent-machine", result.Daily[0].MachineBreakdowns[0].MachineName)
 
-	top, err := store.GetTopSessionsByCost(ctx, db.UsageFilter{
+	top, err := store.GetTopSessionsByCost(ctx, usagedb.UsageFilter{
 		From: "2026-05-20", To: "2026-05-20", Timezone: "UTC",
 	}, 10)
 	require.NoError(t, err)
@@ -522,20 +523,20 @@ func TestStoreUsageAggregatesPreferCompleteClaudeSnapshotAcrossSessions(t *testi
 	for _, bounded := range []bool{false, true} {
 		for _, tc := range []struct {
 			name   string
-			filter db.UsageFilter
+			filter usagedb.UsageFilter
 			want   bool
 		}{
-			{"parent project", db.UsageFilter{ProjectLabels: []string{"parent-project"}}, true},
-			{"child project", db.UsageFilter{ProjectLabels: []string{"child-project"}}, false},
-			{"parent agent", db.UsageFilter{Agent: "parent-agent"}, true},
-			{"child agent", db.UsageFilter{Agent: "child-agent"}, false},
-			{"parent machine", db.UsageFilter{Machine: "parent-machine"}, true},
-			{"child machine", db.UsageFilter{Machine: "child-machine"}, false},
-			{"winning model", db.UsageFilter{Model: "claude-opus-4-6"}, true},
-			{"winning model and parent project", db.UsageFilter{Model: "claude-opus-4-6", ProjectLabels: []string{"parent-project"}}, true},
-			{"losing model", db.UsageFilter{Model: "partial-model"}, false},
-			{"exclude winning model", db.UsageFilter{ExcludeModel: "claude-opus-4-6"}, false},
-			{"exclude losing model", db.UsageFilter{ExcludeModel: "partial-model"}, true},
+			{"parent project", usagedb.UsageFilter{ProjectLabels: []string{"parent-project"}}, true},
+			{"child project", usagedb.UsageFilter{ProjectLabels: []string{"child-project"}}, false},
+			{"parent agent", usagedb.UsageFilter{Agent: "parent-agent"}, true},
+			{"child agent", usagedb.UsageFilter{Agent: "child-agent"}, false},
+			{"parent machine", usagedb.UsageFilter{Machine: "parent-machine"}, true},
+			{"child machine", usagedb.UsageFilter{Machine: "child-machine"}, false},
+			{"winning model", usagedb.UsageFilter{Model: "claude-opus-4-6"}, true},
+			{"winning model and parent project", usagedb.UsageFilter{Model: "claude-opus-4-6", ProjectLabels: []string{"parent-project"}}, true},
+			{"losing model", usagedb.UsageFilter{Model: "partial-model"}, false},
+			{"exclude winning model", usagedb.UsageFilter{ExcludeModel: "claude-opus-4-6"}, false},
+			{"exclude losing model", usagedb.UsageFilter{ExcludeModel: "partial-model"}, true},
 		} {
 			t.Run(fmt.Sprintf("%s/bounded=%t", tc.name, bounded), func(t *testing.T) {
 				filter := tc.filter
@@ -614,7 +615,7 @@ func TestStoreUsageRanksNumericStringClaudeSnapshot(t *testing.T) {
 	_, err = backfillMessageUsageCountersPG(ctx, store.DB())
 	require.NoError(t, err, "store usage counters as push does")
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-05-20", To: "2026-05-20", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -660,7 +661,7 @@ func TestPGSnapshotRankedDailyUsageRowsOrdersTimestamps(t *testing.T) {
 			require.NoError(t, err)
 			pb := &paramBuilder{}
 			rowsSQL := pgDailyUsageRowsSQLWithWhere(pgUsageMessageEligibility, pgUsageEventEligibility)
-			ranked, _ := pgSnapshotRankedDailyUsageRowsSQL(pb, rowsSQL, db.UsageFilter{}, db.PostgresQueryDialect())
+			ranked, _ := pgSnapshotRankedDailyUsageRowsSQL(pb, rowsSQL, usagedb.UsageFilter{}, db.PostgresQueryDialect())
 			var sessionID, attributionSessionID, tokenJSON string
 			err = store.DB().QueryRowContext(t.Context(), `
 				SELECT session_id, snapshot_attribution_session_id, token_usage
@@ -721,7 +722,7 @@ func TestStoreGetSessionUsagePricedModel(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("0.01134"), got.Cost)
 	// cost_usd is a deprecated compatibility alias for
 	// cost.microdollars/1e6; PostgreSQL must report the same value as
-	// SQLite and ClickHouse for the same cost (see db.CostUSDFromCost).
+	// SQLite and ClickHouse for the same cost (see usagedb.CostUSDFromCost).
 	require.NotNil(t, got.CostUSD)
 	assert.InDelta(t, 0.01134, *got.CostUSD, 1e-9)
 	assert.Equal(t, []string{"priced-model"}, got.Models)
@@ -828,7 +829,7 @@ func TestStoreSessionUsageRollupUsesCopilotReportedSessionCost(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, rollup.HasCost)
 	assert.Equal(t, money.MustParseDollars("0.05"), rollup.Cost)
-	for _, filter := range []db.UsageFilter{{}, {Model: " , "}, {ExcludeModel: " , "}, {Model: " , ", ExcludeModel: " , "}} {
+	for _, filter := range []usagedb.UsageFilter{{}, {Model: " , "}, {ExcludeModel: " , "}, {Model: " , ", ExcludeModel: " , "}} {
 		filter.From, filter.To, filter.Timezone = "2026-03-12", "2026-03-12", "UTC"
 		daily, err := store.GetDailyUsage(ctx, filter)
 		require.NoError(t, err)
@@ -938,6 +939,14 @@ func TestStoreGetSessionUsagePricesClaudeKeyVariants(t *testing.T) {
 				assert.Equal(t, []string{"claude-opus-4-6"}, got.Models)
 			} else {
 				assert.Equal(t, 631, got.TotalOutputTokens)
+				_, err = store.DB().ExecContext(ctx,
+					`UPDATE sessions SET total_output_tokens=631, data_version=$1 WHERE id='claude:usage-source'`,
+					db.CurrentDataVersion())
+				require.NoError(t, err)
+				reparsed, err := store.GetSessionUsage(ctx, "claude:usage-source", false)
+				require.NoError(t, err)
+				require.NotNil(t, reparsed)
+				assert.Equal(t, 631, reparsed.TotalOutputTokens)
 			}
 		})
 	}
@@ -1006,12 +1015,12 @@ func TestStoreGetTopSessionsRanksBySelectedTokenTypes(t *testing.T) {
 			 '2026-02-01T13:01:00Z'::timestamptz, 'output-heavy')`)
 	require.NoError(t, err)
 
-	top, err := store.GetTopSessionsByCost(ctx, db.UsageFilter{
+	top, err := store.GetTopSessionsByCost(ctx, usagedb.UsageFilter{
 		From:                  "2026-02-01",
 		To:                    "2026-02-01",
 		Timezone:              "UTC",
-		TopSessionsSort:       db.TopSessionsSortTokens,
-		TopSessionsTokenTypes: db.UsageTokenTypeOutput,
+		TopSessionsSort:       usagedb.TopSessionsSortTokens,
+		TopSessionsTokenTypes: usagedb.UsageTokenTypeOutput,
 	}, 1)
 	require.NoError(t, err)
 	require.Len(t, top, 1)
@@ -1055,7 +1064,7 @@ func TestStoreGetUsageMatchingSessionCountCountsCopilotSessionsWithoutUsageRows(
 			 'claude-sonnet-4-20250514', '{"input_tokens":1}')`)
 	require.NoError(t, err, "insert messages")
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, usagedb.UsageFilter{
 		From:     "2026-03-12",
 		To:       "2026-03-12",
 		Timezone: "UTC",
@@ -1098,7 +1107,7 @@ func TestStoreGetUsageMatchingSessionCountCountsCopilotSessionByMessageTimestamp
 			 'gpt-5.3-codex', '')`)
 	require.NoError(t, err, "insert messages")
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, usagedb.UsageFilter{
 		From:     "2026-02-10",
 		To:       "2026-02-10",
 		Timezone: "UTC",
@@ -1142,7 +1151,7 @@ func TestStoreGetUsageMatchingSessionCountModelFilterAppliesToBoundedRow(
 			 'claude-sonnet', '')`)
 	require.NoError(t, err, "insert messages")
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, usagedb.UsageFilter{
 		From:     "2026-02-10",
 		To:       "2026-02-10",
 		Timezone: "UTC",
@@ -1185,7 +1194,7 @@ func TestStoreGetUsageMatchingSessionCountCountsAssistantMessageWithNoModel(
 			 '', '')`)
 	require.NoError(t, err, "insert messages")
 
-	count, err := store.GetUsageMatchingSessionCount(ctx, db.UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(ctx, usagedb.UsageFilter{
 		From:     "2026-02-10",
 		To:       "2026-02-10",
 		Timezone: "UTC",
@@ -1241,7 +1250,7 @@ func TestStoreGetUsageMatchingSessionCountUnboundedMatchesBoundedSemantics(
 			 '', '')`)
 	require.NoError(t, err, "insert messages")
 
-	unbounded := db.UsageFilter{Timezone: "UTC", Agent: "copilot"}
+	unbounded := usagedb.UsageFilter{Timezone: "UTC", Agent: "copilot"}
 	count, err := store.GetUsageMatchingSessionCount(ctx, unbounded)
 	require.NoError(t, err, "GetUsageMatchingSessionCount unbounded")
 	assert.Equal(t, 1, count,
@@ -1309,7 +1318,7 @@ func TestPostgresUsageQueriesUnionUsageEvents(t *testing.T) {
 			 '2026-05-14T10:10:00Z'::timestamptz, 'shared-key')`)
 	require.NoError(t, err, "insert usage event")
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:       "2026-05-14",
 		To:         "2026-05-14",
 		Timezone:   "UTC",
@@ -1370,7 +1379,7 @@ func TestPostgresUsagePreservesSessionSummaryUsageEventTokens(t *testing.T) {
 		)`, rawInput, rawOutput)
 	require.NoError(t, err, "insert usage event")
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:     "2026-05-14",
 		To:       "2026-05-14",
 		Timezone: "UTC",
@@ -1436,7 +1445,7 @@ func TestPostgresUsageCostsMessageReasoningTokens(t *testing.T) {
 		)`)
 	require.NoError(t, err, "insert message")
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:     "2026-05-14",
 		To:       "2026-05-14",
 		Timezone: "UTC",
@@ -1493,7 +1502,7 @@ func TestStoreGetDailyUsageSkipsCursorUsageForTerminationFilter(t *testing.T) {
 		)`)
 	require.NoError(t, err, "insert cursor usage")
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:        "2026-05-14",
 		To:          "2026-05-14",
 		Timezone:    "UTC",
@@ -1626,7 +1635,7 @@ func TestPushRetiresOpenRouterPricingRows(t *testing.T) {
 			}},
 		}},
 		nil,
-		db.PricingMeta{
+		usagedb.PricingMeta{
 			Key:   pricing.OpenRouterModelsMetaKey,
 			Value: `["minimax/minimax-m3"]`,
 		},
@@ -1645,7 +1654,7 @@ func TestPushRetiresOpenRouterPricingRows(t *testing.T) {
 			InputPerMTok: money.MustParseDollars("2"),
 		}},
 		[]string{"minimax/minimax-m3"},
-		db.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: `[]`},
+		usagedb.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: `[]`},
 	))
 	_, err = ps.Push(t.Context(), false, nil)
 	require.NoError(t, err, "second push")
@@ -1786,7 +1795,7 @@ func TestStoreGetSessionUsage_CopilotReportedCost(t *testing.T) {
 	assert.Equal(t, usage.Cost,
 		money.MustAdd(usage.Breakdown[0].Cost, usage.Breakdown[1].Cost))
 
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-03-12", To: "2026-03-13", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -1806,7 +1815,7 @@ func TestStoreGetSessionUsage_CopilotReportedCost(t *testing.T) {
 	assert.Equal(t, export.CostSourceComputed,
 		daily.Pricing.Models["gpt-4"].CostSource)
 
-	branchOnly, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	branchOnly, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From: "2026-03-12", To: "2026-03-13", Timezone: "UTC",
 		BranchBreakdowns: true,
 	})
@@ -1996,7 +2005,7 @@ func TestStoreSessionUsageWithSubagentsParity(t *testing.T) {
 // TestStoreGetSessionUsage_CodebuffCostOnlyReported pins the
 // PostgreSQL aggregator acceptance for Codebuff/Freebuff's
 // parser-emitted cost-only usage event. The Codebuff parser
-// (internal/parser/codebuff.go) attributes the session cost
+// (internal/parser/codebuff/codebuff.go) attributes the session cost
 // to the agent template (e.g. "base2-deepseek") rather than
 // the agent name so the per-model breakdown in the usage
 // report stays granular. The PG aggregator must accept that
@@ -2079,7 +2088,7 @@ func TestStoreGetDailyUsageBranchBreakdowns(t *testing.T) {
 			 '{"input_tokens":400000}')`)
 	require.NoError(t, err, "insert messages")
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	result, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{
 		From:             "2026-03-12",
 		To:               "2026-03-12",
 		Timezone:         "UTC",
@@ -2089,7 +2098,7 @@ func TestStoreGetDailyUsageBranchBreakdowns(t *testing.T) {
 	require.NoError(t, err, "GetDailyUsage")
 	require.Len(t, result.Daily, 1)
 
-	byKey := map[db.BranchInfo]db.BranchBreakdown{}
+	byKey := map[db.BranchInfo]usagedb.BranchBreakdown{}
 	for _, b := range result.Daily[0].BranchBreakdowns {
 		byKey[db.BranchInfo{Project: b.Project, Branch: b.Branch}] = b
 	}

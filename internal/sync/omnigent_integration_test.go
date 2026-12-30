@@ -16,11 +16,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -86,7 +92,7 @@ func (p *omnigentParseCountingProvider) WatchRoots(
 func (p *omnigentParseCountingProvider) RestoreCachedSourceState(
 	ctx context.Context, source parser.SourceRef,
 ) (bool, error) {
-	return parser.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
+	return omnigent.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
 }
 
 func (p *omnigentParseCountingProvider) PersistentArchiveSource(
@@ -139,7 +145,7 @@ func (p *omnigentParseCountingProvider) Parse(
 
 func omnigentDefaultProviderFactory(t *testing.T) parser.ProviderFactory {
 	t.Helper()
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Definition().Type == parser.AgentOmnigent {
 			return factory
 		}
@@ -299,7 +305,7 @@ func migrateOmnigentSyncDBToLegacyShape(t *testing.T, path string) {
 }
 
 func syncOmnigentArchive(
-	t *testing.T, engine *sync.Engine, archive *db.DB, want int,
+	t *testing.T, engine *sync.Engine, archive *archivedb.DB, want int,
 ) {
 	t.Helper()
 
@@ -933,7 +939,7 @@ func TestSyncOmnigentCompleteContainerMissingConversationPreservesArchive(
 	assert.NotNil(t, active)
 	archived, err := archive.GetSessionFull(t.Context(), "omnigent:0:conv_0001")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount)
 }
 
@@ -973,7 +979,7 @@ func TestSyncOmnigentCompleteEmptyContainerPreservesFinalConversation(
 	assert.NotNil(t, active)
 	archived, err := archive.GetSessionFull(t.Context(), "omnigent:0:conv_0000")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount)
 }
 
@@ -1002,7 +1008,7 @@ func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
 		delegate: omnigentDefaultProviderFactory(t),
 		count:    &parseCount,
 	}
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1190,7 +1196,7 @@ func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
 	})
 	engine.SyncAll(t.Context(), nil)
 
-	messages := fetchMessages(t, archive, "omnigent:0:conv_0000")
+	messages := syncenv.FetchMessages(t, archive, "omnigent:0:conv_0000")
 	require.Len(t, messages, 2)
 	require.Len(t, messages[1].ToolCalls, 1)
 	assert.Equal(t, `{"ok":true}`, messages[1].ToolCalls[0].ResultContent)
@@ -1231,7 +1237,7 @@ func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "claude-sonnet", events[0].Model)
-	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2023-11-01", To: "2023-11-30",
 	})
 	require.NoError(t, err)
@@ -1637,7 +1643,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 				t.Context(), "omnigent:0:"+deletedID,
 			)
 			require.NoError(t, err)
-			assertSourceMissingState(t, archived)
+			syncfixture.AssertSourceMissingState(t, archived)
 			assert.Equal(t, 1, archived.MessageCount)
 			survivor, err := archive.GetSession(
 				t.Context(), "omnigent:0:conv_0000",
@@ -1657,16 +1663,16 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 	}
 	tests := []struct {
 		name      string
-		deleteOld func(*testing.T, *db.DB, string)
-		assertOld func(*testing.T, *db.DB, string)
+		deleteOld func(*testing.T, *archivedb.DB, string)
+		assertOld func(*testing.T, *archivedb.DB, string)
 	}{
 		{
 			name: "trashed",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.SoftDeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionTrashed(t.Context(), id),
 					"legacy user-trash state must remain recoverable")
@@ -1674,11 +1680,11 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 		},
 		{
 			name: "permanently_excluded",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.DeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionExcluded(t.Context(), id),
 					"legacy permanent exclusion must remain recorded")
@@ -1752,7 +1758,7 @@ func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.
 		t.Context(), "omnigent:0:conv_0064",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount,
 		"source-missing retirement must preserve archived messages")
 	survivor, err := archive.GetSession(
@@ -1806,7 +1812,7 @@ func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 		t.Context(), "omnigent:0:conv_0000",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, retired)
+	syncfixture.AssertSourceMissingState(t, retired)
 	survivor, err := archive.GetSession(
 		t.Context(), "omnigent:0:conv_0001",
 	)
@@ -1873,7 +1879,7 @@ func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
 		t.Context(), "omnigent:0:conv_0000",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, retired)
+	syncfixture.AssertSourceMissingState(t, retired)
 
 	frozen, err := archive.GetSession(
 		t.Context(), "omnigent:0:conv_0001",

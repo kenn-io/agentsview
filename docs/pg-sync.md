@@ -187,6 +187,12 @@ The next push using the schema-owner connection installs
 keep pushing before owner installation; their version and repair checks use the
 existing queries until the indexes are available.
 
+Session token counters are 64-bit, because a long session can pass 2.1 billion
+cached tokens. The next push using the schema-owner connection widens them on an
+existing archive. It rewrites `usage_events` and `sessions` once and blocks reads
+and writes of each table meanwhile. Until then, a session with a larger count
+fails to push, and the push reports the error.
+
 To speed up searches of tool inputs and results, run this command with the
 schema-owner connection after pushing or provisioning a hosted tenant:
 
@@ -219,10 +225,11 @@ agentsview replica pg service install
 agentsview replica pg serve
 ```
 
-This opens the read-only web UI at `http://127.0.0.1:8080`, backed entirely by
-PostgreSQL. Source sessions stay in PostgreSQL, and Usage keeps a disposable
-local cache. The server does no file watching, and its session UI and APIs do
-not accept session uploads. A writable deployment can also expose the separate
+Open the URL it prints, usually `http://127.0.0.1:8080`, to use the read-only
+web UI, backed entirely by PostgreSQL. Source sessions stay in PostgreSQL, and
+Usage keeps a disposable local cache. The server does no file watching, and its
+session UI and APIs do not accept session uploads. A writable deployment can
+also expose the separate
 [hosted raw-sync control plane](/docs/hosted-raw-sync/#http-control-plane).
 
 ______________________________________________________________________
@@ -413,8 +420,13 @@ projects = ["alpha", "beta"]
 # or: exclude_projects = ["scratch"]
 ```
 
-CLI flags override config values. To list available project names, run
+CLI flags override config values. A name with a hyphen, such as `my-app`, also
+matches the label `my_app` that import gives that folder. To list available
+project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
+
+A new or changed filter does not remove sessions that an earlier push already
+sent to PostgreSQL.
 
 Filtered pushes keep their own local push watermark for each target and filter
 set. For example, repeated `agentsview replica pg push --projects alpha,beta`
@@ -425,6 +437,29 @@ incremental without advancing the unfiltered/global cursor.
 After upgrading from an older version, the first filtered push for a given
 project set may still scan the matching local sessions once to seed that scoped
 watermark. Later pushes with the same filter set use the scoped watermark.
+
+When a session moves to a project outside the filter, the next filtered push
+deletes it from PostgreSQL together with its vectors.
+
+A push with `--exclude-projects` or `exclude_projects` also deletes the sessions
+of those projects that you pushed earlier, together with stars, pins, and notes
+added on the dashboard. Sessions from other archives stay. To share a project
+again, push without excluding it; that push sends every session again.
+
+`--projects` does not delete sessions of other projects, so you can push several
+project sets to one target. To stop sharing a project, exclude it.
+
+If the push role has no rights on the vector tables, a push that deletes a
+session leaves its vectors behind and prints a warning. To remove the vectors of
+the active embedding model, repeat the push with `--full` and the same project
+filters, using a role that can write the vector tables. Leave out `--no-vectors`,
+and do not set `push_vectors = false` for that run. A push without the filters
+would publish the projects they exclude.
+
+Vectors of an older model stay until you remove that model's whole generation
+with `pg vectors drop <id>`; `pg vectors list` shows the IDs. After a push to a
+named target, pass `--target <name>` to both commands. Without it, they act on
+the default target.
 
 #### Curation Metadata
 
@@ -930,10 +965,12 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent deletes not propagated.** Sessions you remove with
-  `agentsview session prune` are not deleted from PostgreSQL because the local
-  rows no longer exist at push time. Use a direct SQL DELETE to clean up
-  PostgreSQL if needed. Soft-deleted sessions (trash) sync normally.
+- **Permanent deletes reach PostgreSQL on the next push.** A push removes
+  sessions you deleted forever (Delete Forever, Empty Trash, or
+  `agentsview session prune`) from PostgreSQL, if this machine's archive pushed
+  them and they match the project filter. Another machine holding the same
+  session can still publish its own copy. Database backups are not erased.
+  Soft-deleted sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the

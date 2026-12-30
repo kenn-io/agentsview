@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -18,13 +19,13 @@ type CatalogBackend interface {
 	MappingsSQL(*string) (string, []any)
 	CandidateRowsSQL(*string) (string, []any)
 	MachinesSQL() string
-	ArchiveSessionsSQL(db.ProjectDateFilter) (string, []any)
+	ArchiveSessionsSQL(projectdb.ProjectDateFilter) (string, []any)
 	SourceArchivesSQL() string
-	InventoryAggregate(context.Context, db.ProjectDateFilter) (map[string]db.ProjectInventoryAgg, error)
+	InventoryAggregate(context.Context, projectdb.ProjectDateFilter) (map[string]projectdb.ProjectInventoryAgg, error)
 	ListProjectIdentityObservations(context.Context, []string) ([]export.ProjectIdentityObservation, error)
 	// Inventory and candidates use the backend identity map so ClickHouse retains its cache.
 	BuildProjectIdentityMap(context.Context, []string) (map[string]export.ProjectMapEntry, error)
-	WorktreeCandidateSessions(context.Context, []string, db.SessionFilter) ([]db.WorktreeCandidateSession, error)
+	WorktreeCandidateSessions(context.Context, []string, db.SessionFilter) ([]projectdb.WorktreeCandidateSession, error)
 }
 
 // Catalog owns multi-archive catalog reads; each backend supplies every SQL operation.
@@ -46,10 +47,10 @@ type archiveCandidateSessionRef struct {
 	id, project string
 }
 
-func (s *Catalog) GetProjectInventory(ctx context.Context, filter db.ProjectDateFilter) (db.ProjectInventory, error) {
+func (s *Catalog) GetProjectInventory(ctx context.Context, filter projectdb.ProjectDateFilter) (projectdb.ProjectInventory, error) {
 	agg, err := s.backend.InventoryAggregate(ctx, filter)
 	if err != nil {
-		return db.ProjectInventory{}, err
+		return projectdb.ProjectInventory{}, err
 	}
 
 	rawProjects := make([]string, 0, len(agg))
@@ -58,16 +59,16 @@ func (s *Catalog) GetProjectInventory(ctx context.Context, filter db.ProjectDate
 	}
 	mappings, eval, err := s.projectInventoryGovernance(ctx)
 	if err != nil {
-		return db.ProjectInventory{}, err
+		return projectdb.ProjectInventory{}, err
 	}
 	projects, err := s.backend.BuildProjectIdentityMap(ctx, rawProjects)
 	if err != nil {
-		return db.ProjectInventory{}, err
+		return projectdb.ProjectInventory{}, err
 	}
-	rows, totalSessions := db.BuildProjectInventoryRows(agg, rawProjects, projects)
-	db.AnnotateProjectInventoryRows(rows, mappings, eval, projects)
+	rows, totalSessions := projectdb.BuildProjectInventoryRows(agg, rawProjects, projects)
+	projectdb.AnnotateProjectInventoryRows(rows, mappings, eval, projects)
 
-	return db.ProjectInventory{
+	return projectdb.ProjectInventory{
 		Projects:         rows,
 		TotalProjects:    len(rows),
 		TotalSessions:    totalSessions,
@@ -77,14 +78,14 @@ func (s *Catalog) GetProjectInventory(ctx context.Context, filter db.ProjectDate
 
 func (s *Catalog) projectInventoryGovernance(
 	ctx context.Context,
-) ([]db.WorktreeProjectMapping, db.GovernedEvaluation, error) {
+) ([]db.WorktreeProjectMapping, projectdb.GovernedEvaluation, error) {
 	visibleArchives, err := s.projectInventoryVisibleArchives(ctx)
 	if err != nil {
-		return nil, db.GovernedEvaluation{}, err
+		return nil, projectdb.GovernedEvaluation{}, err
 	}
 	archiveMappings, rows, err := s.projectInventoryMappings(ctx, nil, visibleArchives)
 	if err != nil {
-		return nil, db.GovernedEvaluation{}, err
+		return nil, projectdb.GovernedEvaluation{}, err
 	}
 	flatMappings := make([]db.WorktreeProjectMapping, len(rows))
 	for i, row := range rows {
@@ -92,10 +93,10 @@ func (s *Catalog) projectInventoryGovernance(
 	}
 	candidates, err := s.ProjectInventoryCandidateRows(ctx, nil)
 	if err != nil {
-		return nil, db.GovernedEvaluation{}, err
+		return nil, projectdb.GovernedEvaluation{}, err
 	}
 
-	eval := db.EvaluateGovernedSessions(archiveMappings, candidates)
+	eval := projectdb.EvaluateGovernedSessions(archiveMappings, candidates)
 	return flatMappings, eval, nil
 }
 
@@ -125,7 +126,7 @@ func (s *Catalog) projectInventoryVisibleArchives(
 // A nil machine selects all machines; a pointer to an empty string selects that exact value.
 func (s *Catalog) projectInventoryMappings(
 	ctx context.Context, machine *string, visibleArchives map[string]struct{},
-) ([]db.ArchiveMappings, []projectMappingRow, error) {
+) ([]projectdb.ArchiveMappings, []projectMappingRow, error) {
 	query, args := s.backend.MappingsSQL(machine)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -160,9 +161,9 @@ func (s *Catalog) projectInventoryMappings(
 		return nil, nil, fmt.Errorf("iterating %s worktree mappings: %w", s.name, err)
 	}
 
-	archiveMappings := make([]db.ArchiveMappings, len(archiveOrder))
+	archiveMappings := make([]projectdb.ArchiveMappings, len(archiveOrder))
 	for i, archiveID := range archiveOrder {
-		archiveMappings[i] = db.ArchiveMappings{
+		archiveMappings[i] = projectdb.ArchiveMappings{
 			SourceArchiveID: archiveID,
 			Mappings:        byArchive[archiveID],
 		}
@@ -173,7 +174,7 @@ func (s *Catalog) projectInventoryMappings(
 // ProjectInventoryCandidateRows treats nil as all machines and non-nil as an exact match, including empty.
 func (s *Catalog) ProjectInventoryCandidateRows(
 	ctx context.Context, machine *string,
-) ([]db.MappingEvaluationRow, error) {
+) ([]projectdb.MappingEvaluationRow, error) {
 	query, args := s.backend.CandidateRowsSQL(machine)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -182,9 +183,9 @@ func (s *Catalog) ProjectInventoryCandidateRows(
 	}
 	defer rows.Close()
 
-	var out []db.MappingEvaluationRow
+	var out []projectdb.MappingEvaluationRow
 	for rows.Next() {
-		var row db.MappingEvaluationRow
+		var row projectdb.MappingEvaluationRow
 		if err := rows.Scan(
 			&row.SessionID, &row.Machine, &row.Project, &row.Cwd, &row.FilePath,
 			&row.ProjectAssigned, &row.SourceArchiveID,
@@ -201,30 +202,30 @@ func (s *Catalog) ProjectInventoryCandidateRows(
 	return out, nil
 }
 
-func (s *Catalog) ListProjectRules(ctx context.Context, machine string) (db.ProjectRules, error) {
+func (s *Catalog) ListProjectRules(ctx context.Context, machine string) (projectdb.ProjectRules, error) {
 	machine = strings.TrimSpace(machine)
 
 	machines, err := s.projectRulesMachines(ctx)
 	if err != nil {
-		return db.ProjectRules{}, fmt.Errorf("listing %s project rule machines: %w", s.name, err)
+		return projectdb.ProjectRules{}, fmt.Errorf("listing %s project rule machines: %w", s.name, err)
 	}
 
 	archiveMappings, rows, err := s.projectInventoryMappings(ctx, &machine, nil)
 	if err != nil {
-		return db.ProjectRules{}, err
+		return projectdb.ProjectRules{}, err
 	}
 
 	sessionsByRule, err := s.projectRulesGovernedCounts(ctx, machine, archiveMappings)
 	if err != nil {
-		return db.ProjectRules{}, err
+		return projectdb.ProjectRules{}, err
 	}
 
-	rules := make([]db.ProjectRule, len(rows))
+	rules := make([]projectdb.ProjectRule, len(rows))
 	for i, row := range rows {
-		rules[i] = db.ProjectRule{
+		rules[i] = projectdb.ProjectRule{
 			WorktreeProjectMapping: row.mapping,
 			SourceArchiveID:        row.archiveID,
-			GovernedSessions: sessionsByRule[db.GovernedRuleKey{
+			GovernedSessions: sessionsByRule[projectdb.GovernedRuleKey{
 				SourceArchiveID: row.archiveID,
 				Machine:         row.mapping.Machine,
 				PathPrefix:      row.mapping.PathPrefix,
@@ -232,7 +233,7 @@ func (s *Catalog) ListProjectRules(ctx context.Context, machine string) (db.Proj
 		}
 	}
 
-	return db.ProjectRules{Machine: machine, Machines: machines, Rules: rules}, nil
+	return projectdb.ProjectRules{Machine: machine, Machines: machines, Rules: rules}, nil
 }
 
 func (s *Catalog) projectRulesMachines(ctx context.Context) ([]string, error) {
@@ -257,8 +258,8 @@ func (s *Catalog) projectRulesMachines(ctx context.Context) ([]string, error) {
 }
 
 func (s *Catalog) projectRulesGovernedCounts(
-	ctx context.Context, machine string, archiveMappings []db.ArchiveMappings,
-) (map[db.GovernedRuleKey]int, error) {
+	ctx context.Context, machine string, archiveMappings []projectdb.ArchiveMappings,
+) (map[projectdb.GovernedRuleKey]int, error) {
 	hasEnabled := false
 	for _, am := range archiveMappings {
 		for _, m := range am.Mappings {
@@ -277,14 +278,14 @@ func (s *Catalog) projectRulesGovernedCounts(
 		return nil, err
 	}
 
-	eval := db.EvaluateGovernedSessions(archiveMappings, candidates)
+	eval := projectdb.EvaluateGovernedSessions(archiveMappings, candidates)
 	return eval.SessionsByRule, nil
 }
 
 func (s *Catalog) ListArchiveWorktreeCandidates(
 	ctx context.Context,
-	request db.ArchiveWorktreeCandidateRequest,
-) ([]db.WorktreeReclassificationCandidate, error) {
+	request projectdb.ArchiveWorktreeCandidateRequest,
+) ([]projectdb.WorktreeReclassificationCandidate, error) {
 	if strings.TrimSpace(request.ProjectKey) == "" {
 		return nil, errors.New("project_key is required")
 	}
@@ -300,11 +301,11 @@ func (s *Catalog) ListArchiveWorktreeCandidates(
 	if err != nil {
 		return nil, err
 	}
-	selectedProjects := db.SelectWorktreeCandidateProjects(
+	selectedProjects := projectdb.SelectWorktreeCandidateProjects(
 		request, labels, projects,
 	)
 	if len(selectedProjects) == 0 {
-		return []db.WorktreeReclassificationCandidate{}, nil
+		return []projectdb.WorktreeReclassificationCandidate{}, nil
 	}
 
 	selectedIDs := make([]string, 0, len(sessions))
@@ -319,7 +320,7 @@ func (s *Catalog) ListArchiveWorktreeCandidates(
 
 func (s *Catalog) archiveWorktreeCandidateSessions(
 	ctx context.Context,
-	filter db.ProjectDateFilter,
+	filter projectdb.ProjectDateFilter,
 ) ([]archiveCandidateSessionRef, error) {
 	query, args := s.backend.ArchiveSessionsSQL(filter)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
@@ -345,8 +346,8 @@ func (s *Catalog) worktreeCandidatesFromSelection(
 	ctx context.Context,
 	selectedIDs []string,
 	selectedProjects map[string]struct{},
-	dateFilter db.ProjectDateFilter,
-) ([]db.WorktreeReclassificationCandidate, error) {
+	dateFilter projectdb.ProjectDateFilter,
+) ([]projectdb.WorktreeReclassificationCandidate, error) {
 	filter := dateFilter.SessionFilter()
 	filter.ProjectLabels = db.SortedKeys(selectedProjects)
 	sessions, err := s.backend.WorktreeCandidateSessions(ctx, selectedIDs, filter)
@@ -358,7 +359,7 @@ func (s *Catalog) worktreeCandidatesFromSelection(
 	if err != nil {
 		return nil, err
 	}
-	return db.BuildWorktreeCandidates(sessions, observations), nil
+	return projectdb.BuildWorktreeCandidates(sessions, observations), nil
 }
 
 func (s *Catalog) BuildProjectIdentityMap(
@@ -410,7 +411,7 @@ func (s *Catalog) sourceArchiveIdentityScope(
 		return scopes[0], nil
 	}
 	if len(scopes) == 0 {
-		return db.ObservationIdentityScope(observations), nil
+		return projectdb.ObservationIdentityScope(observations), nil
 	}
 	return export.AggregateIdentityScope(scopes), nil
 }

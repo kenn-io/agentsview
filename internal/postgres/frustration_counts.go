@@ -9,6 +9,7 @@ import (
 	"maps"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/signals"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
@@ -291,7 +292,7 @@ func (s *Store) scanFrustrationParallel(ctx context.Context, ids []string, versi
 	// state only when no session changed after its slice read it; otherwise
 	// scan them again in one statement. A concurrent sync can therefore cost
 	// both the parallel scan and one full serial scan.
-	current, err := db.ScanTrendVersions(s.pg.QueryContext(ctx, `SELECT id, `+frustrationSessionVersion(versionColumn)+` FROM sessions WHERE id = ANY($1)`, ids))
+	current, err := analyticsdb.ScanTrendVersions(s.pg.QueryContext(ctx, `SELECT id, `+frustrationSessionVersion(versionColumn)+` FROM sessions WHERE id = ANY($1)`, ids))
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading session versions: %w", err)
 	}

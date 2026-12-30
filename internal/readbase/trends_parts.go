@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/kept"
 )
 
@@ -23,7 +24,7 @@ func (s trendPartsSource) TrendWindowSessions(ctx context.Context, f db.Analytic
 	var selected []string
 	err := s.VisitSessionIDSets(ctx, ids, func(ctx context.Context, set string, args []any) error {
 		window, windowArgs := s.TrendSessionWindow(f, set, args)
-		found, err := db.ScanTrendIDs(s.QueryContext(ctx, "SELECT s.id FROM sessions s WHERE s.id IN "+set+window, slices.Concat(args, windowArgs)...))
+		found, err := analyticsdb.ScanTrendIDs(s.QueryContext(ctx, "SELECT s.id FROM sessions s WHERE s.id IN "+set+window, slices.Concat(args, windowArgs)...))
 		selected = append(selected, found...)
 		return err
 	})

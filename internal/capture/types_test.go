@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -113,10 +114,10 @@ func TestResultMarksIncompleteTokenAndCostProvenance(t *testing.T) {
 			ID:                "11111111-1111-4111-8111-111111111111",
 			TerminationStatus: &termination,
 		},
-		Usage: &db.SessionUsage{
+		Usage: &usagedb.SessionUsage{
 			HasTokenData: true, TotalOutputTokens: 70, BreakdownCount: 1,
 			Models: []string{"claude-test"},
-			Breakdown: []db.SessionUsageBreakdownEntry{{
+			Breakdown: []usagedb.SessionUsageBreakdownEntry{{
 				InputTokens: 10, OutputTokens: 50,
 				CacheCreationInputTokens: 20, CacheReadInputTokens: 30,
 			}},
@@ -133,8 +134,4 @@ func TestResultMarksIncompleteTokenAndCostProvenance(t *testing.T) {
 	assert.Equal(t, AssurancePartial, result.Assurance.State)
 	assert.Contains(t, result.Assurance.Reasons, ReasonUsageUnavailable)
 	assert.Contains(t, result.Assurance.Reasons, ReasonCostUnavailable)
-}
-
-func TestBoundedMetadataDoesNotSplitUTF8(t *testing.T) {
-	assert.Equal(t, "ab", bounded("ab€", 4))
 }

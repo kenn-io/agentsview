@@ -32,7 +32,7 @@ type RawArchiveSource struct {
 	ProcessingVersion string `json:"processing_version"`
 }
 
-func rawArchiveFields(fields ...string) error {
+func RawArchiveFields(fields ...string) error {
 	for _, s := range fields {
 		if strings.TrimSpace(s) == "" || len(s) > 4096 || strings.ContainsRune(s, '\x00') {
 			return errors.New("invalid raw archive field")
@@ -42,12 +42,12 @@ func rawArchiveFields(fields ...string) error {
 }
 
 func (d *DB) RegisterRawArchiveRoot(ctx context.Context, root RawArchiveRoot) error {
-	if err := rawArchiveFields(root.ID, root.DeviceID, root.Machine, root.Provider, root.OriginalPath, root.ConfiguredRootID); err != nil {
+	if err := RawArchiveFields(root.ID, root.DeviceID, root.Machine, root.Provider, root.OriginalPath, root.ConfiguredRootID); err != nil {
 		return err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	tx, err := d.getWriter().BeginTx(ctx, nil)
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	tx, err := d.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func (d *DB) RegisterRawArchiveRoot(ctx context.Context, root RawArchiveRoot) er
 }
 
 func (d *DB) ListRawArchiveRoots(ctx context.Context) ([]RawArchiveRoot, error) {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT id,device_id,machine,provider,original_path,configured_root_id FROM raw_archive_roots ORDER BY id`)
+	rows, err := d.Reader().QueryContext(ctx, `SELECT id,device_id,machine,provider,original_path,configured_root_id FROM raw_archive_roots ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -85,16 +85,16 @@ func (d *DB) ListRawArchiveRoots(ctx context.Context) ([]RawArchiveRoot, error) 
 }
 
 func (d *DB) RecordRawArchiveFile(ctx context.Context, f RawArchiveFile) error {
-	if err := rawArchiveFields(f.RootID, f.Path, f.SHA256); err != nil {
+	if err := RawArchiveFields(f.RootID, f.Path, f.SHA256); err != nil {
 		return err
 	}
 	_, hashErr := hex.DecodeString(f.SHA256)
 	if f.Size < 0 || len(f.SHA256) != 64 || hashErr != nil {
 		return errors.New("invalid raw archive file")
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	result, err := d.getWriter().ExecContext(ctx, `INSERT INTO raw_archive_files(root_id,path,sha256,size,mod_time_ns,covered) VALUES(?,?,?,?,?,?) ON CONFLICT(root_id,path,sha256) DO UPDATE SET covered=max(covered,excluded.covered) WHERE size=excluded.size`, f.RootID, f.Path, f.SHA256, f.Size, f.ModTimeNS, f.Covered)
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	result, err := d.Writer().ExecContext(ctx, `INSERT INTO raw_archive_files(root_id,path,sha256,size,mod_time_ns,covered) VALUES(?,?,?,?,?,?) ON CONFLICT(root_id,path,sha256) DO UPDATE SET covered=max(covered,excluded.covered) WHERE size=excluded.size`, f.RootID, f.Path, f.SHA256, f.Size, f.ModTimeNS, f.Covered)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func (d *DB) ListRawArchiveFiles(ctx context.Context, afterID int64, limit int) 
 	if limit <= 0 || limit > 10000 {
 		return nil, errors.New("invalid raw archive page size")
 	}
-	rows, err := d.getReader().QueryContext(ctx, `SELECT id,root_id,path,sha256,size,mod_time_ns,covered FROM raw_archive_files WHERE id>? ORDER BY id LIMIT ?`, afterID, limit)
+	rows, err := d.Reader().QueryContext(ctx, `SELECT id,root_id,path,sha256,size,mod_time_ns,covered FROM raw_archive_files WHERE id>? ORDER BY id LIMIT ?`, afterID, limit)
 	return readRawArchiveFiles(rows, err)
 }
 
@@ -117,7 +117,7 @@ func (d *DB) ListRawArchiveFiles(ctx context.Context, afterID int64, limit int) 
 // write different retained versions to the same path.
 func (d *DB) HasConflictingRawArchiveFiles(ctx context.Context) (bool, error) {
 	var conflict bool
-	err := d.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+	err := d.Reader().QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM raw_archive_files GROUP BY root_id,path HAVING count(*) > 1
 	)`).Scan(&conflict)
 	return conflict, err
@@ -127,7 +127,7 @@ func (d *DB) HasConflictingRawArchiveFiles(ctx context.Context) (bool, error) {
 // when no source from that capture was accepted. Three rows expose ambiguity
 // without reading every retained version.
 func (d *DB) RawArchiveCaptureEvidence(ctx context.Context, captureID string) ([]RawArchiveFile, error) {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT id,root_id,path,sha256,size,mod_time_ns,covered FROM raw_archive_files
+	rows, err := d.Reader().QueryContext(ctx, `SELECT id,root_id,path,sha256,size,mod_time_ns,covered FROM raw_archive_files
 		WHERE root_id IN (SELECT id FROM raw_archive_roots WHERE provider='files' AND configured_root_id='capture-evidence' AND original_path='capture-evidence')
 		AND path IN (?,?) LIMIT 3`, captureID+"/capture.json", captureID+"/inventory.json")
 	return readRawArchiveFiles(rows, err)
@@ -149,7 +149,7 @@ func readRawArchiveFiles(rows *sql.Rows, err error) ([]RawArchiveFile, error) {
 	return out, rows.Err()
 }
 
-const rawSourceColumns = `manifest_id,root_id,source_key,original_path,canonical_json,parse_error,processing_version`
+const RawSourceColumns = `manifest_id,root_id,source_key,original_path,canonical_json,parse_error,processing_version`
 
 func scanRawSource(row interface{ Scan(...any) error }) (RawArchiveSource, error) {
 	var s RawArchiveSource
@@ -158,11 +158,11 @@ func scanRawSource(row interface{ Scan(...any) error }) (RawArchiveSource, error
 }
 
 func (d *DB) GetRawArchiveSource(ctx context.Context, id string) (RawArchiveSource, error) {
-	return scanRawSource(d.getReader().QueryRowContext(ctx, `SELECT `+rawSourceColumns+` FROM raw_archive_sources WHERE manifest_id=?`, id))
+	return scanRawSource(d.Reader().QueryRowContext(ctx, `SELECT `+RawSourceColumns+` FROM raw_archive_sources WHERE manifest_id=?`, id))
 }
 
 func (d *DB) RawArchiveSourceByKey(ctx context.Context, root, key string) (*RawArchiveSource, error) {
-	s, err := scanRawSource(d.getReader().QueryRowContext(ctx, `SELECT `+rawSourceColumns+` FROM raw_archive_sources WHERE root_id=? AND source_key=?`, root, key))
+	s, err := scanRawSource(d.Reader().QueryRowContext(ctx, `SELECT `+RawSourceColumns+` FROM raw_archive_sources WHERE root_id=? AND source_key=?`, root, key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -173,20 +173,20 @@ func (d *DB) RawArchiveSourceByKey(ctx context.Context, root, key string) (*RawA
 }
 
 func (d *DB) AcceptRawArchiveSource(ctx context.Context, s RawArchiveSource) (RawArchiveSource, error) {
-	if err := rawArchiveFields(s.ManifestID, s.RootID, s.SourceKey, s.OriginalPath); err != nil {
+	if err := RawArchiveFields(s.ManifestID, s.RootID, s.SourceKey, s.OriginalPath); err != nil {
 		return s, err
 	}
 	if len(s.CanonicalJSON) == 0 || len(s.CanonicalJSON) > 1<<20 {
 		return s, errors.New("invalid raw archive source")
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	tx, err := d.getWriter().BeginTx(ctx, nil)
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	tx, err := d.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return s, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	got, err := scanRawSource(tx.QueryRowContext(ctx, `SELECT `+rawSourceColumns+` FROM raw_archive_sources WHERE manifest_id=?`, s.ManifestID))
+	got, err := scanRawSource(tx.QueryRowContext(ctx, `SELECT `+RawSourceColumns+` FROM raw_archive_sources WHERE manifest_id=?`, s.ManifestID))
 	if err == nil {
 		if got.RootID != s.RootID || got.SourceKey != s.SourceKey || got.OriginalPath != s.OriginalPath || !bytes.Equal(got.CanonicalJSON, s.CanonicalJSON) {
 			return s, errors.New("raw archive manifest identity conflict")
@@ -209,7 +209,7 @@ func (d *DB) ListRawArchiveSources(ctx context.Context, after string, limit int)
 	if limit <= 0 || limit > 10000 {
 		return nil, errors.New("invalid raw archive page size")
 	}
-	rows, err := d.getReader().QueryContext(ctx, `SELECT `+rawSourceColumns+` FROM raw_archive_sources WHERE manifest_id>? ORDER BY manifest_id LIMIT ?`, after, limit)
+	rows, err := d.Reader().QueryContext(ctx, `SELECT `+RawSourceColumns+` FROM raw_archive_sources WHERE manifest_id>? ORDER BY manifest_id LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -226,15 +226,15 @@ func (d *DB) ListRawArchiveSources(ctx context.Context, after string, limit int)
 }
 
 func (d *DB) RecordRawArchiveParse(ctx context.Context, id, version, parseError string) error {
-	if err := rawArchiveFields(id, version); err != nil {
+	if err := RawArchiveFields(id, version); err != nil {
 		return err
 	}
 	if len(parseError) > 64<<10 {
 		return errors.New("raw archive parse error too large")
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	result, err := d.getWriter().ExecContext(ctx, `UPDATE raw_archive_sources SET processing_version=?,parse_error=? WHERE manifest_id=?`, version, parseError, id)
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	result, err := d.Writer().ExecContext(ctx, `UPDATE raw_archive_sources SET processing_version=?,parse_error=? WHERE manifest_id=?`, version, parseError, id)
 	if err != nil {
 		return err
 	}
@@ -250,8 +250,8 @@ func (d *DB) SnapshotTo(ctx context.Context, path string) (err error) {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -265,7 +265,7 @@ func (d *DB) SnapshotTo(ctx context.Context, path string) (err error) {
 			_ = os.Remove(path)
 		}
 	}()
-	_, err = d.getWriter().ExecContext(ctx, `VACUUM INTO ?`, path)
+	_, err = d.Writer().ExecContext(ctx, `VACUUM INTO ?`, path)
 	if err != nil {
 		return fmt.Errorf("snapshot archive: %w", err)
 	}
@@ -307,7 +307,7 @@ func (d *DB) RegisterRawArchiveDevice(ctx context.Context, device, label string,
 
 func (d *DB) RawArchiveSuppressions(ctx context.Context, device string) ([]RawArchiveSuppression, error) {
 	var data []byte
-	if err := d.getReader().QueryRowContext(ctx, `SELECT suppressions FROM raw_archive_devices WHERE device_id=?`, device).Scan(&data); err != nil {
+	if err := d.Reader().QueryRowContext(ctx, `SELECT suppressions FROM raw_archive_devices WHERE device_id=?`, device).Scan(&data); err != nil {
 		return nil, err
 	}
 	var out []RawArchiveSuppression
@@ -355,7 +355,7 @@ func (d *DB) TrashedSessionsByFilePath(ctx context.Context, agent string, paths 
 }
 
 func (d *DB) collectTrashedSessions(ctx context.Context, agent, path string, out map[string]string) error {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT id, machine FROM sessions INDEXED BY idx_sessions_file_path
+	rows, err := d.Reader().QueryContext(ctx, `SELECT id, machine FROM sessions INDEXED BY idx_sessions_file_path
 		WHERE file_path = ? AND agent = ? AND deleted_at IS NOT NULL`, path, agent)
 	if err != nil {
 		return err
@@ -377,7 +377,7 @@ func (d *DB) RecordRawArchiveRootAliases(ctx context.Context, rootID string, ali
 	if len(aliases) == 0 {
 		return nil
 	}
-	if err := rawArchiveFields(append([]string{rootID}, aliases...)...); err != nil {
+	if err := RawArchiveFields(append([]string{rootID}, aliases...)...); err != nil {
 		return err
 	}
 	return d.Update(ctx, func(tx *sql.Tx) error {
@@ -392,7 +392,7 @@ func (d *DB) RecordRawArchiveRootAliases(ctx context.Context, rootID string, ali
 
 // RawArchiveRootAliases lists the verified spellings recorded for a root.
 func (d *DB) RawArchiveRootAliases(ctx context.Context, rootID string) ([]string, error) {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT alias FROM raw_archive_root_aliases WHERE root_id=? ORDER BY alias`, rootID)
+	rows, err := d.Reader().QueryContext(ctx, `SELECT alias FROM raw_archive_root_aliases WHERE root_id=? ORDER BY alias`, rootID)
 	if err != nil {
 		return nil, err
 	}

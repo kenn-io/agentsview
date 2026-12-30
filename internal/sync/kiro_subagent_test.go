@@ -11,10 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -89,7 +91,7 @@ func spawnKiroLaterSubagent(t *testing.T, sessDir string) string {
 
 // kiroSpawnLinks maps each Task tool call in a session to the subagent
 // session it links to.
-func kiroSpawnLinks(t *testing.T, database *db.DB, sessionID string) map[string]string {
+func kiroSpawnLinks(t *testing.T, database *archivedb.DB, sessionID string) map[string]string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -106,19 +108,19 @@ func kiroSpawnLinks(t *testing.T, database *db.DB, sessionID string) map[string]
 
 func TestKiroSubagentTranscriptSyncsFromChangedPath(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
-	stats := env.engine.SyncAll(t.Context(), nil)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	sessDir := writeKiroSessionWithSubagent(t, env.KiroDir)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 
 	// kiro-cli spawns a second subagent after the first sync: the parent
 	// gains a sub_agent_start and a new sub-executions file appears.
 	laterChild := spawnKiroLaterSubagent(t, sessDir)
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{laterChild}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{laterChild}))
 
 	childIDs := func() []string {
 		t.Helper()
-		children, err := env.db.GetChildSessions(t.Context(), kiroSubagentParentID)
+		children, err := env.DB.GetChildSessions(t.Context(), kiroSubagentParentID)
 		require.NoError(t, err)
 		ids := make([]string, len(children))
 		for i, child := range children {
@@ -130,19 +132,19 @@ func TestKiroSubagentTranscriptSyncsFromChangedPath(t *testing.T) {
 	want := []string{kiroSubagentChildID, kiroSubagentLaterID}
 	assert.ElementsMatch(t, want, childIDs(), "a watcher event for a new subagent transcript should sync it")
 
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	assert.ElementsMatch(t, want, childIDs(), "a later full sync keeps every child")
 
 	// Removing a subagent transcript keeps its archived session and marks it
 	// as missing its source.
 	require.NoError(t, os.Remove(laterChild))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{laterChild}))
-	removed, err := env.db.GetSessionFull(t.Context(), kiroSubagentLaterID)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{laterChild}))
+	removed, err := env.DB.GetSessionFull(t.Context(), kiroSubagentLaterID)
 	require.NoError(t, err)
 	require.NotNil(t, removed, "a removed subagent transcript must stay archived")
 	assert.NotNil(t, removed.SourceMissingAt, "a removed subagent transcript should be marked source-missing")
-	kept, err := env.db.GetSessionFull(t.Context(), kiroSubagentChildID)
+	kept, err := env.DB.GetSessionFull(t.Context(), kiroSubagentChildID)
 	require.NoError(t, err)
 	require.NotNil(t, kept)
 	assert.Nil(t, kept.SourceMissingAt, "subagents whose transcripts remain stay current")
@@ -186,33 +188,33 @@ type kiroSubagentEventWork struct {
 // transcript through changed-path events.
 func measureKiroSubagentEventWork(t *testing.T, decoys int) kiroSubagentEventWork {
 	t.Helper()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	sessDir := writeKiroSessionWithSubagent(t, env.KiroDir)
 	decoyChildren := make([]string, decoys)
 	for i := range decoys {
-		decoyChildren[i] = writeKiroDecoySession(t, env.kiroDir, i)
+		decoyChildren[i] = writeKiroDecoySession(t, env.KiroDir, i)
 	}
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "initial sync with %d decoys", decoys)
-	idle := env.engine.SyncAll(t.Context(), nil)
+	idle := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, idle.Aborted, "idle sync with %d decoys", decoys)
 
 	laterChild := spawnKiroLaterSubagent(t, sessDir)
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{laterChild}))
-	addStats := env.engine.LastSyncStats()
-	captured, err := env.db.GetSessionFull(t.Context(), kiroSubagentLaterID)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{laterChild}))
+	addStats := env.Engine.LastSyncStats()
+	captured, err := env.DB.GetSessionFull(t.Context(), kiroSubagentLaterID)
 	require.NoError(t, err)
 
 	require.NoError(t, os.Remove(laterChild))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{laterChild}))
-	deleteStats := env.engine.LastSyncStats()
-	removed, err := env.db.GetSessionFull(t.Context(), kiroSubagentLaterID)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{laterChild}))
+	deleteStats := env.Engine.LastSyncStats()
+	removed, err := env.DB.GetSessionFull(t.Context(), kiroSubagentLaterID)
 	require.NoError(t, err)
 	require.NotNil(t, removed, "a removed subagent transcript must stay archived (%d decoys)", decoys)
 
 	var affected []string
 	for _, id := range decoyChildren {
-		decoy, err := env.db.GetSessionFull(t.Context(), id)
+		decoy, err := env.DB.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		if decoy == nil || decoy.SourceMissingAt != nil {
 			affected = append(affected, id)
@@ -248,17 +250,17 @@ func TestKiroSubagentChangedPathWorkIsCardinalityBounded(t *testing.T) {
 
 func TestKiroSubagentTranscriptsSyncAsChildSessions(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	writeKiroSessionWithSubagent(t, env.kiroDir)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	writeKiroSessionWithSubagent(t, env.KiroDir)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 
-	parent, err := env.db.GetSessionFull(t.Context(), kiroSubagentParentID)
+	parent, err := env.DB.GetSessionFull(t.Context(), kiroSubagentParentID)
 	require.NoError(t, err)
 	require.NotNil(t, parent, "parent session must sync")
 
-	children, err := env.db.GetChildSessions(t.Context(), kiroSubagentParentID)
+	children, err := env.DB.GetChildSessions(t.Context(), kiroSubagentParentID)
 	require.NoError(t, err)
 	require.Len(t, children, 1, "the subagent transcript should sync as a child session")
 	child := children[0]
@@ -266,7 +268,7 @@ func TestKiroSubagentTranscriptsSyncAsChildSessions(t *testing.T) {
 	assert.Equal(t, "subagent", child.RelationshipType)
 	assert.Equal(t, parent.Project, child.Project)
 
-	childMessages, err := env.db.GetAllMessages(t.Context(), kiroSubagentChildID)
+	childMessages, err := env.DB.GetAllMessages(t.Context(), kiroSubagentChildID)
 	require.NoError(t, err)
 	var childText []string
 	for _, message := range childMessages {
@@ -276,13 +278,13 @@ func TestKiroSubagentTranscriptsSyncAsChildSessions(t *testing.T) {
 
 	assert.Equal(t,
 		map[string]string{"invoke_subagent:" + kiroSubagentChildRawID: kiroSubagentChildID},
-		kiroSpawnLinks(t, env.db, kiroSubagentParentID),
+		kiroSpawnLinks(t, env.DB, kiroSubagentParentID),
 		"the parent transcript should record the spawn as a Task call linked to the child",
 	)
 }
 
 // kiroSessionText joins the content of a session's stored messages.
-func kiroSessionText(t *testing.T, database *db.DB, sessionID string) string {
+func kiroSessionText(t *testing.T, database *archivedb.DB, sessionID string) string {
 	t.Helper()
 	messages, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -334,10 +336,10 @@ func TestKiroUnreadableSubagentFailsOnlyItsOwnSource(t *testing.T) {
 	for _, br := range breaks {
 		t.Run(br.name, func(t *testing.T) {
 			t.Parallel()
-			env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-			sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
+			env := syncenv.SetupAgent(t, parser.AgentKiro)
+			sessDir := writeKiroSessionWithSubagent(t, env.KiroDir)
 			laterChild := spawnKiroLaterSubagent(t, sessDir)
-			stats := env.engine.SyncAll(t.Context(), nil)
+			stats := env.Engine.SyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted)
 			require.Zero(t, stats.Failed)
 
@@ -348,14 +350,14 @@ func TestKiroUnreadableSubagentFailsOnlyItsOwnSource(t *testing.T) {
 				testjsonl.KiroAssistantJSON("2026-06-01T10:02:01Z", "SIBLING_UPDATE"))
 			restore := br.breakChild(t, laterChild)
 
-			stats = env.engine.SyncAll(t.Context(), nil)
+			stats = env.Engine.SyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted)
 			assert.Equal(t, 1, stats.Failed, "only the unreadable subagent fails")
-			assert.Contains(t, kiroSessionText(t, env.db, kiroSubagentParentID), "PARENT_UPDATE",
+			assert.Contains(t, kiroSessionText(t, env.DB, kiroSubagentParentID), "PARENT_UPDATE",
 				"the session syncs past its unreadable subagent")
-			assert.Contains(t, kiroSessionText(t, env.db, kiroSubagentChildID), "SIBLING_UPDATE",
+			assert.Contains(t, kiroSessionText(t, env.DB, kiroSubagentChildID), "SIBLING_UPDATE",
 				"a readable subagent syncs past its unreadable sibling")
-			later, err := env.db.GetSessionFull(t.Context(), kiroSubagentLaterID)
+			later, err := env.DB.GetSessionFull(t.Context(), kiroSubagentLaterID)
 			require.NoError(t, err)
 			require.NotNil(t, later, "the unreadable subagent stays archived")
 			assert.Nil(t, later.SourceMissingAt, "an unreadable subagent transcript is not missing")
@@ -363,10 +365,10 @@ func TestKiroUnreadableSubagentFailsOnlyItsOwnSource(t *testing.T) {
 			restore()
 			appendKiroLine(t, laterChild,
 				testjsonl.KiroAssistantJSON("2026-06-01T10:02:02Z", "LATER_UPDATE"))
-			retry := env.engine.SyncAll(t.Context(), nil)
+			retry := env.Engine.SyncAll(t.Context(), nil)
 			require.False(t, retry.Aborted)
 			assert.Zero(t, retry.Failed)
-			assert.Contains(t, kiroSessionText(t, env.db, kiroSubagentLaterID), "LATER_UPDATE",
+			assert.Contains(t, kiroSessionText(t, env.DB, kiroSubagentLaterID), "LATER_UPDATE",
 				"the subagent syncs once it can be read")
 		})
 	}
@@ -378,15 +380,15 @@ func TestKiroUnreadableSubagentFailsOnlyItsOwnSource(t *testing.T) {
 // subagent whose Task call spawned it.
 func TestKiroNestedSubagentLinksToItsSpawner(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	sessDir := writeKiroSessionWithSubagent(t, env.KiroDir)
 	appendKiroLine(t, filepath.Join(sessDir, "sub-executions", kiroSubagentChildRawID+".jsonl"),
 		testjsonl.KiroSubAgentStartJSON("invoke_subagent_toolu_test03-sub-agent-start", "2026-06-01T10:00:05Z",
 			kiroSubagentLaterRawID, "reviewer", "review it"))
 	writeKiroLines(t, filepath.Join(sessDir, "sub-executions", kiroSubagentLaterRawID+".jsonl"),
 		testjsonl.KiroAssistantJSON("2026-06-01T10:00:06Z", "reviewing"))
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.Zero(t, stats.Failed)
 
@@ -394,7 +396,7 @@ func TestKiroNestedSubagentLinksToItsSpawner(t *testing.T) {
 		kiroSubagentChildID: kiroSubagentParentID,
 		kiroSubagentLaterID: kiroSubagentChildID,
 	} {
-		session, err := env.db.GetSessionFull(t.Context(), id)
+		session, err := env.DB.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, session, "subagent %s must sync", id)
 		require.NotNil(t, session.ParentSessionID, "subagent %s must have a parent", id)
@@ -407,17 +409,17 @@ func TestKiroNestedSubagentLinksToItsSpawner(t *testing.T) {
 // as a tool failure of the spawning session and a successful one does not.
 func TestKiroSubagentDelegationStatusFeedsToolHealth(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
-	sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
+	env := syncenv.SetupAgent(t, parser.AgentKiro)
+	sessDir := writeKiroSessionWithSubagent(t, env.KiroDir)
 	spawnKiroLaterSubagent(t, sessDir)
 	appendKiroLine(t, filepath.Join(sessDir, "messages.jsonl"),
 		testjsonl.KiroSubAgentCompleteJSON("invoke_subagent_toolu_test02-sub-agent-complete", "2026-06-01T10:01:30Z",
 			kiroSubagentLaterRawID, map[string]any{"status": "error", "errorMessage": "reviewer failed"}))
-	stats := env.engine.SyncAll(t.Context(), nil)
+	stats := env.Engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.Zero(t, stats.Failed)
 
-	messages, err := env.db.GetAllMessages(t.Context(), kiroSubagentParentID)
+	messages, err := env.DB.GetAllMessages(t.Context(), kiroSubagentParentID)
 	require.NoError(t, err)
 	statuses := map[string]string{}
 	for _, message := range messages {
@@ -431,7 +433,7 @@ func TestKiroSubagentDelegationStatusFeedsToolHealth(t *testing.T) {
 		kiroSubagentChildRawID: "completed",
 		kiroSubagentLaterRawID: "errored",
 	}, statuses, "each delegation result records its completion status")
-	parent, err := env.db.GetSessionFull(t.Context(), kiroSubagentParentID)
+	parent, err := env.DB.GetSessionFull(t.Context(), kiroSubagentParentID)
 	require.NoError(t, err)
 	require.NotNil(t, parent)
 	assert.Equal(t, 1, parent.ToolFailureSignalCount, "only the failed delegation is a tool failure")
@@ -445,7 +447,7 @@ func TestKiroSubagentUpgradeRecordsSpawnsInPlace(t *testing.T) {
 	root := t.TempDir()
 	writeKiroSessionWithSubagent(t, root)
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(ctx, archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}}, Machine: "local"}
 	engine := sync.NewEngine(ctx, database, cfg)
@@ -466,7 +468,7 @@ func TestKiroSubagentUpgradeRecordsSpawnsInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	reopened, err := db.OpenIsolated(ctx, archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	assert.False(t, reopened.NeedsResync(), "the archive upgrades in place")
@@ -488,33 +490,33 @@ func TestKiroSubagentUpgradeRecordsSpawnsInPlace(t *testing.T) {
 }
 
 func TestRebuildPushKiroAndFilteredFile(t *testing.T) {
-	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir(), kiroDir: t.TempDir()}
-	kiro := createKiroSQLiteDB(t, env.kiroDir)
-	payload := readKiroSQLiteFixture(t, "standard_payload.json")
+	env := &syncenv.Env{DB: dbtest.OpenTestDB(t), ClaudeDir: t.TempDir(), KiroDir: t.TempDir()}
+	kiro := syncenv.CreateKiroSQLiteDB(t, env.KiroDir)
+	payload := syncenv.ReadKiroSQLiteFixture(t, "standard_payload.json")
 	for _, id := range []string{"one", "two"} {
-		kiro.addSession(t, "/allowed/project", id, payload, 1779012000000, 1779012030000)
+		kiro.AddSession(t, "/allowed/project", id, payload, 1779012000000, 1779012030000)
 		fullID := "kiro:" + id
 		receipt := db.SessionPushReceipt{SessionID: fullID, SourceOrigin: "source", PayloadHash: strings.Repeat("a", 64)}
 		write := db.SessionBatchWrite{Session: db.Session{ID: fullID, Agent: "kiro", Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: fullID, Role: "user", Content: "snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
-		_, err := env.db.ApplySessionPush(t.Context(), receipt, write)
+		_, err := env.DB.ApplySessionPush(t.Context(), receipt, write)
 		require.NoError(t, err)
 	}
 	content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "outside", "/outside/project").String()
-	path := env.writeClaudeSessionForProject(t, "/outside/project", "filtered.jsonl", content)
-	_, err := env.db.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "filtered", Agent: "claude", Machine: "local", Cwd: "/outside/project", FilePath: &path, MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: "filtered", Role: "user", Content: "archived local"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}})
+	path := env.WriteClaudeSessionForProject(t, "/outside/project", "filtered.jsonl", content)
+	_, err := env.DB.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "filtered", Agent: "claude", Machine: "local", Cwd: "/outside/project", FilePath: &path, MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: "filtered", Role: "user", Content: "archived local"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}})
 	require.NoError(t, err)
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}, parser.AgentKiro: {env.kiroDir}}, Machine: "local", IncludeCwdPrefixes: []string{"/allowed"}})
-	t.Cleanup(env.engine.Close)
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.ClaudeDir}, parser.AgentKiro: {env.KiroDir}}, Machine: "local", IncludeCwdPrefixes: []string{"/allowed"}})
+	t.Cleanup(env.Engine.Close)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "%+v", stats)
 	require.True(t, stats.ArchiveRebuilt)
 	for _, id := range []string{"kiro:one", "kiro:two"} {
-		messages, err := env.db.GetAllMessages(t.Context(), id)
+		messages, err := env.DB.GetAllMessages(t.Context(), id)
 		require.NoError(t, err)
 		require.Len(t, messages, 1)
 		require.Equal(t, "snapshot", messages[0].Content)
 	}
-	filtered, err := env.db.GetSession(t.Context(), "filtered")
+	filtered, err := env.DB.GetSession(t.Context(), "filtered")
 	require.NoError(t, err)
 	require.NotNil(t, filtered)
 }

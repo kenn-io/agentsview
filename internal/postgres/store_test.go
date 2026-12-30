@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 const testSchema = "agentsview_store_test"
@@ -315,9 +318,9 @@ type sidebarIndexSessionSeed struct {
 }
 
 func sidebarIndexRowsByID(
-	sessions []db.SidebarSessionIndexRow,
-) map[string]db.SidebarSessionIndexRow {
-	rows := make(map[string]db.SidebarSessionIndexRow, len(sessions))
+	sessions []listingdb.SidebarSessionIndexRow,
+) map[string]listingdb.SidebarSessionIndexRow {
+	rows := make(map[string]listingdb.SidebarSessionIndexRow, len(sessions))
 	for _, s := range sessions {
 		rows[s.ID] = s
 	}
@@ -326,7 +329,7 @@ func sidebarIndexRowsByID(
 
 func requireSidebarIndexIDs(
 	t *testing.T,
-	sessions []db.SidebarSessionIndexRow,
+	sessions []listingdb.SidebarSessionIndexRow,
 	wantIDs []string,
 ) {
 	t.Helper()
@@ -339,7 +342,7 @@ func requireSidebarIndexIDs(
 }
 
 func sidebarIndexIDs(
-	sessions []db.SidebarSessionIndexRow,
+	sessions []listingdb.SidebarSessionIndexRow,
 ) []string {
 	ids := make([]string, 0, len(sessions))
 	for _, s := range sessions {
@@ -1276,7 +1279,7 @@ func TestStoreAnalyticsTopSessionsDisplayName(t *testing.T) {
 	)
 	require.NoError(t, err, "GetAnalyticsTopSessions")
 
-	byID := map[string]db.TopSession{}
+	byID := map[string]analyticsdb.TopSession{}
 	for _, session := range top.Sessions {
 		byID[session.ID] = session
 	}
@@ -1332,7 +1335,7 @@ func TestStoreAnalyticsTopSessionsMessagesAllowRunningSessions(t *testing.T) {
 	)
 	require.NoError(t, err, "GetAnalyticsTopSessions")
 
-	byID := map[string]db.TopSession{}
+	byID := map[string]analyticsdb.TopSession{}
 	for _, session := range top.Sessions {
 		byID[session.ID] = session
 	}
@@ -1496,7 +1499,7 @@ func TestStoreWriteSurface(t *testing.T) {
 	emptyTrashID := "store-capability-003"
 	batchTrashID := "store-capability-004"
 
-	insightID, err := store.InsertInsight(ctx, db.Insight{
+	insightID, err := store.InsertInsight(ctx, annotationdb.Insight{
 		Type:     "dashboard",
 		DateFrom: "2026-03-12",
 		DateTo:   "2026-03-12",
@@ -1518,7 +1521,7 @@ func TestStoreWriteSurface(t *testing.T) {
 	require.NotNil(t, cached)
 	assert.Equal(t, insightID, cached.ID)
 
-	listed, err := store.ListInsights(ctx, db.InsightFilter{
+	listed, err := store.ListInsights(ctx, annotationdb.InsightFilter{
 		Type: "dashboard",
 	})
 	require.NoError(t, err, "ListInsights")
@@ -1696,26 +1699,26 @@ func TestStoreSearchBranchNamesPickerQuery(t *testing.T) {
 		Token:   "alpha\x1ffeat/x",
 	})
 
-	branches, err := store.SearchBranchNames(t.Context(), db.BranchQuery{
+	branches, err := store.SearchBranchNames(t.Context(), listingdb.BranchQuery{
 		Projects: []string{"alpha", "beta"},
 		Search:   "FEAT",
 		Limit:    1,
 	})
 	require.NoError(t, err, "SearchBranchNames")
-	assert.Equal(t, db.BranchResult{
-		Branches: []db.BranchOption{{Branch: "feat/x"}},
+	assert.Equal(t, listingdb.BranchResult{
+		Branches: []listingdb.BranchOption{{Branch: "feat/x"}},
 		HasMore:  true,
 	}, branches, "filter selected projects before dedupe and limit+1 pagination")
 
 	// Without the exclusion, gamma's newer feat/newest would come first.
-	remaining, err := store.SearchBranchNames(t.Context(), db.BranchQuery{
+	remaining, err := store.SearchBranchNames(t.Context(), listingdb.BranchQuery{
 		ExcludeProjects: []string{"gamma"},
 		Search:          "FEAT",
 		Limit:           1,
 	})
 	require.NoError(t, err, "SearchBranchNames with excluded projects")
-	assert.Equal(t, db.BranchResult{
-		Branches: []db.BranchOption{{Branch: "feat/x"}},
+	assert.Equal(t, listingdb.BranchResult{
+		Branches: []listingdb.BranchOption{{Branch: "feat/x"}},
 		HasMore:  true,
 	}, remaining)
 }

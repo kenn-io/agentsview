@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -196,15 +196,15 @@ func formatContextEntryWithinBudget(
 					if focused := focusedBodyExcerpt(body, opts.FocusText, bodyTextBudget); focused != "" {
 						body = contextSingleLine(focused)
 						if len([]byte(body)) > bodyTextBudget {
-							body = truncateToBytes(body, bodyTextBudget)
+							body = textcut.PrefixBytes(body, bodyTextBudget)
 						}
 					} else if bodyTextBudget > len([]byte(bodySuffix)) {
-						body = truncateToBytes(
+						body = textcut.PrefixBytes(
 							body,
 							bodyTextBudget-len([]byte(bodySuffix)),
 						) + bodySuffix
 					} else {
-						body = truncateToBytes(body, bodyTextBudget)
+						body = textcut.PrefixBytes(body, bodyTextBudget)
 					}
 				}
 				entry = append(entry, bodyPrefix+body)
@@ -302,9 +302,9 @@ func contextMetadataValue(text string) string {
 	}
 	suffix := " ... [truncated]"
 	if contextUncertaintyMaxBytes <= len([]byte(suffix)) {
-		return truncateToBytes(value, contextUncertaintyMaxBytes)
+		return textcut.PrefixBytes(value, contextUncertaintyMaxBytes)
 	}
-	return truncateToBytes(
+	return textcut.PrefixBytes(
 		value,
 		contextUncertaintyMaxBytes-len([]byte(suffix)),
 	) + suffix
@@ -454,7 +454,7 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 				break
 			}
 			start := excerptStartForMatch(body, searchFrom+idx)
-			excerpt := strings.ToLower(truncateToBytes(body[start:], budget))
+			excerpt := strings.ToLower(textcut.PrefixBytes(body[start:], budget))
 			score := focusedExcerptScore(excerpt, terms)
 			if score > bestScore || (score == bestScore &&
 				(bestStart < 0 || start < bestStart)) {
@@ -467,7 +467,7 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 	if bestStart < 0 {
 		return ""
 	}
-	excerpt := truncateToBytes(body[bestStart:], budget)
+	excerpt := textcut.PrefixBytes(body[bestStart:], budget)
 	return strings.TrimSpace(excerpt) + suffix
 }
 
@@ -558,18 +558,4 @@ func focusTermScore(term string) int {
 		score += 8
 	}
 	return score
-}
-
-func truncateToBytes(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len([]byte(s)) <= maxBytes {
-		return s
-	}
-	cut := maxBytes
-	for cut > 0 && !utf8.ValidString(s[:cut]) {
-		cut--
-	}
-	return s[:cut]
 }

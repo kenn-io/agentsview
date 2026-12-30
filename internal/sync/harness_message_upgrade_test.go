@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -43,7 +44,7 @@ func testHarnessMessageUpgrade(t *testing.T, agent parser.AgentType, fixture str
 	source := filepath.Join(project, filepath.Base(fixture))
 	require.NoError(t, os.WriteFile(source, data, 0o600))
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"}
 	engine := sync.NewEngine(t.Context(), database, cfg)
@@ -76,7 +77,7 @@ func reparseStaleSession(t *testing.T, archivePath string, cfg sync.EngineConfig
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 
-	reopened, err := db.OpenIsolated(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 	upgraded := sync.NewEngine(t.Context(), reopened, cfg)
@@ -114,7 +115,7 @@ func TestForkMessageUpgradeReparsesInPlace(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(project, file), data, 0o600))
 			}
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.OpenIsolated(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 			require.NoError(t, err)
 			cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local"}
 			engine := sync.NewEngine(t.Context(), database, cfg)

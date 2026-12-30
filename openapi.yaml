@@ -433,6 +433,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -571,6 +573,16 @@ components:
       required:
         - target
       type: object
+    ArtifactSessionOmission:
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+        session_id:
+          type: string
+      required:
+        - reason
+      type: object
     ArtifactSessionPushEnvelope:
       additionalProperties: false
       properties:
@@ -621,6 +633,10 @@ components:
           type: integer
         more:
           type: boolean
+        omitted:
+          items:
+            $ref: "#/components/schemas/ArtifactSessionOmission"
+          type: array
         origin:
           type: string
         published_artifacts:
@@ -680,6 +696,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1176,6 +1194,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -1232,6 +1252,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1782,6 +1804,10 @@ components:
           type: array
         totalCost:
           $ref: "#/components/schemas/MoneyMoney"
+        unpricedModels:
+          items:
+            type: string
+          type: array
       required:
         - date
         - inputTokens
@@ -2304,6 +2330,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - modelName
         - inputTokens
@@ -2478,6 +2506,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -4993,6 +5023,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - sessionId
         - displayName
@@ -5189,6 +5221,10 @@ components:
         copilotAICredits:
           format: double
           type: number
+        copilotUnpricedModels:
+          items:
+            type: string
+          type: array
         inputTokens:
           format: int64
           type: integer
@@ -5497,7 +5533,7 @@ components:
       additionalProperties: false
       properties:
         approved_bytes:
-          description: Download size the user saw; a larger download is declined
+          description: Estimated download size shown to the user; ignored by the server
           format: int64
           minimum: 0
           type: integer
@@ -5551,6 +5587,8 @@ components:
           $ref: "#/components/schemas/MoneyMoney"
         priced_model:
           type: string
+        standard_rate_estimate:
+          type: boolean
       required:
         - priced_model
         - matched_pattern
@@ -6310,8 +6348,6 @@ components:
           type: string
       required:
         - type
-        - date_from
-        - date_to
       type: object
     GithubConfigResponse:
       additionalProperties: false
@@ -6321,17 +6357,40 @@ components:
       required:
         - configured
       type: object
+    ImportPathRequest:
+      additionalProperties: false
+      properties:
+        path:
+          minLength: 1
+          type: string
+        replace:
+          items:
+            type: string
+          type: array
+        time_zone:
+          type: string
+        type:
+          type: string
+      required:
+        - type
+        - path
+      type: object
     ImporterImportRefusal:
       additionalProperties: false
       properties:
+        detail:
+          type: string
         reason:
           enum:
             - diverged
             - shorter_export
             - trashed
+            - unreadable
             - transient
           type: string
         session_id:
+          type: string
+        title:
           type: string
       required:
         - session_id
@@ -6661,6 +6720,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -7644,6 +7705,10 @@ components:
               type: string
             type: array
           type: object
+        unsupported_agents:
+          items:
+            type: string
+          type: array
       required:
         - dirs
       type: object
@@ -7683,6 +7748,8 @@ components:
         size:
           format: int64
           type: integer
+        snapshot:
+          type: boolean
       required:
         - path
         - size
@@ -7756,6 +7823,10 @@ components:
               type: string
             type: array
           type: object
+        unsupported_agents:
+          items:
+            type: string
+          type: array
       required:
         - dirs
       type: object
@@ -8852,6 +8923,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
         value:
           type: string
       required:
@@ -9669,6 +9742,8 @@ components:
           items:
             $ref: "#/components/schemas/SyncRebuildPhaseStats"
           type: array
+        rebuild_refused:
+          type: string
         skipped:
           format: int64
           type: integer
@@ -9934,6 +10009,10 @@ components:
           type: string
         totals:
           $ref: "#/components/schemas/DbUsageTotals"
+        unpricedModels:
+          items:
+            type: string
+          type: array
         unsupportedUsage:
           $ref: "#/components/schemas/UnsupportedUsage"
       required:
@@ -10099,6 +10178,8 @@ components:
         action:
           type: string
         busy:
+          type: boolean
+        can_turn_off:
           type: boolean
         downloaded_bytes:
           format: int64
@@ -13721,12 +13802,12 @@ paths:
           schema:
             description: Comma-separated opaque project keys to leave out
             type: string
-        - description: Case-insensitive branch name substring
+        - description: Case-insensitive branch name substring; a local archive also ignores accents
           explode: false
           in: query
           name: search
           schema:
-            description: Case-insensitive branch name substring
+            description: Case-insensitive branch name substring; a local archive also ignores accents
             type: string
         - description: Maximum number of branch names
           explode: false
@@ -16108,6 +16189,74 @@ paths:
       tags:
         - Embeddings
   /api/v1/embeddings/setup:
+    delete:
+      operationId: delete-api-v1-embeddings-setup
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Turn off search by meaning
+      tags:
+        - Embeddings
     post:
       operationId: post-api-v1-embeddings-setup
       requestBody:
@@ -18253,6 +18402,91 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Answer Claude.ai browser fetch
+      tags:
+        - Import
+  /api/v1/import/path:
+    post:
+      operationId: post-api-v1-import-path
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportPathRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Import a chat export from a local path
       tags:
         - Import
   /api/v1/import/{platform}/sync:
@@ -21333,12 +21567,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by file path substring (case-insensitive)
+        - description: Case-insensitive file path substring; a local archive also ignores accents
           explode: false
           in: query
           name: search
           schema:
-            description: Filter by file path substring (case-insensitive)
+            description: Case-insensitive file path substring; a local archive also ignores accents
             type: string
         - description: Exact tool call category (e.g. Read); omit to include Edit and Write
           explode: false

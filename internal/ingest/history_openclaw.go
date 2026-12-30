@@ -30,14 +30,11 @@ func reconcileOpenClawSQLiteArchive(
 	filteredPrior, blockedChanged := ApplyBlockedResultCategories(
 		prior.Messages, options.BlockedResultCategories,
 	)
-	filteredPrior, imageChanged := dropOpenClawToolResultImages(
-		filteredPrior, options,
-	)
 	if !openClawSQLiteArchiveLooksIncomplete(candidate.Messages, filteredPrior, options) {
 		return result, ctx.Err()
 	}
 
-	if !blockedChanged && !imageChanged {
+	if !blockedChanged {
 		result.Candidate.Session = prior.Session
 		result.Candidate.Messages = prior.Messages
 		result.Action = HistoryPreserve
@@ -356,22 +353,6 @@ func ApplyBlockedResultCategories(
 		return messages, false
 	}
 	return out, true
-}
-
-func dropOpenClawToolResultImages(
-	messages []db.Message, options ContentOptions,
-) ([]db.Message, bool) {
-	if len(messages) == 0 {
-		return []db.Message{}, false
-	}
-	if options.ToolResultImages != config.ToolResultImagesDrop ||
-		options.ArchiveContent.OmitsToolContent() {
-		return messages, false
-	}
-	projected, stats := db.ProjectToolResultImagesWithoutWriting(
-		messages, options.ToolResultImages, "",
-	)
-	return projected, stats.Payloads > 0
 }
 
 func projectOpenClawToolResultImagesForComparison(

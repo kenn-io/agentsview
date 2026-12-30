@@ -3,10 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,55 +14,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"hegel.dev/go/hegel"
 )
-
-func TestCLIRecoveryMetadataComposition(t *testing.T) {
-	constructors := []struct {
-		make func(error, string) error
-		code int
-		kind string
-	}{
-		{cliUsageError, 64, "usage"}, {cliValidationError, 65, "validation"}, {cliUnavailableError, 69, "unavailable"},
-	}
-	hegel.Test(t, func(ht *hegel.T) {
-		variant := constructors[hegel.Draw(ht, hegel.Integers(0, len(constructors)-1))]
-		rawDepth := hegel.Draw(ht, hegel.Integers(0, math.MaxInt))
-		depth := 1 + min(rawDepth, 32) // Bound materialization, not the drawn domain.
-		hint := hegel.Draw(ht, hegel.Text())
-		cause := errors.New("failure")
-		err := variant.make(fmt.Errorf("operation: %w", cause), "initial advice")
-		for range depth {
-			err = withCLIHint(err, hint)
-		}
-		explicit := hegel.Draw(ht, hegel.Integers(0, 255))
-		expected := variant.code
-		if explicit != 0 {
-			err = withExitCode(err, explicit)
-			expected = explicit
-		}
-		err = contextualizeCLIError(&cobra.Command{Use: "fixture"}, err, true)
-		assert.Equal(ht, expected, exitCodeFromError(err))
-		assert.Equal(ht, "operation: failure", err.Error())
-		require.ErrorIs(ht, err, cause)
-		var stderr bytes.Buffer
-		reportCLIError(err, &stderr)
-		var got struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-			Hint    string `json:"hint"`
-		}
-		require.NoError(ht, json.Unmarshal(stderr.Bytes(), &got))
-		assert.Equal(ht, variant.kind, got.Error)
-		assert.Equal(ht, "operation: failure", got.Message)
-		expectedHint := hint
-		if expectedHint == "" {
-			expectedHint = "run `fixture --help` for flags and examples"
-		}
-		assert.Equal(ht, expectedHint, got.Hint)
-	}, hegel.WithTestCases(1000))
-}
 
 func TestCLIRecoverySelectorsFollowFlagGrammar(t *testing.T) {
 	t.Parallel()
@@ -72,7 +26,7 @@ func TestCLIRecoverySelectorsFollowFlagGrammar(t *testing.T) {
 	falseValues := []string{"0", "f", "F", "FALSE", "false", "False"}
 	cmd, _, err := newRootCommand().Find([]string{"session", "list"})
 	require.NoError(t, err)
-	assert.True(t, requestedErrorJSON(cmd, []string{"--json"}))
+	assert.True(t, cli.RequestedErrorJSON(cmd, []string{"--json"}))
 	hegel.Test(t, func(ht *hegel.T) {
 		selected := hegel.Draw(ht, hegel.Integers(0, 1)) == 1
 		values := falseValues
@@ -92,7 +46,7 @@ func TestCLIRecoverySelectorsFollowFlagGrammar(t *testing.T) {
 			args = append(args, "--format="+format)
 		}
 		args = append(args, "--", "--json=true", "--format=json")
-		assert.Equal(ht, selected || formatJSON, requestedErrorJSON(cmd, args))
+		assert.Equal(ht, selected || formatJSON, cli.RequestedErrorJSON(cmd, args))
 	}, hegel.WithTestCases(1000))
 }
 
@@ -109,7 +63,7 @@ func TestCLIRecoverySelectorsIgnoreStringFlagValues(t *testing.T) {
 		if hegel.Draw(ht, hegel.Integers(0, 1)) == 1 {
 			arg = []string{flag + "=" + value, "--bogus"}
 		}
-		assert.False(ht, requestedErrorJSON(cmd, arg))
+		assert.False(ht, cli.RequestedErrorJSON(cmd, arg))
 	}, hegel.WithTestCases(1000))
 }
 
@@ -119,30 +73,31 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 	require.NoError(t, err)
 
 	cause := fmt.Errorf("%w: index missing", db.ErrSemanticUnavailable)
-	semantic := &cliDiagnosticError{err: cause}
-	applyCLIRecovery(sessionSearch, cause, semantic)
-	assert.Equal(t, "unavailable", semantic.kind)
-	assert.Contains(t, semantic.hint, "agentsview index embeddings build")
-	assert.Contains(t, semantic.hint, "agentsview session search --help")
-	assert.Contains(t, semantic.hint, "--fts or --regex")
+	semantic := &cli.DiagnosticError{Err: cause}
+	cli.ApplyCLIRecovery(sessionSearch, cause, semantic)
+	assert.Equal(t, "unavailable", semantic.Kind)
+	assert.Contains(t, semantic.Hint, "agentsview index embeddings build")
+	assert.Contains(t, semantic.Hint, "agentsview session search --help")
+	assert.Contains(t, semantic.Hint, "--fts or --regex")
 
-	missingSession := &cliDiagnosticError{}
-	applyCLIRecovery(sessionSearch, errSessionNotFound, missingSession)
-	assert.Contains(t, missingSession.hint, "agentsview source sync")
+	missingSession := &cli.DiagnosticError{}
+	cli.ApplyCLIRecovery(sessionSearch, cli.ErrSessionNotFound, missingSession)
+	assert.Contains(t, missingSession.Hint, "agentsview source sync")
 
 	sessionSync, _, err := root.Find([]string{"session", "sync"})
 	require.NoError(t, err)
-	assert.NotContains(t, commandRecoveryHint(sessionSync), "--host")
+	assert.NotContains(t, cli.CommandRecoveryHint(sessionSync), "--host")
 
 	sourceSync, _, err := root.Find([]string{"source", "sync"})
 	require.NoError(t, err)
+	assert.NotContains(t, cli.CommandRecoveryHint(sourceSync), "--host")
 	failure := errors.New("sync failed")
-	var diagnostic *cliDiagnosticError
-	require.ErrorAs(t, contextualizeCLIError(sourceSync, failure, false), &diagnostic)
-	assert.NotContains(t, diagnostic.hint, "[[remote_hosts]]")
+	var diagnostic *cli.DiagnosticError
+	require.ErrorAs(t, cli.ContextualizeError(sourceSync, failure, false), &diagnostic)
+	assert.NotContains(t, diagnostic.Hint, "[[remote_hosts]]")
 	require.NoError(t, sourceSync.ParseFlags([]string{"--host", "devbox"}))
-	require.ErrorAs(t, contextualizeCLIError(sourceSync, failure, false), &diagnostic)
-	assert.Contains(t, diagnostic.hint, "[[remote_hosts]]")
+	require.ErrorAs(t, cli.ContextualizeError(sourceSync, failure, false), &diagnostic)
+	assert.Contains(t, diagnostic.Hint, "[[remote_hosts]]")
 
 	for _, tc := range []struct {
 		name   string
@@ -158,7 +113,7 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, _, err := root.Find(tc.path)
 			require.NoError(t, err)
-			hint := commandRecoveryHint(cmd)
+			hint := cli.CommandRecoveryHint(cmd)
 			assert.Contains(t, hint, tc.want)
 			if tc.reject != "" {
 				assert.NotContains(t, hint, tc.reject)
@@ -178,10 +133,10 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 			cmd, _, err := root.Find(tc.path)
 			require.NoError(t, err)
 			requestErr := &url.Error{Op: "Get", URL: "http://127.0.0.1:1", Err: errors.New("connection refused")}
-			d := &cliDiagnosticError{}
-			applyCLIRecovery(cmd, requestErr, d)
-			assert.Equal(t, "cannot reach server", d.display)
-			assert.Contains(t, d.hint, "agentsview daemon status")
+			d := &cli.DiagnosticError{}
+			cli.ApplyCLIRecovery(cmd, requestErr, d)
+			assert.Equal(t, "cannot reach server", d.Display)
+			assert.Contains(t, d.Hint, "agentsview daemon status")
 		})
 	}
 
@@ -192,8 +147,8 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 		child := &cobra.Command{Use: "sync"}
 		root.AddCommand(parent)
 		parent.AddCommand(child)
-		assert.NotContains(ht, commandRecoveryHint(child), "--host")
-		assert.Contains(ht, commandRecoveryHint(child), child.CommandPath()+" --help")
+		assert.NotContains(ht, cli.CommandRecoveryHint(child), "--host")
+		assert.Contains(ht, cli.CommandRecoveryHint(child), child.CommandPath()+" --help")
 	}, hegel.WithTestCases(1000))
 }
 
@@ -202,10 +157,10 @@ func TestWriteCLIDiagnosticDeduplicatesSemanticAdvice(t *testing.T) {
 	cmd, _, err := newRootCommand().Find([]string{"session", "search"})
 	require.NoError(t, err)
 	cause := fmt.Errorf("%w: index missing", db.ErrSemanticUnavailable)
-	diagnostic := &cliDiagnosticError{err: cause}
-	applyCLIRecovery(cmd, cause, diagnostic)
+	diagnostic := &cli.DiagnosticError{Err: cause}
+	cli.ApplyCLIRecovery(cmd, cause, diagnostic)
 	var output bytes.Buffer
-	writeCLIDiagnostic(&output, diagnostic)
+	cli.WriteDiagnostic(&output, diagnostic)
 	assert.Equal(t, 1, strings.Count(output.String(), "index embeddings build"))
 	assert.Contains(t, output.String(), "index missing")
 }
@@ -235,7 +190,7 @@ func TestCLIRecoveryRemoteSentinelsHideURLSecrets(t *testing.T) {
 		err := executeCLIWithLegacyFlagCompat(args, &stdout, &stderr)
 		require.Error(ht, err)
 		require.ErrorIs(ht, err, db.ErrReadOnly)
-		assert.Equal(ht, 1, reportCLIError(err, &stderr))
+		assert.Equal(ht, 1, cli.ReportError(err, &stderr))
 		assert.Empty(ht, stdout.String())
 		assert.Contains(ht, stderr.String(), "read-only")
 		for _, part := range []string{"private-user-", "private-pass-", "private-path-", "private-token-", "/api/v1"} {
@@ -246,30 +201,10 @@ func TestCLIRecoveryRemoteSentinelsHideURLSecrets(t *testing.T) {
 	}, hegel.WithTestCases(1000))
 }
 
-func TestCLIRecoveryHiddenLineagesKeepProtocol(t *testing.T) {
-	t.Parallel()
-	hegel.Test(t, func(ht *hegel.T) {
-		message := hegel.Draw(ht, hegel.Text())
-		root := &cobra.Command{Use: "agentsview"}
-		current := root
-		depth := 1 + min(hegel.Draw(ht, hegel.Integers(0, math.MaxInt)), 8)
-		hiddenAt := hegel.Draw(ht, hegel.Integers(0, depth-1))
-		for i := range depth {
-			child := &cobra.Command{Use: fmt.Sprintf("child-%d", i), Hidden: i == hiddenAt}
-			current.AddCommand(child)
-			current = child
-		}
-		err := contextualizeCLIError(current, errors.New(message), true)
-		var stderr bytes.Buffer
-		assert.Equal(ht, 1, reportCLIError(err, &stderr))
-		assert.Equal(ht, "fatal: "+message+"\n", stderr.String())
-	}, hegel.WithTestCases(1000))
-}
-
 func TestCLIRecoveryWALCheckpointBusyNamesTheReader(t *testing.T) {
 	cmd, _, err := newRootCommand().Find([]string{"source", "sync"})
 	require.NoError(t, err)
-	_, daemonErr := consumeDaemonSyncEvents(daemonEventStream(strings.NewReader(
+	_, daemonErr := consumeDaemonSyncEvents(clitest.DaemonEventStream(strings.NewReader(
 		"event: error\n" +
 			`data: {"code":"archive_busy","error":"swap resync database: final wal checkpoint: wal checkpoint busy"}` +
 			"\n\n",
@@ -281,10 +216,10 @@ func TestCLIRecoveryWALCheckpointBusyNamesTheReader(t *testing.T) {
 		"daemon": fmt.Errorf("daemon sync: %w", daemonErr),
 	} {
 		t.Run(name, func(t *testing.T) {
-			diagnostic := &cliDiagnosticError{err: cause}
-			applyCLIRecovery(cmd, cause, diagnostic)
+			diagnostic := &cli.DiagnosticError{Err: cause}
+			cli.ApplyCLIRecovery(cmd, cause, diagnostic)
 			var output bytes.Buffer
-			writeCLIDiagnostic(&output, diagnostic)
+			cli.WriteDiagnostic(&output, diagnostic)
 			assert.Contains(t, output.String(), "another connection holds a read transaction on the archive")
 			assert.Contains(t, output.String(), "close other programs reading sessions.db")
 			assert.NotContains(t, output.String(), "remote_hosts")

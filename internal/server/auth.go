@@ -33,19 +33,13 @@ func isRemoteAuth(r *http.Request) bool {
 	return v
 }
 
-// isLocalhostRequest returns true only for a request that arrived as a
-// direct loopback connection (127.0.0.0/8, ::1) and was not relayed by a
-// reverse proxy. Callers use it to gate exposure of secrets (the auth token,
-// unredacted search snippets) to "local only" clients.
-//
-// RemoteAddr alone is insufficient: a managed Caddy proxy reverse-proxies to
-// the loopback backend, so every proxied request — including ones from remote
-// LAN clients allowed through the proxy — would carry a loopback RemoteAddr.
-// Proxies add X-Forwarded-For/X-Real-IP/Forwarded, so any of those headers
-// means the connection is not a direct local one and must not be trusted. A
-// genuinely local attacker spoofing these headers only denies themselves, so
-// the check fails closed.
+// isLocalhostRequest gates local-only operations. A reverse proxy can connect
+// over loopback too, so the peer address alone cannot establish local access.
 func isLocalhostRequest(r *http.Request) bool {
+	return isLocalConnection(r, false)
+}
+
+func isLocalConnection(r *http.Request, allowSameAddress bool) bool {
 	if restrictedIngress(r.Context()) || hasForwardingHeader(r) {
 		return false
 	}
@@ -57,16 +51,24 @@ func isLocalhostRequest(r *http.Request) bool {
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback()
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	return ip.IsLoopback() || (allowSameAddress && ok && ip.Equal(local.IP))
 }
 
-// hasForwardingHeader reports whether the request carries any header a reverse
-// proxy adds when relaying a client, which indicates the connection reached
-// the server through a proxy rather than directly.
+// A proxy header can only deny local access. Its presence is enough, even
+// when the value is empty or claims a loopback client.
 func hasForwardingHeader(r *http.Request) bool {
-	return r.Header.Get("X-Forwarded-For") != "" ||
-		r.Header.Get("X-Real-IP") != "" ||
-		r.Header.Get("Forwarded") != ""
+	for name := range r.Header {
+		key := http.CanonicalHeaderKey(name)
+		switch key {
+		case "Via", "Forwarded", "X-Real-Ip", "Cf-Connecting-Ip", "Cf-Connecting-Ipv6", "True-Client-Ip":
+			return true
+		}
+		if strings.HasPrefix(key, "X-Forwarded-") || strings.HasPrefix(key, "Tailscale-User-") {
+			return true
+		}
+	}
+	return false
 }
 
 // protectedPath reports whether a path is subject to bearer auth and

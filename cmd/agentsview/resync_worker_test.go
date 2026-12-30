@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -21,8 +23,8 @@ import (
 // flag. The worker build-and-swap mechanism is covered by the engine split tests
 // and the resync-build worker mode test.
 func TestForegroundResyncRunnerFallsBackInProcess(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -68,8 +70,8 @@ func requireStartupMaintenanceReleased(t *testing.T, engine *sync.Engine) {
 // Otherwise the deferred startup fallback sees the closed reconciliation gate,
 // returns early, and archive-wide backfills stay blocked until shutdown.
 func TestForegroundResyncRunnerReleasesStartupMaintenance(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engineCfg := workerEngineConfig(cfg)
@@ -109,6 +111,7 @@ func TestForegroundResyncRunnerAbortedResyncFallsBackIncremental(t *testing.T) {
 	stats, err := runner(t.Context(), nil)
 
 	require.NoError(t, err)
+	assert.Contains(t, stats.RebuildRefused, "kept the existing archive")
 	assert.False(t, stats.Aborted,
 		"a safely aborted resync must fall back to an incremental sync")
 	assert.True(t, engine.StartupReconciled(),

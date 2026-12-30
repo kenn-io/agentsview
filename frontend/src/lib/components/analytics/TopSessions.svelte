@@ -4,16 +4,11 @@
   import { sessions } from "../../stores/sessions.svelte.js";
   import { getSessionStatus } from "../../stores/sessionStatus.svelte.js";
   import { router } from "../../stores/router.svelte.js";
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
   import { sessionStatusLabel } from "../../utils/sessionStatus.js";
   import { m } from "../../i18n/index.js";
-
-  function truncate(text: string, max: number): string {
-    if (text.length <= max) return text;
-    return text.slice(0, max - 1) + "\u2026";
-  }
 
   function sessionLabel(session: {
     id: string;
@@ -35,10 +30,7 @@
     return m > 0 ? `${h}h ${m}m` : `${h}h`;
   }
 
-  function formatDurationWithTotal(
-    activeMin: number,
-    totalMin: number,
-  ): string {
+  function formatDurationWithTotal(activeMin: number, totalMin: number): string {
     return `${formatDuration(activeMin)} (${m.analytics_top_sessions_total_duration({
       duration: formatDuration(totalMin),
     })})`;
@@ -53,10 +45,7 @@
       clearParams.push("include_one_shot");
       needInvalidate = true;
     }
-    if (
-      analytics.automatedScope !== "human" &&
-      !sessions.filters.includeAutomated
-    ) {
+    if (analytics.automatedScope !== "human" && !sessions.filters.includeAutomated) {
       sessions.filters.includeAutomated = true;
       params.include_automated = "true";
       clearParams.push("include_automated");
@@ -77,9 +66,7 @@
   }
 
   const uncleanCount = $derived(
-    (analytics.topSessions?.sessions ?? []).filter(
-      (s) => getSessionStatus(s) === "unclean",
-    ).length,
+    (analytics.topSessions?.sessions ?? []).filter((s) => getSessionStatus(s) === "unclean").length,
   );
 </script>
 
@@ -95,11 +82,7 @@
         >
           <!-- The same dot the unclean rows carry, so the pill is
                also their legend. -->
-          <StatusDot
-            status="unclean"
-            label={sessionStatusLabel("unclean")}
-            size={7}
-          />
+          <StatusDot status="unclean" label={sessionStatusLabel("unclean")} size={7} />
           {m.analytics_top_sessions_unclean_count({
             countLabel: formatCount(uncleanCount),
           })}
@@ -142,11 +125,7 @@
       {#each analytics.topSessions.sessions as session, i}
         {@const label = sessionLabel(session)}
         {@const status = getSessionStatus(session)}
-        <button
-          type="button"
-          class="session-row"
-          onclick={() => handleSessionClick(session.id)}
-        >
+        <button type="button" class="session-row" onclick={() => handleSessionClick(session.id)}>
           <span class="rank">{i + 1}</span>
           <span class="session-status">
             <StatusDot {status} label={sessionStatusLabel(status)} size={7} />
@@ -163,10 +142,7 @@
                 class="session-metric-primary"
                 title={m.analytics_top_sessions_active_duration()}
               >
-                {formatDurationWithTotal(
-                  session.active_duration_min,
-                  session.duration_min,
-                )}
+                {formatDurationWithTotal(session.active_duration_min, session.duration_min)}
               </span>
             {:else if analytics.topMetric === "output_tokens"}
               {formatCount(session.output_tokens)}
@@ -253,7 +229,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   /* Shared selected-segment idiom (app.css): raised pill, medium weight. */

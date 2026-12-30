@@ -159,9 +159,10 @@ timezone claim records both an archive revision and an install counter. A
 compare-and-set advances the claim from actual installed stamps; concurrent
 claim losers leave it alone. A completed pass uses the revision and install
 counter captured at its start. It records its catalog only when no intervening
-install used another catalog. An unchanged revision, install counter, and
-catalog need no claim write, so warm reads can proceed while another cache
-writer holds its transaction.
+install used another catalog and every checked session still has its install or
+a newer one. An unchanged revision, install counter, and catalog need no claim
+write, so warm reads can proceed while another cache writer holds its
+transaction.
 
 A timezone without a completed pass, a new cache generation, a changed pricing
 catalog, or coverage outside the archive's revision range takes the full path.
@@ -244,8 +245,9 @@ generation.
 
 ## Background maintenance
 
-After HTTP readiness, a writable daemon fills sessions newest-first in batches
-of at most 256. It builds the process-local rollups and up to eight most
+After HTTP readiness, a writable daemon advances trusted timezone claims from
+the change journal. If a timezone has none, it fills sessions newest-first in
+batches of at most 256. It builds the process-local rollups and up to eight most
 recently requested named timezones. Mutation work is enqueued only after archive
 commit; the cache is never filled inside an archive write transaction.
 

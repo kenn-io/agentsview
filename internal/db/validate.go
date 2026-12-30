@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
+	"go.kenn.io/kit/textcut"
 )
 
 // This file is the single centralized validation and sanitization pass
@@ -48,7 +48,7 @@ import (
 // text contract as Message.Content, with length fields reduced by the
 // stripped-byte delta so re-ingest rewrites historical poison rows into the
 // stable stored shape. Persisted tool-call input JSON (tool_calls.input_json,
-// as of dataVersion 59) is sanitized without length tracking since no length
+// as of DataVersion 59) is sanitized without length tracking since no length
 // column exists for it.
 //
 // CRITICAL idempotency invariant: SanitizeUTF8 is the shared
@@ -76,7 +76,7 @@ const (
 
 	// maxPlausibleTokens bounds token counts to a sane maximum. It
 	// mirrors the parser-side constant of the same name in
-	// internal/parser/antigravity.go and the db-layer aggregation clamp;
+	// internal/parser/antigravity/antigravity.go and the db-layer aggregation clamp;
 	// all three are intentionally equal.
 	maxPlausibleTokens = MaxPlausibleTokens
 
@@ -384,7 +384,7 @@ func SanitizeSession(s *Session) ValidationStats {
 	// later correct it. The claim falls back to the parser-derived parent
 	// when that names another session, and is dropped otherwise;
 	// relationship_type stays intact so a real spawn edge can still link
-	// the row. This mirrors clearSelfParentedSessionsSQL.
+	// the row. This mirrors ClearSelfParentedSessionsSQL.
 	if s.ParserParentSessionID != nil && *s.ParserParentSessionID == s.ID {
 		s.ParserParentSessionID = nil
 	}
@@ -428,11 +428,11 @@ func sanitizeLengthTrackedString(
 	origLen := len(*p)
 	sanitizeStringField(p, stats)
 	if removed := origLen - len(*p); removed > 0 {
-		subtractRemovedBytes(length, removed)
+		SubtractRemovedBytes(length, removed)
 	}
 }
 
-func subtractRemovedBytes(length *int, removed int) {
+func SubtractRemovedBytes(length *int, removed int) {
 	*length -= removed
 	if *length < 0 {
 		*length = 0
@@ -446,7 +446,7 @@ func ClampModel(p *string) bool {
 	if len(*p) <= MaxModelLen {
 		return false
 	}
-	*p = stringutil.SafeTruncate(*p, MaxModelLen)
+	*p = textcut.PrefixBytes(*p, MaxModelLen)
 	return true
 }
 

@@ -17,9 +17,10 @@ import (
 // PAX tar headers it gives the client's mirror diff the same
 // (size, mtime) change signal local sync uses.
 type ManifestEntry struct {
-	Path    string `json:"path"`
-	Size    int64  `json:"size"`
-	MtimeNS int64  `json:"mtime_ns"`
+	Path     string `json:"path"`
+	Snapshot bool   `json:"snapshot,omitzero"`
+	Size     int64  `json:"size"`
+	MtimeNS  int64  `json:"mtime_ns"`
 }
 
 // Manifest lists every syncable regular file under a TargetSet, sorted by
@@ -47,15 +48,10 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 	}
 	m := Manifest{Files: []ManifestEntry{}}
 	forbidden := newForbiddenRootMatcher(targets.ForbiddenRoots)
-	snapshotTargets := sqliteSnapshotTargets(targets)
-	snapshotPaths := make(map[string]struct{}, len(snapshotTargets)*4)
-	for stateDB := range snapshotTargets {
-		for _, path := range sqliteSnapshotPaths(stateDB) {
-			snapshotPaths[path] = struct{}{}
-		}
-	}
+	snapshotTargets := make(map[string]struct{})
 	add := func(path string, info os.FileInfo) {
-		if _, snapshot := snapshotPaths[filepath.Clean(path)]; snapshot {
+		if isSessionDatabase(path) {
+			snapshotTargets[path] = struct{}{}
 			return
 		}
 		m.Files = append(m.Files, ManifestEntry{
@@ -94,9 +90,6 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 			continue
 		}
 		for _, root := range dirs {
-			if _, ok := snapshotPaths[filepath.Clean(root)]; ok {
-				continue
-			}
 			if err := manifestWalk(agent, root, forbidden, add); err != nil {
 				return Manifest{}, err
 			}
@@ -107,18 +100,12 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 			continue
 		}
 		for _, path := range files {
-			if _, ok := snapshotPaths[filepath.Clean(path)]; ok {
-				continue
-			}
 			if err := addLstat(path); err != nil {
 				return Manifest{}, err
 			}
 		}
 	}
-	for _, path := range targets.AllExtraFiles() {
-		if _, ok := snapshotPaths[filepath.Clean(path)]; ok {
-			continue
-		}
+	for _, path := range targets.exportExtraFiles() {
 		if err := addLstat(path); err != nil {
 			return Manifest{}, err
 		}
@@ -130,7 +117,7 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 		size, modTime, exists := sqliteSnapshotIdentity(ctx, stateDB)
 		if exists {
 			m.Files = append(m.Files, ManifestEntry{
-				Path: stateDB, Size: size, MtimeNS: modTime.UnixNano(),
+				Path: stateDB, Size: size, MtimeNS: modTime.UnixNano(), Snapshot: true,
 			})
 		}
 	}
@@ -174,7 +161,7 @@ func manifestWalk(
 		return nil
 	}
 	if !info.IsDir() {
-		if info.Mode().IsRegular() {
+		if info.Mode().IsRegular() && sessionEntry(agent, root, "", false) {
 			readable, readErr := archiveFileReadable(root)
 			if readErr != nil {
 				return fmt.Errorf("check manifest file %q: %w", root, readErr)
@@ -193,7 +180,11 @@ func manifestWalk(
 			}
 			return err
 		}
-		if forbidden.within(path) || !sessionEntry(agent, root, path, entry.IsDir()) {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if forbidden.within(path) || !sessionEntry(agent, root, filepath.ToSlash(rel), entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}

@@ -18,8 +18,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
@@ -51,7 +54,7 @@ func (f *fakeMCPRecallVectorSearcher) MaxRecallSearchCandidates() int {
 	return 0
 }
 
-func newTestToolset(t *testing.T) (*toolset, *db.DB) {
+func newTestToolset(t *testing.T) (*toolset, *archivedb.DB) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	return &toolset{
@@ -60,7 +63,7 @@ func newTestToolset(t *testing.T) (*toolset, *db.DB) {
 	}, d
 }
 
-func seedFTSSession(t *testing.T, d *db.DB, id, project, content, endedAt string) {
+func seedFTSSession(t *testing.T, d *archivedb.DB, id, project, content, endedAt string) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
 		s.MessageCount = 2
@@ -91,6 +94,17 @@ func TestSearchSessions_ReturnsHitsWithOrdinal(t *testing.T) {
 	assert.Equal(t, "s1", out.Results[0].SessionID)
 	assert.Equal(t, "proj-a", out.Results[0].Project)
 	assert.Zero(t, out.ExcludedActive)
+}
+
+func TestSearchSessions_SessionIDLookupMasksSecrets(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s1", "proj-a", func(s *db.Session) {
+		s.FirstMessage = new("use " + "AKIA" + "7QHWN2DKR4FYPLJM")
+	})
+	_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "s1"})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "use AKIA…PLJM", out.Results[0].Name)
 }
 
 func TestSearchSessions_SessionIDLookup(t *testing.T) {
@@ -482,7 +496,7 @@ func TestListSessions_ReturnsRows(t *testing.T) {
 func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "s1", "agentsview")
-	_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "semantic-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Connection reuse", Body: "Keep idle resources available.",
 		Project: "agentsview", SourceSessionID: "s1",
@@ -495,13 +509,13 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	_, out, err := ts.queryRecall(
 		t.Context(), nil,
 		queryRecallIn{
-			Query: "database pool", Mode: db.RecallQueryModeVector,
+			Query: "database pool", Mode: recalldb.RecallQueryModeVector,
 			Project: "agentsview", Limit: 5,
 		},
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, db.RecallQueryModeVector, out.Mode)
+	assert.Equal(t, recalldb.RecallQueryModeVector, out.Mode)
 	assert.Empty(t, out.QueryID,
 		"a read-only MCP query must not append recall measurement rows")
 	require.Len(t, out.Entries, 1)
@@ -1020,7 +1034,7 @@ func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
 				assert.Equal(t, "visible_text_unavailable", first.Messages[0].Gap)
 			}
 			// Update only the projection; the ordinary transcript revision is unchanged.
-			raw, err := sql.Open("sqlite3", d.Path())
+			raw, err := sql.Open("agentsview_archive_sqlite3", d.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, raw.Close()) })
 			_, err = raw.ExecContext(t.Context(), `UPDATE messages SET dialogue_text=? WHERE session_id=? AND ordinal=0`, tc.updated, id)
@@ -2074,7 +2088,7 @@ func TestSearchContent_ScopeRejectedForFTS(t *testing.T) {
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{
 		Pattern: new("needle"), Mode: "fts", Scope: "top", IncludeActive: true,
 	})
-	require.EqualError(t, err, db.ContentSearchScopeUnsupportedMsg)
+	require.EqualError(t, err, searchdb.ContentSearchScopeUnsupportedMsg)
 	assert.Empty(t, fake.lastReq.Pattern,
 		"a rejected request must not reach the service")
 }
@@ -2237,7 +2251,7 @@ func TestSearchContentListingUsesHTTPDeadline(t *testing.T) {
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if tc.deadline {
-					w.Header().Set(db.ContentScanDeadlineHeader, time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
+					w.Header().Set(searchdb.ContentScanDeadlineHeader, time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
 				}
 				_, _ = w.Write([]byte(`{"matches":[{"session_id":"session-a","ordinal":0}]}`))
 			}))
@@ -2955,9 +2969,9 @@ func TestListRecallPagesWithEvidenceAndSourceSessionFilter(t *testing.T) {
 	dbtest.SeedSession(t, d, "s1", "project")
 	dbtest.SeedSession(t, d, "s2", "project")
 	for _, id := range []string{"a", "b"} {
-		_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+		_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 			ID: id, Type: "fact", Scope: "project", Status: "archived", Title: id, Body: id,
-			SourceSessionID: "s1", SourceRunID: "generation", Evidence: []db.RecallEvidence{{SessionID: "s1", MessageStartOrdinal: 1, MessageEndOrdinal: 2, Snippet: "evidence"}},
+			SourceSessionID: "s1", SourceRunID: "generation", Evidence: []recalldb.RecallEvidence{{SessionID: "s1", MessageStartOrdinal: 1, MessageEndOrdinal: 2, Snippet: "evidence"}},
 		})
 		require.NoError(t, err)
 	}
@@ -2987,12 +3001,12 @@ func TestListRecallPagesWithEvidenceAndSourceSessionFilter(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &next))
 	require.Len(t, next.Entries, 1)
 	assert.NotEqual(t, out.Entries[0].ID, next.Entries[0].ID)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "c", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "c", Body: "c", SourceSessionID: "s2",
 	})
 	require.NoError(t, err)
-	_, err = d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "d", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "d", Body: "d", SourceSessionID: "s1",
 	})
@@ -3346,7 +3360,7 @@ func TestSessionToolsResolvePlainIDs(t *testing.T) {
 func TestListRecall_SourceSessionRawID(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "codex:source", "project")
-	_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "entry", Body: "entry", SourceSessionID: "codex:source",
 	})
@@ -3451,7 +3465,7 @@ func (s *deadlineContentService) SearchContent(ctx context.Context, req service.
 	s.deadlines = append(s.deadlines, d)
 	s.bounded = append(s.bounded, ok)
 	if s.local && req.Mode == "hybrid" && len(s.deadlines) == 1 {
-		_, cancel := db.WithContentScanDeadline(ctx)
+		_, cancel := searchdb.WithContentScanDeadline(ctx)
 		cancel()
 	}
 	if s.oversized {
@@ -3649,4 +3663,28 @@ func TestServerSearchLongTokenSnippet(t *testing.T) {
 	}
 	require.NoError(t, ct.Close())
 	require.NoError(t, st.Wait())
+}
+
+func TestSearchContentContextTruncated(t *testing.T) {
+	for _, suffix := range []string{"", " Correction: two checks failed."} {
+		ts, d := newTestToolset(t)
+		prefix := strings.Repeat("x", 481) + " All checks passed."
+		dbtest.SeedSessionWithMessages(t, d, "demo", "proj", []db.Message{
+			dbtest.UserMsg("demo", 0, prefix+suffix),
+			dbtest.UserMsg("demo", 1, "BUILD123"),
+			dbtest.AsstMsg("demo", 2, prefix+suffix),
+		})
+		_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+			SessionID: "demo", Pattern: new("BUILD123"), Context: 1, IncludeActive: true, IncludeOneShot: true, IncludeAutomated: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, out.Matches, 1)
+		for _, window := range [][]contextMessage{out.Matches[0].ContextBefore, out.Matches[0].ContextAfter} {
+			require.Len(t, window, 1)
+			assert.Equal(t, prefix, window[0].Content)
+			data, err := json.Marshal(window[0])
+			require.NoError(t, err)
+			assert.Equal(t, suffix != "", strings.Contains(string(data), `"truncated":true`))
+		}
+	}
 }

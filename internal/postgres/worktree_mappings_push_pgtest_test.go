@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
@@ -52,7 +53,7 @@ func TestPushPublishesConfiguredWorktreeProjectNotRule(t *testing.T) {
 	})
 	_, err := local.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: "workstation", PathPrefix: "/other",
-		Layout: db.WorktreeMappingLayoutPattern, Pattern: "{repo}/*", Enabled: true,
+		Layout: projectdb.WorktreeMappingLayoutPattern, Pattern: "{repo}/*", Enabled: true,
 	})
 	require.NoError(t, err)
 	require.NoError(t, local.UpsertSession(ctx, db.Session{
@@ -75,7 +76,7 @@ func TestPushPublishesConfiguredWorktreeProjectNotRule(t *testing.T) {
 		`SELECT count(*), min(layout), min(pattern) FROM source_worktree_project_mappings`,
 	).Scan(&count, &layout, &pattern))
 	assert.Equal(t, 1, count, "only the archive rule reaches the replica")
-	assert.Equal(t, db.WorktreeMappingLayoutPattern, layout)
+	assert.Equal(t, projectdb.WorktreeMappingLayoutPattern, layout)
 	assert.Equal(t, "{repo}/*", pattern)
 }
 
@@ -187,7 +188,7 @@ func TestFilteredMappingPublicationOmitsOutOfScopeMetadata(t *testing.T) {
 		ctx, db.WorktreeProjectMapping{
 			Machine:    "dynamic-host",
 			PathPrefix: "/private/dynamic",
-			Layout:     db.WorktreeMappingLayoutRepoDotWorktrees,
+			Layout:     projectdb.WorktreeMappingLayoutRepoDotWorktrees,
 			Enabled:    true,
 		},
 	)

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/crush"
 )
 
 const crushSyncTestSchema = `
@@ -50,7 +51,7 @@ func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
 	require.NoError(t, os.MkdirAll(newProjectDir, 0o755))
 
 	registryDir := t.TempDir()
-	registryPath := filepath.Join(registryDir, parser.CrushProjectsFileName)
+	registryPath := filepath.Join(registryDir, crush.CrushProjectsFileName)
 	registry := `{"projects":[{"path":"` + filepath.ToSlash(oldProjectDir) +
 		`","data_dir":"` + filepath.ToSlash(dataDir) + `"}]}`
 	require.NoError(t, os.WriteFile(registryPath, []byte(registry), 0o600))

@@ -4,6 +4,8 @@
 import type { ImporterImportRefusalReason } from "./importerImportRefusalReason.ts";
 
 export interface ImporterImportRefusal {
+  detail?: string;
   reason: ImporterImportRefusalReason;
   session_id: string;
+  title?: string;
 }

@@ -201,6 +201,34 @@ func TestPoolKeepsPackagesApart(t *testing.T) {
 	}
 }
 
+func TestPoolPatternSkipsPackagesWithoutTests(t *testing.T) {
+	dir := t.TempDir()
+	for path, source := range map[string]string{
+		"go.mod":                "module example.com/fixture\n\ngo 1.27\n",
+		"tests/fixture_test.go": "package tests\n\nimport \"testing\"\n\nfunc TestFine(t *testing.T) {}\n",
+		"helpers/helpers.go":    "package helpers\n",
+	} {
+		file := filepath.Join(dir, filepath.FromSlash(path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+		require.NoError(t, os.WriteFile(file, []byte(source), 0o644))
+	}
+	t.Chdir(dir)
+	pool, err := parseOptions([]string{"-p", "1", "./..."})
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	require.NoError(t, run(t.Context(), pool, &out, &stderr), stderr.String())
+	assert.Contains(t, out.String(), "TestFine")
+	assert.NotContains(t, out.String(), "helpers")
+
+	pool.packages = []string{"./tests", "./.../helpers"}
+	require.NoError(t, run(t.Context(), pool, &out, &stderr), stderr.String())
+
+	for _, named := range [][]string{{"./helpers"}, {"./tests/...", "./helpers"}} {
+		pool.packages = named
+		require.ErrorContains(t, run(t.Context(), pool, &out, &stderr), "has no tests", "%v", named)
+	}
+}
+
 func TestInterleaveAlternatesPackages(t *testing.T) {
 	t.Parallel()
 	slow, fast := &testPackage{ImportPath: "slow"}, &testPackage{ImportPath: "fast"}

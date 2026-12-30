@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 type handoffPassKey struct{}
@@ -45,6 +48,11 @@ func handoffPassFrom(ctx context.Context) *handoffPassState {
 	return state
 }
 
+// canHandoffLive reports whether the pass may yield to live work now.
+func canHandoffLive(ctx context.Context, state *handoffPassState) bool {
+	return state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0
+}
+
 // passTurnAfter returns how long a pass runs after a live handoff that took
 // handoff before it hands off again. Matching the handoff gives the pass at
 // least half of the lock while live work keeps arriving.
@@ -57,32 +65,32 @@ func (e *Engine) passTurnAfter(handoff time.Duration) time.Duration {
 
 // suspendedPass holds the state a pass owns while other live work uses the lock.
 type suspendedPass struct {
-	pass      *sqliteContainerPass
+	pass      *sourcefile.SqliteContainerPass
 	claims    map[string]string
-	anomalies anomalySnapshot
+	anomalies sessionwrite.AnomalySnapshot
 }
 
 // suspendPass clears pass-owned state for live work. The caller holds syncMu.
 func (e *Engine) suspendPass() suspendedPass {
-	e.containerMu.Lock()
-	s := suspendedPass{pass: e.containerPass}
+	e.files.ContainerMu.Lock()
+	s := suspendedPass{pass: e.files.ContainerPass}
 	if s.pass != nil {
-		s.pass.poisoned = true
+		s.pass.Poisoned = true
 	}
-	e.containerPass = nil
-	e.containerMu.Unlock()
+	e.files.ContainerPass = nil
+	e.files.ContainerMu.Unlock()
 	s.claims = e.swapSourceClaims(nil)
-	s.anomalies = e.anomalies.swap(anomalySnapshot{})
+	s.anomalies = e.writer.Anomalies.Swap(sessionwrite.AnomalySnapshot{})
 	e.clearCurrentProgress()
 	return s
 }
 
 func (e *Engine) resumePass(s suspendedPass) {
-	e.containerMu.Lock()
-	e.containerPass = s.pass
-	e.containerMu.Unlock()
+	e.files.ContainerMu.Lock()
+	e.files.ContainerPass = s.pass
+	e.files.ContainerMu.Unlock()
 	e.swapSourceClaims(s.claims)
-	e.anomalies.swap(s.anomalies)
+	e.writer.Anomalies.Swap(s.anomalies)
 }
 
 // handoffLive suspends pass-owned state while queued live syncs run, or while
@@ -116,7 +124,7 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 	if !drained && !yielded {
 		return false
 	}
-	parser.ResetClaudeSubagentIndex(ctx)
+	claude.ResetClaudeSubagentIndex(ctx)
 	parser.ResetReconciliationCache(ctx)
 	e.resumePass(s)
 	if state := handoffPassFrom(ctx); state != nil {
@@ -127,10 +135,10 @@ func (e *Engine) handoffLive(ctx context.Context) bool {
 }
 
 func (e *Engine) swapSourceClaims(next map[string]string) map[string]string {
-	e.sourceClaimsMu.Lock()
-	defer e.sourceClaimsMu.Unlock()
-	prev := e.sourceClaims
-	e.sourceClaims = next
+	e.files.SourceClaimsMu.Lock()
+	defer e.files.SourceClaimsMu.Unlock()
+	prev := e.files.SourceClaims
+	e.files.SourceClaims = next
 	return prev
 }
 

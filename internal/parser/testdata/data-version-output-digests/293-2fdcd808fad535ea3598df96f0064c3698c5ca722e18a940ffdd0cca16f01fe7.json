@@ -1,0 +1,13 @@
+{
+  "version": 293,
+  "digest": "2fdcd808fad535ea3598df96f0064c3698c5ca722e18a940ffdd0cca16f01fe7",
+  "providers": {
+    "kiro": {
+      "failed.jsonl": "7c0c0cf354542f41d43828356f4887e02bf8d4649068f39b8ee5261e3063583b",
+      "workspace/sess_0123456789abcdef/messages.jsonl": "6739a96169ac66d6e12d1ca46fb88720d9fbc5491b7dd9b38bf5cfb9a55489f0"
+    },
+    "piebald": {
+      "app.db#8": "ff6c353ebf4dd9920d1b0c37dcfa0e923c868df52e604cd2bdbb155326707674"
+    }
+  }
+}

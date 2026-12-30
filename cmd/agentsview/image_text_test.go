@@ -11,15 +11,18 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/imagetext"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/glmocr"
 	"go.kenn.io/docbank/document/ocr"
 )
 
 func TestImageTextRespectsArchiveContent(t *testing.T) {
-	logs := captureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name                           string
@@ -33,7 +36,7 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 		{"disabled", config.ArchiveContentFull, config.ArchiveContentFull, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, err := db.Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+			d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "archive.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			require.NoError(t, d.BackfillImageTextOccurrences(ctx))
@@ -45,7 +48,7 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 			require.NoError(t, d.SaveImageText(ctx, db.MarkdownAssetImages(content)[0].SHA256, identity, "invoice", false))
 			d.SetArchiveContent(tc.databaseContent)
 			cfg := config.Config{ArchiveContent: tc.configContent, ImageText: config.ImageTextConfig{Enabled: tc.name != "disabled"}}
-			logs.Reset()
+			logs.Take()
 			manager, err := setupImageText(ctx, cfg, d)
 			require.NoError(t, err)
 			if tc.wantEnabled {
@@ -71,7 +74,7 @@ func TestImageTextRespectsArchiveContent(t *testing.T) {
 func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	d, err := archivedb.Wrap(db.Open(ctx, filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	started, release := make(chan struct{}), make(chan struct{})
@@ -116,4 +119,20 @@ func TestImageTextJobKeepsDaemonAwake(t *testing.T) {
 	require.Equal(t, policy.Fingerprint(), processor)
 	cancel()
 	<-trackerDone
+}
+
+func TestImageTextReaderSelection(t *testing.T) {
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	cfg := config.Config{ImageText: config.ImageTextConfig{Enabled: true}}
+	manager, err := setupDaemonImageText(cfg, d)
+	require.NoError(t, err)
+	require.IsType(t, &glmocr.Client{}, manager.Client)
+
+	cfg.ImageText.Local = true
+	manager, err = setupDaemonImageText(cfg, d)
+	require.NoError(t, err)
+	require.IsType(t, &imagetext.LocalReader{}, manager.Client)
+	require.Empty(t, manager.Processor)
 }

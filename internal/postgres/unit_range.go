@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // PostgreSQL implementation of the conversation-unit seam. Orchestration —
@@ -33,8 +34,8 @@ const pgUnitExtentChunk = maxPGVars / 6
 // embeddableUserSQL. (The assistant-side member predicate skips the prefix
 // check: SystemPrefixSQL constrains user rows only.)
 func pgEmbeddableUserSQL(alias string) string {
-	return fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = FALSE AND %[2]s",
-		alias, db.PostgresSystemPrefixSQL(alias+".content", alias+".role"))
+	return db.DialoguePredicate(alias) + " AND " + fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = FALSE AND %[2]s",
+		alias, searchdb.PostgresSystemPrefixSQL(alias+".content", alias+".role"))
 }
 
 // NearestUserBoundaries returns, per probe, the nearest embeddable user
@@ -104,7 +105,7 @@ func (s *Store) RunExtents(
 // SystemPrefixSQL constrains user rows exclusively, so it is identically
 // TRUE for assistant rows and deliberately omitted there.
 func pgRunExtentSelectSQL() string {
-	stop := "((f.role = 'assistant' AND f.is_system = FALSE AND f.is_sidechain <> p.sc)" +
+	stop := "((f.role = 'assistant' AND f.is_system = FALSE AND " + db.DialoguePredicate("f") + " AND f.is_sidechain <> p.sc)" +
 		" OR (" + pgEmbeddableUserSQL("f") + "))"
 	return fmt.Sprintf(`
 	SELECT p.idx,
@@ -116,7 +117,7 @@ func pgRunExtentSelectSQL() string {
 	         AND %[1]s
 	       ORDER BY f.ordinal DESC LIMIT 1), p.lo)
 	     AND m.role = 'assistant' AND m.is_system = FALSE
-	     AND m.is_sidechain = p.sc
+	     AND %[2]s AND m.is_sidechain = p.sc
 	   ORDER BY m.ordinal ASC LIMIT 1),
 	  (SELECT m.ordinal FROM messages m
 	   WHERE m.session_id = p.session_id AND m.ordinal >= p.o
@@ -126,9 +127,9 @@ func pgRunExtentSelectSQL() string {
 	         AND %[1]s
 	       ORDER BY f.ordinal ASC LIMIT 1), p.hi)
 	     AND m.role = 'assistant' AND m.is_system = FALSE
-	     AND m.is_sidechain = p.sc
+	     AND %[2]s AND m.is_sidechain = p.sc
 	   ORDER BY m.ordinal DESC LIMIT 1)
-	FROM probes p`, stop)
+	FROM probes p`, stop, db.DialoguePredicate("m"))
 }
 
 // lookupPGRunExtentChunk runs the one batched statement for a chunk of
@@ -286,8 +287,8 @@ func (s *Store) lookupAnchorMetaChunkPG(
 		"SELECT r.session_id, r.ordinal, " +
 		"s.relationship_type, COALESCE(s.parent_session_id,''), s.machine, COALESCE(s.display_name, s.session_name), " +
 		"m.role, m.is_sidechain, m.is_system, " +
-		"CASE WHEN m.is_system = FALSE AND " +
-		db.PostgresSystemPrefixSQL("m.content", "m.role") +
+		"CASE WHEN m.is_system = FALSE AND " + db.DialoguePredicate("m") + " AND " +
+		searchdb.PostgresSystemPrefixSQL("m.content", "m.role") +
 		" THEN TRUE ELSE FALSE END " +
 		"FROM refs r " +
 		"JOIN sessions s ON s.id = r.session_id " +

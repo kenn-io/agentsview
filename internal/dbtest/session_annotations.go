@@ -10,8 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // Session IDs written by SeedSessionAnnotations.
@@ -35,7 +37,7 @@ func AnnotatedPRLink(repo string, number int) db.PRLink {
 // unrelated labeled session, and a plain session, each with one message,
 // then records labels and the worker's parent through the archive API the
 // way a launcher would.
-func SeedSessionAnnotations(t *testing.T, d *db.DB) {
+func SeedSessionAnnotations(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	ctx := t.Context()
 	seed := func(id, startedAt string, prLinks ...db.PRLink) {
@@ -99,7 +101,7 @@ var annotationFilterCases = []struct {
 // seeded by SeedSessionAnnotations reads labels and pull request links back
 // and selects the same sessions as the archive for every annotation filter,
 // in flat lists and in paged and unpaged sidebars.
-func AssertSessionAnnotationParity(t *testing.T, archive, mirror db.Store) {
+func AssertSessionAnnotationParity(t *testing.T, archive, mirror archivedb.Store) {
 	t.Helper()
 	ctx := t.Context()
 
@@ -127,14 +129,14 @@ func AssertSessionAnnotationParity(t *testing.T, archive, mirror db.Store) {
 		slices.Sort(ids)
 		return ids
 	}
-	orderedSidebarIDs := func(rows []db.SidebarSessionIndexRow) []string {
+	orderedSidebarIDs := func(rows []listingdb.SidebarSessionIndexRow) []string {
 		ids := make([]string, 0, len(rows))
 		for _, r := range rows {
 			ids = append(ids, r.ID)
 		}
 		return ids
 	}
-	sidebarIDs := func(rows []db.SidebarSessionIndexRow) []string {
+	sidebarIDs := func(rows []listingdb.SidebarSessionIndexRow) []string {
 		ids := orderedSidebarIDs(rows)
 		slices.Sort(ids)
 		return ids
@@ -183,7 +185,7 @@ func AssertSessionAnnotationParity(t *testing.T, archive, mirror db.Store) {
 }
 
 // SeedPushPRSession stores a push report before its PR lookup.
-func SeedPushPRSession(t *testing.T, d *db.DB) {
+func SeedPushPRSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const id = "push-pr-session"
 	const stamp = "2025-01-01T00:00:00Z"
@@ -195,7 +197,7 @@ func SeedPushPRSession(t *testing.T, d *db.DB) {
 }
 
 // ResolvePushPRSession supplies the GitHub result without network access.
-func ResolvePushPRSession(t *testing.T, d *db.DB) {
+func ResolvePushPRSession(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2024-01-01T00:00:00Z"}}, nil

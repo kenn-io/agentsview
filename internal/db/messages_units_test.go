@@ -1,34 +1,15 @@
-package db
+package db_test
 
 import (
-	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-// UncappedRunRunes keeps runs bounded only by user rows, sessions, and sidechains.
-const UncappedRunRunes = math.MaxInt
-
-// scanUnits runs ScanEmbeddableUnits and collects every emitted unit in
-// stream order, failing the test on error.
-func scanUnits(
-	t *testing.T, d *DB, since string, includeAutomated bool,
-) ([]EmbeddableUnit, string) {
-	t.Helper()
-	var got []EmbeddableUnit
-	maxEnded, err := d.ScanEmbeddableUnits(
-		t.Context(), since, includeAutomated, nil, UncappedRunRunes,
-		func(u EmbeddableUnit) error {
-			got = append(got, u)
-			return nil
-		})
-	require.NoError(t, err)
-	return got, maxEnded
-}
 
 func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 	for _, tt := range []struct {
@@ -46,11 +27,11 @@ func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 		{name: "sidechain resets count", contents: []string{"aaaa", "bb", "cc"}, side: []bool{false, true, true}, spans: [][2]int{{0, 0}, {1, 2}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "a", "project")
-			insertSession(t, d, "b", "project")
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "a", "project")
+			coretest.InsertSession(t, d, "b", "project")
 			for i, content := range tt.contents {
-				msg := Message{SessionID: "a", Ordinal: i, Role: "assistant", Content: content, Timestamp: tsZero, SourceUUID: "uuid-" + content}
+				msg := db.Message{SessionID: "a", Ordinal: i, Role: "assistant", Content: content, Timestamp: coretest.TsZero, SourceUUID: "uuid-" + content}
 				if tt.roles != nil {
 					msg.Role = tt.roles[i]
 				}
@@ -60,10 +41,10 @@ func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 				if tt.side != nil {
 					msg.IsSidechain = tt.side[i]
 				}
-				insertMessages(t, d, msg)
+				coretest.InsertMessages(t, d, msg)
 			}
-			var units []EmbeddableUnit
-			_, err := d.ScanEmbeddableUnits(t.Context(), "", true, nil, 6, func(u EmbeddableUnit) error {
+			var units []db.EmbeddableUnit
+			_, err := d.ScanEmbeddableUnits(t.Context(), "", true, nil, 6, func(u db.EmbeddableUnit) error {
 				units = append(units, u)
 				return nil
 			})
@@ -80,7 +61,7 @@ func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 				assert.Equal(t, kind, units[i].Kind)
 				if kind == "run" {
 					require.NotEmpty(t, units[i].Offsets)
-					assert.Equal(t, UnitOffset{Ordinal: span[0]}, units[i].Offsets[0])
+					assert.Equal(t, db.UnitOffset{Ordinal: span[0]}, units[i].Offsets[0])
 				}
 			}
 			// Append after all existing rows. Every earlier closed piece must
@@ -89,9 +70,9 @@ func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 			if tt.sessions != nil {
 				sid = "b"
 			}
-			insertMessages(t, d, Message{SessionID: sid, Ordinal: len(tt.contents), Role: "assistant", Content: "tail", Timestamp: tsHour1})
-			var after []EmbeddableUnit
-			_, err = d.ScanEmbeddableUnits(t.Context(), "", true, nil, 6, func(u EmbeddableUnit) error {
+			coretest.InsertMessages(t, d, db.Message{SessionID: sid, Ordinal: len(tt.contents), Role: "assistant", Content: "tail", Timestamp: coretest.TsHour1})
+			var after []db.EmbeddableUnit
+			_, err = d.ScanEmbeddableUnits(t.Context(), "", true, nil, 6, func(u db.EmbeddableUnit) error {
 				after = append(after, u)
 				return nil
 			})
@@ -108,39 +89,39 @@ func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 // and carrying the first/last member's ordinal.
 func TestScanEmbeddableUnitsUserAssistantAlternation(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "sess-1", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-1", Ordinal: 0, Role: "user",
-			Content: "u0", ContentLength: 2, Timestamp: tsZero,
+			Content: "u0", ContentLength: 2, Timestamp: coretest.TsZero,
 			SourceUUID: "uuid-u0",
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 1, Role: "assistant",
-			Content: "a1", ContentLength: 2, Timestamp: tsZeroS1,
+			Content: "a1", ContentLength: 2, Timestamp: coretest.TsZeroS1,
 			SourceUUID: "uuid-a1",
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 2, Role: "assistant",
 			Content: "a2", ContentLength: 2, Timestamp: tsZeroS2,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 3, Role: "user",
-			Content: "u3", ContentLength: 2, Timestamp: tsHour1,
+			Content: "u3", ContentLength: 2, Timestamp: coretest.TsHour1,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 4, Role: "assistant",
-			Content: "a4", ContentLength: 2, Timestamp: tsHour1,
+			Content: "a4", ContentLength: 2, Timestamp: coretest.TsHour1,
 		},
 	)
 
 	got, _ := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 4)
-	assert.Equal(t, EmbeddableUnit{
+	assert.Equal(t, db.EmbeddableUnit{
 		SessionID: "sess-1", Kind: "user", SourceUUID: "uuid-u0",
 		Ordinal: 0, OrdinalEnd: 0, Content: "u0",
 	}, got[0])
@@ -152,7 +133,7 @@ func TestScanEmbeddableUnitsUserAssistantAlternation(t *testing.T) {
 	assert.Equal(t, "a1\n\na2", got[1].Content)
 	require.Len(t, got[1].Offsets, 2)
 
-	assert.Equal(t, EmbeddableUnit{
+	assert.Equal(t, db.EmbeddableUnit{
 		SessionID: "sess-1", Kind: "user",
 		Ordinal: 3, OrdinalEnd: 3, Content: "u3",
 	}, got[2])
@@ -169,21 +150,21 @@ func TestScanEmbeddableUnitsUserAssistantAlternation(t *testing.T) {
 // the assistant run around it.
 func TestScanEmbeddableUnitsSystemPrefixedUserRowDoesNotSplitRun(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "sess-1", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-1", Ordinal: 0, Role: "assistant",
-			Content: "a0", ContentLength: 2, Timestamp: tsZero,
+			Content: "a0", ContentLength: 2, Timestamp: coretest.TsZero,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 1, Role: "user",
 			Content: "<task-notification> x", ContentLength: 22,
-			Timestamp: tsZeroS1,
+			Timestamp: coretest.TsZeroS1,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 2, Role: "assistant",
 			Content: "a2", ContentLength: 2, Timestamp: tsZeroS2,
 		},
@@ -204,27 +185,27 @@ func TestScanEmbeddableUnitsSystemPrefixedUserRowDoesNotSplitRun(t *testing.T) {
 func TestScanEmbeddableUnitsIsSystemUserRowDoesNotSplitButPlainUserRowDoes(
 	t *testing.T,
 ) {
-	d := testDB(t)
-	insertSession(t, d, "sess-1", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-1", Ordinal: 0, Role: "assistant",
-			Content: "a0", ContentLength: 2, Timestamp: tsZero,
+			Content: "a0", ContentLength: 2, Timestamp: coretest.TsZero,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 1, Role: "user",
 			Content: "system flag set", ContentLength: 15,
-			Timestamp: tsZeroS1, IsSystem: true,
+			Timestamp: coretest.TsZeroS1, IsSystem: true,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 2, Role: "assistant",
 			Content: "a2", ContentLength: 2, Timestamp: tsZeroS2,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 3, Role: "user",
-			Content: "u3", ContentLength: 2, Timestamp: tsHour1,
+			Content: "u3", ContentLength: 2, Timestamp: coretest.TsHour1,
 		},
 	)
 
@@ -244,28 +225,28 @@ func TestScanEmbeddableUnitsIsSystemUserRowDoesNotSplitButPlainUserRowDoes(
 // is_sidechain is marked Subordinate even in an otherwise top-level session.
 func TestScanEmbeddableUnitsSidechainTransitionSplitsRun(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "sess-1", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-1", Ordinal: 0, Role: "assistant",
-			Content: "a0", ContentLength: 2, Timestamp: tsZero,
+			Content: "a0", ContentLength: 2, Timestamp: coretest.TsZero,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 1, Role: "assistant",
-			Content: "a1", ContentLength: 2, Timestamp: tsZeroS1,
+			Content: "a1", ContentLength: 2, Timestamp: coretest.TsZeroS1,
 			IsSidechain: true,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 2, Role: "assistant",
 			Content: "a2", ContentLength: 2, Timestamp: tsZeroS2,
 			IsSidechain: true,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 3, Role: "assistant",
-			Content: "a3", ContentLength: 2, Timestamp: tsHour1,
+			Content: "a3", ContentLength: 2, Timestamp: coretest.TsHour1,
 		},
 	)
 
@@ -303,25 +284,25 @@ func TestScanEmbeddableUnitsSubordinateClassification(t *testing.T) {
 		{"ForkIsSubordinate", "fork", nil, true},
 		{
 			"ContinuationWithParentIsTopLevel", "continuation",
-			Ptr("parent-1"), false,
+			coretest.Ptr("parent-1"), false,
 		},
 		{
 			"ParentLinkedWithEmptyRelationshipIsSubordinate", "",
-			Ptr("parent-1"), true,
+			coretest.Ptr("parent-1"), true,
 		},
 		{"NoParentNoRelationshipIsTopLevel", "", nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "sess-1", "proj", func(s *Session) {
-				s.EndedAt = Ptr(tsHour1)
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+				s.EndedAt = coretest.Ptr(coretest.TsHour1)
 				s.RelationshipType = tt.relationshipType
 				s.ParentSessionID = tt.parentSessionID
 			})
-			insertMessages(t, d, Message{
+			coretest.InsertMessages(t, d, db.Message{
 				SessionID: "sess-1", Ordinal: 0, Role: "user",
-				Content: "u0", ContentLength: 2, Timestamp: tsZero,
+				Content: "u0", ContentLength: 2, Timestamp: coretest.TsZero,
 			})
 
 			got, _ := scanUnits(t, d, "", true)
@@ -338,20 +319,20 @@ func TestScanEmbeddableUnitsSubordinateClassification(t *testing.T) {
 // locates the start of its member's own text within Content.
 func TestScanEmbeddableUnitsOffsetsMultiByteContent(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "sess-1", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
 	first := "héllo…"
 	second := "world"
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-1", Ordinal: 0, Role: "assistant",
-			Content: first, ContentLength: len(first), Timestamp: tsZero,
+			Content: first, ContentLength: len(first), Timestamp: coretest.TsZero,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 1, Role: "assistant",
-			Content: second, ContentLength: len(second), Timestamp: tsZeroS1,
+			Content: second, ContentLength: len(second), Timestamp: coretest.TsZeroS1,
 		},
 	)
 
@@ -385,13 +366,13 @@ func TestScanEmbeddableUnitsOffsetsMultiByteContent(t *testing.T) {
 // single zero-based offset.
 func TestScanEmbeddableUnitsSingleMessageRunDegenerates(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "sess-1", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "sess-1", Ordinal: 5, Role: "assistant",
-		Content: "solo", ContentLength: 4, Timestamp: tsZero,
+		Content: "solo", ContentLength: 4, Timestamp: coretest.TsZero,
 		SourceUUID: "uuid-solo",
 	})
 
@@ -404,7 +385,7 @@ func TestScanEmbeddableUnitsSingleMessageRunDegenerates(t *testing.T) {
 	assert.Equal(t, got[0].Ordinal, got[0].OrdinalEnd)
 	assert.Equal(t, "solo", got[0].Content)
 	require.Len(t, got[0].Offsets, 1)
-	assert.Equal(t, UnitOffset{Ordinal: 5, RuneStart: 0, ByteStart: 0},
+	assert.Equal(t, db.UnitOffset{Ordinal: 5, RuneStart: 0, ByteStart: 0},
 		got[0].Offsets[0])
 }
 
@@ -417,16 +398,16 @@ func TestScanEmbeddableUnitsSingleMessageRunDegenerates(t *testing.T) {
 // earlier whole-second row as the max.
 func TestScanEmbeddableUnitsMixedFractionalPrecisionSinceAndMaxEnded(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	seed := func(id, endedAt string) {
-		insertSession(t, d, id, "proj", func(s *Session) {
-			s.EndedAt = Ptr(endedAt)
+		coretest.InsertSession(t, d, id, "proj", func(s *db.Session) {
+			s.EndedAt = coretest.Ptr(endedAt)
 		})
-		insertMessages(t, d, Message{
+		coretest.InsertMessages(t, d, db.Message{
 			SessionID: id, Ordinal: 0, Role: "user",
 			Content: id + " content", ContentLength: len(id) + len(" content"),
-			Timestamp: tsZero,
+			Timestamp: coretest.TsZero,
 		})
 	}
 
@@ -455,24 +436,24 @@ func TestScanEmbeddableUnitsMixedFractionalPrecisionSinceAndMaxEnded(t *testing.
 // index's default scope, mirroring session search's default exclusion of
 // automated sessions) and included when true.
 func TestScanEmbeddableUnitsExcludesAutomatedByDefault(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "human-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "human-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "human-sess", Ordinal: 0, Role: "user",
 		Content: "human content", ContentLength: len("human content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
-	insertSession(t, d, "auto-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "auto-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 		s.IsAutomated = true
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "auto-sess", Ordinal: 0, Role: "user",
 		Content: "automated content", ContentLength: len("automated content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
 	tests := []struct {
@@ -501,48 +482,49 @@ func TestScanEmbeddableUnitsExcludesAutomatedByDefault(t *testing.T) {
 // contribute units, with maxEnded reporting the session's ended_at.
 func TestScanEmbeddableUnitsFiltersRolesAndPrefixes(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "sess-1", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "sess-1", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-1", Ordinal: 0, Role: "user",
 			Content: "hello there", ContentLength: len("hello there"),
-			Timestamp: tsZero,
+			Timestamp: coretest.TsZero,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 1, Role: "assistant",
 			Content: "hi back", ContentLength: len("hi back"),
-			Timestamp: tsZeroS1,
+			Timestamp: coretest.TsZeroS1,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 2, Role: "tool",
 			Content: "tool output", ContentLength: len("tool output"),
 			Timestamp: tsZeroS2,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 3, Role: "system",
 			Content: "system note", ContentLength: len("system note"),
-			Timestamp: tsHour1,
+			Timestamp: coretest.TsHour1,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 4, Role: "user",
 			Content:       "This session is being continued from a previous one",
-			ContentLength: 10, Timestamp: tsHour1,
+			ContentLength: 10, Timestamp: coretest.TsHour1,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-1", Ordinal: 5, Role: "user",
 			Content: "is_system flag set", ContentLength: 19,
-			Timestamp: tsHour1, IsSystem: true,
+			Timestamp: coretest.TsHour1, IsSystem: true,
 		},
+		db.Message{SessionID: "sess-1", Ordinal: 6, Role: "user", Content: "standalone output", SourceSubtype: "tool_result"},
 	)
 
 	got, maxEnded := scanUnits(t, d, "", true)
 
 	require.Len(t, got, 2)
-	assert.Equal(t, EmbeddableUnit{
+	assert.Equal(t, db.EmbeddableUnit{
 		SessionID: "sess-1", Kind: "user", Ordinal: 0, OrdinalEnd: 0,
 		Content: "hello there",
 	}, got[0])
@@ -550,7 +532,7 @@ func TestScanEmbeddableUnitsFiltersRolesAndPrefixes(t *testing.T) {
 	assert.Equal(t, 1, got[1].Ordinal)
 	assert.Equal(t, 1, got[1].OrdinalEnd)
 	assert.Equal(t, "hi back", got[1].Content)
-	assert.Equal(t, tsHour1, maxEnded)
+	assert.Equal(t, coretest.TsHour1, maxEnded)
 }
 
 // TestScanEmbeddableUnitsSinceFiltersOlderSessions asserts that since
@@ -558,31 +540,31 @@ func TestScanEmbeddableUnitsFiltersRolesAndPrefixes(t *testing.T) {
 // older session entirely.
 func TestScanEmbeddableUnitsSinceFiltersOlderSessions(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "old-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsZero)
+	coretest.InsertSession(t, d, "old-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsZero)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "old-sess", Ordinal: 0, Role: "user",
 		Content: "old content", ContentLength: len("old content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
-	insertSession(t, d, "new-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsMidYear)
+	coretest.InsertSession(t, d, "new-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsMidYear)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "new-sess", Ordinal: 0, Role: "user",
 		Content: "new content", ContentLength: len("new content"),
-		Timestamp: tsMidYear,
+		Timestamp: coretest.TsMidYear,
 	})
 
-	got, maxEnded := scanUnits(t, d, tsHour1, true)
+	got, maxEnded := scanUnits(t, d, coretest.TsHour1, true)
 
 	require.Len(t, got, 1)
 	assert.Equal(t, "new-sess", got[0].SessionID)
-	assert.Equal(t, tsMidYear, maxEnded)
+	assert.Equal(t, coretest.TsMidYear, maxEnded)
 }
 
 // TestScanEmbeddableUnitsSinceIncludesNullEndedAtSessions asserts that a
@@ -593,25 +575,25 @@ func TestScanEmbeddableUnitsSinceFiltersOlderSessions(t *testing.T) {
 // genuinely ended before since must still be excluded.
 func TestScanEmbeddableUnitsSinceIncludesNullEndedAtSessions(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "open-sess", "proj") // EndedAt left NULL
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "open-sess", "proj") // EndedAt left NULL
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "open-sess", Ordinal: 0, Role: "user",
 		Content: "still running", ContentLength: len("still running"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
-	insertSession(t, d, "old-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsZero)
+	coretest.InsertSession(t, d, "old-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsZero)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "old-sess", Ordinal: 0, Role: "user",
 		Content: "old content", ContentLength: len("old content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
-	got, _ := scanUnits(t, d, tsHour1, true)
+	got, _ := scanUnits(t, d, coretest.TsHour1, true)
 
 	var ids []string
 	for _, u := range got {
@@ -631,27 +613,27 @@ func TestScanEmbeddableUnitsSinceIncludesNullEndedAtSessions(t *testing.T) {
 // watermark, since "" is not a valid timestamp to persist.
 func TestScanEmbeddableUnitsSinceIncludesEmptyStringEndedAtSessions(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "legacy-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr("")
+	coretest.InsertSession(t, d, "legacy-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr("")
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "legacy-sess", Ordinal: 0, Role: "user",
 		Content: "legacy content", ContentLength: len("legacy content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
-	insertSession(t, d, "old-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsZero)
+	coretest.InsertSession(t, d, "old-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsZero)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "old-sess", Ordinal: 0, Role: "user",
 		Content: "old content", ContentLength: len("old content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
-	got, maxEnded := scanUnits(t, d, tsHour1, true)
+	got, maxEnded := scanUnits(t, d, coretest.TsHour1, true)
 
 	var ids []string
 	for _, u := range got {
@@ -671,7 +653,7 @@ func TestScanEmbeddableUnitsSinceIncludesEmptyStringEndedAtSessions(t *testing.T
 // emits a unit.
 func TestScanEmbeddableUnitsEmptyReturnsEmptyWatermark(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
 	got, maxEnded := scanUnits(t, d, "", true)
 	assert.Empty(t, got)
@@ -683,27 +665,27 @@ func TestScanEmbeddableUnitsEmptyReturnsEmptyWatermark(t *testing.T) {
 // sessions, regardless of insertion order.
 func TestScanEmbeddableUnitsOrdersBySessionThenOrdinal(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "sess-b", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "sess-b", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertSession(t, d, "sess-a", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "sess-a", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-b", Ordinal: 0, Role: "user",
-			Content: "b0", ContentLength: 2, Timestamp: tsZero,
+			Content: "b0", ContentLength: 2, Timestamp: coretest.TsZero,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-a", Ordinal: 1, Role: "assistant",
-			Content: "a1", ContentLength: 2, Timestamp: tsZeroS1,
+			Content: "a1", ContentLength: 2, Timestamp: coretest.TsZeroS1,
 			SourceUUID: "uuid-a1",
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-a", Ordinal: 0, Role: "user",
-			Content: "a0", ContentLength: 2, Timestamp: tsZero,
+			Content: "a0", ContentLength: 2, Timestamp: coretest.TsZero,
 			SourceUUID: "uuid-a0",
 		},
 	)
@@ -726,25 +708,25 @@ func TestScanEmbeddableUnitsOrdersBySessionThenOrdinal(t *testing.T) {
 // trashed session's content should not be indexed for semantic search.
 func TestScanEmbeddableUnitsExcludesTrashedSessions(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 
-	insertSession(t, d, "trashed-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "trashed-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "trashed-sess", Ordinal: 0, Role: "user",
 		Content: "trashed content", ContentLength: len("trashed content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed-sess"))
 
-	insertSession(t, d, "live-sess", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "live-sess", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "live-sess", Ordinal: 0, Role: "user",
 		Content: "live content", ContentLength: len("live content"),
-		Timestamp: tsZero,
+		Timestamp: coretest.TsZero,
 	})
 
 	got, _ := scanUnits(t, d, "", true)
@@ -758,25 +740,25 @@ func TestScanEmbeddableUnitsExcludesTrashedSessions(t *testing.T) {
 // the next session, even though both sessions end in an open assistant run.
 func TestScanEmbeddableUnitsSessionChangeClosesOpenRun(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "sess-a", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "sess-a", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertSession(t, d, "sess-b", "proj", func(s *Session) {
-		s.EndedAt = Ptr(tsHour1)
+	coretest.InsertSession(t, d, "sess-b", "proj", func(s *db.Session) {
+		s.EndedAt = coretest.Ptr(coretest.TsHour1)
 	})
-	insertMessages(t, d,
-		Message{
+	coretest.InsertMessages(t, d,
+		db.Message{
 			SessionID: "sess-a", Ordinal: 0, Role: "assistant",
-			Content: "a0", ContentLength: 2, Timestamp: tsZero,
+			Content: "a0", ContentLength: 2, Timestamp: coretest.TsZero,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-a", Ordinal: 1, Role: "assistant",
-			Content: "a1", ContentLength: 2, Timestamp: tsZeroS1,
+			Content: "a1", ContentLength: 2, Timestamp: coretest.TsZeroS1,
 		},
-		Message{
+		db.Message{
 			SessionID: "sess-b", Ordinal: 0, Role: "assistant",
-			Content: "b0", ContentLength: 2, Timestamp: tsZero,
+			Content: "b0", ContentLength: 2, Timestamp: coretest.TsZero,
 		},
 	)
 
@@ -792,24 +774,24 @@ func TestScanEmbeddableUnitsSessionChangeClosesOpenRun(t *testing.T) {
 
 func TestScanEmbeddableUnitsAgents(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	for _, agent := range []string{"claude", "codex"} {
-		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
-		insertMessages(t, d, Message{SessionID: agent, Role: "user", Content: agent + " text", SourceUUID: agent})
+		coretest.InsertSession(t, d, agent, "project", func(s *db.Session) { s.Agent = agent })
+		coretest.InsertMessages(t, d, db.Message{SessionID: agent, Role: "user", Content: agent + " text", SourceUUID: agent})
 	}
-	insertSession(t, d, "auto", "project", func(s *Session) { s.Agent = "claude"; s.IsAutomated = true })
-	insertMessages(t, d, Message{SessionID: "auto", Role: "user", Content: "automated text", SourceUUID: "auto"})
+	coretest.InsertSession(t, d, "auto", "project", func(s *db.Session) { s.Agent = "claude"; s.IsAutomated = true })
+	coretest.InsertMessages(t, d, db.Message{SessionID: "auto", Role: "user", Content: "automated text", SourceUUID: "auto"})
 	for _, since := range []string{"", "2020-01-01T00:00:00Z"} {
 		var got []string
-		_, err := d.ScanEmbeddableUnits(t.Context(), since, false, []string{"claude"}, UncappedRunRunes, func(u EmbeddableUnit) error { got = append(got, u.SessionID); return nil })
+		_, err := d.ScanEmbeddableUnits(t.Context(), since, false, []string{"claude"}, coretest.UncappedRunRunes, func(u db.EmbeddableUnit) error { got = append(got, u.SessionID); return nil })
 		require.NoError(t, err)
 		assert.Equal(t, []string{"claude"}, got)
 		got = nil
-		_, err = d.ScanEmbeddableUnits(t.Context(), since, true, []string{"claude"}, UncappedRunRunes, func(u EmbeddableUnit) error { got = append(got, u.SessionID); return nil })
+		_, err = d.ScanEmbeddableUnits(t.Context(), since, true, []string{"claude"}, coretest.UncappedRunRunes, func(u db.EmbeddableUnit) error { got = append(got, u.SessionID); return nil })
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []string{"auto", "claude"}, got)
 	}
-	err := d.ScanEmbeddableUnitsForSession(t.Context(), "codex", false, []string{"claude"}, UncappedRunRunes, func(EmbeddableUnit) error { assert.Fail(t, "excluded session returned"); return nil })
+	err := d.ScanEmbeddableUnitsForSession(t.Context(), "codex", false, []string{"claude"}, coretest.UncappedRunRunes, func(db.EmbeddableUnit) error { assert.Fail(t, "excluded session returned"); return nil })
 	require.NoError(t, err)
 	got, _ := scanUnits(t, d, "", false)
 	assert.Len(t, got, 2)
@@ -817,10 +799,27 @@ func TestScanEmbeddableUnitsAgents(t *testing.T) {
 
 func TestScanEmbeddableUnitsOmitsPromptImages(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "image-unit", "proj")
-	insertMessages(t, d, Message{SessionID: "image-unit", Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nDescribe this"})
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "image-unit", "proj")
+	coretest.InsertMessages(t, d, db.Message{SessionID: "image-unit", Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nDescribe this"})
 	got, _ := scanUnits(t, d, "", true)
 	require.Len(t, got, 1)
 	assert.Equal(t, "Describe this", got[0].Content)
+}
+
+// scanUnits runs ScanEmbeddableUnits and collects every emitted unit in
+// stream order, failing the test on error.
+func scanUnits(
+	t *testing.T, d *db.DB, since string, includeAutomated bool,
+) ([]db.EmbeddableUnit, string) {
+	t.Helper()
+	var got []db.EmbeddableUnit
+	maxEnded, err := d.ScanEmbeddableUnits(
+		t.Context(), since, includeAutomated, nil, coretest.UncappedRunRunes,
+		func(u db.EmbeddableUnit) error {
+			got = append(got, u)
+			return nil
+		})
+	require.NoError(t, err)
+	return got, maxEnded
 }

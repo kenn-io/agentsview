@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -112,7 +112,7 @@ var chUsagePricingMessageEligibility = `
 // see chUsageRawSQLFromWheres.
 func usagePricingRawSQL(scope usagePriceScope) (string, []any) {
 	cursorSQL, cursorArgs, _ := chCursorUsageRowsSQLForBounds(
-		db.UsageFilter{}, chUsageBounds{})
+		usagedb.UsageFilter{}, chUsageBounds{})
 	if scope.cursorOnly {
 		return cursorSQL, cursorArgs
 	}
@@ -138,7 +138,7 @@ func usagePricingRawSQL(scope usagePriceScope) (string, []any) {
 // key ignores deduplication, so the pass needs no deduplicated rows.
 func usagePricingCTE(scope usagePriceScope) (string, []any) {
 	rawSQL, args := usagePricingRawSQL(scope)
-	return chUsageCTEFromRawSource(db.UsageFilter{Timezone: "UTC"}, rawSQL, args,
+	return chUsageCTEFromRawSource(usagedb.UsageFilter{Timezone: "UTC"}, rawSQL, args,
 		chUsageCTENormalized, chUsageStoredNormSource(), "")
 }
 

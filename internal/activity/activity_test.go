@@ -684,3 +684,11 @@ func TestAggregate_IndependentSessionKindPeaks(t *testing.T) {
 		}
 	}
 }
+
+func TestWithExplicitTitleLeavesUnnamedSessionsUntitled(t *testing.T) {
+	t.Parallel()
+	session := SessionMeta{SessionID: "codex:portable", Project: "webshop"}
+	assert.Empty(t, session.WithExplicitTitle("").Title)
+	session.IsSubagent = true
+	assert.Equal(t, "webshop", session.WithExplicitTitle("").Title)
+}

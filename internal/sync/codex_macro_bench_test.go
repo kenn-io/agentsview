@@ -16,8 +16,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -40,13 +45,13 @@ func BenchmarkMacroCodexQuietAppend1GB(b *testing.B) {
 	benchCodexQuietAppendSignals(b, 790000)
 }
 
-func openMacroBenchDB(b *testing.B, parentDir string) (*db.DB, string, func()) {
+func openMacroBenchDB(b *testing.B, parentDir string) (*archivedb.DB, string, func()) {
 	b.Helper()
 	iterDir := filepath.Join(parentDir, "iter")
 	require.NoError(b, os.RemoveAll(iterDir))
 	require.NoError(b, os.MkdirAll(iterDir, 0o700))
 	dbPath := filepath.Join(iterDir, "macro.db")
-	database, err := db.Open(b.Context(), dbPath)
+	database, err := archivedb.Wrap(db.Open(b.Context(), dbPath))
 	if err != nil {
 		_ = os.RemoveAll(iterDir)
 		require.NoError(b, err)
@@ -453,7 +458,7 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 				Roots:   []string{root},
 				Machine: "macro-host",
 			}
-			provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+			provider, ok := providers.New(parser.AgentCodex, cfg)
 			require.True(b, ok)
 			source, found, err := provider.FindSource(
 				b.Context(), parser.FindSourceRequest{
@@ -469,12 +474,12 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 				func() {
 					peak := pollPeakLiveHeap()
 					start := time.Now()
-					staged, err := newCodexStagingSink(b.Context(), "", nil)
+					staged, err := sessionwrite.NewCodexStagingSink(b.Context(), "", nil)
 					require.NoError(b, err)
 					closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 					defer closeStaged()
-					sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-						b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+					sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
+						b.Context(), syncfixture.NewCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 					)
 					require.NoError(b, err)
 					require.NotNil(b, sess)
@@ -490,24 +495,24 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 						UserMessageCount: sess.UserMessageCount,
 					}
 					require.NoError(b, database.UpsertSession(b.Context(), row))
-					dbMsgs := toDBMessages(pendingWrite{
-						sess: *sess, msgs: msgs,
+					dbMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+						Sess: *sess, Msgs: msgs,
 					}, nil)
-					positions := stagedToolCallPositions(dbMsgs)
+					positions := sessionwrite.StagedToolCallPositions(dbMsgs)
 					require.NoError(b, database.ReplaceSessionContentStaged(
 						b.Context(), row.ID, dbMsgs, staged,
 						map[string]bool{},
 						func(verdicts map[string]db.StagedToolVerdict) (
 							db.SessionSignalUpdate, []db.SecretFinding, error,
 						) {
-							update, findings := computeSignalsAndSecretsWithContentFailures(
+							update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 								row, dbMsgs, verdicts,
 							)
 							combined := append(
 								append([]db.SecretFinding(nil), findings...),
 								staged.Findings(row.ID, positions)...,
 							)
-							update.SecretLeakCount = definiteFindingCount(combined)
+							update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
 							return update, combined, nil
 						},
 					))
@@ -614,7 +619,7 @@ func BenchmarkMacroCodexEngineStagedFullParse(b *testing.B) {
 // and publish through the staged path with bounded peak memory. Run with
 // -benchtime=1x.
 func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
-	// Keep the full JSON record under maxLineSize (64MB) after the
+	// Keep the full JSON record under MaxLineSize (64MB) after the
 	// wrapper bytes.
 	const outBytes = 64<<20 - 128<<10
 	root, _, uuid, _ := writeCodexStreamingBenchmarkTranscript(
@@ -624,7 +629,7 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 		Roots:   []string{root},
 		Machine: "macro-host",
 	}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(b, ok)
 	source, found, err := provider.FindSource(
 		b.Context(), parser.FindSourceRequest{
@@ -639,12 +644,12 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 	for b.Loop() {
 		func() {
 			peak := pollPeakLiveHeap()
-			staged, err := newCodexStagingSink(b.Context(), "", nil)
+			staged, err := sessionwrite.NewCodexStagingSink(b.Context(), "", nil)
 			require.NoError(b, err)
 			closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 			defer closeStaged()
-			sess, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-				b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+			sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
+				b.Context(), syncfixture.NewCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 			)
 			require.NoError(b, err)
 			require.NotNil(b, sess)
@@ -660,24 +665,24 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 				UserMessageCount: sess.UserMessageCount,
 			}
 			require.NoError(b, database.UpsertSession(b.Context(), row))
-			dbMsgs := toDBMessages(pendingWrite{
-				sess: *sess, msgs: msgs,
+			dbMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+				Sess: *sess, Msgs: msgs,
 			}, nil)
-			positions := stagedToolCallPositions(dbMsgs)
+			positions := sessionwrite.StagedToolCallPositions(dbMsgs)
 			require.NoError(b, database.ReplaceSessionContentStaged(
 				b.Context(), row.ID, dbMsgs, staged,
 				map[string]bool{},
 				func(verdicts map[string]db.StagedToolVerdict) (
 					db.SessionSignalUpdate, []db.SecretFinding, error,
 				) {
-					update, findings := computeSignalsAndSecretsWithContentFailures(
+					update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 						row, dbMsgs, verdicts,
 					)
 					combined := append(
 						append([]db.SecretFinding(nil), findings...),
 						staged.Findings(row.ID, positions)...,
 					)
-					update.SecretLeakCount = definiteFindingCount(combined)
+					update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
 					return update, combined, nil
 				},
 			))

@@ -5,13 +5,16 @@ package postgres
 import (
 	"database/sql"
 	"encoding/base64"
+	"testing"
+	"time"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/rawderive"
-	"testing"
-	"time"
 )
 
 func TestDiscardedPromptClearsGroupLabelOnUpsert(t *testing.T) {
@@ -56,7 +59,7 @@ func TestDiscardedPromptClearsGroupLabelOnUpsert(t *testing.T) {
 	read(sql.NullString{})
 	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO usage_events(session_id, source, model, input_tokens, output_tokens, occurred_at) VALUES ($1, 'session', 'gpt-5.4', 10, 2, '2026-01-01T00:00:00Z')`, sess.ID)
 	require.NoError(t, err)
-	rows, err := store.physical.GetTopSessionsByCost(t.Context(), db.UsageFilter{TopSessionsByGroup: true}, 10)
+	rows, err := store.physical.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{TopSessionsByGroup: true}, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Empty(t, rows[0].GroupLabel)
@@ -171,7 +174,9 @@ func TestHostedPublicConflictCurationAndCursor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, next.Sessions, 1)
 	assert.NotEqual(t, page.Sessions[0].ID, next.Sessions[0].ID)
-	_, err = h.ListSessions(t.Context(), db.SessionFilter{Cursor: h.physical.EncodeCursor(db.SessionCursor{ID: "raw-row-forged"})})
+	forged, err := h.physical.EncodeCursor(db.SessionCursor{ID: "raw-row-forged"})
+	require.NoError(t, err)
+	_, err = h.ListSessions(t.Context(), db.SessionFilter{Cursor: forged})
 	assert.ErrorIs(t, err, ErrHostedCursor)
 	search, err := h.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "transcript", ExcludeSessionIDs: []string{"codex:portable"}, IncludeOneShot: true})
 	require.NoError(t, err)
@@ -277,7 +282,6 @@ func TestHostedSharedChildTraversesBothParentVariants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, sidebar.Total)
 	require.Len(t, sidebar.Sessions, 2)
-
 }
 
 func TestHostedTreeMarkerTracksChildContent(t *testing.T) {
@@ -425,6 +429,28 @@ func TestHostedReadKeepsOneIdentitySnapshot(t *testing.T) {
 	assert.Greater(t, content.Corpus, after.Corpus)
 }
 
+func TestHostedActivityUntitledSession(t *testing.T) {
+	t.Parallel()
+	f := newHostedFixture(t, "tenant-activity")
+	ctx := t.Context()
+	_, err := f.runtime.ExecContext(ctx, `INSERT INTO raw_session_groups(group_id,provider,logical_key,base_alias)
+		VALUES('fixture-group','codex','portable','codex:portable')`)
+	require.NoError(t, err)
+	_, err = f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,raw_group_id,provenance_kind,message_count,started_at)
+		VALUES('raw-internal','orbit','device','codex','fixture-group','raw',2,'2026-01-01T12:00:00Z')`)
+	require.NoError(t, err)
+	h, err := newHostedAdapter(ctx, f.runtime, f.tenant)
+	require.NoError(t, err)
+	query, err := activity.ResolveQuery(activity.QueryInput{Date: "2026-01-01", Preset: "day", Timezone: "UTC"},
+		time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	artifacts, err := h.BuildActivityReportArtifacts(ctx, db.AnalyticsFilter{}, query, nil)
+	require.NoError(t, err)
+	require.Len(t, artifacts.Sessions, 1)
+	assert.Equal(t, "codex:portable", artifacts.Sessions[0].SessionID)
+	assert.Empty(t, artifacts.Sessions[0].Title)
+}
+
 func TestHostedUsageAndActivityReferences(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
@@ -566,8 +592,8 @@ func TestHostedTrendsKeptPublication(t *testing.T) {
 	counter := &analyticsReadCounter{storeExecutor: h.physical.pg}
 	h.physical.pg = counter
 	filter := db.AnalyticsFilter{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC"}
-	terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
-	read := func(f db.AnalyticsFilter) db.TrendsTermsResponse {
+	terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+	read := func(f db.AnalyticsFilter) analyticsdb.TrendsTermsResponse {
 		result, err := h.GetTrendsTerms(ctx, f, terms, "day")
 		require.NoError(t, err)
 		return result

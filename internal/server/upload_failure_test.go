@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
@@ -22,7 +23,7 @@ import (
 )
 
 type uploadCommitFailStore struct {
-	db.Store
+	archivedb.Store
 	err error
 }
 
@@ -330,11 +331,14 @@ func TestUploadSessionPrivacyPolicy(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, messages)
 			if tc.content == config.ArchiveContentTranscripts {
-				require.Len(t, messages, 3)
+				require.Len(t, messages, 2)
 				assert.Equal(t, "hello", messages[0].Content)
 				assert.Contains(t, messages[1].Content, "I'll read it")
-				assert.Empty(t, messages[1].ToolCalls)
-				assert.Empty(t, messages[2].Content)
+				require.Len(t, messages[1].ToolCalls, 1)
+				call := messages[1].ToolCalls[0]
+				assert.Equal(t, "Read", call.ToolName)
+				assert.Empty(t, call.InputJSON)
+				assert.Empty(t, call.ResultContent)
 			} else {
 				for _, message := range messages {
 					assert.Empty(t, message.Content)

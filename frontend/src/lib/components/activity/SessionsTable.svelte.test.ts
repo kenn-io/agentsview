@@ -293,6 +293,31 @@ describe("SessionsTable", () => {
     await unmount(c);
   });
 
+  it("drops the agent prefix from an untitled session's ID", async () => {
+    const id = "codex:019b1df2-99e1-7a65-abc1-281612345678";
+    const report = makeReport([makeRow({ session_id: id, title: "", agent: "codex" })]);
+    const c = mount(SessionsTable, { target: document.body, props: { report } });
+    await tick();
+
+    const link = document.querySelector<HTMLAnchorElement>(".session-link")!;
+    expect(link.textContent?.trim()).toBe("019b1df2-99e1-7a65-abc1-281612345678");
+    expect(link.title).toBe(id);
+    expect(link.getAttribute("href")).toBe(router.buildSessionHref(id));
+
+    await unmount(c);
+  });
+
+  it("shows a title as written, even one equal to the session ID", async () => {
+    const id = "codex:019b1df2-99e1-7a65-abc1-281612345678";
+    const report = makeReport([makeRow({ session_id: id, title: id, agent: "codex" })]);
+    const c = mount(SessionsTable, { target: document.body, props: { report } });
+    await tick();
+
+    expect(document.querySelector(".session-link")!.textContent?.trim()).toBe(id);
+
+    await unmount(c);
+  });
+
   it("labels subagents before automation and leaves interactive sessions unbadged", async () => {
     const report = makeReport([
       makeRow({ session_id: "human", title: "Human", is_automated: false }),

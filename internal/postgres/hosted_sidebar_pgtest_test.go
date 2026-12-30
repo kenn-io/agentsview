@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // Unstarred unlimited reads retain the independent parent predicate. Paging
@@ -18,7 +19,7 @@ func checkHostedSidebarPages(t *testing.T, h *HostedStore, filter db.SessionFilt
 	full, err := h.GetSidebarSessionIndex(t.Context(), filter)
 	require.NoError(t, err)
 	require.Equal(t, roots, full.Total)
-	want := make(map[string]db.SidebarSessionIndexRow)
+	want := make(map[string]listingdb.SidebarSessionIndexRow)
 	for _, row := range full.Sessions {
 		want[row.ID] = row
 	}
@@ -29,7 +30,7 @@ func checkHostedSidebarPages(t *testing.T, h *HostedStore, filter db.SessionFilt
 		}
 	}
 	filter.Limit = 1
-	seen := make(map[string]db.SidebarSessionIndexRow)
+	seen := make(map[string]listingdb.SidebarSessionIndexRow)
 	cursors := make(map[string]bool)
 	for page := 0; ; page++ {
 		require.LessOrEqual(t, page, roots, "sidebar cursor did not terminate")

@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -39,14 +41,14 @@ func TestUsageInputAPIErrorMapsToBadRequest(t *testing.T) {
 }
 
 type usageSummaryCountsSpy struct {
-	db.Store
+	archivedb.Store
 	mu                   sync.Mutex
 	dailyCalls           int
 	countsCalls          int
 	matchingSessionCalls int
 	matchingSessionCount int
-	filters              []db.UsageFilter
-	result               db.DailyUsageResult
+	filters              []usagedb.UsageFilter
+	result               usagedb.DailyUsageResult
 }
 
 type usageComparisonProjectKeySpy struct {
@@ -58,7 +60,7 @@ type usageComparisonProjectKeySpy struct {
 func TestUsageSummaryStreamUsesResolvedMachine(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, 30*time.Second)
-	require.NoError(t, s.db.(*db.DB).SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Workstation"))
+	require.NoError(t, s.db.(*archivedb.DB).SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Workstation"))
 	spy := &usageSummaryCountsSpy{Store: s.db}
 	s.db = spy
 	s.sessions = service.NewReadOnlyBackend(spy)
@@ -71,14 +73,14 @@ func TestUsageSummaryStreamUsesResolvedMachine(t *testing.T) {
 	assert.NotNil(t, spy.filters[0].Progress)
 }
 
-type usageMachineCatalogFailureStore struct{ db.Store }
+type usageMachineCatalogFailureStore struct{ archivedb.Store }
 
 func (s usageMachineCatalogFailureStore) GetMachineLabels(context.Context) (map[string]string, error) {
 	return nil, errors.New("machine catalog database detail")
 }
 
 type usageProjectCatalogFailureStore struct {
-	db.Store
+	archivedb.Store
 	err error
 }
 
@@ -165,22 +167,22 @@ func assertUsageQueryCalls(
 }
 
 func (s *usageSummaryCountsSpy) GetDailyUsage(
-	_ context.Context, f db.UsageFilter,
-) (db.DailyUsageResult, error) {
+	_ context.Context, f usagedb.UsageFilter,
+) (usagedb.DailyUsageResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dailyCalls++
 	s.filters = append(s.filters, f)
-	if len(s.result.Daily) == 0 && s.result.Totals == (db.UsageTotals{}) &&
+	if len(s.result.Daily) == 0 && usagedb.NoTokenData(s.result.Totals) &&
 		s.result.SessionCounts.Total == 0 && s.result.SessionCounts.ByProject == nil &&
 		s.result.SessionCounts.ByAgent == nil {
-		return db.DailyUsageResult{
-			Daily: []db.DailyUsageEntry{{
+		return usagedb.DailyUsageResult{
+			Daily: []usagedb.DailyUsageEntry{{
 				Date:      "2024-06-01",
 				TotalCost: money.MustParseDollars("1"),
 			}},
-			Totals: db.UsageTotals{TotalCost: money.MustParseDollars("1")},
-			SessionCounts: db.UsageSessionCounts{
+			Totals: usagedb.UsageTotals{TotalCost: money.MustParseDollars("1")},
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:     1,
 				ByProject: map[string]int{"proj": 1},
 				ByAgent:   map[string]int{"claude": 1},
@@ -191,23 +193,23 @@ func (s *usageSummaryCountsSpy) GetDailyUsage(
 }
 
 func (s *usageSummaryCountsSpy) GetUsageSessionCounts(
-	_ context.Context, _ db.UsageFilter,
-) (db.UsageSessionCounts, error) {
+	_ context.Context, _ usagedb.UsageFilter,
+) (usagedb.UsageSessionCounts, error) {
 	s.countsCalls++
-	return db.UsageSessionCounts{}, nil
+	return usagedb.UsageSessionCounts{}, nil
 }
 
 func (s *usageSummaryCountsSpy) GetUsageMatchingSessionCount(
-	_ context.Context, _ db.UsageFilter,
+	_ context.Context, _ usagedb.UsageFilter,
 ) (int, error) {
 	s.matchingSessionCalls++
 	return s.matchingSessionCount, nil
 }
 
 func (s *usageSummaryCountsSpy) GetPlanUsageSessionCounts(
-	_ context.Context, _ db.UsageFilter,
-) (db.PlanUsageSessionCounts, error) {
-	return db.PlanUsageSessionCounts{}, nil
+	_ context.Context, _ usagedb.UsageFilter,
+) (usagedb.PlanUsageSessionCounts, error) {
+	return usagedb.PlanUsageSessionCounts{}, nil
 }
 
 func TestUsageSummaryScansCurrentPeriodOnly(t *testing.T) {
@@ -420,10 +422,10 @@ func TestUsageSummarySetsUnsupportedUsageForCopilotNoTokenData(t *testing.T) {
 	t.Parallel()
 	spy := &usageSummaryCountsSpy{
 		matchingSessionCount: 2,
-		result: db.DailyUsageResult{
-			Daily:  []db.DailyUsageEntry{{Date: "2024-06-01"}},
-			Totals: db.UsageTotals{},
-			SessionCounts: db.UsageSessionCounts{
+		result: usagedb.DailyUsageResult{
+			Daily:  []usagedb.DailyUsageEntry{{Date: "2024-06-01"}},
+			Totals: usagedb.UsageTotals{},
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:     0,
 				ByProject: map[string]int{},
 				ByAgent:   map[string]int{},
@@ -457,10 +459,10 @@ func TestUsageSummarySetsUnsupportedUsageFromAgentCapability(t *testing.T) {
 
 	spy := &usageSummaryCountsSpy{
 		matchingSessionCount: 1,
-		result: db.DailyUsageResult{
-			Daily:  []db.DailyUsageEntry{{Date: "2024-06-01"}},
-			Totals: db.UsageTotals{},
-			SessionCounts: db.UsageSessionCounts{
+		result: usagedb.DailyUsageResult{
+			Daily:  []usagedb.DailyUsageEntry{{Date: "2024-06-01"}},
+			Totals: usagedb.UsageTotals{},
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:     0,
 				ByProject: map[string]int{},
 				ByAgent:   map[string]int{},
@@ -498,10 +500,10 @@ func TestUsageSummaryKeepsGenericKindForNonCopilotAICreditAgent(t *testing.T) {
 
 	spy := &usageSummaryCountsSpy{
 		matchingSessionCount: 1,
-		result: db.DailyUsageResult{
-			Daily:  []db.DailyUsageEntry{{Date: "2024-06-01"}},
-			Totals: db.UsageTotals{},
-			SessionCounts: db.UsageSessionCounts{
+		result: usagedb.DailyUsageResult{
+			Daily:  []usagedb.DailyUsageEntry{{Date: "2024-06-01"}},
+			Totals: usagedb.UsageTotals{},
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:     0,
 				ByProject: map[string]int{},
 				ByAgent:   map[string]int{},
@@ -528,10 +530,10 @@ func TestUsageSummarySkipsUnsupportedUsageForMixedAgentFilters(t *testing.T) {
 	t.Parallel()
 	spy := &usageSummaryCountsSpy{
 		matchingSessionCount: 2,
-		result: db.DailyUsageResult{
-			Daily:  []db.DailyUsageEntry{{Date: "2024-06-01"}},
-			Totals: db.UsageTotals{},
-			SessionCounts: db.UsageSessionCounts{
+		result: usagedb.DailyUsageResult{
+			Daily:  []usagedb.DailyUsageEntry{{Date: "2024-06-01"}},
+			Totals: usagedb.UsageTotals{},
+			SessionCounts: usagedb.UsageSessionCounts{
 				Total:     0,
 				ByProject: map[string]int{},
 				ByAgent:   map[string]int{},
@@ -649,9 +651,9 @@ func TestUsageSummaryPartialOptIn(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spy := &usageSummaryCountsSpy{
-				result: db.DailyUsageResult{
+				result: usagedb.DailyUsageResult{
 					CatchingUp: tc.resultCatchingUp,
-					Daily:      []db.DailyUsageEntry{{Date: "2024-06-01"}},
+					Daily:      []usagedb.DailyUsageEntry{{Date: "2024-06-01"}},
 				},
 			}
 			s := newRoutedTestServerWithStore(t, spy)

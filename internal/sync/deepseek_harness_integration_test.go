@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -128,7 +129,7 @@ func TestDeepSeekHarnessSyncReplacesPartialResponseAndDeduplicatesSeedUsage(t *t
 	assert.Empty(t, messages[1].TokenUsage,
 		"the usage event must be the only persisted analytics row")
 	assert.Equal(t, 5, messages[1].OutputTokens)
-	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2023-11-14", To: "2023-11-14",
 		Agent: "deepseek-harness", Timezone: "UTC",
 	})
@@ -292,6 +293,7 @@ func TestDeepSeekHarnessSyncKeepsNativeMessageIDsAcrossAppends(t *testing.T) {
 		harnessSyncEvent(15, "turn/end", map[string]any{
 			"turn": 2, "reason": map[string]any{"kind": "completed"},
 		}, nil),
+		harnessSyncEvent(16, "environment/change", map[string]any{"id": "local"}, nil),
 	})
 	engine.SyncPaths([]string{path})
 	engine.SyncPaths([]string{path})

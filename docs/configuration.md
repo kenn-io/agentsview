@@ -347,7 +347,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `disable_commit_trailer_scan` | Skip periodic `git log` commit-trailer scans across local repositories (default `false`). Previously recorded commit links remain available in `agentsview why`, `agentsview session commits`, and the commit-link API. Takes effect after a daemon restart. See [Git trailer links](/docs/session-api/#git-trailer-links). |
 | `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
-| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
+| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and sessions that a full resync reads again from source files; under `"drop"`, content taken from the archive keeps its images; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
 | `archive_content`                   | How much of each session the archive stores: `"full"` (default), `"transcripts"`, or `"usage"`; changes require a daemon restart — see [Archive content](#archive-content)                                                                                                                                                                                                                                                                                                       |
 | `host`                              | Interface the server binds to (default `127.0.0.1`); non-loopback values require `require_auth = true`                                                                                                                                                                                                                                                                                                                                                                           |
 | `require_auth`                      | Require bearer-token authentication for API access                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -497,7 +497,7 @@ with the invalid mode error instead.
 | `AGENTSVIEW_HOST`                    | Listener address. A non-loopback value needs `AGENTSVIEW_REQUIRE_AUTH=true` or `require_auth = true`                                                                                                |
 | `AGENTSVIEW_REQUIRE_AUTH`            | Require bearer authentication for API access                                                                                                                                                        |
 | `AGENTSVIEW_ACCEPT_SESSION_PUSH`     | Accept single-session ingest on writable SQLite (default `false`); requires bearer authentication. Applies only in deployment mode.                                                                 |
-| `AGENTSVIEW_NO_BROWSER`              | Do not open a browser on start                                                                                                                                                                      |
+| `AGENTSVIEW_NO_BROWSER`              | No effect; the server never opens a browser. Must be a boolean if set                                                                                                                               |
 | `AGENTSVIEW_AUTH_TOKEN_FILE`         | File holding the bearer token; overrides `auth_token` in `config.toml`. `~/` expands to the home directory. Cannot be combined with `AGENTSVIEW_AUTH_TOKEN`                                         |
 | `AGENTSVIEW_PG_ALLOW_INSECURE`       | Sets `allow_insecure` for the default PostgreSQL target, for a database on a private network without TLS                                                                                            |
 | `AGENTSVIEW_EMBEDDINGS_ENDPOINT`     | OpenAI-compatible embeddings endpoint for recipe adoption in `pg push --embed` and `pg serve`; local `serve` ignores it. See [semantic search on PostgreSQL](/docs/semantic-search/)                |
@@ -633,15 +633,14 @@ url = "https://hub.example.com"
 token_file = "~/.agentsview/hub-token"
 ```
 
-The token file must meet the ownership and permissions checks used for secret
-files. A relative TOML path is relative to the configuration directory. Nonempty
-`AGENTSVIEW_REMOTE_URL` and `AGENTSVIEW_REMOTE_TOKEN_FILE` override those fields
-independently; a value of only spaces counts as unset. A relative environment
-path is relative to the working directory. If no token file is selected,
-`AGENTSVIEW_SERVER_TOKEN` supplies the token. HTTPS is required except for
-loopback or when `allow_insecure_http = true`. URLs cannot include credentials,
-a query, or a fragment. An unknown key under `[remote]`, such as a misspelled
-`token_file`, is an error rather than an unauthenticated read.
+Choose one of `token_file`, `token_env`, `token` or `credential_provider`.
+A relative token file path starts at the configuration directory.
+`AGENTSVIEW_REMOTE_URL` replaces the URL, and an empty value disables the
+saved remote. For a saved URL, `--server-token-file` takes precedence over
+`AGENTSVIEW_SERVER_TOKEN`, then `AGENTSVIEW_REMOTE_TOKEN_FILE`, then the
+configured credential. Unknown settings under `[remote]` are errors.
+See [Configure a remote client](/docs/remote-access/#configure-a-remote-client)
+for HTTPS, `certificate`, `allow_insecure` and the helper protocol.
 
 Explicit `--server` and `--pg` selections and memory target environment values
 win over the default. For `memory session-start --mode hosted-reader`, target
@@ -649,8 +648,8 @@ flags come first, then `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` with
 `AGENTSVIEW_MEMORY_TARGET`, then the default remote. Pass `--local` to session,
 recall, insight, MCP, or report commands to use the workstation archive;
 `--local` with `--server` or `--pg` is a usage error, and it opens no remote
-credential. While a default remote is configured, `--server-token-file` without
-`--server` is a usage error rather than a local read. `recall query` and
+credential. An explicit `--server` ignores the entire saved target, including
+its certificate and credentials. `recall query` and
 `recall brief` ask the default remote not to record the query.
 
 `session usage` and `session diagnose` read the default remote's recorded usage
@@ -687,6 +686,9 @@ transport = "ssh"
 destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
+
+Both transports skip some agents. See
+[Unsupported agents](/docs/remote-access/#unsupported-agents).
 
 An archive-owning PostgreSQL push watcher collects positive-interval hosts at
 startup and on their intervals. Each scheduled remote pull (in both the daemon
@@ -840,6 +842,7 @@ keeps the default directories.
 | Agent                 | Default Directory                                                                                                                                                | File Format                                                                                                                                                   |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | No default; opt in with `AIDER_DIR` or `agents.aider.dirs`                                                                                                       | `.aider.chat.history.md` Markdown history files                                                                                                               |
+| Alma                  | (platform-specific, see below)                                                                                                                                   | Shared SQLite `chat_threads.db`, one session per thread                                                                                                       |
 | Amp (deprecated)      | `~/.local/share/amp/threads/`                                                                                                                                    | Historical local JSON thread files                                                                                                                            |
 | Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, and Orca's Antigravity homes (see below)                                                                  | SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
 | Antigravity CLI       | `~/.gemini/antigravity-cli/`, `~/.t3/userdata/providers/antigravity/` (or `$T3CODE_HOME/userdata/providers/antigravity/`)                                        | SQLite `conversations/<uuid>.db`, `<uuid>.trajectory.json` sidecars, or encrypted `.pb` files plus `brain/` and `history.jsonl`                               |
@@ -883,6 +886,7 @@ keeps the default directories.
 | Mistral Vibe          | `~/.vibe/logs/session/`                                                                                                                                          | Legacy `messages.jsonl` plus `meta.json`, or a `unified/<session-id>/` store                                                                                  |
 | Muse Code             | `~/.local/share/muse/sessions/`                                                                                                                                  | `YYYY/MM/DD/<session>/session.jsonl` event logs, subagents under `subagent/`                                                                                  |
 | Muse Personal         | `~/agents/` on your Muse's hosted machine                                                                                                                        | `agent-<uuid>/sessions/<session-uuid>.jsonl` with optional sibling `sessions.json`; override with `MUSE_PERSONAL_AGENTS_DIR`                                  |
+| Octop                 | `~/.octop/` (or `OCTOP_HOME`)                                                                                                                                    | SQLite `octop.db`, one session per thread                                                                                                                     |
 | OMO                   | `~/.omo/agent/sessions/`                                                                                                                                         | Pi-family JSONL per session                                                                                                                                   |
 | OhMyPi                | `~/.omp/agent/sessions/`                                                                                                                                         | JSONL per session                                                                                                                                             |
 | OpenClaw              | `~/.openclaw/agents/` and `~/.kimi_openclaw/agents/`                                                                                                             | JSONL per session or SQLite per agent (`agent/openclaw-agent.sqlite`)                                                                                        |
@@ -892,6 +896,7 @@ keeps the default directories.
 | OpenHands CLI         | `~/.openhands/conversations/`                                                                                                                                    | Per-conversation `base_state.json` + `events/*.json`                                                                                                          |
 | Omnigent              | `~/.omnigent/`                                                                                                                                                   | SQLite `chat.db`, one session per conversation                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                          | JSONL per session                                                                                                                                             |
+| Pi Roam               | `~/Library/Application Support/Pi/pis/` (macOS), `~/.local/share/pi/pis/` (Linux), `~/AppData/Local/Pi/pis/` (Windows)                                           | One SQLite database per session (`<pi>/workers/<session>/store.sqlite`)                                                                                       |
 | fx                    | `~/.fx/sessions/`                                                                                                                                                | `v2/<id>/log.jsonl`, or schema 4 folders with `events.jsonl`, `session.json`, and optional `usage-v2.json`                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                               | JSONL transcripts under `<project>/`, with metadata `index.jsonl` excluded                                                                                    |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                       | Flat Pi-family JSONL sessions                                                                                                                                 |
@@ -904,9 +909,10 @@ keeps the default directories.
 | QClaw                 | `~/.qclaw/agents/`                                                                                                                                               | JSONL per session                                                                                                                                             |
 | Qoder                 | Legacy export roots, Qoder CLI CN, plus platform-specific `SharedClientCache` (see below)                                                                        | JSONL project transcripts plus sidecar metadata                                                                                                               |
 | Qwen Code             | `~/.qwen/projects/`                                                                                                                                              | JSONL per session                                                                                                                                             |
-| QwenPaw               | `~/.copaw/workspaces/`                                                                                                                                           | JSON session files                                                                                                                                            |
+| QwenPaw               | `~/.copaw/workspaces/` if `~/.copaw/` exists, otherwise `~/.qwenpaw/workspaces/`                                                                                 | JSON session files                                                                                                                                            |
 | Reasonix              | `~/.reasonix/` and `~/AppData/Roaming/reasonix/`                                                                                                                 | JSONL sessions plus `.jsonl.meta` sidecars                                                                                                                    |
 | RooCode               | (platform-specific, see below)                                                                                                                                   | `history_item.json` + `ui_messages.json` per task                                                                                                             |
+| Rovo CLI              | `~/.rovo/sessions/` and `~/.rovodev/sessions/`                                                                                                                   | `<session-id>/session_context.json` per session; override with `ROVO_SESSIONS_DIR`                                                                            |
 | Shelley               | `~/.config/shelley/`                                                                                                                                             | SQLite database (`shelley.db`)                                                                                                                                |
 | Visual Studio Copilot | (platform-specific, see below)                                                                                                                                   | Trace JSONL files                                                                                                                                             |
 | VS Code Copilot       | (platform-specific, see below)                                                                                                                                   | JSON / JSONL per session                                                                                                                                      |
@@ -1004,6 +1010,20 @@ v0.7.0. That release migrates the older per-project layout when Prime Agent
 opens its session store, so open the current Prime Agent once before you sync a
 legacy archive with AgentsView.
 
+**Pi Roam.** Each Pi Roam session appears under its opening message, with its
+subagents as child sessions. All sessions are in the `pi_roam` project: Pi Roam
+keeps their names, folders, and archive state in `server/store.sqlite`, which
+also holds credentials, so AgentsView never opens it. For the same reason, Pi
+Roam is excluded from remote source-file sync. Costs cover the agents' replies,
+not the requests Pi Roam makes to compact a conversation or that tools make
+themselves. If you set `XDG_DATA_HOME`, set `PI_ROAM_DIR` or
+`agents.pi-roam.dirs` to its `pi/pis` folder. For a Pi started with `--dir`, add
+the folder that contains that directory.
+
+On macOS, new messages in a session that Pi Roam keeps open appear with the next
+[scheduled reconciliation](#sync-behavior), about every 15 minutes. To see them
+sooner, run `agentsview session sync <id>`.
+
 **fx.** fx sessions appear from `~/.fx/sessions/v2/<id>/log.jsonl` or schema 4
 folders under `~/.fx/sessions/`. Subagent runs appear as children of their parent
 session. A converted session keeps its identity, with v2 taking precedence.
@@ -1040,6 +1060,19 @@ Subagent runs under `subagent/<child-id>/` appear as child sessions of the
 session that holds them. AgentsView ignores Muse's generated session names such
 as `quiet-lyra` as titles, while keeping any name you set. To use another
 sessions root, set `MUSE_SESSIONS_DIR` or `agents.muse.dirs`.
+
+**Rovo CLI.** Rovo CLI keeps each session in
+`~/.rovo/sessions/<session-id>/session_context.json`, and the Rovo Dev CLI
+before it used `~/.rovodev/sessions/`. AgentsView reads both. Rovo CLI copies
+Rovo Dev sessions into its own folder under the same id, so when both folders
+hold a session AgentsView shows the copy in `~/.rovo/sessions/`. AgentsView
+shows prompts, replies, tool calls and results, compaction summaries, and
+per-reply token usage. Harness text that Rovo sends as user input, such as
+system reminders, is kept but hidden like other system messages. Subagent
+histories under `subagents/` are not imported yet. To read one other folder,
+set `ROVO_SESSIONS_DIR`. To read several, list them in `agents.rovo.dirs`; the
+first folder that holds a session wins. If you delete that copy, a shorter copy
+in another folder does not replace the saved messages.
 
 **Qoder default directories.** Qoder discovery includes the legacy
 `~/.qoder/projects/` and `~/.qoderwork/projects/` export roots, the Qoder CLI CN
@@ -1093,6 +1126,28 @@ override the default with one or more directories, set `CRUSH_DIR` or
 `projects.json`, a `<project>/.crush` directory, or a `crush.db` file. A project
 added after AgentsView starts is picked up on the next scheduled reconciliation
 pass.
+
+**Alma.** AgentsView reads threads from `chat_threads.db` in Alma's data folder:
+
+- **macOS.** `~/Library/Application Support/alma/`
+- **Linux.** `~/.config/alma/`, or `alma/` inside `XDG_CONFIG_HOME`
+- **Windows.** `%APPDATA%\alma\`
+- **Alma server.** `~/.local/share/alma/`, or `alma/` inside `XDG_DATA_HOME`
+
+To use other folders, set `ALMA_DATA_DIR` or `agents.alma.dirs`. Each thread
+becomes one session, and each subagent task becomes a child session of its
+thread. AgentsView skips incognito threads. If you delete a thread in Alma,
+sessions already imported from it stay in the archive. The database also holds
+provider API keys, so remote sync leaves Alma out.
+
+**Octop.** AgentsView reads Octop conversations from `octop.db` in Octop's home
+directory, `~/.octop/` or `OCTOP_HOME`, and creates one session per thread. To
+use another directory, set `OCTOP_HOME` or `agents.octop.dirs`. If Octop runs in
+Docker, point that setting at the mounted `OCTOP_HOME` volume. AgentsView does
+not follow a custom database filename set with `OCTOP_DATABASE_SQLITE_PATH` and
+does not read Octop installs that use PostgreSQL. A conversation created before
+Octop kept message history appears after you open it once in Octop. HTTP and SSH
+remote sync skip Octop because `octop.db` also stores accounts and credentials.
 
 **Omnigent.** AgentsView reads Omnigent sessions from `~/.omnigent/chat.db`. To
 override the default directory, set `OMNIGENT_DIR` or `agents.omnigent.dirs`.
@@ -1554,6 +1609,7 @@ export OPENHANDS_CONVERSATIONS_DIR=~/custom/openhands
 export PI_DIR=~/custom/pi
 export PI_CODING_AGENT_DIR=~/custom/pi-home # sessions are under this home
 export PI_CODING_AGENT_SESSION_DIR=~/custom/pi-sessions # direct session directory
+export PI_ROAM_DIR=~/custom/pi-roam/pis
 export FX_SESSIONS_DIR=~/custom/fx/sessions
 export TAU_SESSIONS_DIR=~/custom/tau/sessions
 export PIEBALD_DIR=~/custom/piebald
@@ -1566,6 +1622,7 @@ export QWEN_PROJECTS_DIR=~/custom/qwen
 export QWENPAW_DIR=~/custom/qwenpaw
 export REASONIX_DIR=~/custom/reasonix
 export ROOCODE_DIR=~/custom/roocode
+export ROVO_SESSIONS_DIR=~/custom/rovo/sessions
 export SHELLEY_DIR=~/custom/shelley
 export TRAE_DIR=~/custom/trae/User
 export TRAEX_SESSIONS_DIR=~/custom/trae/cli/sessions
@@ -2207,6 +2264,10 @@ objects, downloads each changed object to a temporary file, parses it with the
 existing per-agent parser, stores the original `s3://` URI as `file_path`, and
 deletes the temporary file without keeping a persistent local mirror.
 
+An attempt fails when it receives no data for one minute. AgentsView makes at most
+three attempts to start a request, and the next sync tries the object again. A
+large object can take longer while data keeps arriving.
+
 Codex forks and subagents also need their parent's rollouts to filter replayed
 turns. Each sync downloads a parent once and shares it across every child it
 processes; if a parent object changes mid-sync, later children get the new
@@ -2451,6 +2512,7 @@ the scripts in your query:
 - A leading double quote switches to explicit FTS5 expressions, including
     phrases and operators, in any language. For example, `"검색 기능"` requires
     the two terms together, while `검색 기능` allows text between them.
+    If SQLite can't read such a query, the other words are searched as text; quoted phrases, `AND`, `OR`, and `NOT` keep their meaning.
 
 Japanese and Korean matching is character-based: it does not analyze grammatical
 word forms or expand readings, romanizations, or spelling variants. Chinese word
@@ -2576,15 +2638,24 @@ directory = "/mnt/archives/restored"
 machine_name = "Previous workstation" # Optional; defaults to the captured name.
 ```
 
-That directory can be an original AgentsView archive, the output of
-`agentsview archive restore`, or a Docbank-restored vault that still has its
-`application/sessions.db`. A vault with only blobs is not enough because the
-application database records accepted sources and their machine identities. Stop
-the source archive's AgentsView or Docbank process before attaching it. The
-directory must be writable for Docbank's catalog, locks, and maintenance, and
-AgentsView holds it exclusively during each import pass (opening it may apply
-Docbank catalog upgrades). AgentsView opens the source `sessions.db` read-only
-and writes parsed results to the receiving installation.
+You can't attach an ordinary data directory, such as a copied `.agentsview`
+folder, because it doesn't hold the original session files. Those files are
+required: if they're gone, `sessions.db` alone can't replace them. On the
+machine that has them, run `archive capture`, then `archive import --seed` with
+`AGENTSVIEW_DATA_DIR` set to a new directory, as
+[`agentsview archive`](/docs/commands/#agentsview-archive) shows, and set
+`directory` to that new directory. AgentsView reads only the Claude and Codex
+sessions whose original files were captured.
+
+You can also attach the output of `agentsview archive restore` or a
+Docbank-restored vault that still has its `application/sessions.db`. A vault
+with only blobs is not enough because the application database records accepted
+sources and their machine identities. Stop the source archive's AgentsView or
+Docbank process before attaching it. The directory must be writable for
+Docbank's catalog, locks, and maintenance, and AgentsView holds it exclusively
+during each import pass (opening it may apply Docbank catalog upgrades).
+AgentsView opens the source `sessions.db` read-only and writes parsed results to
+the receiving installation.
 
 After editing `config.toml`, restart any running daemon and run
 `agentsview source sync`. The first sync reads the supported sources and reports
@@ -2891,7 +2962,7 @@ build digests either way. When enabled:
   background while sync keeps running.
 - A PostgreSQL push reviews every waiting session first so the mirror receives
   current findings, holding sync until that finishes.
-- Sessions over 2,000 message, tool-call, and result-event rows or 4 MiB of
+- Sessions over 100,000 message, tool-call, and result-event rows or 128 MiB of
   stored text are marked skipped instead of reviewed. A new or rebuilt digest
   lists these sessions separately. They do not count toward sessions scanned
   or keep the date pending. Older digests have no skip list until rebuilt.
@@ -3095,7 +3166,7 @@ fallback pass first compares each root's session files against the previous pass
 by size, modification time, change time, and file identity. Those providers are
 Amp, Codex Cloud, DeepSeek TUI, Direct API, gptme, iFlow, Kimi Work, Kiro IDE,
 Muse Code, OhMyPi, OMO, Open Code Review, Pi, Prime Agent, Qwen Code, QwenPaw,
-StepCode, Tau, WorkBuddy, and Zencoder. It syncs only the files that changed,
+Rovo CLI, StepCode, Tau, WorkBuddy, and Zencoder. It syncs only the files that changed,
 the same way it handles a native file event. The pass reconciles the whole root
 instead on the first poll of that root, when a file has disappeared, when more
 than 1,024 files changed, or when it cannot compare a file (such as a symlinked
@@ -3303,15 +3374,33 @@ are reused for one minute. No migration or resync is needed.
 
 ## Image text
 
-Enable image text extraction when a local GLM-OCR service is available:
+To search the text in screenshots without a GPU server, turn on the local
+reader:
 
 ```toml
 [image_text]
 enabled = true
-# endpoint = "http://127.0.0.1:30004/glmocr/parse"
+local = true
 ```
 
-Restart the daemon after changing this setting. Images removed by the `drop`
+Restart the daemon. At the first unread PNG or JPEG, AgentsView downloads
+GLM-OCR (about 1.4 GB) and a separate copy of Kennembed so you can still search
+by meaning while it reads images. It logs the size before each download,
+including any GPU support files. Without a GPU, Kennembed uses one CPU core by
+default, and a screenshot can take five to seven minutes.
+
+To use your own vLLM service instead, omit `local`, which can't be combined with
+`endpoint`. This example shows the default endpoint:
+
+```toml
+[image_text]
+enabled = true
+endpoint = "http://127.0.0.1:30004/glmocr/parse"
+```
+
+Restart the daemon after changing these settings. If you switch readers, the new
+one reads every image it hasn't read yet, and the old text stays searchable
+until the new reader finds text to replace it. Images removed by the `drop`
 storage policy cannot be indexed. Disabling image text clears extracted text,
 and enabling it again extracts images from scratch. The endpoint must be an
 `http://` URL on a loopback host with an explicit port and the path

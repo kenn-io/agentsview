@@ -52,17 +52,13 @@ type SessionMeta struct {
 	ParentSessionID  string
 }
 
-// WithExplicitTitle returns a copy of s with ExplicitTitle recorded, Title
-// populated via the project/ID fallback when empty, and NeedsParentTitle set
-// for unnamed subagents that have a parent.
+// WithExplicitTitle leaves unnamed sessions untitled so readers can show their
+// public ID. Unnamed subagents use the project until a named ancestor is found.
 func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
 	s.ExplicitTitle = explicitTitle
 	s.Title = explicitTitle
-	if s.Title == "" {
+	if s.Title == "" && s.IsSubagent {
 		s.Title = s.Project
-	}
-	if s.Title == "" {
-		s.Title = s.SessionID
 	}
 	s.NeedsParentTitle = s.IsSubagent && explicitTitle == "" && s.ParentSessionID != ""
 	return s
@@ -128,7 +124,10 @@ type SessionTokenCoverage struct {
 // row set. RawOutputTokensBySession records output from every usage row before
 // snapshot selection or cross-session deduplication. DeduplicatedOutputTokens
 // records output removed from each session when an earlier transcript already
-// represented the same usage.
+// represented the same usage. CountedOutputTokensBySession records the output
+// each session's own usage rows account for once a Claude response is counted
+// once within the session, which is what the parser rolls into the stored
+// session total.
 // CanonicalTokenCoverageBySession describes the output and context categories
 // represented by the survivor set for each original source session.
 // DiscardedContributingSessions records sessions whose snapshot or duplicate
@@ -137,6 +136,7 @@ type SessionUsageRows struct {
 	Rows                            []UsageRow
 	RawOutputTokensBySession        map[string]int
 	DeduplicatedOutputTokens        map[string]int
+	CountedOutputTokensBySession    map[string]int
 	DiscardedContributingSessions   map[string]struct{}
 	CanonicalTokenCoverageBySession map[string]SessionTokenCoverage
 }
@@ -297,11 +297,9 @@ func SanitizeProjectLabels(
 		report.ByBranch[i].Project = export.SafeProjectDisplayLabel(raw)
 	}
 	for i := range report.BySession {
-		title := export.SafeProjectDisplayLabel(report.BySession[i].Title)
-		if title == "" {
-			title = report.BySession[i].SessionID
-		}
-		report.BySession[i].Title = title
+		report.BySession[i].Title = export.SafeProjectDisplayLabel(
+			report.BySession[i].Title,
+		)
 		report.BySession[i].ProjectKey = export.ProjectKeyForEntry(
 			projects[report.BySession[i].Project],
 		)
@@ -931,21 +929,6 @@ func UsageSurvivorSelection(
 		panic(err)
 	}
 	return mask, attribution, webSearchRequests
-}
-
-// UsageSurvivorSelectionForSessions selects complete Claude snapshots across
-// all supplied rows, then limits them to the requested accounting destinations
-// before applying generic first-seen deduplication. This prevents an excluded
-// source-UUID or usage-key duplicate from suppressing an included row.
-func UsageSurvivorSelectionForSessions(
-	ctx context.Context,
-	start, end, effEnd time.Time, usage []UsageRow, sessionIDs []string,
-) (mask []bool, attribution []string, webSearchRequests []int, err error) {
-	allowed := make(map[string]struct{}, len(sessionIDs))
-	for _, id := range sessionIDs {
-		allowed[id] = struct{}{}
-	}
-	return usageSurvivorSelection(ctx, start, end, effEnd, usage, allowed)
 }
 
 func usageSurvivorSelection(

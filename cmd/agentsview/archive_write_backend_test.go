@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,12 +14,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
@@ -38,7 +45,7 @@ func TestDaemonPushHeartbeat(t *testing.T) {
 		daemonPushHeartbeatInterval = 5 * time.Millisecond
 		t.Cleanup(func() { daemonPushHeartbeatInterval = orig })
 
-		var out syncBuffer
+		var out clitest.SyncBuffer
 		stop := startDaemonPushHeartbeatTo(&out, "PostgreSQL")
 		var stopOnce stdsync.Once
 		stopHeartbeat := func() { stopOnce.Do(stop) }
@@ -63,7 +70,7 @@ func TestDaemonPushHeartbeat(t *testing.T) {
 // starts reporting real progress, heartbeat lines must not interleave with
 // the in-place progress line.
 func TestDaemonPushProgressSilencesHeartbeat(t *testing.T) {
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		synctest.Test(t, func(t *testing.T) {
 			orig := daemonPushHeartbeatInterval
 			daemonPushHeartbeatInterval = 50 * time.Millisecond
@@ -87,7 +94,7 @@ func TestDaemonPushProgressSilencesHeartbeat(t *testing.T) {
 // A push waiting for another push on the daemon says so once. The heartbeat
 // keeps running, because the wait can be long and sends no progress.
 func TestDaemonPushProgressReportsWaitingForAnotherPush(t *testing.T) {
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		synctest.Test(t, func(t *testing.T) {
 			orig := daemonPushHeartbeatInterval
 			daemonPushHeartbeatInterval = 50 * time.Millisecond
@@ -113,7 +120,7 @@ func TestDaemonPushProgressReportsWaitingForAnotherPush(t *testing.T) {
 // A push that waits on a local sync says so each time the daemon reports the
 // wait, and the report is not push progress.
 func TestDaemonPushProgressReportsWaitingForTheLocalSync(t *testing.T) {
-	out := captureStdout(t, func() {
+	out := clitest.CaptureStdout(t, func() {
 		onProgress, finish := daemonPushProgress(
 			"PostgreSQL",
 			func(storage.PushProgress) {
@@ -125,25 +132,6 @@ func TestDaemonPushProgressReportsWaitingForTheLocalSync(t *testing.T) {
 	})
 
 	assert.Equal(t, 1, strings.Count(out, "Waiting for a local sync on the daemon to finish"))
-}
-
-// syncBuffer is a mutex-guarded bytes.Buffer: the heartbeat goroutine writes
-// while the test reads.
-type syncBuffer struct {
-	mu  stdsync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func TestLocalArchiveWriteBackendPGPushStopsAfterCanceledLocalSync(t *testing.T) {
@@ -164,7 +152,7 @@ type connectedPGReplica struct {
 }
 
 func (r connectedPGReplica) NewPusher(
-	context.Context, storage.ReplicaTarget, *db.DB, storage.PusherOptions,
+	context.Context, storage.ReplicaTarget, *archivedb.DB, storage.PusherOptions,
 ) (storage.Pusher, error) {
 	return pushFuncTarget(r.onPush), nil
 }
@@ -184,7 +172,7 @@ func (pushFuncTarget) Close() error { return nil }
 
 func TestLocalPGPushEnsuresPricingBeforeCopy(t *testing.T) {
 	backend := testLocalArchiveWriteBackend(t)
-	backend.ensurePricing = func(_ context.Context, database *db.DB) error {
+	backend.ensurePricing = func(_ context.Context, database *archivedb.DB) error {
 		require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
 			ModelPattern:  "new-model",
 			InputPerMTok:  money.MustParseDollars("2"),
@@ -248,7 +236,7 @@ func TestLocalReplicaPushUnreachableTargetStopsBeforeLocalSync(t *testing.T) {
 				coordinateLocalSyncRunner = func(
 					context.Context,
 					config.Config,
-					*db.DB,
+					*archivedb.DB,
 					bool,
 					syncpkg.ProgressFunc,
 					bool,
@@ -261,7 +249,7 @@ func TestLocalReplicaPushUnreachableTargetStopsBeforeLocalSync(t *testing.T) {
 				t.Cleanup(func() { coordinateLocalSyncRunner = original })
 
 				pricingCalls := 0
-				backend.ensurePricing = func(context.Context, *db.DB) error {
+				backend.ensurePricing = func(context.Context, *archivedb.DB) error {
 					pricingCalls++
 					return nil
 				}
@@ -291,7 +279,7 @@ func TestLocalPGWatchPusherUsesBackendPricingEnsure(t *testing.T) {
 	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 	ensureCalls := 0
-	backend.ensurePricing = func(_ context.Context, database *db.DB) error {
+	backend.ensurePricing = func(_ context.Context, database *archivedb.DB) error {
 		require.Same(t, backend.database, database)
 		ensureCalls++
 		return nil
@@ -315,7 +303,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredProcessing(t *testing.T) {
 	coordinateLocalSyncRunner = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		bool,
 		syncpkg.ProgressFunc,
 		bool,
@@ -327,7 +315,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredProcessing(t *testing.T) {
 	t.Cleanup(func() { coordinateLocalSyncRunner = original })
 
 	var err error
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		_, err = backend.ReplicaPush(
 			t.Context(), connectedPGReplica{onPush: func() {
 				assert.Fail(t, "a deferred archive must not reach an authoritative push")
@@ -349,7 +337,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredRebuildWithOfflineAttachme
 	coordinateLocalSyncRunner = func(
 		context.Context,
 		config.Config,
-		*db.DB,
+		*archivedb.DB,
 		bool,
 		syncpkg.ProgressFunc,
 		bool,
@@ -362,7 +350,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredRebuildWithOfflineAttachme
 	t.Cleanup(func() { coordinateLocalSyncRunner = original })
 
 	var err error
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		_, err = backend.ReplicaPush(
 			t.Context(), connectedPGReplica{onPush: func() {
 				assert.Fail(t, "a deferred archive must not reach an authoritative push")
@@ -395,7 +383,10 @@ func TestRunPGWatchStartupSyncFallsBackAfterAbortedResync(t *testing.T) {
 	assert.False(t, engine.LastSync().IsZero())
 }
 
-type startupDiscoveryFailureFactory struct{ err error }
+type startupDiscoveryFailureFactory struct {
+	err            error
+	beforeDiscover func()
+}
 
 func (f startupDiscoveryFailureFactory) Definition() parser.AgentDef {
 	return parser.AgentDef{Type: parser.AgentCowork, FileBased: true}
@@ -410,11 +401,12 @@ func (f startupDiscoveryFailureFactory) NewProvider(
 ) parser.Provider {
 	return &startupDiscoveryFailureProvider{
 		Def: f.Definition(), Config: cfg,
-		err: f.err,
+		err: f.err, beforeDiscover: f.beforeDiscover,
 	}
 }
 
 type startupDiscoveryFailureProvider struct {
+	beforeDiscover func()
 	parser.ProviderBase
 	err error
 }
@@ -422,6 +414,9 @@ type startupDiscoveryFailureProvider struct {
 func (p *startupDiscoveryFailureProvider) Discover(
 	context.Context,
 ) ([]parser.SourceRef, error) {
+	if p.beforeDiscover != nil {
+		p.beforeDiscover()
+	}
 	return nil, p.err
 }
 
@@ -474,7 +469,7 @@ type pushWatchOwnerCase struct {
 	// runFull runs the watch with --full. Set for local owners only.
 	runFull func(context.Context, *archivePushWatchHooks) error
 	// database is the archive a local owner writes. Set for local owners only.
-	database *db.DB
+	database *archivedb.DB
 }
 
 func pushWatchOwnerCases(t *testing.T) []pushWatchOwnerCase {
@@ -611,7 +606,7 @@ type pushWatchOwnerHarness struct {
 	events       []string
 	attempts     chan pushWatchAttempt
 	opened       chan struct{}
-	callback     syncpkg.WatchCallback
+	callback     filewatch.WatchCallback
 	notify       func()
 	degraded     func([]string) error
 	loop         *pushLoop
@@ -654,8 +649,8 @@ func (h *pushWatchOwnerHarness) hooks() *archivePushWatchHooks {
 			}
 		},
 		startWatcher: func(
-			_ config.Config, _ *syncpkg.Engine, callback syncpkg.WatchCallback,
-			options syncpkg.WatcherOptions,
+			_ config.Config, _ *syncpkg.Engine, callback filewatch.WatchCallback,
+			options filewatch.WatcherOptions,
 		) (func(), func(), []string) {
 			h.record("collect")
 			h.mu.Lock()
@@ -672,7 +667,7 @@ func (h *pushWatchOwnerHarness) hooks() *archivePushWatchHooks {
 		},
 		newLoop: func(
 			label string, _ time.Duration, _ time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
 			h.loop = &pushLoop{
 				debounce: time.Hour,
@@ -778,7 +773,7 @@ func (h *pushWatchOwnerHarness) snapshot() ([]string, int, int) {
 	return append([]string(nil), h.events...), h.openCount, h.startupSyncs
 }
 
-func (h *pushWatchOwnerHarness) watcherCallback() syncpkg.WatchCallback {
+func (h *pushWatchOwnerHarness) watcherCallback() filewatch.WatchCallback {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.callback
@@ -985,12 +980,12 @@ func TestPushWatchCollectingCallbackAcknowledgesOnlyReconciliationBatches(t *tes
 	})
 
 	require.NoError(t, notifyPushForWatchBatch(
-		t.Context(), loop, syncpkg.WatchBatch{Paths: []string{"session.jsonl"}},
+		t.Context(), loop, filewatch.WatchBatch{Paths: []string{"session.jsonl"}},
 	), "ordinary changes only enqueue non-blocking work")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := notifyPushForWatchBatch(ctx, loop, syncpkg.WatchBatch{FullSync: true})
+	err := notifyPushForWatchBatch(ctx, loop, filewatch.WatchBatch{FullSync: true})
 	require.ErrorIs(t, err, context.Canceled,
 		"authoritative batches wait with the watcher worker context")
 }
@@ -1011,7 +1006,7 @@ func TestDaemonPGPushWatchSuppressesRepeatedOpenCodeSHMOnlyBatches(t *testing.T)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go loop.Run(ctx)
-	batch := syncpkg.WatchBatch{
+	batch := filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "opencode.db-shm")},
 	}
 	for range 3 {
@@ -1044,7 +1039,7 @@ func TestDaemonPGPushWatchRelevancePreservesExplicitCurrentDirectoryRoot(t *test
 		return errors.New("explicit current-directory roots must suppress SHM-only batches")
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(workingDir, "opencode.db-shm")},
 		},
 	))
@@ -1067,7 +1062,7 @@ func TestDaemonPGPushWatchRetainsOpenCodeSHMWhenOverlappingUnsupportedProvider(t
 		return nil
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
 		},
 	))
@@ -1110,7 +1105,7 @@ func TestDaemonPGPushWatchSuppressesNonDataOpenCodeWALBatches(t *testing.T) {
 				return errors.New("non-data WAL batches must not schedule a push")
 			})
 			require.NoError(t, notifyPushForWatchBatchWithConfig(
-				t.Context(), loop, cfg, syncpkg.WatchBatch{Paths: []string{walPath}},
+				t.Context(), loop, cfg, filewatch.WatchBatch{Paths: []string{walPath}},
 			))
 			pending, _ := pushLoopPendingState(loop)
 			assert.False(t, pending,
@@ -1163,7 +1158,7 @@ func TestDaemonPGPushWatchRetainsDataBearingMixedBatches(t *testing.T) {
 				return nil
 			})
 			require.NoError(t, notifyPushForWatchBatchWithConfig(
-				t.Context(), loop, cfg, syncpkg.WatchBatch{Paths: tc.paths},
+				t.Context(), loop, cfg, filewatch.WatchBatch{Paths: tc.paths},
 			))
 			pending, _ := pushLoopPendingState(loop)
 			assert.True(t, pending,
@@ -1186,7 +1181,7 @@ func TestDaemonPGPushWatchRetainsAmbiguousOverlappingRootBatch(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
 		},
 	))
@@ -1221,7 +1216,7 @@ func TestDaemonPGPushWatchRelevanceSuppressesUnrelatedSHM(t *testing.T) {
 		return errors.New("bounded SHM classification must suppress the push")
 	})
 	require.NoError(t, notifyPushForWatchBatchWithConfig(
-		t.Context(), loop, cfg, syncpkg.WatchBatch{
+		t.Context(), loop, cfg, filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
 		},
 	))
@@ -1233,7 +1228,7 @@ func BenchmarkDaemonPGPushWatchRelevanceSHM(b *testing.B) {
 	for _, sessionFiles := range []int{1, 64} {
 		b.Run(fmt.Sprintf("sessions_%d", sessionFiles), func(b *testing.B) {
 			root, cfg := setupOpenCodeSHMRelevanceRoot(b, sessionFiles)
-			batch := syncpkg.WatchBatch{
+			batch := filewatch.WatchBatch{
 				Paths: []string{filepath.Join(root, "opencode.db-shm")},
 			}
 			b.ReportAllocs()
@@ -1261,26 +1256,26 @@ func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {
 	}
 	tests := []struct {
 		name        string
-		batch       syncpkg.WatchBatch
+		batch       filewatch.WatchBatch
 		waitForPush bool
 	}{
-		{name: "FullSync", batch: syncpkg.WatchBatch{
+		{name: "FullSync", batch: filewatch.WatchBatch{
 			FullSync: true,
 			Paths:    []string{filepath.Join(root, "opencode.db-shm")},
 		}, waitForPush: true},
-		{name: "LostEvents", batch: syncpkg.WatchBatch{
+		{name: "LostEvents", batch: filewatch.WatchBatch{
 			LostEvents: true,
 			Paths:      []string{filepath.Join(root, "opencode.db-shm")},
 		}},
-		{name: "ReconcileRoots", batch: syncpkg.WatchBatch{
+		{name: "ReconcileRoots", batch: filewatch.WatchBatch{
 			ReconcileRoots: []string{root},
 			Paths:          []string{filepath.Join(root, "opencode.db-shm")},
 		}, waitForPush: true},
-		{name: "rename", batch: syncpkg.WatchBatch{
+		{name: "rename", batch: filewatch.WatchBatch{
 			Paths: []string{filepath.Join(root, "opencode.db-shm")},
-			Renames: []syncpkg.WatchRename{{
+			Renames: []filewatch.WatchRename{{
 				Path: filepath.Join(root, "opencode.db-shm"),
-				Root: root, ItemType: syncpkg.ItemIsFile,
+				Root: root, ItemType: filewatch.ItemIsFile,
 			}},
 		}},
 	}
@@ -1320,15 +1315,15 @@ func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {
 func TestResolveArchiveWriteBackendCopiesNoSyncRuntime(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
+	host, port := runtimetest.PingServer(t)
+	_, err := runtimestate.WriteDaemonRuntimeWithAuthAndNoSync(nil,
 		dataDir, host, port, "test", "", false, false, true, nil,
 	)
 	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
+	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
 
 	backend, cleanup, err := resolveArchiveWriteBackend(
-		t.Context(), config.Config{DataDir: dataDir}, transportIntentArchiveWrite)
+		t.Context(), config.Config{DataDir: dataDir}, daemonctl.IntentArchiveWrite)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 
@@ -1355,7 +1350,7 @@ func testLocalArchivePushStopsAfterCanceledSync(
 	backend := testLocalArchiveWriteBackend(t)
 
 	var err error
-	captureStdout(t, func() {
+	clitest.CaptureStdout(t, func() {
 		err = push(backend, canceledContext())
 	})
 
@@ -1408,7 +1403,7 @@ func TestLocalPGPushWatchGivesDeferredScopesAPollingOwner(t *testing.T) {
 	backend.watchHooks = &archivePushWatchHooks{
 		newLoop: func(
 			label string, _, _ time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
 			return &pushLoop{
 				debounce: time.Hour,
@@ -1525,16 +1520,16 @@ func TestResolveArchiveWriteBackendRequiresDaemon(t *testing.T) {
 			dir := t.TempDir()
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RequireDaemon: true}
 			starts := 0
-			stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
+			daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 				starts++
 				return nil, errors.New("unexpected autostart")
 			})
 			switch tt.state {
 			case "read-only":
-				host, port := testPingServer(t)
-				writeDaemonRuntimeForTest(t, dir, host, port, version, true)
+				host, port := runtimetest.PingServer(t)
+				runtimetest.WriteDaemonRuntime(t, dir, host, port, buildinfo.Version, true)
 			}
-			_, cleanup, err := resolveArchiveWriteBackend(t.Context(), cfg, transportIntentLongLived)
+			_, cleanup, err := resolveArchiveWriteBackend(t.Context(), cfg, daemonctl.IntentLongLived)
 			if cleanup != nil {
 				cleanup()
 			}
@@ -1573,7 +1568,7 @@ func TestDaemonPushWatchIgnoresCodexHomeFiles(t *testing.T) {
 	} {
 		loop, _, _ := newTestLoop(func(context.Context, pushReason) error { return nil })
 		require.NoError(t, notifyPushForWatchBatchWithConfig(
-			t.Context(), loop, cfg, syncpkg.WatchBatch{Paths: tc.paths},
+			t.Context(), loop, cfg, filewatch.WatchBatch{Paths: tc.paths},
 		))
 		pending, _ := pushLoopPendingState(loop)
 		assert.Equal(t, tc.push, pending, "paths %v", tc.paths)

@@ -12,9 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/liveactivity"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
-	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestCollectLiveActivityTargetsUsesOnlyConfiguredHintProviders(t *testing.T) {
@@ -107,7 +108,7 @@ func TestStartLiveActivityRunTracksSyncAndWaitsForStop(t *testing.T) {
 				`,"text":"private prompt sentinel"}`+"\n",
 		), 0o644))
 		require.NoError(t, os.WriteFile(rollout, []byte("changed"), 0o644))
-		provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+		provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 			Roots: []string{sessions},
 		})
 		require.True(t, ok)
@@ -133,14 +134,14 @@ func TestStartLiveActivityRunTracksSyncAndWaitsForStop(t *testing.T) {
 				return nil
 			})
 		runCtx, runCancel := context.WithCancel(ctx)
-		poller := agentsync.NewLiveActivityPoller(
-			[]agentsync.LiveActivityTarget{{
+		poller := liveactivity.NewPoller(
+			[]liveactivity.Target{{
 				Provider: provider,
 				Hints:    hints,
 				Sources:  sources,
 			}},
-			func(context.Context, string) (agentsync.LiveActivitySource, bool, error) {
-				return agentsync.LiveActivitySource{Path: rollout}, true, nil
+			func(context.Context, string) (liveactivity.Source, bool, error) {
+				return liveactivity.Source{Path: rollout}, true, nil
 			},
 			trackedSync,
 			nil,

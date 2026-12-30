@@ -2,17 +2,16 @@ package sync
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // TestSyncAllScopedUpgradeBatchesInPlaceUpdates verifies that a scoped upgrade
@@ -94,9 +93,9 @@ func TestSyncAllScopedUpgradeBatchesInPlaceUpdates(t *testing.T) {
 	upgrade := engine.SyncAll(ctx, nil)
 	require.Zero(t, upgrade.Failed)
 	require.Equal(t, sessionCount, upgrade.Synced)
-	assert.GreaterOrEqual(t, engine.phaseStats.Batches.Load(), int64(1),
+	assert.GreaterOrEqual(t, engine.writer.PhaseStats.Batches.Load(), int64(1),
 		"scoped upgrade should write via WriteSessionBatchContext")
-	assert.Equal(t, int64(sessionCount), engine.phaseStats.BatchedWrites.Load(),
+	assert.Equal(t, int64(sessionCount), engine.writer.PhaseStats.BatchedWrites.Load(),
 		"every upgraded session should be written in a batch")
 
 	// Verify every session reached CurrentDataVersion and kept its message rowids.
@@ -110,74 +109,50 @@ func TestSyncAllScopedUpgradeBatchesInPlaceUpdates(t *testing.T) {
 		"in-place diff during scoped upgrade should preserve message rowids")
 }
 
-func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) {
+// TestSyncAllForceParseAfterCacheBatchesRemoteImport verifies that the forced
+// full pass behind a first remote import commits its sessions together, not in
+// several transactions per session.
+func TestSyncAllForceParseAfterCacheBatchesRemoteImport(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	database := openTestDB(t)
-	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
-	prov := db.ArchiveSourceProvenance{
-		Attachment: key,
-		ManifestID: "manifest",
-		Source: db.ArchiveSourceIdentity{
-			ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
-		},
-	}
-	require.NoError(t, database.RegisterArchiveAttachment(ctx, key, "archive"))
-	require.NoError(t, database.SetArchiveAttachmentTargets(ctx, key, "target", []db.ArchiveSourceTarget{{Provenance: prov, Target: "target"}}))
+	claudeRoot := t.TempDir()
+	projectDir := filepath.Join(claudeRoot, "-tmp-sample-proj")
+	require.NoError(t, os.MkdirAll(projectDir, 0o700))
 
-	injectedErr := errors.New("injected provenance error")
+	const sessionCount = 4
+	var wantIDs []string
+	for i := range sessionCount {
+		uuid := fmt.Sprintf("22222222-3333-4444-8555-%012d", i+1)
+		body := testjsonl.JoinJSONL(
+			testjsonl.ClaudeUserWithSessionIDJSON("Check the report", "2026-08-01T10:00:00Z", uuid),
+			testjsonl.ClaudeAssistantJSON("Checked the report", "2026-08-01T10:00:01Z"),
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(projectDir, uuid+".jsonl"), []byte(body), 0o600))
+		wantIDs = append(wantIDs, "buildhost~"+uuid)
+	}
+
+	database := openTestDB(t)
 	engine := NewEngine(ctx, database, EngineConfig{
-		Machine:  device,
-		IDPrefix: device + "~",
-		ArchiveWriteProvenance: func(_ *db.Session, native string) (db.ArchiveSessionProvenance, error) {
-			if native == "batch-bad-2" {
-				return db.ArchiveSessionProvenance{}, injectedErr
-			}
-			return db.ArchiveSessionProvenance{ArchiveSourceProvenance: prov, NativeSessionID: native}, nil
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeRoot},
 		},
+		Machine:  "buildhost",
+		IDPrefix: "buildhost~",
 	})
 	t.Cleanup(engine.Close)
 
-	now := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
-	makePending := func(id string) pendingWrite {
-		return pendingWrite{
-			sess: parser.ParsedSession{
-				ID:               id,
-				Project:          "sample-proj",
-				Machine:          device,
-				Agent:            parser.AgentCodex,
-				StartedAt:        now,
-				EndedAt:          now.Add(time.Second),
-				MessageCount:     2,
-				UserMessageCount: 1,
-				File:             parser.FileInfo{Path: "/tmp/" + id + ".jsonl", Size: 64},
-			},
-			msgs: []parser.ParsedMessage{
-				{Ordinal: 0, Role: parser.RoleUser, Content: "hello " + id, Timestamp: now},
-				{Ordinal: 1, Role: parser.RoleAssistant, Content: "reply " + id, Timestamp: now.Add(time.Second)},
-			},
-		}
-	}
+	stats := engine.SyncAllForceParseAfterCache(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, sessionCount, stats.Synced)
+	assert.Equal(t, int64(1), engine.writer.PhaseStats.Batches.Load())
+	assert.Equal(t, int64(sessionCount), engine.writer.PhaseStats.BatchedWrites.Load())
 
-	batch := []pendingWrite{
-		makePending("batch-good-1"),
-		makePending("batch-bad-2"),
-		makePending("batch-good-3"),
+	for _, id := range wantIDs {
+		messages, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, messages, 2, id)
+		assert.Equal(t, "Check the report", messages[0].Content)
+		assert.Equal(t, "Checked the report", messages[1].Content)
 	}
-	outcome := engine.writeBatchBulkWithOutcomeContext(ctx, batch, false)
-	require.ErrorIs(t, outcome.err, injectedErr)
-	assert.Equal(t, 2, outcome.writtenSessions, "valid sessions before and after the prepare error must commit")
-	assert.Equal(t, 1, outcome.failedSessions)
-
-	good1, err := database.GetSession(ctx, device+"~batch-good-1")
-	require.NoError(t, err)
-	assert.NotNil(t, good1)
-	bad2, err := database.GetSession(ctx, device+"~batch-bad-2")
-	require.NoError(t, err)
-	assert.Nil(t, bad2)
-	good3, err := database.GetSession(ctx, device+"~batch-good-3")
-	require.NoError(t, err)
-	assert.NotNil(t, good3)
 }

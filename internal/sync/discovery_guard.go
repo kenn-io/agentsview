@@ -34,13 +34,14 @@ type discoveryAttempt struct {
 }
 
 type discoveryResult struct {
-	late       bool
-	duration   time.Duration
-	pre        map[string]parser.SQLiteContainerState
-	provider   parser.Provider
-	sources    []parser.SourceRef
-	forceParse map[string]struct{}
-	err        error
+	s3ListingErrors []string
+	late            bool
+	duration        time.Duration
+	pre             map[string]parser.SQLiteContainerState
+	provider        parser.Provider
+	sources         []parser.SourceRef
+	forceParse      map[string]struct{}
+	err             error
 }
 
 // discoveryGuard keeps provider discovery from holding the sync lock hostage.

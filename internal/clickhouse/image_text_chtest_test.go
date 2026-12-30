@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document/ocr"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -28,7 +30,7 @@ func inlineImage(payload string) string {
 // callContent and whose call at ordinal 3 returns eventContent as a result
 // event. Its name matches the event image's text, so that image's anchor
 // must win over the name match.
-func writeImageSession(t *testing.T, local *db.DB, callContent, eventContent, ts string) {
+func writeImageSession(t *testing.T, local *archivedb.DB, callContent, eventContent, ts string) {
 	t.Helper()
 	sess := fixtureSession(imageSessionID, "image", "show screenshots", ts, 4)
 	sess.UserMessageCount = 2
@@ -73,9 +75,10 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	search := func(t *testing.T, read interface {
-		Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error)
+		Search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error)
 		SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error)
-	}, query, pattern string) (global, substring, regex []searchHit) {
+	}, query, pattern string,
+	) (global, substring, regex []searchHit) {
 		t.Helper()
 		page, err := read.Search(ctx, db.SearchFilter{Query: query, Limit: 20})
 		require.NoError(t, err)
@@ -149,17 +152,36 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	assert.Equal(t, 1, result.SessionsPushed, "OCR alone republishes the session")
 	assertRows(t)
 	assertSearch(t, "invoice", `invoice \d+`, 1, "Read")
-	assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+	assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	assert.Equal(t, "invoice 4827", page.Results[0].Snippet)
 	for project, want := range map[string]int{"image": 1, "alpha": 0} {
-		page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Project: project,
-			DateFrom: "2026-01-01", DateTo: "2026-12-31", Limit: 5})
+		page, err := store.Search(ctx, db.SearchFilter{
+			Query: "invoice", Project: project,
+			DateFrom: "2026-01-01", DateTo: "2026-12-31", Limit: 5,
+		})
 		require.NoError(t, err)
 		assert.Len(t, page.Results, want, "project %s", project)
 	}
+
+	t.Run("snippet keeps whole characters", func(t *testing.T) {
+		// Both edges of the 200-character window land inside a joined emoji.
+		const coder = "\U0001f469\u200d\U0001f4bb"
+		window := strings.Repeat("y", 99) + "wholecharterm" + strings.Repeat("z", 86)
+		text := strings.Repeat("x", 100) + coder + window + coder + "tail"
+		require.NoError(t, local.SaveImageText(ctx, callHash, identity, text, false))
+		_, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		page, err := store.Search(ctx, db.SearchFilter{Query: "wholecharterm", Limit: 5})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, window, page.Results[0].Snippet)
+		require.NoError(t, local.SaveImageText(ctx, callHash, identity, "invoice 4827", false))
+		_, err = syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+	})
 
 	t.Run("unchanged push keeps rows", func(t *testing.T) {
 		result, err := syncer.Push(ctx, false, nil)
@@ -199,7 +221,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, err)
 		assertRows(t)
 		assertSearch(t, "invoice", `invoice \d+`, -1, "")
-		assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+		assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	})
 
 	t.Run("session deleted", func(t *testing.T) {

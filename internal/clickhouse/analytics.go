@@ -13,6 +13,8 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/ext"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -188,18 +190,6 @@ func chExcludeWithdrawnCalls(sessionIn string) string {
 		SELECT session_id, ordinal FROM messages m WHERE ` + sessionIn + ` AND NOT (` + db.NotWithdrawnSQL("m") + `))`
 }
 
-func chAnalyticsToolMessageJoin(
-	toolAlias string, model string,
-) string {
-	if model == "" {
-		return ""
-	}
-	return `
-			JOIN messages m
-				ON m.session_id = ` + toolAlias + `.session_id
-				AND m.ordinal = ` + toolAlias + `.message_ordinal AND ` + db.NotWithdrawnSQL("m")
-}
-
 func (s analyticsSQL) Autonomy(ctx context.Context, _ []string, f db.AnalyticsFilter) (map[string]int, error) {
 	known, knownArgs, unknown := chAnalyticsFactSets(f)
 
@@ -294,7 +284,7 @@ func analyticsSessionIDsContext(ctx context.Context, ids []string) (context.Cont
 	return chdriver.Context(ctx, chdriver.WithExternalTable(table)), "(SELECT id FROM analytics_session_ids)", nil
 }
 
-func (s analyticsSQL) VelocitySessions(ctx context.Context, ids []string, f db.AnalyticsFilter, loc *time.Location) (map[string]db.SessionVelocity, error) {
+func (s analyticsSQL) VelocitySessions(ctx context.Context, ids []string, f db.AnalyticsFilter, loc *time.Location) (map[string]analyticsdb.SessionVelocity, error) {
 	known, knownArgs, _ := chAnalyticsFactSets(f)
 
 	out, err := s.knownVelocities(ctx, known, knownArgs)
@@ -309,7 +299,7 @@ func (s analyticsSQL) VelocitySessions(ctx context.Context, ids []string, f db.A
 
 // knownVelocities reads the stored velocity facts of the sessions known
 // selects.
-func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []any) (map[string]db.SessionVelocity, error) {
+func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []any) (map[string]analyticsdb.SessionVelocity, error) {
 	rows, err := s.QueryContext(ctx, `
 		SELECT s.id, s.fact_velocity_messages, s.fact_velocity_turn_cycles,
 			s.fact_velocity_first_response, s.fact_velocity_active_seconds,
@@ -320,10 +310,10 @@ func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []
 		return nil, fmt.Errorf("querying clickhouse velocity facts: %w", err)
 	}
 	defer rows.Close()
-	out := make(map[string]db.SessionVelocity)
+	out := make(map[string]analyticsdb.SessionVelocity)
 	for rows.Next() {
 		var id string
-		var v db.SessionVelocity
+		var v analyticsdb.SessionVelocity
 		if err := rows.Scan(&id, &v.Messages, &v.TurnCycles, &v.FirstResponse, &v.ActiveSeconds, &v.AssistantChars); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse velocity facts: %w", err)
 		}
@@ -340,7 +330,7 @@ func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []
 // what that read returned rather than asking again which facts are current,
 // so a push that publishes a session's facts between the two reads cannot
 // leave the session out of both.
-func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, out map[string]db.SessionVelocity, loc *time.Location) error {
+func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, out map[string]analyticsdb.SessionVelocity, loc *time.Location) error {
 	missing := slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
 		_, ok := out[id]
 		return ok
@@ -363,11 +353,11 @@ func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, o
 	}
 	defer rows.Close()
 	scanned, err := readbase.ScanAnalyticsVelocityMessages(
-		rows, "clickhouse", formatDBTime, loc, make(map[string][]db.TimingMessage))
+		rows, "clickhouse", formatDBTime, loc, make(map[string][]searchdb.TimingMessage))
 	if err != nil {
 		return err
 	}
-	maps.Copy(out, db.SessionVelocities(scanned))
+	maps.Copy(out, analyticsdb.SessionVelocities(scanned))
 	return nil
 }
 
@@ -434,7 +424,7 @@ func (m *frustrationMarkerMemo) store(id string, pushVersion uint64, count int) 
 // scanned.
 func (s *Store) chPopulateFrustrationMarkers(
 	ctx context.Context,
-	rows []db.SignalRow,
+	rows []analyticsdb.SignalRow,
 	sessions []readbase.AnalyticsSession,
 ) error {
 	if len(rows) == 0 {

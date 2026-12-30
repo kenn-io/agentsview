@@ -23,11 +23,7 @@
 
 <div class="summary-strip">
   {#each sections as section (section.kind)}
-    <Card
-      level="default"
-      padding="none"
-      class="tile"
-    >
+    <Card level="default" padding="none" class="tile">
       <span class="value" class:muted={section.signals.length === 0}>{section.signals.length}</span>
       <span class="label">{LABELS[section.kind]()}</span>
     </Card>

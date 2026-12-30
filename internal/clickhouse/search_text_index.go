@@ -3,12 +3,14 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -76,7 +78,7 @@ const candidateSessions = "(SELECT id FROM content_search_sessions)"
 // When the text indexes cannot answer, search runs once over every session.
 func newestMatches[T any](
 	ctx context.Context, s *Store, f db.ContentSearchFilter, scopeWhere string, scopeArgs []any,
-	exact string, words db.ContentWords, search func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]T, error),
+	exact string, words searchdb.ContentWords, search func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]T, error),
 ) ([]T, error) {
 	scanned := ""
 	if len(words.Terms) > 0 {
@@ -115,7 +117,11 @@ func newestMatches[T any](
 		if lookup == "" {
 			return search(scan, f, "", scanned)
 		}
-		ids, rows, err := s.contentCandidates(ctx, first.Sources, scopeWhere, scopeArgs, lookup)
+		sources := first.Sources
+		if first.SearchToolOutput() && !slices.Contains(sources, "messages") {
+			sources = append(slices.Clone(sources), "messages")
+		}
+		ids, rows, err := s.contentCandidates(ctx, sources, scopeWhere, scopeArgs, lookup)
 		if err != nil {
 			return nil, err
 		}

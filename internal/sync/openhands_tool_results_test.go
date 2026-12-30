@@ -1,4 +1,4 @@
-package sync
+package sync_test
 
 import (
 	"database/sql"
@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	sessionsync "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestOpenHandsToolFailureUpgrade(t *testing.T) {
@@ -17,10 +19,10 @@ func TestOpenHandsToolFailureUpgrade(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "openhands")
 	require.NoError(t, os.CopyFS(root, os.DirFS("../parser/testdata/data-version-corpus/openhands")))
 	path := filepath.Join(t.TempDir(), "archive.db")
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenHands: {root}}, Machine: "local", DisableSignalRecomputation: true}
-	database, err := db.OpenIsolated(ctx, path)
+	cfg := sessionsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenHands: {root}}, Machine: "local", DisableSignalRecomputation: true}
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
-	engine := NewEngine(ctx, database, cfg)
+	engine := sessionsync.NewEngine(ctx, database, cfg)
 	stats := engine.SyncAll(ctx, nil)
 	engine.Close()
 	require.Equal(t, 1, stats.Synced)
@@ -38,10 +40,10 @@ func TestOpenHandsToolFailureUpgrade(t *testing.T) {
 	}))
 	require.NoError(t, database.Close())
 
-	reopened, err := db.OpenIsolated(ctx, path)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	upgraded := NewEngine(ctx, reopened, cfg)
+	upgraded := sessionsync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(upgraded.Close)
 	require.Equal(t, 1, upgraded.SyncAll(ctx, nil).Synced)
 	after, err := reopened.GetSessionFull(ctx, sid)

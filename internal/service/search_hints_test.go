@@ -671,3 +671,19 @@ func TestSearchContentHintsExcludedSystem(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchContentHintsNamedSessionFailedClassProbe(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) { s.UserMessageCount = 1 })
+	svc := hintProbeService{
+		SessionService: service.NewDirectBackend(d, nil),
+		search: func(req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+			if req.ExcludeSystem {
+				return nil, errors.New("class probe failed")
+			}
+			return &service.ContentSearchResult{Matches: []db.ContentMatch{{SessionID: "s1"}}}, nil
+		},
+	}
+	req := service.ContentSearchRequest{Pattern: "marker", SessionID: "s1", IncludeAutomated: true, ExcludeSystem: true}
+	assert.Empty(t, service.SearchContentHints(t.Context(), svc, req, &service.ContentSearchResult{}, false, nil))
+}

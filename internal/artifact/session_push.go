@@ -12,8 +12,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -143,7 +145,7 @@ func (s *sessionPushCapture) Create(_ context.Context, ref Ref, identity Identit
 
 // EncodeSessionPush reads exactly id from one SQLite snapshot. It never syncs
 // sources, resolves partial IDs, or traverses parent/subagent references.
-func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent string) ([]byte, string, error) {
+func EncodeSessionPush(ctx context.Context, database *archivedb.DB, id, expectedAgent string) ([]byte, string, error) {
 	if id == "" {
 		return nil, "", errors.New("push requires an exact archive session ID")
 	}
@@ -176,11 +178,13 @@ func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent s
 	return payload, session.Agent, err
 }
 
-func encodeSessionPushData(ctx context.Context, origin string, session db.Session, data db.ArtifactExportData) ([]byte, error) {
+func encodeSessionPushData(ctx context.Context, origin string, session db.Session, data artifactdb.ArtifactExportData) ([]byte, error) {
 	// Revisions are local bookkeeping, not part of this immutable content key.
 	session.TranscriptRevision = nil
 	sink := &sessionPushCapture{}
-	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, canonicalMessages(data.Messages), data.UsageEvents, data.PlanUsage, data.CodexCloudAccount, productionArtifactLimits(), true)
+	_, _, err := exportLoadedSessionToStore(ctx, sink, origin, &session, artifactdb.ArtifactExportData{
+		Messages: canonicalMessages(data.Messages), UsageEvents: data.UsageEvents, PlanUsage: data.PlanUsage, CodexCloudAccount: data.CodexCloudAccount,
+	}, productionArtifactLimits(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +234,7 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 	if envelope.Version != 1 || envelope.SessionID == "" || len(envelope.SessionID) > 1024 {
 		return zero, noWrite, errors.New("unsupported version or session ID")
 	}
-	if envelope.ExternalParentSessionID != nil && (strings.TrimSpace(*envelope.ExternalParentSessionID) != *envelope.ExternalParentSessionID || *envelope.ExternalParentSessionID == "" || len(*envelope.ExternalParentSessionID) > 1024 || *envelope.ExternalParentSessionID == envelope.SessionID) {
+	if !validExternalParent(envelope.SessionID, envelope.ExternalParentSessionID) {
 		return zero, noWrite, errors.New("invalid parent session ID")
 	}
 	if err := validateSessionPushTotal(envelope.SessionTotal); err != nil {
@@ -309,9 +313,7 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 		nested.toolCalls += preflight.nested.toolCalls
 		nested.resultEvents += preflight.nested.resultEvents
 	}
-	// Provider-authoritative counters can include removed carriers or exclude
-	// retained ones; validate graph coordinates independently of those counts.
-	if err := validateImportedClosureCounts(m, messages, false); err != nil {
+	if err := validateImportedClosure(m, messages); err != nil {
 		return zero, noWrite, err
 	}
 	for _, event := range m.UsageEvents {
@@ -341,7 +343,7 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 		return zero, noWrite, errors.New("session contains unresolved image assets")
 	}
 	signals := signalsFromImportedSession(session)
-	signals.ToolObservations = ingest.ComputeToolObservations(session, ingest.ExtractToolCallRows(messages))
+	signals.ToolObservations = ingest.ComputeToolObservations(session, db.AllToolCallRows(messages))
 	planUsage := importedPlanUsage(m)
 	if planUsage != nil && m.PlanUsage != nil {
 		planUsage.CountedUnder = m.PlanUsage.CountedUnder
@@ -351,6 +353,10 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 
 // maxSessionPushTotalModels bounds a recorded total's per-model breakdown.
 const maxSessionPushTotalModels = 1024
+
+func validExternalParent(id string, parent *string) bool {
+	return parent == nil || (*parent != "" && *parent != id && len(*parent) <= 1024 && strings.TrimSpace(*parent) == *parent)
+}
 
 func validateSessionPushTotal(total *db.SessionUsageTotal) error {
 	if total == nil {

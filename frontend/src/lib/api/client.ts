@@ -177,7 +177,7 @@ function connectLive(session?: string): LiveSource {
   const receive = (frame: LiveFrame) => {
     if (disposed) return;
     if (frame.type === "events_ready" || frame.type === "session_ready") target.readyState = 1;
-    if (frame.type === "closed" || frame.type === "permanent_failure") target.readyState = 2;
+    if (frame.type === "closed") target.readyState = 2;
     target.dispatchEvent(
       Object.assign(new MessageEvent(frame.type, { data: frame.data, lastEventId: frame.id }), {
         receipt: frame.receipt,
@@ -195,7 +195,10 @@ function connectLive(session?: string): LiveSource {
       send({ ...request });
     };
     worker.port.onmessage = (event: MessageEvent<LiveFrame>) => receive(event.data);
-    send = (value) => worker.port.postMessage(value === "close" ? "leave" : value);
+    send = (value) => {
+      worker.port.postMessage(value === "close" ? "leave" : value);
+      if (value === "close") worker.port.close();
+    };
     worker.port.start();
   } else send = joinBroadcast(base, receive);
   const onPageHide = () => send("leave");
@@ -252,13 +255,7 @@ export function watchSession(
   return source;
 }
 
-export interface WatchEventsOptions {
-  onPermanentFailure?: () => void;
-}
-export function watchEvents(
-  onEvent: (e: DataChangedEvent) => void,
-  opts: WatchEventsOptions = {},
-): LiveSource {
+export function watchEvents(onEvent: (e: DataChangedEvent) => void): LiveSource {
   const source = connectLive();
   source.addEventListener("data_changed", (event) => {
     let scope: string | undefined;
@@ -269,7 +266,6 @@ export function watchEvents(
     }
     onEvent({ scope: scope === "messages" || scope === "sessions" ? scope : "sync" });
   });
-  source.addEventListener("permanent_failure", () => opts.onPermanentFailure?.());
   return source;
 }
 
@@ -555,20 +551,36 @@ export async function syncBrowser(
   }
 }
 
-export async function importClaudeAI(file: File, cb?: ImportCallbacks): Promise<ImportStats> {
+export async function importClaudeAI(
+  file: File,
+  cb?: ImportCallbacks,
+  replace?: string[],
+): Promise<ImportStats> {
   return readImportResponse(
-    await ImportService.postApiV1ImportClaudeAi({ file }, undefined, {
-      headers: { Accept: "text/event-stream" },
-    }),
+    await ImportService.postApiV1ImportClaudeAi(
+      { file },
+      { replace },
+      {
+        headers: { Accept: "text/event-stream" },
+      },
+    ),
     cb,
   );
 }
 
-export async function importChatGPT(file: File, cb?: ImportCallbacks): Promise<ImportStats> {
+export async function importChatGPT(
+  file: File,
+  cb?: ImportCallbacks,
+  replace?: string[],
+): Promise<ImportStats> {
   return readImportResponse(
-    await ImportService.postApiV1ImportChatgpt({ file }, undefined, {
-      headers: { Accept: "text/event-stream" },
-    }),
+    await ImportService.postApiV1ImportChatgpt(
+      { file },
+      { replace },
+      {
+        headers: { Accept: "text/event-stream" },
+      },
+    ),
     cb,
   );
 }

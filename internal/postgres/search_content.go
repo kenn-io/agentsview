@@ -16,7 +16,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // SearchContent implements content search for the PostgreSQL read-only store.
@@ -25,13 +27,13 @@ import (
 func (s *Store) SearchContent(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (page db.ContentSearchPage, err error) {
-	if f.Limit <= 0 || f.Limit > db.MaxContentSearchLimit {
-		f.Limit = db.DefaultContentSearchLimit
+	if f.Limit <= 0 || f.Limit > searchdb.MaxContentSearchLimit {
+		f.Limit = searchdb.DefaultContentSearchLimit
 	}
 	if f.Pattern == "" {
 		return db.ContentSearchPage{}, nil
 	}
-	if err := db.ApplyToolFilters(&f); err != nil {
+	if err := searchdb.ApplyToolFilters(&f); err != nil {
 		return db.ContentSearchPage{}, err
 	}
 	if f.Cursor < 0 {
@@ -61,7 +63,7 @@ func (s *Store) SearchContent(
 		// cursor, non-messages source) must return the same 400
 		// SearchInputError on every backend rather than a 501 here and a
 		// 400 on SQLite (backend parity, see AGENTS.md).
-		if err := db.ValidateSemanticFilter(f); err != nil {
+		if err := searchdb.ValidateSemanticFilter(f); err != nil {
 			return db.ContentSearchPage{}, err
 		}
 		if s.getVectorSearcher() == nil && (f.Mode != "hybrid" || !f.KeywordOnly) {
@@ -76,7 +78,7 @@ func (s *Store) SearchContent(
 		return s.searchContentTermsPG(ctx, f)
 	}
 
-	if err := db.ValidateContentSearchScope(f.Scope); err != nil {
+	if err := searchdb.ValidateContentSearchScope(f.Scope); err != nil {
 		return db.ContentSearchPage{}, err
 	}
 
@@ -104,7 +106,7 @@ func (s *Store) SearchContent(
 	case "regex":
 		return s.searchContentRegexPG(ctx, f)
 	case "literal":
-		return s.searchContentMatchPG(ctx, f, db.LiteralRequiredText(f.Pattern), db.LiteralMatcher(f.Pattern))
+		return s.searchContentMatchPG(ctx, f, searchdb.LiteralRequiredText(f.Pattern), searchdb.LiteralMatcher(f.Pattern))
 	default:
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid mode %q", f.Mode)}
@@ -137,7 +139,7 @@ func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 		sql += " AND tc.tool_name = " + pb.add(f.Tool)
 	}
 	// ApplyToolFilters validates the operation before search builds this filter.
-	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
+	if categories, _ := searchdb.FileOperationCategories(f.Operation); len(categories) > 0 {
 		params := make([]string, len(categories))
 		for i, c := range categories {
 			params[i] = pb.add(c)
@@ -184,11 +186,8 @@ func appendExcludeSessionIDsPG(
 func (s *Store) searchContentSubstringPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	var words db.ContentWords
-	var ranked bool
-	if !s.cockroach {
-		f, words, ranked = db.RouteContentWords(f)
-	}
+	f, words, ranked := searchdb.RouteContentWords(f)
+	ranked = ranked && !s.cockroach
 	if ranked && s.readTx == nil {
 		tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
@@ -211,7 +210,7 @@ func (s *Store) searchContentSubstringPG(
 	}
 
 	var branches []string
-	if pgHasSource(f, "messages") {
+	if f.MessageRowPredicate() != "" {
 		var op string
 		if f.Mode == "fts" {
 			var err error
@@ -319,16 +318,21 @@ func pgMessagesBranch(
 	sysPred := "TRUE"
 	if f.ExcludeSystem {
 		sysPred = "m.is_system = FALSE AND " +
-			db.PostgresSystemPrefixSQL("m.content", "m.role")
+			searchdb.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
 
-	sysPred += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	sysPred += " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+
+	location := searchdb.MessageLocationSQL
+	if f.Mode == "fts" {
+		location = "'message'"
+	}
 
 	// Select the full content; the snippet is windowed and redacted in Go.
 	return fmt.Sprintf(`
 		SELECT m.session_id, s.project, s.agent,
 			s.transcript_revision,
-			'message' AS location,
+			`+location+` AS location,
 			m.role AS role, '' AS tool_name, m.ordinal,
 			m.timestamp AS ts,
 			COALESCE(m.dialogue_text, m.content) AS snippet, 0 AS src, 0::bigint AS row_id,
@@ -338,7 +342,7 @@ func pgMessagesBranch(
 		JOIN scoped sc ON sc.id = m.session_id
 		WHERE %s
 		  AND %s`,
-		source, contentPred, sysPred), nil
+		source, contentPred, f.MessageRowPredicate()+" AND "+sysPred), nil
 }
 
 func pgContentSearchPredicate(
@@ -357,7 +361,7 @@ func pgContentSearchPredicate(
 }
 
 func pgToolInputScoped(f db.ContentSearchFilter) bool {
-	return db.ContentSearchHasSessionScope(f, db.PostgresQueryDialect()) || len(db.NormalizeExcludeSessionIDs(f.ExcludeSessionIDs)) > 0 || (f.Scope != "" && f.Scope != "all")
+	return searchdb.ContentSearchHasSessionScope(f, db.PostgresQueryDialect()) || len(db.NormalizeExcludeSessionIDs(f.ExcludeSessionIDs)) > 0 || (f.Scope != "" && f.Scope != "all")
 }
 
 // pgTrigramText reports whether a substring has a trigram pg_trgm can extract.
@@ -402,13 +406,19 @@ func pgToolInputBranch(
 		JOIN scoped sc ON sc.id = tc.session_id
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
-		WHERE %s AND %s`, from, where, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
+		WHERE %s AND %s`, from, where, searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
 }
 
-// pgToolResultContentBranch matches result_content when the call has no result
-// events sharing the same non-empty tool_use_id. The dedup is skipped for empty
-// IDs (mirrors SQLite) so one empty-ID event cannot suppress the result_content
-// of other empty-ID calls in the session.
+// A tool_use_id can identify more than one call in a session.
+const pgToolCallWithoutEvents = `NOT EXISTS (
+			SELECT 1 FROM tool_result_events tre
+			WHERE tre.session_id = tc.session_id
+			  AND tre.tool_call_message_ordinal = tc.message_ordinal
+			  AND tre.call_index = tc.call_index
+			  AND tre.content <> ''
+		  )`
+
+// pgToolResultContentBranch matches result_content when no event holds output.
 func pgToolResultContentBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {
@@ -429,20 +439,15 @@ func pgToolResultContentBranch(
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
 		WHERE tc.result_content ILIKE '%%'||%s||'%%' ESCAPE E'\\'
-		  AND NOT EXISTS (
-			SELECT 1 FROM tool_result_events tre
-			WHERE tre.session_id = tc.session_id
-			  AND tre.tool_use_id = tc.tool_use_id
-			  AND tc.tool_use_id <> ''
-		  )`,
-		ilikeParam) + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		  AND `+pgToolCallWithoutEvents,
+		ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 }
 
 // pgToolResultEventsBranch matches tool_result_events.content.
 func pgToolResultEventsBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := searchdb.MirrorToolEventJoinSQL()
 	ilikePat := "%" + escapedPat + "%"
 	ilikeParam := pb.add(ilikePat)
 
@@ -450,7 +455,7 @@ func pgToolResultEventsBranch(
 		SELECT tre.session_id, s.project, s.agent,
 			s.transcript_revision,
 			'tool_result' AS location,
-			'assistant' AS role, '' AS tool_name,
+			'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 			tre.tool_call_message_ordinal AS ordinal,
 			tre.timestamp AS ts,
 			tre.content AS snippet, 3 AS src, tre.id AS row_id,
@@ -460,7 +465,7 @@ func pgToolResultEventsBranch(
 		JOIN scoped sc ON sc.id = tre.session_id
 		`+eventAnchorJoin+`
 		WHERE tre.content ILIKE '%%'||%s||'%%' ESCAPE E'\\'`,
-		ilikeParam) + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		ilikeParam) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 }
 
 // scanPGContentMatches runs query and assembles a ContentSearchPage. The
@@ -521,19 +526,19 @@ func (s *Store) scanPGContentMatches(
 func (s *Store) searchContentRegexPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	re, err := regexp.Compile(db.OperationPattern(f))
+	re, err := regexp.Compile(searchdb.OperationPattern(f))
 	if err != nil {
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	lit := s.pgEncodableRegexText(db.OperationLiterals(f, db.RegexRequiredText(re)))
-	return s.searchContentMatchPG(ctx, f, lit, db.RegexMatcher(re))
+	lit := s.pgEncodableRegexText(searchdb.OperationLiterals(f, searchdb.RegexRequiredText(re)))
+	return s.searchContentMatchPG(ctx, f, lit, searchdb.RegexMatcher(re))
 }
 
 // searchContentMatchPG reads candidate rows holding the required text and
 // keeps the ones match accepts.
 func (s *Store) searchContentMatchPG(
-	ctx context.Context, f db.ContentSearchFilter, lit []db.RegexText, match db.ContentMatcher,
+	ctx context.Context, f db.ContentSearchFilter, lit []db.RegexText, match searchdb.ContentMatcher,
 ) (db.ContentSearchPage, error) {
 	rows, err := s.pgRegexCandidateRows(ctx, f, lit)
 	if err != nil {
@@ -543,7 +548,7 @@ func (s *Store) searchContentMatchPG(
 
 	out := make([]db.ContentMatch, 0)
 	seen := 0
-	var dedupe db.LegacyThinkingDedupe
+	var dedupe searchdb.LegacyThinkingDedupe
 	for rows.Next() {
 		var m db.ContentMatch
 		var body string
@@ -627,7 +632,7 @@ func (s *Store) pgRegexCandidateRows(
 	}
 
 	var branches []string
-	if pgHasSource(f, "messages") {
+	if f.MessageRowPredicate() != "" {
 		branches = append(branches, pgMessagesCandidateBranch(f, lit, pb))
 		branches = append(branches, pgPromptImageBranch(f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))
 	}
@@ -674,7 +679,7 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 	for _, text := range lit {
 		var b strings.Builder
 		if text.Fold {
-			t := stringutil.SafeTruncate(text.Text, pgFoldedMaxBytes)
+			t := textcut.PrefixBytes(text.Text, pgFoldedMaxBytes)
 			b.WriteString(col + " ~ " + pb.add(pgFoldedPattern(t)))
 		} else {
 			fmt.Fprintf(&b, "%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(text.Text)))
@@ -719,14 +724,14 @@ func pgMessagesCandidateBranch(
 	sysPred := "TRUE"
 	if f.ExcludeSystem {
 		sysPred = "m.is_system = FALSE AND " +
-			db.PostgresSystemPrefixSQL("m.content", "m.role")
+			searchdb.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
 
-	sysPred += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	sysPred += " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	return fmt.Sprintf(`
 		SELECT m.session_id, s.project, s.agent,
 			s.transcript_revision,
-			'message' AS location,
+			`+searchdb.MessageLocationSQL+` AS location,
 			m.role AS role, '' AS tool_name, m.ordinal,
 			m.timestamp AS ts,
 			COALESCE(m.dialogue_text, m.content) AS body, 0 AS src, 0::bigint AS row_id, FALSE AS legacy_thinking,
@@ -735,7 +740,7 @@ func pgMessagesCandidateBranch(
 		JOIN sessions s ON s.id = m.session_id
 		JOIN scoped sc ON sc.id = m.session_id
 		WHERE %s AND %s`,
-		prefilter, sysPred)
+		prefilter, f.MessageRowPredicate()+" AND "+sysPred)
 }
 
 // pgToolInputCandidateBranch: candidate rows for regex from tool_input.
@@ -746,7 +751,7 @@ func pgToolInputCandidateBranch(
 	for _, text := range lit {
 		literal := text.Text
 		if text.Fold {
-			literal = stringutil.SafeTruncate(literal, pgFoldedMaxBytes)
+			literal = textcut.PrefixBytes(literal, pgFoldedMaxBytes)
 		}
 		if pgTrigramText(literal) {
 			selective = true
@@ -755,10 +760,10 @@ func pgToolInputCandidateBranch(
 	}
 	prefilter := pgPrefilterClause("tc.input_json", lit, pb)
 	from := "tool_calls tc"
-	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	where := prefilter + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	if selective && f.Operation == "" && !pgToolInputScoped(f) {
 		from = "(SELECT * FROM tool_calls tc WHERE " + prefilter + " OFFSET 0) tc"
-		where = db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		where = searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	}
 
 	body := "tc.input_json"
@@ -773,7 +778,7 @@ func pgToolResultContentCandidateBranch(
 	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
 	prefilter := pgPrefilterClause("tc.result_content", lit, pb)
-	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	prefilter += " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
 	return fmt.Sprintf(`
 		SELECT tc.session_id, s.project, s.agent,
@@ -789,12 +794,7 @@ func pgToolResultContentCandidateBranch(
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
 		WHERE %s
-		  AND NOT EXISTS (
-			SELECT 1 FROM tool_result_events tre
-			WHERE tre.session_id = tc.session_id
-			  AND tre.tool_use_id = tc.tool_use_id
-			  AND tc.tool_use_id <> ''
-		  )`,
+		  AND `+pgToolCallWithoutEvents,
 		prefilter)
 }
 
@@ -802,11 +802,11 @@ func pgToolResultContentCandidateBranch(
 func pgToolResultEventsCandidateBranch(
 	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := searchdb.MirrorToolEventJoinSQL()
 	prefilter := pgPrefilterClause("tre.content", lit, pb)
-	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	prefilter += " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
-	return "\n\t\tSELECT tre.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_result' AS location, 'assistant' AS role, '' AS tool_name,\n\t\t\ttre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,\n\t\t\ttre.content AS body, 3 AS src, tre.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM tool_result_events tre\n\t\tJOIN sessions s ON s.id = tre.session_id\n\t\tJOIN scoped sc ON sc.id = tre.session_id\n" + eventAnchorJoin + "\n\t\tWHERE " + prefilter
+	return "\n\t\tSELECT tre.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,\n\t\t\ttre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,\n\t\t\ttre.content AS body, 3 AS src, tre.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM tool_result_events tre\n\t\tJOIN sessions s ON s.id = tre.session_id\n\t\tJOIN scoped sc ON sc.id = tre.session_id\n" + eventAnchorJoin + "\n\t\tWHERE " + prefilter
 }
 
 // pgImageTextBranches search extracted image text as more tool_result content,
@@ -830,17 +830,12 @@ func pgImageTextBranches(f db.ContentSearchFilter, predicate, body, extra string
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
 		WHERE it.source_kind = 'tool_call' AND %[3]s
-		  AND NOT EXISTS (
-			SELECT 1 FROM tool_result_events tre
-			WHERE tre.session_id = tc.session_id
-			  AND tre.tool_use_id = tc.tool_use_id
-			  AND tc.tool_use_id <> ''
-		  )`, body, extra, predicate) + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		  AND `+pgToolCallWithoutEvents, body, extra, predicate) + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	event := fmt.Sprintf(`
 		SELECT DISTINCT tre.session_id, s.project, s.agent,
 			s.transcript_revision,
 			'tool_result' AS location,
-			'assistant' AS role, '' AS tool_name,
+			'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 			tre.tool_call_message_ordinal AS ordinal,
 			tre.timestamp AS ts,
 			it.text AS %[1]s, 6 AS src, tre.id AS row_id%[2]s,
@@ -853,8 +848,8 @@ func pgImageTextBranches(f db.ContentSearchFilter, predicate, body, extra string
 		JOIN sessions s ON s.id = tre.session_id
 		JOIN scoped sc ON sc.id = tre.session_id
 		%[4]s
-		WHERE it.source_kind = 'event' AND %[3]s`, body, extra, predicate, db.LexicalEventAnchorJoinSQL()) +
-		" AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		WHERE it.source_kind = 'event' AND %[3]s`, body, extra, predicate, searchdb.MirrorToolEventJoinSQL()) +
+		" AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	return []string{call, event}
 }
 
@@ -864,7 +859,7 @@ func pgImageTextBranches(f db.ContentSearchFilter, predicate, body, extra string
 // offsets index body directly even when lowercasing would change byte length.
 func pgSubstringSnippet(f db.ContentSearchFilter, body string) string {
 	if f.Mode == "fts" {
-		start, end := db.FTSSnippetRange(f.Pattern, body)
+		start, end := searchdb.FTSSnippetRange(f.Pattern, body)
 		return f.BuildSnippet(body, start, end)
 	}
 	start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
@@ -887,9 +882,9 @@ func pgThinkingBranch(f db.ContentSearchFilter, escapedPat string, pb *paramBuil
 	}
 	sysPred := "TRUE"
 	if f.ExcludeSystem {
-		sysPred = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
+		sysPred = "m.is_system = FALSE AND " + searchdb.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
-	sysPred += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	sysPred += " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	return fmt.Sprintf(`SELECT m.session_id, s.project, s.agent,
         s.transcript_revision,
         'thinking' AS location, m.role, '' AS tool_name, m.ordinal,
@@ -907,13 +902,13 @@ func pgThinkingCandidateBranch(f db.ContentSearchFilter, lit []db.RegexText, pb 
 	if f.ExcludeSystem {
 		var prefix string
 		if f.SessionID != "" {
-			prefix = db.PostgresSystemPrefixSQLWithoutGuard("m.content", "m.role")
+			prefix = searchdb.PostgresSystemPrefixSQLWithoutGuard("m.content", "m.role")
 		} else {
-			prefix = db.PostgresSystemPrefixSQL("m.content", "m.role")
+			prefix = searchdb.PostgresSystemPrefixSQL("m.content", "m.role")
 		}
 		sysPred = "m.is_system = FALSE AND " + prefix
 	}
-	sysPred += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+	sysPred += " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	return fmt.Sprintf(`SELECT m.session_id, s.project, s.agent,
         s.transcript_revision,
         'thinking' AS location, m.role, '' AS tool_name, m.ordinal,
@@ -928,15 +923,15 @@ func pgThinkingCandidateBranch(f db.ContentSearchFilter, lit []db.RegexText, pb 
 // searchContentWordsPG lists messages holding every query word, then retries
 // with partial matches when those don't fill the page.
 func (s *Store) searchContentWordsPG(
-	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords,
+	ctx context.Context, f db.ContentSearchFilter, words searchdb.ContentWords,
 	scopeWhere string, scopeArgs []any,
 ) (db.ContentSearchPage, error) {
 	sysPred := "TRUE"
 	if f.ExcludeSystem {
-		sysPred = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
+		sysPred = "m.is_system = FALSE AND " + searchdb.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
 	from := "FROM messages m JOIN scoped s ON s.id = m.session_id WHERE " +
-		sysPred + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		db.DialoguePredicate("m") + " AND " + sysPred + " AND " + searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	indexed, err := s.wordIndexReady(ctx, words)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -955,7 +950,7 @@ func (s *Store) searchContentWordsPG(
 				ORDER BY selected.n DESC, selected.sort_ts DESC NULLS LAST,
 					selected.session_id ASC, selected.ordinal ASC`
 		page, err = s.scanPGContentMatches(ctx, query, pb.args, f.Limit, f.Cursor, func(body string) string {
-			start, end := db.WordSnippetRange(body, f.Pattern, words)
+			start, end := searchdb.WordSnippetRange(body, f.Pattern, words)
 			return f.BuildSnippet(body, start, end)
 		})
 		if err != nil || page.NextCursor != 0 {
@@ -967,7 +962,7 @@ func (s *Store) searchContentWordsPG(
 
 func (s *Store) latin1SearchSQL(query string) string {
 	if s.serverEncoding == "LATIN1" {
-		return db.PostgresLatin1SearchSQL(query)
+		return searchdb.PostgresLatin1SearchSQL(query)
 	}
 	return query
 }
@@ -993,7 +988,7 @@ func pgSelectedWordsSQL(scopeWhere, matches string, pb *paramBuilder, limit, off
 // Outside fts mode it leaves the exact text to the caller. The partial pass
 // materializes candidates and computes n once.
 func pgWordMatches(
-	f db.ContentSearchFilter, words db.ContentWords, all bool, from string, pb *paramBuilder, indexed bool,
+	f db.ContentSearchFilter, words searchdb.ContentWords, all bool, from string, pb *paramBuilder, indexed bool,
 ) string {
 	column := "COALESCE(m.dialogue_text, m.content)"
 	b := db.NewQueryBuilder(db.PostgresQueryDialect(), pb.n)
@@ -1001,16 +996,16 @@ func pgWordMatches(
 	if indexed {
 		rawWhere = keywordCandidates(b, column, words, all)
 	} else {
-		rawWhere = db.WordCandidateSQL(b, column, words, all)
+		rawWhere = searchdb.WordCandidateSQL(b, column, words, all)
 	}
 	if f.Mode != "fts" {
 		rawWhere += " AND NOT " + b.ContainsPredicate(column, f.Pattern)
 	}
 	n := strconv.Itoa(len(words.Terms))
 	if !all {
-		n = db.WordCountSQL(b, "body", words)
+		n = searchdb.WordCountSQL(b, "body", words)
 	}
-	regex := db.WordRegexSQL(b, "body", words, all)
+	regex := searchdb.WordRegexSQL(b, "body", words, all)
 	pb.args = append(pb.args, b.Args()...)
 	pb.n += len(b.Args())
 	candidateColumns := `m.session_id, s.project, s.agent, s.transcript_revision, m.role, m.ordinal,
@@ -1039,9 +1034,9 @@ func pgWordMatches(
 func pgPromptImageBranch(f db.ContentSearchFilter, predicate, body, extra string) string {
 	system := "TRUE"
 	if f.ExcludeSystem {
-		system = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
+		system = "m.is_system = FALSE AND " + searchdb.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
-	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
+	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,`+searchdb.MessageLocationSQL+` AS location,'user' AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
  FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id JOIN scoped sc ON sc.id=m.session_id
- WHERE it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
+ WHERE `+f.MessageRowPredicate()+` AND it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, searchdb.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
 }

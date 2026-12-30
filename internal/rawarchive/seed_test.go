@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -17,7 +18,7 @@ func TestSeedPreservesDeletionAndMachineEvidence(t *testing.T) {
 	opts.Roots[0].Provider = "files"
 	const installation = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	dbtest.WriteTestFile(t, filepath.Join(opts.DataDir, "telemetry-install-id"), []byte(installation))
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	for _, id := range []string{"trashed", "removed", "active"} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Agent: "claude", Project: "project-a", Machine: installation}))
@@ -36,7 +37,7 @@ func TestSeedPreservesDeletionAndMachineEvidence(t *testing.T) {
 	require.NotNil(t, report.Preflight)
 	assert.EqualValues(t, 1, *report.Preflight.Counts["trashed"])
 	assert.Equal(t, []db.MachineIdentityCandidate{{Machine: "historical-label", Sessions: 1}}, report.UnownedMachines)
-	database, err = db.OpenIsolatedContext(t.Context(), filepath.Join(target, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(target, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()
 	assert.True(t, database.IsSessionTrashed(t.Context(), "trashed"))
@@ -68,7 +69,7 @@ func TestSeedDoesNotPublishFailure(t *testing.T) {
 			case "absent-db":
 				require.NoError(t, os.Remove(filepath.Join(opts.DataDir, "sessions.db")))
 			case "artifact", "owner", "raw-state":
-				database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db")))
 				require.NoError(t, err)
 				switch fault {
 				case "artifact":

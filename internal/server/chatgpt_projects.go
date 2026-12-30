@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 type chatGPTProjectConfig struct {
@@ -121,7 +121,7 @@ func (s *Server) updateChatGPTProjects(update func(*config.ChatGPTConfig) error)
 		return apiError(http.StatusNotFound, err.Error())
 	}
 	if err != nil {
-		return internalError("save ChatGPT Projects", err)
+		return configSaveError("save ChatGPT Projects", err)
 	}
 	return nil
 }
@@ -130,7 +130,7 @@ func (s *Server) requireLocalWritableImport() error {
 	if s.db.ReadOnly() {
 		return apiError(http.StatusNotImplemented, "import not available in read-only mode")
 	}
-	if _, ok := s.db.(*db.DB); !ok {
+	if _, ok := s.db.(*archivedb.DB); !ok {
 		return apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
 	return nil

@@ -9,7 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -230,13 +234,13 @@ func (s *Store) getAnalyticsModelScopedMessages(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string][]db.ScopedMessage, error) {
+) (map[string][]searchdb.ScopedMessage, error) {
 	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, true)
 	if err != nil {
 		return nil, err
 	}
 	if scope == nil {
-		return map[string][]db.ScopedMessage{}, nil
+		return map[string][]searchdb.ScopedMessage{}, nil
 	}
 	return scope, nil
 }
@@ -245,13 +249,13 @@ func (s *Store) getAnalyticsFilteredMessageStats(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string]db.MessageStats, error) {
+) (map[string]searchdb.MessageStats, error) {
 	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
 	}
 	if scope == nil {
-		return map[string]db.MessageStats{}, nil
+		return map[string]searchdb.MessageStats{}, nil
 	}
 	return scope.StatsBySession(nil), nil
 }
@@ -260,7 +264,7 @@ func (s *Store) summaryMessageStats(
 	ctx context.Context,
 	sessionIDs []string,
 	f db.AnalyticsFilter,
-) (map[string]db.MessageStats, error) {
+) (map[string]searchdb.MessageStats, error) {
 	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
@@ -400,7 +404,7 @@ func (s *Store) filteredSessionIDsModel(
 	return ids, nil
 }
 
-var pgToolCallCount = fmt.Sprintf(db.ToolCallCountSQL, "tc", "tc.message_ordinal", "regexp_replace(tc.tool_use_id, '#[0-9]+$', '')", "tc.call_index")
+var pgToolCallCount = fmt.Sprintf(analyticsdb.ToolCallCountSQL, "tc", "tc.message_ordinal", "regexp_replace(tc.tool_use_id, '#[0-9]+$', '')", "tc.call_index")
 
 func (s *Store) getModelScopedToolCallCounts(
 	ctx context.Context,
@@ -470,7 +474,7 @@ func (s *Store) getAnalyticsActivityFilteredByModelTime(
 	ctx context.Context,
 	f db.AnalyticsFilter,
 	granularity string,
-) (db.ActivityResponse, error) {
+) (analyticsdb.ActivityResponse, error) {
 	loc := analyticsLocation(f)
 	pb := &paramBuilder{}
 	where := buildAnalyticsWhere(f, pgDateCol, pb, s.sessionDialect())
@@ -479,7 +483,7 @@ func (s *Store) getAnalyticsActivityFilteredByModelTime(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.ActivityResponse{}, err
+			return analyticsdb.ActivityResponse{}, err
 		}
 	}
 
@@ -487,7 +491,7 @@ func (s *Store) getAnalyticsActivityFilteredByModelTime(
 		FROM sessions
 		WHERE `+where, pb.args...)
 	if err != nil {
-		return db.ActivityResponse{},
+		return analyticsdb.ActivityResponse{},
 			fmt.Errorf("querying analytics activity sessions: %w", err)
 	}
 	defer rows.Close()
@@ -501,7 +505,7 @@ func (s *Store) getAnalyticsActivityFilteredByModelTime(
 		var id, agent string
 		var ts *time.Time
 		if err := rows.Scan(&id, &ts, &agent); err != nil {
-			return db.ActivityResponse{},
+			return analyticsdb.ActivityResponse{},
 				fmt.Errorf("scanning analytics activity session: %w", err)
 		}
 		date := db.LocalDate(scanDateCol(ts), loc)
@@ -515,7 +519,7 @@ func (s *Store) getAnalyticsActivityFilteredByModelTime(
 		sessionIDs = append(sessionIDs, id)
 	}
 	if err := rows.Err(); err != nil {
-		return db.ActivityResponse{},
+		return analyticsdb.ActivityResponse{},
 			fmt.Errorf("iterating analytics activity sessions: %w", err)
 	}
 
@@ -523,21 +527,21 @@ func (s *Store) getAnalyticsActivityFilteredByModelTime(
 		ctx, sessionIDs, f,
 	)
 	if err != nil {
-		return db.ActivityResponse{}, err
+		return analyticsdb.ActivityResponse{}, err
 	}
 	toolCounts, err := s.getModelScopedToolCallCounts(
 		ctx, sessionIDs, f,
 	)
 	if err != nil {
-		return db.ActivityResponse{}, err
+		return analyticsdb.ActivityResponse{}, err
 	}
 
-	buckets := make(map[string]*db.ActivityEntry)
+	buckets := make(map[string]*analyticsdb.ActivityEntry)
 	for _, session := range sessions {
-		bucket := db.BucketDate(session.date, granularity)
+		bucket := analyticsdb.BucketDate(session.date, granularity)
 		entry := buckets[bucket]
 		if entry == nil {
-			entry = &db.ActivityEntry{
+			entry = &analyticsdb.ActivityEntry{
 				Date:    bucket,
 				ByAgent: make(map[string]int),
 			}
@@ -553,14 +557,14 @@ func (s *Store) getAnalyticsActivityFilteredByModelTime(
 		entry.ByAgent[session.agent] += stat.Messages
 	}
 
-	series := make([]db.ActivityEntry, 0, len(buckets))
+	series := make([]analyticsdb.ActivityEntry, 0, len(buckets))
 	for _, entry := range buckets {
 		series = append(series, *entry)
 	}
 	sort.Slice(series, func(i, j int) bool {
 		return series[i].Date < series[j].Date
 	})
-	return db.ActivityResponse{
+	return analyticsdb.ActivityResponse{
 		Granularity: granularity,
 		Series:      series,
 	}, nil
@@ -582,50 +586,16 @@ func (s *Store) getAnalyticsModelsForSessionIDs(
 	if len(sessionIDs) == 0 {
 		return []string{}, nil
 	}
-	seen := make(map[string]struct{}, len(sessionIDs))
-	unique := make([]string, 0, len(sessionIDs))
-	for _, sessionID := range sessionIDs {
-		if _, ok := seen[sessionID]; ok {
-			continue
-		}
-		seen[sessionID] = struct{}{}
-		unique = append(unique, sessionID)
+	// Plan for the current array size instead of reusing a generic plan
+	// for both a few sessions and the whole archive.
+	models, err := queryStrings(ctx, s.pg, `
+		SELECT DISTINCT model FROM messages
+		WHERE session_id = ANY($1) AND model <> ''`, pgx.QueryExecModeDescribeExec, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("querying analytics models: %w", err)
 	}
-
-	modelSet := make(map[string]struct{})
-	models := make([]string, 0)
-	if err := pgQueryChunked(unique, func(chunk []string) error {
-		pb := &paramBuilder{}
-		placeholders := pgInPlaceholders(chunk, pb)
-		rows, err := s.pg.QueryContext(ctx, `
-			SELECT DISTINCT model
-			FROM messages
-			WHERE session_id IN `+placeholders+`
-			AND model <> ''
-			ORDER BY model`,
-			pb.args...,
-		)
-		if err != nil {
-			return fmt.Errorf("querying analytics models: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var model string
-			if err := rows.Scan(&model); err != nil {
-				return fmt.Errorf("scanning analytics model: %w", err)
-			}
-			if _, ok := modelSet[model]; ok {
-				continue
-			}
-			modelSet[model] = struct{}{}
-			models = append(models, model)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterating analytics models: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return nil, err
+	if models == nil {
+		return []string{}, nil
 	}
 	sort.Strings(models)
 	return models, nil
@@ -711,7 +681,7 @@ func (s *Store) getAnalyticsModelsForSessionIDsFiltered(
 // GetAnalyticsSummary returns aggregate statistics.
 func (s *Store) GetAnalyticsSummary(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.AnalyticsSummary, error) {
+) (analyticsdb.AnalyticsSummary, error) {
 	// Sum/count aggregate: count subagent sessions (mirrors SQLite).
 	f.IncludeSubagents = true
 	loc := analyticsLocation(f)
@@ -723,7 +693,7 @@ func (s *Store) GetAnalyticsSummary(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.AnalyticsSummary{}, err
+			return analyticsdb.AnalyticsSummary{}, err
 		}
 	}
 
@@ -737,7 +707,7 @@ func (s *Store) GetAnalyticsSummary(
 		ctx, query, pb.args...,
 	)
 	if err != nil {
-		return db.AnalyticsSummary{},
+		return analyticsdb.AnalyticsSummary{},
 			fmt.Errorf(
 				"querying analytics summary: %w", err,
 			)
@@ -766,7 +736,7 @@ func (s *Store) GetAnalyticsSummary(
 			&id, &ts, &mc, &agent, &project,
 			&outputTokens, &hasTokens,
 		); err != nil {
-			return db.AnalyticsSummary{},
+			return analyticsdb.AnalyticsSummary{},
 				fmt.Errorf(
 					"scanning summary row: %w", err,
 				)
@@ -789,14 +759,14 @@ func (s *Store) GetAnalyticsSummary(
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return db.AnalyticsSummary{},
+		return analyticsdb.AnalyticsSummary{},
 			fmt.Errorf(
 				"iterating summary rows: %w", err,
 			)
 	}
 
-	var summary db.AnalyticsSummary
-	summary.Agents = make(map[string]*db.AgentSummary)
+	var summary analyticsdb.AnalyticsSummary
+	summary.Agents = make(map[string]*analyticsdb.AgentSummary)
 	summary.Models = []string{}
 
 	if len(all) == 0 {
@@ -812,7 +782,7 @@ func (s *Store) GetAnalyticsSummary(
 			ctx, sessionIDs, f,
 		)
 		if err != nil {
-			return db.AnalyticsSummary{}, err
+			return analyticsdb.AnalyticsSummary{}, err
 		}
 		for i := range all {
 			stat := stats[all[i].id]
@@ -840,7 +810,7 @@ func (s *Store) GetAnalyticsSummary(
 		sessionIDs = append(sessionIDs, r.id)
 
 		if summary.Agents[r.agent] == nil {
-			summary.Agents[r.agent] = &db.AgentSummary{}
+			summary.Agents[r.agent] = &analyticsdb.AgentSummary{}
 		}
 		summary.Agents[r.agent].Sessions++
 		summary.Agents[r.agent].Messages += r.messages
@@ -855,7 +825,7 @@ func (s *Store) GetAnalyticsSummary(
 		models, err = s.getAnalyticsModelsForSessionIDs(ctx, sessionIDs)
 	}
 	if err != nil {
-		return db.AnalyticsSummary{}, err
+		return analyticsdb.AnalyticsSummary{}, err
 	}
 	summary.Models = models
 
@@ -869,8 +839,7 @@ func (s *Store) GetAnalyticsSummary(
 	sort.Ints(msgCounts)
 	n := len(msgCounts)
 	if n%2 == 0 {
-		summary.MedianMessages =
-			(msgCounts[n/2-1] + msgCounts[n/2]) / 2
+		summary.MedianMessages = (msgCounts[n/2-1] + msgCounts[n/2]) / 2
 	} else {
 		summary.MedianMessages = msgCounts[n/2]
 	}
@@ -890,18 +859,8 @@ func (s *Store) GetAnalyticsSummary(
 	}
 
 	if summary.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, c := range projects {
-			counts = append(counts, c)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		top := min(3, len(counts))
-		topSum := 0
-		for _, c := range counts[:top] {
-			topSum += c
-		}
 		summary.Concentration = math.Round(
-			float64(topSum)/
+			float64(maxMsgs)/
 				float64(summary.TotalMessages)*1000,
 		) / 1000
 	}
@@ -916,7 +875,7 @@ func (s *Store) GetAnalyticsSummary(
 func (s *Store) GetAnalyticsActivity(
 	ctx context.Context, f db.AnalyticsFilter,
 	granularity string,
-) (db.ActivityResponse, error) {
+) (analyticsdb.ActivityResponse, error) {
 	if granularity == "" {
 		granularity = "day"
 	}
@@ -939,7 +898,7 @@ func (s *Store) GetAnalyticsActivity(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.ActivityResponse{}, err
+			return analyticsdb.ActivityResponse{}, err
 		}
 	}
 
@@ -955,14 +914,14 @@ func (s *Store) GetAnalyticsActivity(
 		ctx, query, pb.args...,
 	)
 	if err != nil {
-		return db.ActivityResponse{},
+		return analyticsdb.ActivityResponse{},
 			fmt.Errorf(
 				"querying analytics activity: %w", err,
 			)
 	}
 	defer rows.Close()
 
-	buckets := make(map[string]*db.ActivityEntry)
+	buckets := make(map[string]*analyticsdb.ActivityEntry)
 	sessionSeen := make(map[string]string)
 	var sessionIDs []string
 
@@ -977,7 +936,7 @@ func (s *Store) GetAnalyticsActivity(
 			&tsVal, &agent, &sid, &role,
 			&hasThinking, &isSystem, &sourceSubtype, &count,
 		); err != nil {
-			return db.ActivityResponse{},
+			return analyticsdb.ActivityResponse{},
 				fmt.Errorf(
 					"scanning activity row: %w", err,
 				)
@@ -990,11 +949,11 @@ func (s *Store) GetAnalyticsActivity(
 		if timeIDs != nil && !timeIDs[sid] {
 			continue
 		}
-		bucket := db.BucketDate(date, granularity)
+		bucket := analyticsdb.BucketDate(date, granularity)
 
 		entry, ok := buckets[bucket]
 		if !ok {
-			entry = &db.ActivityEntry{
+			entry = &analyticsdb.ActivityEntry{
 				Date:    bucket,
 				ByAgent: make(map[string]int),
 			}
@@ -1025,7 +984,7 @@ func (s *Store) GetAnalyticsActivity(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return db.ActivityResponse{},
+		return analyticsdb.ActivityResponse{},
 			fmt.Errorf(
 				"iterating activity rows: %w", err,
 			)
@@ -1039,11 +998,11 @@ func (s *Store) GetAnalyticsActivity(
 				)
 			})
 		if err != nil {
-			return db.ActivityResponse{}, err
+			return analyticsdb.ActivityResponse{}, err
 		}
 	}
 
-	series := make([]db.ActivityEntry, 0, len(buckets))
+	series := make([]analyticsdb.ActivityEntry, 0, len(buckets))
 	for _, e := range buckets {
 		series = append(series, *e)
 	}
@@ -1051,7 +1010,7 @@ func (s *Store) GetAnalyticsActivity(
 		return series[i].Date < series[j].Date
 	})
 
-	return db.ActivityResponse{
+	return analyticsdb.ActivityResponse{
 		Granularity: granularity,
 		Series:      series,
 	}, nil
@@ -1066,7 +1025,7 @@ func (s *Store) mergeActivityToolCalls(
 	ctx context.Context,
 	chunk []string,
 	sessionBucket map[string]string,
-	buckets map[string]*db.ActivityEntry,
+	buckets map[string]*analyticsdb.ActivityEntry,
 	model string,
 ) error {
 	pb := &paramBuilder{}
@@ -1110,7 +1069,7 @@ func (s *Store) mergeActivityToolCalls(
 func (s *Store) GetAnalyticsHeatmap(
 	ctx context.Context, f db.AnalyticsFilter,
 	metric string,
-) (db.HeatmapResponse, error) {
+) (analyticsdb.HeatmapResponse, error) {
 	if metric == "" {
 		metric = "messages"
 	}
@@ -1124,7 +1083,7 @@ func (s *Store) GetAnalyticsHeatmap(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.HeatmapResponse{}, err
+			return analyticsdb.HeatmapResponse{}, err
 		}
 	}
 
@@ -1137,7 +1096,7 @@ func (s *Store) GetAnalyticsHeatmap(
 		ctx, query, pb.args...,
 	)
 	if err != nil {
-		return db.HeatmapResponse{},
+		return analyticsdb.HeatmapResponse{},
 			fmt.Errorf(
 				"querying analytics heatmap: %w", err,
 			)
@@ -1165,7 +1124,7 @@ func (s *Store) GetAnalyticsHeatmap(
 		if err := rows.Scan(
 			&id, &ts, &mc, &outputTokens, &hasTokens,
 		); err != nil {
-			return db.HeatmapResponse{},
+			return analyticsdb.HeatmapResponse{},
 				fmt.Errorf(
 					"scanning heatmap row: %w", err,
 				)
@@ -1186,7 +1145,7 @@ func (s *Store) GetAnalyticsHeatmap(
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return db.HeatmapResponse{},
+		return analyticsdb.HeatmapResponse{},
 			fmt.Errorf(
 				"iterating heatmap rows: %w", err,
 			)
@@ -1203,7 +1162,7 @@ func (s *Store) GetAnalyticsHeatmap(
 		}
 		stats, err := messageStats(ctx, ids, f)
 		if err != nil {
-			return db.HeatmapResponse{}, err
+			return analyticsdb.HeatmapResponse{}, err
 		}
 		for i := range heatmapRows {
 			stat := stats[heatmapRows[i].id]
@@ -1229,7 +1188,7 @@ func (s *Store) GetAnalyticsHeatmap(
 		source = dayOutputTokens
 	}
 
-	return db.BuildHeatmapResponse(f.From, f.To, metric, source), nil
+	return analyticsdb.BuildHeatmapResponse(f.From, f.To, metric, source), nil
 }
 
 // --- Projects ---
@@ -1237,7 +1196,7 @@ func (s *Store) GetAnalyticsHeatmap(
 // GetAnalyticsProjects returns per-project analytics.
 func (s *Store) GetAnalyticsProjects(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.ProjectsAnalyticsResponse, error) {
+) (analyticsdb.ProjectsAnalyticsResponse, error) {
 	// Per-project aggregate: count subagent sessions (mirrors SQLite).
 	f.IncludeSubagents = true
 	loc := analyticsLocation(f)
@@ -1249,7 +1208,7 @@ func (s *Store) GetAnalyticsProjects(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.ProjectsAnalyticsResponse{}, err
+			return analyticsdb.ProjectsAnalyticsResponse{}, err
 		}
 	}
 
@@ -1262,7 +1221,7 @@ func (s *Store) GetAnalyticsProjects(
 		ctx, query, pb.args...,
 	)
 	if err != nil {
-		return db.ProjectsAnalyticsResponse{},
+		return analyticsdb.ProjectsAnalyticsResponse{},
 			fmt.Errorf(
 				"querying analytics projects: %w", err,
 			)
@@ -1298,7 +1257,7 @@ func (s *Store) GetAnalyticsProjects(
 		if err := rows.Scan(
 			&id, &project, &ts, &mc, &agent,
 		); err != nil {
-			return db.ProjectsAnalyticsResponse{},
+			return analyticsdb.ProjectsAnalyticsResponse{},
 				fmt.Errorf(
 					"scanning project row: %w", err,
 				)
@@ -1320,7 +1279,7 @@ func (s *Store) GetAnalyticsProjects(
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return db.ProjectsAnalyticsResponse{},
+		return analyticsdb.ProjectsAnalyticsResponse{},
 			fmt.Errorf(
 				"iterating project rows: %w", err,
 			)
@@ -1335,7 +1294,7 @@ func (s *Store) GetAnalyticsProjects(
 			ctx, ids, f,
 		)
 		if err != nil {
-			return db.ProjectsAnalyticsResponse{}, err
+			return analyticsdb.ProjectsAnalyticsResponse{}, err
 		}
 		for i := range projectRows {
 			projectRows[i].messages = counts[projectRows[i].id]
@@ -1369,7 +1328,7 @@ func (s *Store) GetAnalyticsProjects(
 	}
 
 	projects := make(
-		[]db.ProjectAnalytics, 0, len(projectMap),
+		[]analyticsdb.ProjectAnalytics, 0, len(projectMap),
 	)
 	for _, name := range projectOrder {
 		pd, ok := projectMap[name]
@@ -1394,14 +1353,14 @@ func (s *Store) GetAnalyticsProjects(
 			) / 10
 		}
 
-		projects = append(projects, db.ProjectAnalytics{
+		projects = append(projects, analyticsdb.ProjectAnalytics{
 			Name:           pd.name,
 			Sessions:       pd.sessions,
 			Messages:       pd.messages,
 			FirstSession:   pd.first,
 			LastSession:    pd.last,
 			AvgMessages:    avg,
-			MedianMessages: db.MedianInt(pd.counts, n),
+			MedianMessages: analyticsdb.MedianInt(pd.counts, n),
 			Agents:         pd.agents,
 			DailyTrend:     trend,
 		})
@@ -1411,7 +1370,7 @@ func (s *Store) GetAnalyticsProjects(
 		return projects[i].Messages > projects[j].Messages
 	})
 
-	return db.ProjectsAnalyticsResponse{
+	return analyticsdb.ProjectsAnalyticsResponse{
 		Projects: projects,
 	}, nil
 }
@@ -1422,7 +1381,7 @@ func (s *Store) GetAnalyticsProjects(
 // day-of-week and hour-of-day.
 func (s *Store) GetAnalyticsHourOfWeek(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.HourOfWeekResponse, error) {
+) (analyticsdb.HourOfWeekResponse, error) {
 	if strings.TrimSpace(f.Model) != "" {
 		return s.getAnalyticsHourOfWeekFilteredByModel(ctx, f)
 	}
@@ -1444,7 +1403,7 @@ func (s *Store) GetAnalyticsHourOfWeek(
 		ctx, query, pb.args...,
 	)
 	if err != nil {
-		return db.HourOfWeekResponse{},
+		return analyticsdb.HourOfWeekResponse{},
 			fmt.Errorf(
 				"querying hour-of-week: %w", err,
 			)
@@ -1457,7 +1416,7 @@ func (s *Store) GetAnalyticsHourOfWeek(
 		var sessTS *time.Time
 		var msgTS string
 		if err := rows.Scan(&sessTS, &msgTS); err != nil {
-			return db.HourOfWeekResponse{},
+			return analyticsdb.HourOfWeekResponse{},
 				fmt.Errorf(
 					"scanning hour-of-week row: %w",
 					err,
@@ -1475,13 +1434,13 @@ func (s *Store) GetAnalyticsHourOfWeek(
 		grid[dow][t.Hour()]++
 	}
 	if err := rows.Err(); err != nil {
-		return db.HourOfWeekResponse{},
+		return analyticsdb.HourOfWeekResponse{},
 			fmt.Errorf(
 				"iterating hour-of-week rows: %w", err,
 			)
 	}
 
-	return db.HourOfWeekResponseFromGrid(grid), nil
+	return analyticsdb.HourOfWeekResponseFromGrid(grid), nil
 }
 
 // getAnalyticsHourOfWeekFilteredByModel buckets model-scoped messages by
@@ -1533,10 +1492,10 @@ func (s *Store) analyticsModelCandidateSessionIDs(
 
 func (s *Store) getAnalyticsHourOfWeekFilteredByModel(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.HourOfWeekResponse, error) {
+) (analyticsdb.HourOfWeekResponse, error) {
 	sessionIDs, err := s.analyticsModelCandidateSessionIDs(ctx, f)
 	if err != nil {
-		return db.HourOfWeekResponse{}, err
+		return analyticsdb.HourOfWeekResponse{}, err
 	}
 
 	scopeFilter := f
@@ -1546,7 +1505,7 @@ func (s *Store) getAnalyticsHourOfWeekFilteredByModel(
 		ctx, sessionIDs, scopeFilter, false,
 	)
 	if err != nil {
-		return db.HourOfWeekResponse{}, err
+		return analyticsdb.HourOfWeekResponse{}, err
 	}
 
 	var grid [7][24]int
@@ -1560,7 +1519,7 @@ func (s *Store) getAnalyticsHourOfWeekFilteredByModel(
 		}
 	}
 
-	return db.HourOfWeekResponseFromGrid(grid), nil
+	return analyticsdb.HourOfWeekResponseFromGrid(grid), nil
 }
 
 // --- Session Shape ---
@@ -1569,7 +1528,7 @@ func (s *Store) getAnalyticsHourOfWeekFilteredByModel(
 // for session length, duration, and autonomy ratio.
 func (s *Store) GetAnalyticsSessionShape(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.SessionShapeResponse, error) {
+) (analyticsdb.SessionShapeResponse, error) {
 	loc := analyticsLocation(f)
 	modelFilter := strings.TrimSpace(f.Model) != ""
 	pb := &paramBuilder{}
@@ -1580,7 +1539,7 @@ func (s *Store) GetAnalyticsSessionShape(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.SessionShapeResponse{}, err
+			return analyticsdb.SessionShapeResponse{}, err
 		}
 	}
 
@@ -1593,7 +1552,7 @@ func (s *Store) GetAnalyticsSessionShape(
 		ctx, query, pb.args...,
 	)
 	if err != nil {
-		return db.SessionShapeResponse{},
+		return analyticsdb.SessionShapeResponse{},
 			fmt.Errorf(
 				"querying session shape: %w", err,
 			)
@@ -1613,7 +1572,7 @@ func (s *Store) GetAnalyticsSessionShape(
 		if err := rows.Scan(
 			&tsVal, &durationSec, &mc, &id,
 		); err != nil {
-			return db.SessionShapeResponse{},
+			return analyticsdb.SessionShapeResponse{},
 				fmt.Errorf(
 					"scanning session shape row: %w",
 					err,
@@ -1629,17 +1588,17 @@ func (s *Store) GetAnalyticsSessionShape(
 
 		totalCount++
 		if !modelFilter {
-			lengthCounts[db.LengthBucket(mc)]++
+			lengthCounts[analyticsdb.LengthBucket(mc)]++
 		}
 		sessionIDs = append(sessionIDs, id)
 
 		if durationSec != nil && *durationSec >= 0 {
 			mins := *durationSec / 60.0
-			durationCounts[db.DurationBucket(mins)]++
+			durationCounts[analyticsdb.DurationBucket(mins)]++
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return db.SessionShapeResponse{},
+		return analyticsdb.SessionShapeResponse{},
 			fmt.Errorf(
 				"iterating session shape rows: %w",
 				err,
@@ -1652,7 +1611,7 @@ func (s *Store) GetAnalyticsSessionShape(
 			ctx, sessionIDs, f,
 		)
 		if err != nil {
-			return db.SessionShapeResponse{}, err
+			return analyticsdb.SessionShapeResponse{}, err
 		}
 		lengthCounts = make(map[string]int)
 		seen := make(map[string]struct{}, len(sessionIDs))
@@ -1662,11 +1621,11 @@ func (s *Store) GetAnalyticsSessionShape(
 			}
 			seen[sessionID] = struct{}{}
 			stat := stats[sessionID]
-			lengthCounts[db.LengthBucket(stat.Messages)]++
+			lengthCounts[analyticsdb.LengthBucket(stat.Messages)]++
 			if stat.UserMessages > 0 {
 				ratio := float64(stat.ToolUseMessages) /
 					float64(stat.UserMessages)
-				autonomyCounts[db.AutonomyBucket(ratio)]++
+				autonomyCounts[analyticsdb.AutonomyBucket(ratio)]++
 			}
 		}
 	} else if len(sessionIDs) > 0 {
@@ -1677,15 +1636,15 @@ func (s *Store) GetAnalyticsSessionShape(
 				)
 			})
 		if err != nil {
-			return db.SessionShapeResponse{}, err
+			return analyticsdb.SessionShapeResponse{}, err
 		}
 	}
 
-	return db.SessionShapeResponse{
+	return analyticsdb.SessionShapeResponse{
 		Count:                totalCount,
-		LengthDistribution:   db.LengthDistributionBuckets(lengthCounts),
-		DurationDistribution: db.DurationDistributionBuckets(durationCounts),
-		AutonomyDistribution: db.AutonomyDistributionBuckets(autonomyCounts),
+		LengthDistribution:   analyticsdb.LengthDistributionBuckets(lengthCounts),
+		DurationDistribution: analyticsdb.DurationDistributionBuckets(durationCounts),
+		AutonomyDistribution: analyticsdb.AutonomyDistributionBuckets(autonomyCounts),
 	}, nil
 }
 
@@ -1727,7 +1686,7 @@ func (s *Store) queryAutonomyChunk(
 		if userCount > 0 {
 			ratio := float64(toolCount) /
 				float64(userCount)
-			counts[db.AutonomyBucket(ratio)]++
+			counts[analyticsdb.AutonomyBucket(ratio)]++
 		}
 	}
 	return rows.Err()
@@ -1830,30 +1789,31 @@ func pgScanLocalDate(t *time.Time) string {
 // filtered sessions to their tool calls and returns one row per session,
 // category, tool name, and local date; BuildToolsAnalytics forms the
 // weekly trend from those dates.
-func (s *Store) GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error) {
+func (s *Store) GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ToolsAnalyticsResponse, error) {
 	f.IncludeSubagents = true
 	return keptAnalytics(ctx, s, "tools", f, s.loadAnalyticsTools)
 }
 
-func (s *Store) loadAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error) {
+func (s *Store) loadAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.ToolsAnalyticsResponse, error) {
 	rows, err := s.analyticsToolRows(ctx, f)
-	return db.BuildToolsAnalytics(rows), err
+	return analyticsdb.BuildToolsAnalytics(rows), err
 }
 
 func (s *Store) analyticsToolRows(
 	ctx context.Context, f db.AnalyticsFilter,
-) ([]db.ToolAnalyticsRow, error) {
+) ([]analyticsdb.ToolAnalyticsRow, error) {
 	pb := &paramBuilder{}
-	predicates := db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })
+	predicates := analyticsdb.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project, quality_signal_version",
 		`, tc.category, tc.message_ordinal, tc.call_index, tc.tool_use_id,
 			TRIM(tc.tool_name) AS tool_name, m.ordinal, s.quality_signal_version, tc.observed_outcome, tc.observed_repeat, tc.sequence_ending`, predicates...) + `,
 	tool_totals (session_id, category, tool_name, local_date, call_count, ordinal,
 		analyzed, known_outcome, empty_calls, repeated, recovered, abandoned, open, unknown) AS (
-		SELECT session_id, category, tool_name, local_at::date, ` + fmt.Sprintf(db.ToolCallCountSQL, "analytics_calls", "message_ordinal", "regexp_replace(tool_use_id, '#[0-9]+$', '')", "call_index") + `, MIN(ordinal)` + db.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
+		SELECT session_id COLLATE "C", category COLLATE "C", tool_name COLLATE "C",
+			local_at::date, ` + fmt.Sprintf(analyticsdb.ToolCallCountSQL, "analytics_calls", `message_ordinal::text COLLATE "C"`, "regexp_replace(tool_use_id, '#[0-9]+$', '')", "call_index") + `, MIN(ordinal)` + analyticsdb.ToolEffectivenessSQL("analytics_calls", "quality_signal_version") + `
 		FROM analytics_calls
 		WHERE ` + pgAnalyticsCallLocalWhere(f, pb) + `
-		GROUP BY session_id, category, tool_name, local_at::date
+		GROUP BY 1, 2, 3, 4
 	)
 	SELECT t.session_id, t.category, t.tool_name, s.agent, t.local_date, t.call_count,
 		s.project, t.ordinal, t.analyzed, t.known_outcome, t.empty_calls, t.repeated,
@@ -1867,9 +1827,9 @@ func (s *Store) analyticsToolRows(
 	}
 	defer rows.Close()
 
-	var toolRows []db.ToolAnalyticsRow
+	var toolRows []analyticsdb.ToolAnalyticsRow
 	for rows.Next() {
-		var row db.ToolAnalyticsRow
+		var row analyticsdb.ToolAnalyticsRow
 		var date *time.Time
 		if err := rows.Scan(
 			append([]any{&row.SessionID, &row.Category, &row.ToolName, &row.Agent, &date, &row.Count, &row.Project, &row.Ordinal}, row.ScanTargets()...)...,
@@ -1906,13 +1866,13 @@ func pgSkillsTrendGranularity(granularity string) string {
 // stay exact without shipping individual calls.
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
-) (db.SkillsAnalyticsResponse, error) {
+) (analyticsdb.SkillsAnalyticsResponse, error) {
 	f.IncludeSubagents = true
 	direct := &paramBuilder{}
 	where := buildAnalyticsWhereWithoutDate(f, direct, s.sessionDialect())
-	skillRows, err := db.DirectSkillAnalytics(ctx, s.pg, f, "SELECT id, "+pgDateCol+" AS ts, agent, project FROM sessions WHERE "+where, direct.args)
+	skillRows, err := analyticsdb.DirectSkillAnalytics(ctx, s.pg, f, "SELECT id, "+pgDateCol+" AS ts, agent, project FROM sessions WHERE "+where, direct.args)
 	if err != nil {
-		return db.SkillsAnalyticsResponse{}, err
+		return analyticsdb.SkillsAnalyticsResponse{}, err
 	}
 	pb := &paramBuilder{}
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project",
@@ -1928,19 +1888,19 @@ func (s *Store) GetAnalyticsSkills(
 
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
 	if err != nil {
-		return db.SkillsAnalyticsResponse{},
+		return analyticsdb.SkillsAnalyticsResponse{},
 			fmt.Errorf("querying skill tool_calls: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var row db.SkillAnalyticsRow
+		var row analyticsdb.SkillAnalyticsRow
 		var bucket, lastUsed *time.Time
 		if err := rows.Scan(
 			&row.SessionID, &row.SkillName, &row.Agent, &row.Project,
 			&bucket, &lastUsed, &row.Count,
 		); err != nil {
-			return db.SkillsAnalyticsResponse{},
+			return analyticsdb.SkillsAnalyticsResponse{},
 				fmt.Errorf("scanning skill tool_call: %w", err)
 		}
 		row.Date = pgScanLocalDate(bucket)
@@ -1948,10 +1908,10 @@ func (s *Store) GetAnalyticsSkills(
 		skillRows = append(skillRows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return db.SkillsAnalyticsResponse{},
+		return analyticsdb.SkillsAnalyticsResponse{},
 			fmt.Errorf("iterating skill tool_calls: %w", err)
 	}
-	return db.BuildSkillsAnalytics(
+	return analyticsdb.BuildSkillsAnalytics(
 		skillRows, f.From, f.To, granularity,
 	), nil
 }
@@ -2067,23 +2027,23 @@ type velocityAccumulator struct {
 	sessions       int
 }
 
-func (a *velocityAccumulator) computeOverview() db.VelocityOverview {
+func (a *velocityAccumulator) computeOverview() analyticsdb.VelocityOverview {
 	sort.Float64s(a.turnCycles)
 	sort.Float64s(a.firstResponses)
 
-	var v db.VelocityOverview
-	v.TurnCycleSec = db.Percentiles{
+	var v analyticsdb.VelocityOverview
+	v.TurnCycleSec = analyticsdb.Percentiles{
 		P50: math.Round(
-			db.PercentileFloat(a.turnCycles, 0.5)*10) / 10,
+			analyticsdb.PercentileFloat(a.turnCycles, 0.5)*10) / 10,
 		P90: math.Round(
-			db.PercentileFloat(a.turnCycles, 0.9)*10) / 10,
+			analyticsdb.PercentileFloat(a.turnCycles, 0.9)*10) / 10,
 	}
-	v.FirstResponseSec = db.Percentiles{
+	v.FirstResponseSec = analyticsdb.Percentiles{
 		P50: math.Round(
-			db.PercentileFloat(
+			analyticsdb.PercentileFloat(
 				a.firstResponses, 0.5)*10) / 10,
 		P90: math.Round(
-			db.PercentileFloat(
+			analyticsdb.PercentileFloat(
 				a.firstResponses, 0.9)*10) / 10,
 	}
 	if a.activeMinutes > 0 {
@@ -2104,13 +2064,13 @@ func (a *velocityAccumulator) computeOverview() db.VelocityOverview {
 // and throughput metrics.
 func (s *Store) GetAnalyticsVelocity(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.VelocityResponse, error) {
+) (analyticsdb.VelocityResponse, error) {
 	return keptAnalytics(ctx, s, "velocity", f, s.loadAnalyticsVelocity)
 }
 
 func (s *Store) loadAnalyticsVelocity(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.VelocityResponse, error) {
+) (analyticsdb.VelocityResponse, error) {
 	loc := analyticsLocation(f)
 	pb := &paramBuilder{}
 	where := buildAnalyticsWhere(f, pgDateCol, pb, s.sessionDialect())
@@ -2120,7 +2080,7 @@ func (s *Store) loadAnalyticsVelocity(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.VelocityResponse{}, err
+			return analyticsdb.VelocityResponse{}, err
 		}
 	}
 
@@ -2131,7 +2091,7 @@ func (s *Store) loadAnalyticsVelocity(
 		ctx, sessQuery, pb.args...,
 	)
 	if err != nil {
-		return db.VelocityResponse{},
+		return analyticsdb.VelocityResponse{},
 			fmt.Errorf(
 				"querying velocity sessions: %w", err,
 			)
@@ -2152,7 +2112,7 @@ func (s *Store) loadAnalyticsVelocity(
 		if err := sessRows.Scan(
 			&id, &ts, &agent, &mc,
 		); err != nil {
-			return db.VelocityResponse{},
+			return analyticsdb.VelocityResponse{},
 				fmt.Errorf(
 					"scanning velocity session: %w",
 					err,
@@ -2169,16 +2129,16 @@ func (s *Store) loadAnalyticsVelocity(
 		sessionIDs = append(sessionIDs, id)
 	}
 	if err := sessRows.Err(); err != nil {
-		return db.VelocityResponse{},
+		return analyticsdb.VelocityResponse{},
 			fmt.Errorf(
 				"iterating velocity sessions: %w", err,
 			)
 	}
 
 	if len(sessionIDs) == 0 {
-		return db.VelocityResponse{
-			ByAgent:      []db.VelocityBreakdown{},
-			ByComplexity: []db.VelocityBreakdown{},
+		return analyticsdb.VelocityResponse{
+			ByAgent:      []analyticsdb.VelocityBreakdown{},
+			ByComplexity: []analyticsdb.VelocityBreakdown{},
 		}, nil
 	}
 	if strings.TrimSpace(f.Model) != "" {
@@ -2186,7 +2146,7 @@ func (s *Store) loadAnalyticsVelocity(
 			ctx, sessionIDs, f,
 		)
 		if err != nil {
-			return db.VelocityResponse{}, err
+			return analyticsdb.VelocityResponse{}, err
 		}
 		for _, sid := range sessionIDs {
 			info := sessionMap[sid]
@@ -2199,7 +2159,7 @@ func (s *Store) loadAnalyticsVelocity(
 		ctx, sessionIDs, f,
 	)
 	if err != nil {
-		return db.VelocityResponse{}, err
+		return analyticsdb.VelocityResponse{}, err
 	}
 
 	var toolCountMap map[string]int
@@ -2208,7 +2168,7 @@ func (s *Store) loadAnalyticsVelocity(
 			ctx, sessionIDs, f,
 		)
 		if err != nil {
-			return db.VelocityResponse{}, err
+			return analyticsdb.VelocityResponse{}, err
 		}
 	} else {
 		toolCountMap = make(map[string]int)
@@ -2246,7 +2206,7 @@ func (s *Store) loadAnalyticsVelocity(
 				return rows.Err()
 			})
 		if err != nil {
-			return db.VelocityResponse{}, err
+			return analyticsdb.VelocityResponse{}, err
 		}
 	}
 
@@ -2267,7 +2227,7 @@ func (s *Store) loadAnalyticsVelocity(
 		}
 
 		agentKey := info.agent
-		compKey := db.ComplexityBucket(info.mc)
+		compKey := analyticsdb.ComplexityBucket(info.mc)
 
 		if byAgent[agentKey] == nil {
 			byAgent[agentKey] = &velocityAccumulator{}
@@ -2372,7 +2332,7 @@ func (s *Store) loadAnalyticsVelocity(
 		}
 	}
 
-	resp := db.VelocityResponse{
+	resp := analyticsdb.VelocityResponse{
 		Overall: overall.computeOverview(),
 	}
 
@@ -2382,7 +2342,7 @@ func (s *Store) loadAnalyticsVelocity(
 	}
 	sort.Strings(agentKeys)
 	resp.ByAgent = make(
-		[]db.VelocityBreakdown, 0, len(agentKeys),
+		[]analyticsdb.VelocityBreakdown, 0, len(agentKeys),
 	)
 	for _, k := range agentKeys {
 		a, ok := byAgent[k]
@@ -2390,7 +2350,7 @@ func (s *Store) loadAnalyticsVelocity(
 			continue
 		}
 		resp.ByAgent = append(resp.ByAgent,
-			db.VelocityBreakdown{
+			analyticsdb.VelocityBreakdown{
 				Label:    k,
 				Sessions: a.sessions,
 				Overview: a.computeOverview(),
@@ -2409,7 +2369,7 @@ func (s *Store) loadAnalyticsVelocity(
 			compOrder[compKeys[j]]
 	})
 	resp.ByComplexity = make(
-		[]db.VelocityBreakdown, 0, len(compKeys),
+		[]analyticsdb.VelocityBreakdown, 0, len(compKeys),
 	)
 	for _, k := range compKeys {
 		a, ok := byComplexity[k]
@@ -2417,7 +2377,7 @@ func (s *Store) loadAnalyticsVelocity(
 			continue
 		}
 		resp.ByComplexity = append(resp.ByComplexity,
-			db.VelocityBreakdown{
+			analyticsdb.VelocityBreakdown{
 				Label:    k,
 				Sessions: a.sessions,
 				Overview: a.computeOverview(),
@@ -2434,7 +2394,7 @@ func (s *Store) loadAnalyticsVelocity(
 func (s *Store) GetAnalyticsTopSessions(
 	ctx context.Context, f db.AnalyticsFilter,
 	metric string,
-) (db.TopSessionsResponse, error) {
+) (analyticsdb.TopSessionsResponse, error) {
 	if metric == "" {
 		metric = "messages"
 	}
@@ -2448,7 +2408,7 @@ func (s *Store) GetAnalyticsTopSessions(
 		var err error
 		timeIDs, err = s.filteredSessionIDs(ctx, f)
 		if err != nil {
-			return db.TopSessionsResponse{}, err
+			return analyticsdb.TopSessionsResponse{}, err
 		}
 	}
 
@@ -2493,7 +2453,7 @@ func (s *Store) GetAnalyticsTopSessions(
 				WHERE m2.session_id = sessions.id
 					AND %[2]s
 			) inner2
-		), 0)`, db.ActiveGapCapMs, db.ExcludeClaudeHooksSQL("m2.source_subtype"))
+		), 0)`, analyticsdb.ActiveGapCapMs, db.ExcludeClaudeHooksSQL("m2.source_subtype"))
 	}
 
 	query := `SELECT id, ` + pgDateCol + `, project,
@@ -2512,14 +2472,14 @@ func (s *Store) GetAnalyticsTopSessions(
 		ctx, query, pb.args...,
 	)
 	if err != nil {
-		return db.TopSessionsResponse{},
+		return analyticsdb.TopSessionsResponse{},
 			fmt.Errorf(
 				"querying top sessions: %w", err,
 			)
 	}
 	defer rows.Close()
 
-	sessions := []db.TopSession{}
+	sessions := []analyticsdb.TopSession{}
 	for rows.Next() {
 		var id, project string
 		var ts *time.Time
@@ -2533,7 +2493,7 @@ func (s *Store) GetAnalyticsTopSessions(
 			&durationSec, &activeDurationMin, &startedAt, &endedAt,
 			&termStatus,
 		); err != nil {
-			return db.TopSessionsResponse{},
+			return analyticsdb.TopSessionsResponse{},
 				fmt.Errorf(
 					"scanning top session: %w", err,
 				)
@@ -2555,7 +2515,7 @@ func (s *Store) GetAnalyticsTopSessions(
 			s := FormatISO8601(*endedAt)
 			endedStr = &s
 		}
-		sessions = append(sessions, db.TopSession{
+		sessions = append(sessions, analyticsdb.TopSession{
 			ID:                id,
 			Project:           project,
 			FirstMessage:      firstMsg,
@@ -2570,7 +2530,7 @@ func (s *Store) GetAnalyticsTopSessions(
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return db.TopSessionsResponse{},
+		return analyticsdb.TopSessionsResponse{},
 			fmt.Errorf(
 				"iterating top sessions: %w", err,
 			)
@@ -2583,17 +2543,17 @@ func (s *Store) GetAnalyticsTopSessions(
 		}
 		scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 		if err != nil {
-			return db.TopSessionsResponse{}, err
+			return analyticsdb.TopSessionsResponse{}, err
 		}
 		output, err := s.analyticsUsageOutput(ctx, scope, f)
 		if err != nil {
-			return db.TopSessionsResponse{}, err
+			return analyticsdb.TopSessionsResponse{}, err
 		}
 		sessions = scope.RankTopSessions(sessions, metric, output)
 	} else {
 		sessions = rankTopSessions(sessions, needsGoSort)
 	}
-	return db.TopSessionsResponse{
+	return analyticsdb.TopSessionsResponse{
 		Metric:   metric,
 		Sessions: sessions,
 	}, nil
@@ -2602,35 +2562,35 @@ func (s *Store) GetAnalyticsTopSessions(
 // GetAnalyticsSignals returns aggregated session signal data.
 // Mirrors the SQLite implementation: select per-session signal
 // columns, apply analytics filters, then hand the rows to the
-// shared db.AggregateSignals so the response shape stays
+// shared analyticsdb.AggregateSignals so the response shape stays
 // identical across stores. Signals stay session-scoped under a
 // model filter (totals are session-level aggregates over sessions
 // that used the model, not re-attributed per model); see the
 // SQLite GetAnalyticsSignals for the rationale.
 func (s *Store) GetAnalyticsSignals(
 	ctx context.Context, f db.AnalyticsFilter,
-) (db.SignalsAnalyticsResponse, error) {
+) (analyticsdb.SignalsAnalyticsResponse, error) {
 	return s.keptSignals(ctx, f)
 }
 
-func (s *Store) loadAnalyticsSignals(ctx context.Context, f db.AnalyticsFilter) (db.SignalsAnalyticsResponse, error) {
+func (s *Store) loadAnalyticsSignals(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.SignalsAnalyticsResponse, error) {
 	return s.loadAnalyticsSignalsWithMode(ctx, f, false)
 }
 
-func (s *Store) loadAnalyticsSignalsWithMode(ctx context.Context, f db.AnalyticsFilter, shared bool) (db.SignalsAnalyticsResponse, error) {
+func (s *Store) loadAnalyticsSignalsWithMode(ctx context.Context, f db.AnalyticsFilter, shared bool) (analyticsdb.SignalsAnalyticsResponse, error) {
 	versionColumn, err := sessionVersionColumnPG(ctx, s.pg)
 	if err != nil {
-		return db.SignalsAnalyticsResponse{}, err
+		return analyticsdb.SignalsAnalyticsResponse{}, err
 	}
 	all, versions, err := s.signalRows(ctx, f, versionColumn)
 	if err != nil {
-		return db.SignalsAnalyticsResponse{}, err
+		return analyticsdb.SignalsAnalyticsResponse{}, err
 	}
 	if err := s.populateFrustrationMarkers(ctx, all, versions, versionColumn, shared); err != nil {
-		return db.SignalsAnalyticsResponse{}, err
+		return analyticsdb.SignalsAnalyticsResponse{}, err
 	}
 
-	return db.AggregateSignals(all), nil
+	return analyticsdb.AggregateSignals(all), nil
 }
 
 func (s *Store) GetAnalyticsSignalSessions(
@@ -2638,42 +2598,42 @@ func (s *Store) GetAnalyticsSignalSessions(
 	f db.AnalyticsFilter,
 	signal string,
 	limit int,
-) (db.SignalSessionsResponse, error) {
-	if db.IsToolMetric(signal) {
+) (analyticsdb.SignalSessionsResponse, error) {
+	if analyticsdb.IsToolMetric(signal) {
 		f.IncludeSubagents = true
 		f.ToolMetric = signal
 		rows, err := s.analyticsToolRows(ctx, f)
 		if err != nil {
-			return db.SignalSessionsResponse{}, err
+			return analyticsdb.SignalSessionsResponse{}, err
 		}
-		return db.BuildToolMetricEvidence(rows, signal, f.ToolName, f.EvidenceOffset, limit), nil
+		return analyticsdb.BuildToolMetricEvidence(rows, signal, f.ToolName, f.EvidenceOffset, limit), nil
 	}
-	if !db.IsSupportedAnalyticsSignal(signal) {
-		return db.SignalSessionsResponse{},
-			db.ErrUnsupportedAnalyticsSignal
+	if !analyticsdb.IsSupportedAnalyticsSignal(signal) {
+		return analyticsdb.SignalSessionsResponse{},
+			analyticsdb.ErrUnsupportedAnalyticsSignal
 	}
 	if limit <= 0 || limit > 20 {
 		limit = 10
 	}
 	versionColumn, err := sessionVersionColumnPG(ctx, s.pg)
 	if err != nil {
-		return db.SignalSessionsResponse{}, err
+		return analyticsdb.SignalSessionsResponse{}, err
 	}
 	rows, versions, err := s.signalRows(ctx, f, versionColumn)
 	if err != nil {
-		return db.SignalSessionsResponse{}, err
+		return analyticsdb.SignalSessionsResponse{}, err
 	}
 	if err := s.populateFrustrationMarkers(ctx, rows, versions, versionColumn, false); err != nil {
-		return db.SignalSessionsResponse{}, err
+		return analyticsdb.SignalSessionsResponse{}, err
 	}
-	candidates := db.SignalCandidates(rows, signal, limit)
-	messages, err := db.LoadSignalMessages(ctx, candidates, f, signal, s.signalMessages, s.GetAllMessages)
+	candidates := analyticsdb.SignalCandidates(rows, signal, limit)
+	messages, err := analyticsdb.LoadSignalMessages(ctx, candidates, f, signal, s.signalMessages, s.GetAllMessages)
 	if err != nil {
-		return db.SignalSessionsResponse{}, err
+		return analyticsdb.SignalSessionsResponse{}, err
 	}
-	return db.SignalSessionsResponse{
+	return analyticsdb.SignalSessionsResponse{
 		Signal:   signal,
-		Sessions: db.BuildSignalExamples(candidates, messages, signal),
+		Sessions: analyticsdb.BuildSignalExamples(candidates, messages, signal),
 	}, nil
 }
 
@@ -2681,7 +2641,7 @@ func (s *Store) signalRows(
 	ctx context.Context,
 	f db.AnalyticsFilter,
 	versionColumn string,
-) ([]db.SignalRow, map[string]string, error) {
+) ([]analyticsdb.SignalRow, map[string]string, error) {
 	loc := analyticsLocation(f)
 	pb := &paramBuilder{}
 	where := buildAnalyticsWhere(f, pgDateCol, pb, s.sessionDialect())
@@ -2714,7 +2674,7 @@ func (s *Store) signalRows(
 		)
 	}
 	defer rows.Close()
-	var all []db.SignalRow
+	var all []analyticsdb.SignalRow
 	versions := make(map[string]string)
 	for rows.Next() {
 		r, version, err := scanPGSignalRow(rows, loc)
@@ -2741,9 +2701,9 @@ func (s *Store) signalRows(
 func scanPGSignalRow(
 	rows interface{ Scan(dest ...any) error },
 	loc *time.Location,
-) (db.SignalRow, string, error) {
+) (analyticsdb.SignalRow, string, error) {
 	var (
-		r       db.SignalRow
+		r       analyticsdb.SignalRow
 		ts      *time.Time
 		version string
 	)
@@ -2763,7 +2723,7 @@ func scanPGSignalRow(
 		&r.DuplicatePromptCount,
 		&r.NoCodeContextCount, &r.RunawayToolLoopCount, &version,
 	); err != nil {
-		return db.SignalRow{}, "", fmt.Errorf(
+		return analyticsdb.SignalRow{}, "", fmt.Errorf(
 			"scanning signal row: %w", err,
 		)
 	}
@@ -2773,10 +2733,10 @@ func scanPGSignalRow(
 
 func (s *Store) signalMessages(
 	ctx context.Context,
-	rows []db.SignalRow,
+	rows []analyticsdb.SignalRow,
 	f db.AnalyticsFilter,
-) (map[string][]db.SignalMessage, error) {
-	out := make(map[string][]db.SignalMessage, len(rows))
+) (map[string][]analyticsdb.SignalMessage, error) {
+	out := make(map[string][]analyticsdb.SignalMessage, len(rows))
 	if len(rows) == 0 {
 		return out, nil
 	}
@@ -2791,7 +2751,7 @@ func (s *Store) signalMessages(
 		}
 		for sessionID, scopedRows := range rowsBySession {
 			for _, row := range scopedRows {
-				out[sessionID] = append(out[sessionID], db.SignalMessage{
+				out[sessionID] = append(out[sessionID], analyticsdb.SignalMessage{
 					SessionID:     row.SessionID,
 					Ordinal:       row.Ordinal,
 					Role:          row.Role,
@@ -2840,7 +2800,7 @@ func (s *Store) signalMessages(
 		}
 		defer msgRows.Close()
 		for msgRows.Next() {
-			var m db.SignalMessage
+			var m analyticsdb.SignalMessage
 			if err := msgRows.Scan(
 				&m.SessionID, &m.Ordinal, &m.Role,
 				&m.Content, &m.Timestamp,
@@ -2864,7 +2824,7 @@ func (s *Store) signalMessages(
 
 func (s *Store) populateFrustrationMarkers(
 	ctx context.Context,
-	rows []db.SignalRow,
+	rows []analyticsdb.SignalRow,
 	versions map[string]string,
 	versionColumn string,
 	shared bool,
@@ -2936,10 +2896,10 @@ func (s *Store) populateFrustrationMarkers(
 // rankTopSessions sorts sessions by active duration (if
 // needsGoSort), truncates to top 10, and rounds duration fields.
 func rankTopSessions(
-	sessions []db.TopSession, needsGoSort bool,
-) []db.TopSession {
+	sessions []analyticsdb.TopSession, needsGoSort bool,
+) []analyticsdb.TopSession {
 	if sessions == nil {
-		return []db.TopSession{}
+		return []analyticsdb.TopSession{}
 	}
 	if needsGoSort && len(sessions) > 1 {
 		sort.SliceStable(sessions, func(i, j int) bool {

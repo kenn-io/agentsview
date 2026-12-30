@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestPGFilterWrappersPreserveParameterOffset(t *testing.T) {
@@ -16,7 +17,7 @@ func TestPGFilterWrappersPreserveParameterOffset(t *testing.T) {
 		wantArgs []any
 	}{
 		{"usage", func(pb *paramBuilder) string {
-			return appendPGUsageSessionFilterClauses("WHERE true", pb, db.UsageFilter{
+			return appendPGUsageSessionFilterClauses("WHERE true", pb, usagedb.UsageFilter{
 				ProjectLabels: []string{"team,core"}, ExcludeProjectLabels: []string{"other,group"},
 			}, db.PostgresQueryDialect())
 		}, []any{"seed", "team,core", "other,group"}},

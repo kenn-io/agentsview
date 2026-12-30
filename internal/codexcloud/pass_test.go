@@ -21,7 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud/codexcloudtest"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 const passKey AccountKey = "00112233445566778899aabbccddeeff"
@@ -178,7 +178,7 @@ func TestFailedFirstImportKeepsMetadata(t *testing.T) {
 	acct := env.account(t)
 	require.Contains(t, acct.Retry, "a")
 	assert.NotEmpty(t, acct.Retry["a"].Listing)
-	result, ok, err := parser.ParseCodexCloudFile(t.Context(), env.mirrorPath(t, "a"), "m")
+	result, ok, err := codex.ParseCodexCloudFile(t.Context(), env.mirrorPath(t, "a"), "m")
 	require.NoError(t, err)
 	require.True(t, ok, "the session imports with its metadata")
 	assert.Equal(t, "thread a", result.Session.SessionName)

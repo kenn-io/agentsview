@@ -1,0 +1,3 @@
+{"kind":"Prompt","data":{"content":[{"kind":"text","data":"Run the check"}]}}
+{"kind":"AssistantMessage","data":{"content":[{"kind":"toolUse","data":{"toolUseId":"legacy_failed","name":"shell","input":{"command":"false"}}}]}}
+{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"legacy_failed","content":[{"kind":"json","data":{"exit_status":"exit status: 1","stdout":"","stderr":""}}],"status":"success"}}]}}

@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -37,34 +37,34 @@ func TestModelGroupsGroupDaily(t *testing.T) {
 	groups := service.NewModelGroups(map[string]string{"a": "group", "b": "group"})
 	for _, tt := range []struct {
 		name       string
-		daily      []db.DailyUsageEntry
-		breakdowns [][]db.ModelBreakdown
+		daily      []usagedb.DailyUsageEntry
+		breakdowns [][]usagedb.ModelBreakdown
 		models     []string
 	}{
 		{
 			name: "aggregate tokens and costs",
-			daily: []db.DailyUsageEntry{
-				{Date: "2024-06-01", ModelBreakdowns: []db.ModelBreakdown{
-					{ModelName: "a", InputTokens: 1, OutputTokens: 2, CacheCreationTokens: 3, CacheReadTokens: 4, Cost: money.Money{Microdollars: 11}},
+			daily: []usagedb.DailyUsageEntry{
+				{Date: "2024-06-01", ModelBreakdowns: []usagedb.ModelBreakdown{
+					{ModelName: "a", Unpriced: true, InputTokens: 1, OutputTokens: 2, CacheCreationTokens: 3, CacheReadTokens: 4, Cost: money.Money{Microdollars: 11}},
 					{ModelName: "b", InputTokens: 10, OutputTokens: 20, CacheCreationTokens: 30, CacheReadTokens: 40, Cost: money.Money{Microdollars: 22}},
 				}},
-				{Date: "2024-06-02", ModelBreakdowns: []db.ModelBreakdown{{ModelName: "b", InputTokens: 5, Cost: money.Money{Microdollars: 7}}}},
+				{Date: "2024-06-02", ModelBreakdowns: []usagedb.ModelBreakdown{{ModelName: "b", InputTokens: 5, Cost: money.Money{Microdollars: 7}}}},
 			},
-			breakdowns: [][]db.ModelBreakdown{
-				{{ModelName: "group", InputTokens: 11, OutputTokens: 22, CacheCreationTokens: 33, CacheReadTokens: 44, Cost: money.Money{Microdollars: 33}}},
+			breakdowns: [][]usagedb.ModelBreakdown{
+				{{ModelName: "group", Unpriced: true, InputTokens: 11, OutputTokens: 22, CacheCreationTokens: 33, CacheReadTokens: 44, Cost: money.Money{Microdollars: 33}}},
 				{{ModelName: "group", InputTokens: 5, Cost: money.Money{Microdollars: 7}}},
 			},
 			models: []string{"group"},
 		},
 		{
 			name: "order by cost then name",
-			daily: []db.DailyUsageEntry{{ModelBreakdowns: []db.ModelBreakdown{
+			daily: []usagedb.DailyUsageEntry{{ModelBreakdowns: []usagedb.ModelBreakdown{
 				{ModelName: "zeta", Cost: money.Money{Microdollars: 44}},
 				{ModelName: "other", Cost: money.Money{Microdollars: 30}},
 				{ModelName: "a", Cost: money.Money{Microdollars: 22}},
 				{ModelName: "b", Cost: money.Money{Microdollars: 22}},
 			}}},
-			breakdowns: [][]db.ModelBreakdown{{
+			breakdowns: [][]usagedb.ModelBreakdown{{
 				{ModelName: "group", Cost: money.Money{Microdollars: 44}},
 				{ModelName: "zeta", Cost: money.Money{Microdollars: 44}},
 				{ModelName: "other", Cost: money.Money{Microdollars: 30}},

@@ -15,7 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 )
 
 // concurrencyWait bounds every wait in these tests. It only fires when the
@@ -159,7 +161,7 @@ func TestManagerDistillsSessionsInParallelUpToConcurrency(t *testing.T) {
 		progress, found, err := d.ExtractProgress(ctx, id, m.Fingerprint())
 		require.NoError(t, err)
 		require.True(t, found)
-		assert.Equal(t, db.ExtractProgressDone, progress.State)
+		assert.Equal(t, recalldb.ExtractProgressDone, progress.State)
 		assert.Equal(t, progress.UnitsTotal, progress.UnitCursor)
 	}
 }
@@ -211,13 +213,13 @@ func TestManagerParallelFailureMarkStaysSessionScoped(t *testing.T) {
 	failed, found, err := d.ExtractProgress(ctx, "sess-b", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, db.ExtractProgressFailed, failed.State)
+	assert.Equal(t, recalldb.ExtractProgressFailed, failed.State)
 	assert.Equal(t, 0, failed.UnitCursor)
 	for _, id := range []string{"sess-a", "sess-c"} {
 		progress, found, err := d.ExtractProgress(ctx, id, m.Fingerprint())
 		require.NoError(t, err)
 		require.True(t, found)
-		assert.Equal(t, db.ExtractProgressDone, progress.State, id)
+		assert.Equal(t, recalldb.ExtractProgressDone, progress.State, id)
 		assert.Equal(t, 2, progress.UnitCursor, id)
 	}
 }
@@ -273,7 +275,7 @@ func TestManagerParallelAbortCancelsInFlightSessions(t *testing.T) {
 		progress, found, err := d.ExtractProgress(ctx, id, m.Fingerprint())
 		require.NoError(t, err)
 		require.True(t, found, id)
-		assert.Equal(t, db.ExtractProgressPending, progress.State,
+		assert.Equal(t, recalldb.ExtractProgressPending, progress.State,
 			"%s must stay resumable without burning its backoff", id)
 	}
 	_, found, err := d.ExtractProgress(ctx, "sess-c", m.Fingerprint())
@@ -309,7 +311,7 @@ func TestManagerOutageLoserStaysResumable(t *testing.T) {
 	progress, found, err := d.ExtractProgress(ctx, "sess-a", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, db.ExtractProgressPending, progress.State,
+	assert.Equal(t, recalldb.ExtractProgressPending, progress.State,
 		"one outage must back off one session, not every one in flight")
 }
 
@@ -317,7 +319,7 @@ func TestManagerOutageLoserStaysResumable(t *testing.T) {
 // claiming an outage abort cannot record its session's failure, the pass
 // reports that storage error rather than the outage it was acting on.
 func TestManagerOutageMarkFailureBecomesPassCause(t *testing.T) {
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	ctx := t.Context()
 	var closeOnce sync.Once
@@ -370,7 +372,7 @@ func TestManagerParallelCancellationLeavesSessionsResumable(t *testing.T) {
 		progress, found, err := d.ExtractProgress(check, id, m.Fingerprint())
 		require.NoError(t, err)
 		require.True(t, found, id)
-		assert.Equal(t, db.ExtractProgressPending, progress.State, id)
+		assert.Equal(t, recalldb.ExtractProgressPending, progress.State, id)
 		assert.Equal(t, 0, progress.UnitCursor, id)
 	}
 	_, found, err := d.ExtractProgress(check, "sess-c", m.Fingerprint())

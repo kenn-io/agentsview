@@ -10,10 +10,13 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -103,7 +106,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	if pg.RawDerivation && app.ToolResultImages == config.ToolResultImagesOffload {
 		return replicaServeStartup{}, errors.New("tool_result_images = offload is not supported for hosted raw derivation; use keep or drop")
 	}
-	applyClassifierConfig(app)
+	cli.ApplyClassifierConfig(app)
 	store, err := postgres.NewHostedServeStore(ctx, pg.URL, pg.Schema, pg.RawTenant, pg.AllowInsecure)
 	if err != nil {
 		return replicaServeStartup{}, err
@@ -113,8 +116,8 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		_ = store.Close()
 		return replicaServeStartup{}, errors.New("hosted store has no database")
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	warmer := newQueryWarmer(ctx)
+	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
+	warmer := vectors.NewQueryWarmer(ctx)
 	var runtime *pgRawRuntime
 	var embeddingRuntime *pgRawRuntime
 	var pricingRuntime *poller.Scheduler
@@ -125,7 +128,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	cleanup := func() {
 		once.Do(func() {
 			stop()
-			warmer.wait()
+			warmer.Wait()
 			if runtime != nil {
 				runtime.Stop()
 			}
@@ -156,7 +159,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		})
 	}
 	fail := func(err error) (replicaServeStartup, error) { cleanup(); return replicaServeStartup{}, err }
-	if err = applyRequiredCursorSecret(store, app); err != nil {
+	if err = daemonctl.ApplyRequiredCursorSecret(store, app); err != nil {
 		return fail(err)
 	}
 	store.SetCustomPricing(app.CustomModelPricing)
@@ -180,12 +183,12 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		return fail(err)
 	}
 	if pg.RawDerivation && app.Vector.Enabled && !app.ArchiveContent.UsageOnly() {
-		fingerprint := vectorGeneration(app.Vector.Embeddings).Fingerprint()
+		fingerprint := vectors.VectorGeneration(app.Vector.Embeddings).Fingerprint()
 		if err = postgres.CheckHostedVectorPrivileges(ctx, database, pg.Schema, fingerprint); err != nil {
 			return fail(err)
 		}
 	}
-	if err = wireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve", warmer); err != nil {
+	if err = vectors.WireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve", warmer); err != nil {
 		return fail(err)
 	}
 	if pg.RawDerivation {
@@ -230,8 +233,8 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 			return fail(err)
 		}
 	}
-	rtOpts := serveRuntimeOptions{Mode: "pg-serve", BasePath: basePath, RequestedPort: app.Port}
-	app, listener, err = claimServeRuntimeConfig(ctx, app, rtOpts)
+	rtOpts := daemonctl.ServeRuntimeOptions{Mode: "pg-serve", BasePath: basePath, RequestedPort: app.Port}
+	app, listener, err = daemonctl.ClaimServeRuntimeConfig(ctx, app, rtOpts)
 	if err != nil {
 		return fail(err)
 	}
@@ -241,7 +244,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		return fail(err)
 	}
 	closeUploads = closeUploadStore
-	opts := []server.Option{server.WithVersion(server.VersionInfo{Version: version, Commit: commit, BuildDate: buildDate, ReadOnly: true, InsightGenerationAvailable: store.InsightGenerationAvailable()}), server.WithDataDir(app.DataDir), server.WithBaseContext(ctx), server.WithPprof(pprof), server.WithRawSyncServices(auth, custody), server.WithRawSyncStatus(metadata), server.WithRawSyncDerivation(pg.RawDerivation), server.WithRawSyncJobHealth(metadata), server.WithRawSyncTenant(pg.RawTenant), uploadOption, pgKataConn(app)}
+	opts := []server.Option{server.WithVersion(server.VersionInfo{Version: buildinfo.Version, Commit: buildinfo.Commit, BuildDate: buildinfo.BuildDate, ReadOnly: true, InsightGenerationAvailable: store.InsightGenerationAvailable()}), server.WithDataDir(app.DataDir), server.WithBaseContext(ctx), server.WithPprof(pprof), server.WithRawSyncServices(auth, custody), server.WithRawSyncStatus(metadata), server.WithRawSyncDerivation(pg.RawDerivation), server.WithRawSyncJobHealth(metadata), server.WithRawSyncTenant(pg.RawTenant), uploadOption, pgKataConn(app)}
 	if basePath != "" {
 		opts = append(opts, server.WithBasePath(basePath))
 	}
@@ -281,7 +284,7 @@ func newPGHostedProvisionCommand() *cobra.Command {
 		if pg.RawTenant == "" {
 			return errors.New("hosted-provision requires raw_tenant in the selected PG target")
 		}
-		applyClassifierConfig(cfg)
+		cli.ApplyClassifierConfig(cfg)
 		database, err := postgres.Open(cmd.Context(), pg.URL, pg.Schema, pg.AllowInsecure)
 		if err != nil {
 			return errors.New("opening hosted owner connection failed")
@@ -291,7 +294,7 @@ func newPGHostedProvisionCommand() *cobra.Command {
 			return fmt.Errorf("hosted provisioning failed: %w", err)
 		}
 		if cfg.Vector.Enabled && !cfg.ArchiveContent.UsageOnly() {
-			gen := vectorGeneration(cfg.Vector.Embeddings)
+			gen := vectors.VectorGeneration(cfg.Vector.Embeddings)
 			info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions, Params: gen.Params}
 			if err = postgres.ProvisionHostedVector(cmd.Context(), database, pg.Schema, pg.RawTenant, info); err != nil {
 				return fmt.Errorf("hosted provisioning failed: %w", err)

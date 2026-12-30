@@ -16,10 +16,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -35,8 +40,8 @@ const antigravityCLITestSchema = `
 // antigravity-cli sessions from the minimal test schema above. That schema is
 // not the recognized agy baseline, so its fingerprint maps to an "agy-schema:"
 // source_version and the decode-confidence rule flags it as low confidence.
-func agyCLIUnknownSchemaAnomaly(n int) sync.AnomalyStats {
-	return sync.AnomalyStats{
+func agyCLIUnknownSchemaAnomaly(n int) sessionwrite.AnomalyStats {
+	return sessionwrite.AnomalyStats{
 		UnknownSchemaSessionsByAgent: map[string]int{"antigravity-cli": n},
 		UnknownSchemaSessionsTotal:   n,
 	}
@@ -44,16 +49,16 @@ func agyCLIUnknownSchemaAnomaly(n int) sync.AnomalyStats {
 
 func TestSyncEngineAntigravityCLI_HappyPath(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "33333333-4444-5555-6666-777777777777"
 
 	// Create subdirectories
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	// Write history.jsonl to map the project
 	historyLine := `{"conversationId": "` + uuid + `", "workspace": "/home/user/my-cli-project", "timestamp": 1716244800000, "display": "Initial Prompt"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
 
 	// Write .pb file
 	pbPath := filepath.Join(convDir, uuid+".pb")
@@ -109,7 +114,7 @@ func TestSyncEngineAntigravityCLI_HappyPath(t *testing.T) {
 	require.NoError(t, os.WriteFile(trajPath, []byte(trajectoryJSON), 0o644))
 
 	// First Sync: should ingest 1 session
-	stats := runSyncAndAssert(t, env.engine, sync.SyncStats{
+	stats := syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -120,16 +125,16 @@ func TestSyncEngineAntigravityCLI_HappyPath(t *testing.T) {
 	// the shared cwd/worktree resolver, so the raw workspace path collapses
 	// to its basename with dashes folded to underscores.
 	assertSessionProjectAndCwd(
-		t, env.db, "antigravity-cli:"+uuid,
+		t, env.DB, "antigravity-cli:"+uuid,
 		"my_cli_project", "/home/user/my-cli-project",
 	)
 	// Expected messages:
 	// 1. User: "Check workspace status"
 	// 2. Assistant: "listing files now" (with tool calls and thoughts)
 	// (Note: synthetic empty-content User message with tool results is paired and filtered out by the engine)
-	assertSessionMessageCount(t, env.db, "antigravity-cli:"+uuid, 2)
+	syncenv.AssertSessionMessageCount(t, env.DB, "antigravity-cli:"+uuid, 2)
 
-	msgs := fetchMessages(t, env.db, "antigravity-cli:"+uuid)
+	msgs := syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+uuid)
 	require.Len(t, msgs, 2)
 
 	assert.Equal(t, "user", msgs[0].Role)
@@ -147,16 +152,16 @@ func TestSyncEngineAntigravityCLI_HappyPath(t *testing.T) {
 // incremental sync replaces the raw path with the normalized project name.
 func TestSyncEngineAntigravityCLI_StaleDataVersionRenormalizesProject(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb"
 	sessionID := "antigravity-cli:" + uuid
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	historyLine := `{"conversationId": "` + uuid +
 		`", "workspace": "/home/user/my-cli-project"}` + "\n"
 	require.NoError(t, os.WriteFile(
-		filepath.Join(env.antigravityCLIDir, "history.jsonl"),
+		filepath.Join(env.AntigravityCLIDir, "history.jsonl"),
 		[]byte(historyLine), 0o644,
 	))
 	require.NoError(t, os.WriteFile(
@@ -167,14 +172,14 @@ func TestSyncEngineAntigravityCLI_StaleDataVersionRenormalizesProject(t *testing
 		[]byte(antigravityCLISingleUserTrajectory(uuid, "hello")), 0o644,
 	))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
-	assertSessionProject(t, env.db, sessionID, "my_cli_project")
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.DB, sessionID, "my_cli_project")
 
 	// Simulate the archive an older binary left behind: the raw workspace
 	// path stored as the project, stamped with data version 91 -- the last
 	// version whose parser stored workspace paths unnormalized. The current
 	// version must stay above 91 for these rows to reparse.
-	require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
 			"UPDATE sessions SET project = ?, data_version = 91 WHERE id = ?",
 			"/home/user/my-cli-project", sessionID,
@@ -182,9 +187,9 @@ func TestSyncEngineAntigravityCLI_StaleDataVersionRenormalizesProject(t *testing
 		return err
 	}))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
-	assertSessionProject(t, env.db, sessionID, "my_cli_project")
-	assert.Equal(t, db.CurrentDataVersion(), env.db.GetSessionDataVersion(t.Context(), sessionID),
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.DB, sessionID, "my_cli_project")
+	assert.Equal(t, db.CurrentDataVersion(), env.DB.GetSessionDataVersion(t.Context(), sessionID),
 		"reparse must restamp the session at the current data version")
 }
 
@@ -267,12 +272,12 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+			env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 			const (
 				parentID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 				childID  = "11111111-2222-4333-8444-555555555555"
 			)
-			convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+			convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 			require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 			writeSession := func(id, parent, prompt string) {
@@ -291,7 +296,7 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 			}
 			assertChildLink := func() {
 				t.Helper()
-				assertSessionState(t, env.db, "antigravity-cli:"+childID, func(sess *db.Session) {
+				syncenv.AssertSessionState(t, env.DB, "antigravity-cli:"+childID, func(sess *db.Session) {
 					require.NotNil(t, sess.ParentSessionID)
 					assert.Equal(t, "antigravity-cli:"+parentID, *sess.ParentSessionID)
 					assert.Equal(t, "subagent", sess.RelationshipType)
@@ -303,7 +308,7 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 			} else {
 				writeSession(parentID, "", "parent prompt")
 			}
-			runSyncAndAssert(t, env.engine, sync.SyncStats{
+			syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 				TotalSessions: 1,
 				Synced:        1,
 			})
@@ -313,7 +318,7 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 			} else {
 				writeSession(childID, parentID, "child prompt")
 			}
-			runSyncAndAssert(t, env.engine, sync.SyncStats{
+			syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 				TotalSessions: 2,
 				Synced:        1,
 				Skipped:       1,
@@ -325,17 +330,17 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 
 func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	syncUUID := "44444444-5555-6666-7777-888888888888"
 	sinceUUID := "77777777-8888-9999-0000-111111111111"
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	history := `{"conversationId": "` + syncUUID + `", "workspace": "/home/user/workspace-abc", "timestamp": 1716244800000, "display": "History Prompt"}` + "\n" +
 		`{"conversationId": "` + sinceUUID + `", "workspace": "/home/user/workspace-since", "timestamp": 1716244800000, "display": "History Prompt Since"}` + "\n"
 	require.NoError(t, os.WriteFile(
-		filepath.Join(env.antigravityCLIDir, "history.jsonl"),
+		filepath.Join(env.AntigravityCLIDir, "history.jsonl"),
 		[]byte(history), 0o644,
 	))
 
@@ -346,22 +351,22 @@ func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
 	oldTime := time.Now().Add(-48 * time.Hour)
 	require.NoError(t, os.Chtimes(sincePBPath, oldTime, oldTime))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2,
 		Synced:        2,
 		Skipped:       0,
 	})
 
-	assertSessionMessageCount(t, env.db, "antigravity-cli:"+syncUUID, 1)
-	msgs := fetchMessages(t, env.db, "antigravity-cli:"+syncUUID)
+	syncenv.AssertSessionMessageCount(t, env.DB, "antigravity-cli:"+syncUUID, 1)
+	msgs := syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+syncUUID)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "History Prompt", msgs[0].Content)
-	assertSessionMessageCount(t, env.db, "antigravity-cli:"+sinceUUID, 1)
-	msgs = fetchMessages(t, env.db, "antigravity-cli:"+sinceUUID)
+	syncenv.AssertSessionMessageCount(t, env.DB, "antigravity-cli:"+sinceUUID, 1)
+	msgs = syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+sinceUUID)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "History Prompt Since", msgs[0].Content)
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2,
 		Synced:        0,
 		Skipped:       2,
@@ -375,14 +380,14 @@ func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
 	trajectoryTime := time.Now().Add(time.Minute)
 	require.NoError(t, os.Chtimes(trajPath, trajectoryTime, trajectoryTime))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2,
 		Synced:        1,
 		Skipped:       1,
 	})
 
-	assertSessionMessageCount(t, env.db, "antigravity-cli:"+syncUUID, 1)
-	msgs = fetchMessages(t, env.db, "antigravity-cli:"+syncUUID)
+	syncenv.AssertSessionMessageCount(t, env.DB, "antigravity-cli:"+syncUUID, 1)
+	msgs = syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+syncUUID)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "New Prompt from Trajectory", msgs[0].Content)
 
@@ -400,30 +405,30 @@ func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
 		sinceTrajPath, sinceTrajectoryTime, sinceTrajectoryTime,
 	))
 
-	stats := env.engine.SyncAllSince(t.Context(), cutoff, nil)
+	stats := env.Engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "synced = %d, want 1", stats.Synced)
 
-	msgs = fetchMessages(t, env.db, "antigravity-cli:"+sinceUUID)
+	msgs = syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+sinceUUID)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "Prompt from SyncAllSince Trajectory", msgs[0].Content)
 }
 
 func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "22222222-3333-4444-5555-777777777777"
 	sessionID := "antigravity-cli:" + uuid
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	historyLine := `{"conversationId": "` + uuid + `", "workspace": "/home/user/workspace-db-wal", "timestamp": 1716244800000, "display": "Initial database prompt text"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
 
 	dbPath := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, dbPath, "Initial database prompt text")
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
@@ -451,13 +456,13 @@ func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 	require.Equal(t, baseMtime.UnixNano(), baseAfter.ModTime().UnixNano(),
 		"base DB mtime should not reveal WAL-only update")
 
-	stats := env.engine.SyncAllSince(t.Context(), baseMtime.Add(time.Nanosecond), nil)
+	stats := env.Engine.SyncAllSince(t.Context(), baseMtime.Add(time.Nanosecond), nil)
 	assert.Equal(t, 1, stats.TotalSessions)
 	assert.Equal(t, 1, stats.Synced)
 	assert.Equal(t, 0, stats.Skipped)
 
-	assertSessionMessageCount(t, env.db, sessionID, 2)
-	msgs := fetchMessages(t, env.db, sessionID)
+	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 2)
+	msgs := syncenv.FetchMessages(t, env.DB, sessionID)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Initial database prompt text", msgs[0].Content)
 	assert.Equal(t, "Assistant response from WAL text", msgs[1].Content)
@@ -465,14 +470,14 @@ func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 
 func TestSyncEngineAntigravityCLI_MalformedSidecarFallback(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "55555555-6666-7777-8888-999999999999"
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	historyLine := `{"conversationId": "` + uuid + `", "workspace": "/home/user/workspace-xyz", "timestamp": 1716244800000, "display": "History Prompt"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
 
 	pbPath := filepath.Join(convDir, uuid+".pb")
 	require.NoError(t, os.WriteFile(pbPath, []byte("dummy-pb"), 0o644))
@@ -482,33 +487,33 @@ func TestSyncEngineAntigravityCLI_MalformedSidecarFallback(t *testing.T) {
 	require.NoError(t, os.WriteFile(trajPath, []byte("invalid-json{"), 0o644))
 
 	// Ingest: Should fall back to reading history.jsonl safely
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 	})
 
-	assertSessionMessageCount(t, env.db, "antigravity-cli:"+uuid, 1)
-	msgs := fetchMessages(t, env.db, "antigravity-cli:"+uuid)
+	syncenv.AssertSessionMessageCount(t, env.DB, "antigravity-cli:"+uuid, 1)
+	msgs := syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+uuid)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "History Prompt", msgs[0].Content)
 }
 
 func TestSyncEngineAntigravityCLI_DBFallbackRetries(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	malformedUUID := "77777777-8888-9999-aaaa-bbbbbbbbbbbb"
 	filteredUUID := "88888888-9999-aaaa-bbbb-cccccccccccc"
 	malformedSessionID := "antigravity-cli:" + malformedUUID
 	filteredSessionID := "antigravity-cli:" + filteredUUID
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	history := `{"conversationId": "` + malformedUUID + `", "workspace": "/home/user/workspace-db", "timestamp": 1716244800000, "display": "History Prompt"}` + "\n" +
 		`{"conversationId": "` + filteredUUID + `", "workspace": "/home/user/workspace-db-filtered", "timestamp": 1716244800000, "display": "Filtered History Prompt"}` + "\n"
 	require.NoError(t, os.WriteFile(
-		filepath.Join(env.antigravityCLIDir, "history.jsonl"),
+		filepath.Join(env.AntigravityCLIDir, "history.jsonl"),
 		[]byte(history), 0o644,
 	))
 
@@ -527,41 +532,41 @@ func TestSyncEngineAntigravityCLI_DBFallbackRetries(t *testing.T) {
 		Failed:        2,
 		Anomalies:     agyCLIUnknownSchemaAnomaly(1),
 	}
-	runSyncAndAssert(t, env.engine, wantStats)
+	syncenv.RunSyncAndAssert(t, env.Engine, wantStats)
 
-	sess, err := env.db.GetSession(t.Context(), malformedSessionID)
+	sess, err := env.DB.GetSession(t.Context(), malformedSessionID)
 	require.NoError(t, err)
 	assert.Nil(t, sess, "an unreadable DB must not create a history-only session")
-	assertSessionMessageCount(t, env.db, filteredSessionID, 1)
-	msgs := fetchMessages(t, env.db, filteredSessionID)
+	syncenv.AssertSessionMessageCount(t, env.DB, filteredSessionID, 1)
+	msgs := syncenv.FetchMessages(t, env.DB, filteredSessionID)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "Filtered History Prompt", msgs[0].Content)
-	assert.Less(t, env.db.GetSessionDataVersion(t.Context(), filteredSessionID), db.CurrentDataVersion(),
+	assert.Less(t, env.DB.GetSessionDataVersion(t.Context(), filteredSessionID), db.CurrentDataVersion(),
 		"DB fallback after dropping all raw steps should stay stale so unchanged syncs retry")
 
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), filteredSessionID, db.CurrentDataVersion()))
-	require.NoError(t, env.db.ResetAllMtimes(t.Context()), "force fallback rewrite")
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), filteredSessionID, db.CurrentDataVersion()))
+	require.NoError(t, env.DB.ResetAllMtimes(t.Context()), "force fallback rewrite")
 	wantPreserved := sync.SyncStats{TotalSessions: 2, Failed: 2}
-	runSyncAndAssert(t, env.engine, wantPreserved)
-	assert.Less(t, env.db.GetSessionDataVersion(t.Context(), filteredSessionID), db.CurrentDataVersion(),
+	syncenv.RunSyncAndAssert(t, env.Engine, wantPreserved)
+	assert.Less(t, env.DB.GetSessionDataVersion(t.Context(), filteredSessionID), db.CurrentDataVersion(),
 		"DB fallback after dropping all raw steps should demote previously current rows")
 
-	runSyncAndAssert(t, env.engine, wantPreserved)
-	assert.Less(t, env.db.GetSessionDataVersion(t.Context(), filteredSessionID), db.CurrentDataVersion(),
+	syncenv.RunSyncAndAssert(t, env.Engine, wantPreserved)
+	assert.Less(t, env.DB.GetSessionDataVersion(t.Context(), filteredSessionID), db.CurrentDataVersion(),
 		"unchanged DB fallback after dropping all raw steps should keep retrying")
 }
 
 func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	sessionID := "antigravity-cli:" + uuid
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	historyLine := `{"conversationId": "` + uuid + `", "workspace": "/home/user/workspace-db-retry", "timestamp": 1716244800000, "display": "Initial database prompt text"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
 
 	dbPath := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, dbPath, "Initial database prompt text")
@@ -569,47 +574,47 @@ func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T
 	insertAntigravityCLIStep(t, conn, 1, 15, "Initial assistant response text")
 	require.NoError(t, conn.Close())
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 		Anomalies:     agyCLIUnknownSchemaAnomaly(1),
 	})
-	assertSessionMessageCount(t, env.db, sessionID, 2)
-	archived := antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID))
+	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 2)
+	archived := antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID))
 	require.Contains(t, archived, "Initial assistant response text")
 
 	require.NoError(t, os.WriteFile(dbPath, []byte("not a sqlite database"), 0o644))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        0,
 		Skipped:       0,
 		Failed:        1,
 	})
 
-	assert.Equal(t, archived, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)),
+	assert.Equal(t, archived, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)),
 		"an unreadable DB must not replace the archived reply with history prompts")
 }
 
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const healthy = "11111111-2222-4333-8444-555555555555"
 	const sessionID = "antigravity-cli:" + uuid
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	history := `{"conversationId":"` + uuid + `","workspace":"/work/project","timestamp":1716244800000,"display":"Initial database prompt text"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
 	path := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, path, "Initial database prompt text")
 	conn := openAntigravityCLITestDB(t, path)
 	insertAntigravityCLIStep(t, conn, 1, 15, "Initial assistant response text")
 	require.NoError(t, conn.Close())
-	initial := env.engine.SyncAll(t.Context(), nil)
+	initial := env.Engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Deferred)
-	archived := antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID))
+	archived := antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID))
 	require.Contains(t, archived, "Initial assistant response text")
 	conn = openAntigravityCLITestDB(t, path)
 	_, err := conn.ExecContext(t.Context(), "DELETE FROM steps")
@@ -622,82 +627,82 @@ func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
 	require.NoError(t, conn.Close())
 	healthyPath := filepath.Join(convDir, healthy+".db")
 	createAntigravityCLIDisplayStepDB(t, healthyPath, "healthy database prompt text")
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.Positive(t, stats.Failed)
 	require.True(t, stats.ArchiveRebuilt)
-	assert.Equal(t, archived, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)))
-	assert.Contains(t, antigravityCLIMessageContents(fetchMessages(t, env.db, "antigravity-cli:"+healthy)), "healthy database prompt text")
-	assert.Less(t, env.db.GetSessionDataVersion(t.Context(), sessionID), db.CurrentDataVersion())
-	env.engine.SyncAll(t.Context(), nil)
-	assert.Equal(t, archived, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)))
-	require.NoError(t, env.engine.SyncSingleSession(sessionID))
-	assert.Equal(t, archived, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)))
+	assert.Equal(t, archived, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)))
+	assert.Contains(t, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+healthy)), "healthy database prompt text")
+	assert.Less(t, env.DB.GetSessionDataVersion(t.Context(), sessionID), db.CurrentDataVersion())
+	env.Engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, archived, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)))
+	require.NoError(t, env.Engine.SyncSingleSession(sessionID))
+	assert.Equal(t, archived, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)))
 	conn = openAntigravityCLITestDB(t, path)
 	_, err = conn.ExecContext(t.Context(), "DELETE FROM steps")
 	require.NoError(t, err)
 	insertAntigravityCLIStep(t, conn, 0, 14, "Recovered database prompt text")
 	insertAntigravityCLIStep(t, conn, 1, 15, "Recovered assistant response text")
 	require.NoError(t, conn.Close())
-	env.engine.SyncAll(t.Context(), nil)
-	assert.Contains(t, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)), "Recovered assistant response text")
-	assert.Equal(t, db.CurrentDataVersion(), env.db.GetSessionDataVersion(t.Context(), sessionID))
+	env.Engine.SyncAll(t.Context(), nil)
+	assert.Contains(t, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)), "Recovered assistant response text")
+	assert.Equal(t, db.CurrentDataVersion(), env.DB.GetSessionDataVersion(t.Context(), sessionID))
 }
 
 func TestRebuildAntigravityCLIFallbackPreservesPushedSnapshot(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const id = "antigravity-cli:" + uuid
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	history := `{"conversationId":"` + uuid + `","workspace":"/work/project","timestamp":1716244800000,"display":"History Prompt"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
 	createAntigravityCLIUndisplayableStepDB(t, filepath.Join(convDir, uuid+".db"))
 	receipt := db.SessionPushReceipt{SessionID: id, SourceOrigin: "source", PayloadHash: strings.Repeat("a", 64)}
 	write := db.SessionBatchWrite{Session: db.Session{ID: id, Agent: string(parser.AgentAntigravityCLI), Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: id, Role: "user", Content: "accepted snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
-	_, err := env.db.ApplySessionPush(t.Context(), receipt, write)
+	_, err := env.DB.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
 	const deferredUUID = "11111111-2222-4333-8444-555555555555"
 	deferredID := "antigravity-cli:" + deferredUUID
 	createAntigravityCLIUndisplayableStepDB(t, filepath.Join(convDir, deferredUUID+".db"))
-	_, err = env.db.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: deferredID, Agent: string(parser.AgentAntigravityCLI), Machine: "local", MessageCount: 1}, Messages: []db.Message{{SessionID: deferredID, Role: "user", Content: "saved history"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}})
+	_, err = env.DB.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: deferredID, Agent: string(parser.AgentAntigravityCLI), Machine: "local", MessageCount: 1}, Messages: []db.Message{{SessionID: deferredID, Role: "user", Content: "saved history"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}})
 	require.NoError(t, err)
 	kiroDir := t.TempDir()
-	kiro := createKiroSQLiteDB(t, kiroDir)
-	payload := readKiroSQLiteFixture(t, "standard_payload.json")
+	kiro := syncenv.CreateKiroSQLiteDB(t, kiroDir)
+	payload := syncenv.ReadKiroSQLiteFixture(t, "standard_payload.json")
 	for _, member := range []string{"one", "two"} {
-		kiro.addSession(t, "/work/project", member, payload, 1779012000000, 1779012030000)
+		kiro.AddSession(t, "/work/project", member, payload, 1779012000000, 1779012030000)
 		kiroID := "kiro:" + member
 		kiroReceipt := db.SessionPushReceipt{SessionID: kiroID, SourceOrigin: "source", PayloadHash: strings.Repeat("a", 64)}
 		kiroWrite := db.SessionBatchWrite{Session: db.Session{ID: kiroID, Agent: "kiro", Machine: "source", MessageCount: 1}, Messages: []db.Message{{SessionID: kiroID, Role: "user", Content: "kiro snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
-		_, err := env.db.ApplySessionPush(t.Context(), kiroReceipt, kiroWrite)
+		_, err := env.DB.ApplySessionPush(t.Context(), kiroReceipt, kiroWrite)
 		require.NoError(t, err)
 	}
-	engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {env.antigravityCLIDir}, parser.AgentKiro: {kiroDir}}, Machine: "local"})
+	engine := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {env.AntigravityCLIDir}, parser.AgentKiro: {kiroDir}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	stats := engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "%v", stats.Warnings)
 	require.True(t, stats.ArchiveRebuilt)
-	assert.Equal(t, db.CurrentDataVersion(), env.db.GetSessionDataVersion(t.Context(), id))
-	assert.Equal(t, []string{"accepted snapshot"}, antigravityCLIMessageContents(fetchMessages(t, env.db, id)))
-	assert.Equal(t, []string{"saved history"}, antigravityCLIMessageContents(fetchMessages(t, env.db, deferredID)))
-	assert.Less(t, env.db.GetSessionDataVersion(t.Context(), deferredID), db.CurrentDataVersion())
+	assert.Equal(t, db.CurrentDataVersion(), env.DB.GetSessionDataVersion(t.Context(), id))
+	assert.Equal(t, []string{"accepted snapshot"}, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, id)))
+	assert.Equal(t, []string{"saved history"}, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, deferredID)))
+	assert.Less(t, env.DB.GetSessionDataVersion(t.Context(), deferredID), db.CurrentDataVersion())
 	for _, id := range []string{"kiro:one", "kiro:two"} {
-		assert.Equal(t, []string{"kiro snapshot"}, antigravityCLIMessageContents(fetchMessages(t, env.db, id)))
+		assert.Equal(t, []string{"kiro snapshot"}, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, id)))
 	}
 }
 
 func TestRebuildAntigravityCLIFallbackWithFilteredSource(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const id = "antigravity-cli:" + uuid
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	history := `{"conversationId":"` + uuid + `","workspace":"/allowed/project","timestamp":1716244800000,"display":"History Prompt"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
 	createAntigravityCLIUndisplayableStepDB(t, filepath.Join(convDir, uuid+".db"))
 	receipt := db.SessionPushReceipt{SessionID: id, SourceOrigin: "source", PayloadHash: strings.Repeat("a", 64)}
 	write := db.SessionBatchWrite{Session: db.Session{ID: id, Agent: string(parser.AgentAntigravityCLI), Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: id, Role: "user", Content: "accepted snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
-	_, err := env.db.ApplySessionPush(t.Context(), receipt, write)
+	_, err := env.DB.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
@@ -705,46 +710,46 @@ func TestRebuildAntigravityCLIFallbackWithFilteredSource(t *testing.T) {
 	path := filepath.Join(project, "filtered.jsonl")
 	content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "native", "/outside/project").String()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	_, err = env.db.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "filtered", Agent: "claude", Machine: "local", Cwd: "/outside/project", FilePath: &path, MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: "filtered", Role: "user", Content: "archived local"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}})
+	_, err = env.DB.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: db.Session{ID: "filtered", Agent: "claude", Machine: "local", Cwd: "/outside/project", FilePath: &path, MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: "filtered", Role: "user", Content: "archived local"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}})
 	require.NoError(t, err)
-	engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {env.antigravityCLIDir}, parser.AgentClaude: {root}}, Machine: "local", IncludeCwdPrefixes: []string{"/allowed"}})
+	engine := sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {env.AntigravityCLIDir}, parser.AgentClaude: {root}}, Machine: "local", IncludeCwdPrefixes: []string{"/allowed"}})
 	t.Cleanup(engine.Close)
 	stats := engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "%v", stats.Warnings)
 	require.True(t, stats.ArchiveRebuilt)
-	assert.Equal(t, db.CurrentDataVersion(), env.db.GetSessionDataVersion(t.Context(), id))
-	assert.Equal(t, []string{"accepted snapshot"}, antigravityCLIMessageContents(fetchMessages(t, env.db, id)))
-	assert.Equal(t, []string{"archived local"}, antigravityCLIMessageContents(fetchMessages(t, env.db, "filtered")))
+	assert.Equal(t, db.CurrentDataVersion(), env.DB.GetSessionDataVersion(t.Context(), id))
+	assert.Equal(t, []string{"accepted snapshot"}, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, id)))
+	assert.Equal(t, []string{"archived local"}, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, "filtered")))
 }
 
 func TestSyncSingleSessionAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	sessionID := "antigravity-cli:" + uuid
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	historyLine := `{"conversationId": "` + uuid + `", "workspace": "/home/user/workspace-db-single", "timestamp": 1716244800000, "display": "Initial database prompt text"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(historyLine), 0o644))
 
 	dbPath := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, dbPath, "Initial database prompt text")
 	conn := openAntigravityCLITestDB(t, dbPath)
 	insertAntigravityCLIStep(t, conn, 1, 15, "Initial assistant response text")
 	require.NoError(t, conn.Close())
-	require.NoError(t, env.engine.SyncSingleSession(sessionID))
-	archived := antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID))
+	require.NoError(t, env.Engine.SyncSingleSession(sessionID))
+	archived := antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID))
 	require.Contains(t, archived, "Initial assistant response text")
 
 	// An explicit single-session sync (the file-watcher path) of a .db
 	// that can no longer be read reports the error and keeps the
 	// archived transcript rather than storing history prompts over it.
 	require.NoError(t, os.WriteFile(dbPath, []byte("not a sqlite database"), 0o644))
-	require.Error(t, env.engine.SyncSingleSession(sessionID))
+	require.Error(t, env.Engine.SyncSingleSession(sessionID))
 
-	assert.Equal(t, archived, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)))
+	assert.Equal(t, archived, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)))
 }
 
 func antigravityCLIMessageContents(msgs []db.Message) []string {
@@ -761,12 +766,12 @@ func antigravityCLIMessageContents(msgs []db.Message) []string {
 // The fixture step carries no timestamp, so the parser falls back to the
 // .db mtime; pinning it with Chtimes keeps the 60s window deterministic.
 func writeAntigravityCLIInferredProjectFixture(
-	t *testing.T, env *testEnv, uuid, display, workspace string,
+	t *testing.T, env *syncenv.Env, uuid, display, workspace string,
 	dbMtime, rowTime time.Time,
 ) {
 	t.Helper()
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	historyLine := fmt.Sprintf(
@@ -774,7 +779,7 @@ func writeAntigravityCLIInferredProjectFixture(
 		workspace, rowTime.UnixMilli(), display,
 	)
 	require.NoError(t, os.WriteFile(
-		filepath.Join(env.antigravityCLIDir, "history.jsonl"),
+		filepath.Join(env.AntigravityCLIDir, "history.jsonl"),
 		[]byte(historyLine), 0o644,
 	))
 
@@ -811,7 +816,7 @@ func TestSyncEngineAntigravityCLI_InferredProjectWithoutConversationID(t *testin
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+			env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 			uuid := "ab12cd34-1111-2222-3333-444455556666"
 			sessionID := "antigravity-cli:" + uuid
 
@@ -819,7 +824,7 @@ func TestSyncEngineAntigravityCLI_InferredProjectWithoutConversationID(t *testin
 				t, env, uuid, display, workspace, base, tt.rowTime,
 			)
 
-			runSyncAndAssert(t, env.engine, sync.SyncStats{
+			syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 				TotalSessions: 1,
 				Synced:        1,
 				Skipped:       0,
@@ -827,10 +832,10 @@ func TestSyncEngineAntigravityCLI_InferredProjectWithoutConversationID(t *testin
 			})
 
 			assertSessionProjectAndCwd(
-				t, env.db, sessionID, tt.wantProject, tt.wantCwd,
+				t, env.DB, sessionID, tt.wantProject, tt.wantCwd,
 			)
-			assertSessionMessageCount(t, env.db, sessionID, 1)
-			msgs := fetchMessages(t, env.db, sessionID)
+			syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 1)
+			msgs := syncenv.FetchMessages(t, env.DB, sessionID)
 			require.Len(t, msgs, 1)
 			assert.Equal(t, "Fix the flux capacitor BUG", msgs[0].Content)
 		})
@@ -840,7 +845,7 @@ func TestSyncEngineAntigravityCLI_InferredProjectWithoutConversationID(t *testin
 func TestSyncSingleSessionAntigravityCLI_InferredProjectWithoutConversationID(t *testing.T) {
 	t.Parallel()
 	base := time.UnixMilli(1716244800000)
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "cd34ef56-7777-8888-9999-aaaabbbbcccc"
 	sessionID := "antigravity-cli:" + uuid
 
@@ -851,38 +856,38 @@ func TestSyncSingleSessionAntigravityCLI_InferredProjectWithoutConversationID(t 
 	)
 
 	// The file-watcher path must persist the inferred project too.
-	require.NoError(t, env.engine.SyncSingleSession(sessionID))
+	require.NoError(t, env.Engine.SyncSingleSession(sessionID))
 
 	assertSessionProjectAndCwd(
-		t, env.db, sessionID,
+		t, env.DB, sessionID,
 		"inferred_project_single", "/home/user/inferred-project-single",
 	)
-	assertSessionMessageCount(t, env.db, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 1)
 }
 
 func TestSyncPathsAntigravityCLIHistoryOnlyUpdateRefreshesProject(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "de45fa67-8888-9999-aaaa-bbbbccccdddd"
 	sessionID := "antigravity-cli:" + uuid
 	early := time.UnixMilli(1716244800000)
 	late := early.Add(time.Minute)
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	dbPath := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, dbPath, "History arrives later")
 	require.NoError(t, os.Chtimes(dbPath, early, early))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1,
 		Synced:        1,
 		Skipped:       0,
 		Anomalies:     agyCLIUnknownSchemaAnomaly(1),
 	})
-	assertSessionProject(t, env.db, sessionID, "")
+	assertSessionProject(t, env.DB, sessionID, "")
 
-	historyPath := filepath.Join(env.antigravityCLIDir, "history.jsonl")
+	historyPath := filepath.Join(env.AntigravityCLIDir, "history.jsonl")
 	historyLine := fmt.Sprintf(
 		`{"conversationId": %q, "workspace": "/home/user/history-arrived", "timestamp": %d, "display": "History arrives later"}`+"\n",
 		uuid, late.UnixMilli(),
@@ -890,24 +895,24 @@ func TestSyncPathsAntigravityCLIHistoryOnlyUpdateRefreshesProject(t *testing.T) 
 	require.NoError(t, os.WriteFile(historyPath, []byte(historyLine), 0o644))
 	require.NoError(t, os.Chtimes(historyPath, late, late))
 
-	env.engine.SyncPaths([]string{historyPath})
+	env.Engine.SyncPaths([]string{historyPath})
 
 	assertSessionProjectAndCwd(
-		t, env.db, sessionID, "history_arrived", "/home/user/history-arrived",
+		t, env.DB, sessionID, "history_arrived", "/home/user/history-arrived",
 	)
-	assertSessionMessageCount(t, env.db, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 1)
 }
 
 func TestSyncPathsAntigravityCLIHistoryRetagClearsRemovedProject(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	removedID := "ee45fa67-8888-9999-aaaa-bbbbccccdddd"
 	retaggedID := "ff45fa67-8888-9999-aaaa-bbbbccccdddd"
 	removedSessionID := "antigravity-cli:" + removedID
 	retaggedSessionID := "antigravity-cli:" + retaggedID
 	base := time.UnixMilli(1716244800000)
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	for id, prompt := range map[string]string{
 		removedID:  "Original history prompt",
@@ -917,7 +922,7 @@ func TestSyncPathsAntigravityCLIHistoryRetagClearsRemovedProject(t *testing.T) {
 		createAntigravityCLIDisplayStepDB(t, dbPath, prompt)
 		require.NoError(t, os.Chtimes(dbPath, base, base))
 	}
-	historyPath := filepath.Join(env.antigravityCLIDir, "history.jsonl")
+	historyPath := filepath.Join(env.AntigravityCLIDir, "history.jsonl")
 	initialHistory := fmt.Sprintf(
 		`{"conversationId": %q, "workspace": "/home/user/removed", "timestamp": %d, "display": "Original history prompt"}`+"\n",
 		removedID, base.UnixMilli(),
@@ -928,17 +933,17 @@ func TestSyncPathsAntigravityCLIHistoryRetagClearsRemovedProject(t *testing.T) {
 	require.NoError(t, os.WriteFile(historyPath, []byte(initialHistory), 0o644))
 	require.NoError(t, os.Chtimes(historyPath, base, base))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2,
 		Synced:        2,
 		Skipped:       0,
 		Anomalies:     agyCLIUnknownSchemaAnomaly(2),
 	})
 	assertSessionProjectAndCwd(
-		t, env.db, removedSessionID, "removed", "/home/user/removed",
+		t, env.DB, removedSessionID, "removed", "/home/user/removed",
 	)
 	assertSessionProjectAndCwd(
-		t, env.db, retaggedSessionID, "retagged", "/home/user/retagged",
+		t, env.DB, retaggedSessionID, "retagged", "/home/user/retagged",
 	)
 
 	updated := base.Add(time.Minute)
@@ -949,22 +954,22 @@ func TestSyncPathsAntigravityCLIHistoryRetagClearsRemovedProject(t *testing.T) {
 	require.NoError(t, os.WriteFile(historyPath, []byte(retaggedHistory), 0o644))
 	require.NoError(t, os.Chtimes(historyPath, updated, updated))
 
-	env.engine.SyncPaths([]string{historyPath})
+	env.Engine.SyncPaths([]string{historyPath})
 
-	assertSessionProjectAndCwd(t, env.db, removedSessionID, "", "")
+	assertSessionProjectAndCwd(t, env.DB, removedSessionID, "", "")
 	assertSessionProjectAndCwd(
-		t, env.db, retaggedSessionID, "retagged_now", "/home/user/retagged-now",
+		t, env.DB, retaggedSessionID, "retagged_now", "/home/user/retagged-now",
 	)
-	assertSessionMessageCount(t, env.db, removedSessionID, 1)
-	assertSessionMessageCount(t, env.db, retaggedSessionID, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, removedSessionID, 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, retaggedSessionID, 1)
 }
 
 func TestSyncEngineAntigravityCLI_MissingPbOrphanSidecar(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "66666666-7777-8888-9999-000000000000"
 
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 
 	// Write ONLY .trajectory.json, no .pb
@@ -972,7 +977,7 @@ func TestSyncEngineAntigravityCLI_MissingPbOrphanSidecar(t *testing.T) {
 	require.NoError(t, os.WriteFile(trajPath, []byte("{}"), 0o644))
 
 	// Sync: should discover no sessions
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 0,
 		Synced:        0,
 		Skipped:       0,
@@ -1041,7 +1046,7 @@ func antigravityCLIParentedTrajectory(uuid, parent, prompt string) string {
 
 func copyAntigravityCLITestSchemaTemplate(t *testing.T, path string) {
 	t.Helper()
-	copySQLiteSchemaTemplate(
+	syncenv.CopySQLiteSchemaTemplate(
 		t, path, "antigravity cli", &antigravityCLISchemaOnce,
 		&antigravityCLISchemaBytes, &errAntigravityCLISchema,
 		antigravityCLITestSchema,
@@ -1099,20 +1104,20 @@ func antigravityCLIStepPayload(created uint64, stepType int, text string) []byte
 // install, or a required data-version rebuild could never finish.
 func TestAntigravityCLIRebuildInstallsWhenOnlyFallbackIsPreserved(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const sessionID = "antigravity-cli:" + uuid
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	history := `{"conversationId":"` + uuid + `","workspace":"/work/project","timestamp":1716244800000,"display":"Initial database prompt text"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
 	path := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, path, "Initial database prompt text")
 	conn := openAntigravityCLITestDB(t, path)
 	insertAntigravityCLIStep(t, conn, 1, 15, "Initial assistant response text")
 	require.NoError(t, conn.Close())
-	require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)
-	archived := antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID))
+	require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	archived := antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID))
 	require.Contains(t, archived, "Initial assistant response text")
 
 	conn = openAntigravityCLITestDB(t, path)
@@ -1124,11 +1129,11 @@ func TestAntigravityCLIRebuildInstallsWhenOnlyFallbackIsPreserved(t *testing.T) 
 		[]byte{0x08, 23})
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	assert.False(t, stats.Aborted)
 	assert.True(t, stats.ArchiveRebuilt)
-	assert.Equal(t, archived, antigravityCLIMessageContents(fetchMessages(t, env.db, sessionID)))
-	assert.Less(t, env.db.GetSessionDataVersion(t.Context(), sessionID), db.CurrentDataVersion(),
+	assert.Equal(t, archived, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)))
+	assert.Less(t, env.DB.GetSessionDataVersion(t.Context(), sessionID), db.CurrentDataVersion(),
 		"the preserved session must stay marked for retry")
 }
 
@@ -1169,7 +1174,7 @@ func TestAntigravityCLIT3ContainerSyncsRuntimeCreatedInstance(t *testing.T) {
 	stats = engine.SyncAll(t.Context(), nil)
 	require.Zero(t, stats.Failed)
 	assert.Equal(t, 1, stats.Synced)
-	msgs := antigravityCLIMessageContents(fetchMessages(t, database, sessionID))
+	msgs := antigravityCLIMessageContents(syncenv.FetchMessages(t, database, sessionID))
 	assert.Equal(t, []string{"Initial prompt from T3 ACP", "Initial reply from Gemini 4 Neon"}, msgs)
 
 	// Changed-path sync routes a write inside the nested instance without a full scan.
@@ -1180,7 +1185,7 @@ func TestAntigravityCLIT3ContainerSyncsRuntimeCreatedInstance(t *testing.T) {
 	require.NoError(t, os.WriteFile(brainLog, []byte(brainContent), 0o600))
 
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbPath}))
-	msgs = antigravityCLIMessageContents(fetchMessages(t, database, sessionID))
+	msgs = antigravityCLIMessageContents(syncenv.FetchMessages(t, database, sessionID))
 	assert.Equal(t, []string{"Initial prompt from T3 ACP", "Initial reply from Gemini 4 Neon", "Follow-up prompt"}, msgs)
 }
 
@@ -1229,7 +1234,7 @@ func TestAntigravityCLIPartialDiscoverySyncsHealthyStandaloneWhenContainerUnread
 	assert.Positive(t, stats.Failed, "unreadable container must still report incomplete discovery")
 	assert.Equal(t, 1, stats.Synced, "healthy standalone session must sync despite unreadable container")
 
-	standaloneMsgs := antigravityCLIMessageContents(fetchMessages(t, database, "antigravity-cli:"+standaloneUUID))
+	standaloneMsgs := antigravityCLIMessageContents(syncenv.FetchMessages(t, database, "antigravity-cli:"+standaloneUUID))
 	assert.Equal(t, []string{"Healthy standalone prompt"}, standaloneMsgs)
 
 	// Previously archived container session must remain intact and untombstoned.
@@ -1260,9 +1265,9 @@ func agyTestToolCall(id, name, args string) []byte {
 // the database logs the same steps and must not add messages of its own.
 func TestSyncEngineAntigravityCLI_ToolOutputsPairWithCalls(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "44444444-5555-6666-7777-888888888888"
-	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	dbPath := filepath.Join(convDir, uuid+".db")
 	copyAntigravityCLITestSchemaTemplate(t, dbPath)
@@ -1300,7 +1305,7 @@ func TestSyncEngineAntigravityCLI_ToolOutputsPairWithCalls(t *testing.T) {
 	}
 	require.NoError(t, conn.Close())
 
-	brainLog := filepath.Join(env.antigravityCLIDir, "brain", uuid,
+	brainLog := filepath.Join(env.AntigravityCLIDir, "brain", uuid,
 		".system_generated", "logs", "transcript.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(brainLog), 0o755))
 	require.NoError(t, os.WriteFile(brainLog, []byte(
@@ -1311,13 +1316,13 @@ func TestSyncEngineAntigravityCLI_ToolOutputsPairWithCalls(t *testing.T) {
 			`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-30T20:43:04Z","content":"Both files are short."}`+"\n",
 	), 0o600))
 
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1, Anomalies: agyCLIUnknownSchemaAnomaly(1),
 	})
 
 	sessionID := "antigravity-cli:" + uuid
-	assertMessageRoles(t, env.db, sessionID, "user", "assistant", "assistant")
-	msgs := fetchMessages(t, env.db, sessionID)
+	assertMessageRoles(t, env.DB, sessionID, "user", "assistant", "assistant")
+	msgs := syncenv.FetchMessages(t, env.DB, sessionID)
 	require.Len(t, msgs, 3)
 	assert.Equal(t, "Read both files", msgs[0].Content)
 	require.Len(t, msgs[1].ToolCalls, 2)
@@ -1327,8 +1332,52 @@ func TestSyncEngineAntigravityCLI_ToolOutputsPairWithCalls(t *testing.T) {
 	assert.Equal(t, "Showing lines 1-1 of 1\n1: bravo", msgs[1].ToolCalls[1].ResultContent)
 	assert.Equal(t, "Both files are short.", msgs[2].Content)
 
-	sess, err := env.db.GetSession(t.Context(), sessionID)
+	sess, err := env.DB.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, 1, sess.UserMessageCount)
+}
+
+func TestAntigravityCLIRecentEdits(t *testing.T) {
+	const id = "04385df3-99c4-4772-81a9-24fb6508046a"
+	root := t.TempDir()
+	convDir := filepath.Join(root, "conversations")
+	require.NoError(t, os.MkdirAll(convDir, 0o755))
+	copyAntigravityCLITestSchemaTemplate(t, filepath.Join(convDir, id+".db"))
+	testjsonl.WriteAntigravityBrainTranscript(t, root, id, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T12:00:00Z","content":"Update settings"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T12:01:00Z","tool_calls":[{"name":"edit_file","args":{"Path":"\"\\/demo\\/review\\/first.ini\""}},{"name":"write_file","args":{"Path":"\u0060settings.ini\u0060"}},{"name":"replace_file_content","args":{"TargetFile":"/demo/review/third.ini"}},{"name":"write_to_file","args":{"TargetFile":"/demo/review/fourth.ini"}},{"name":"edit_file","args":{"file_path":"\"literal.ini\""}}]}
+`)
+	ctx := t.Context()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
+		t.Run(string(policy), func(t *testing.T) {
+			engine, archive := newAntigravitySummaryEngine(t, parser.AgentAntigravityCLI, root, policy)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+
+			// Version 240 stored these calls without paths, and transcript archives dropped the arguments.
+			require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path=NULL; UPDATE sessions SET data_version=240; PRAGMA user_version=240`)
+				return err
+			}))
+			path := archive.Path()
+			require.NoError(t, archive.Close())
+			upgraded, err := archivedb.Wrap(db.OpenIsolatedWithArchiveContent(ctx, path, policy))
+			require.NoError(t, err)
+			t.Cleanup(func() { upgraded.Close() })
+			reparse := sync.NewEngine(ctx, upgraded, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
+				Machine:   "host-a", ArchiveContent: policy,
+			})
+			t.Cleanup(reparse.Close)
+			require.Equal(t, 1, reparse.SyncAll(ctx, nil).Synced)
+			result, err := upgraded.RecentFileActivity(ctx, analyticsdb.RecentFileActivityParams{Search: ".ini"})
+			require.NoError(t, err)
+			var paths []string
+			for _, file := range result.Files {
+				assert.Equal(t, "antigravity-cli:"+id, file.LastSessionID)
+				paths = append(paths, file.FilePath)
+			}
+			assert.ElementsMatch(t, []string{"/demo/review/first.ini", "`settings.ini`", "/demo/review/third.ini", "/demo/review/fourth.ini", `"literal.ini"`}, paths)
+		})
+	}
 }

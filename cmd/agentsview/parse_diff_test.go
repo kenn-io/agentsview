@@ -17,25 +17,27 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/parsediff"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-// geminiAppsCLIHTML is one Prompted record in the cell layout Google Takeout
-// writes.
-const geminiAppsCLIHTML = `<html><head><title>My Activity History</title></head><body><div class="mdl-grid"><div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">Gemini Apps<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Prompted&nbsp;cli prompt<br>Jan 2, 2025, 3:04:05 PM EDT<br><p>cli answer</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;Gemini Apps<br></div></div></div></div></body></html>`
+var geminiAppsCLIHTML = dbtest.GeminiAppsHTML("EDT")
 
 func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	direct := filepath.Join(t.TempDir(), "activity.html")
 	require.NoError(t, os.WriteFile(direct, []byte(geminiAppsCLIHTML), 0o644))
 
-	stats, err := runImportDispatch(
-		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine",
+	stats, err := importer.ImportPath(
+		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Imported)
@@ -51,21 +53,11 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	require.NoError(t, zipWriter.Close())
 	require.NoError(t, archiveFile.Close())
 
-	source, cleanup, err := resolveImportSource(archivePath)
-	require.NoError(t, err)
-	require.NotNil(t, cleanup)
-	defer cleanup()
-	stats, err = runImportDispatch(
-		t.Context(), database, "gemini-apps", source, t.TempDir(), "test-machine",
+	stats, err = importer.ImportPath(
+		t.Context(), database, "gemini-apps", archivePath, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Skipped)
-
-	_, err = runImportDispatch(
-		t.Context(), database, "gemini-apps",
-		filepath.Join(t.TempDir(), "missing.html"), t.TempDir(), "test-machine",
-	)
-	require.ErrorContains(t, err, "stat import source")
 
 	nonPrompt := filepath.Join(t.TempDir(), "non-prompt.html")
 	require.NoError(t, os.WriteFile(
@@ -73,8 +65,8 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 		[]byte(strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1)),
 		0o644,
 	))
-	stats, err = runImportDispatch(
-		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine",
+	stats, err = importer.ImportPath(
+		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.ErrorContains(t, err, "no admissible Prompted records")
 	assert.Equal(t, 1, stats.Skipped)
@@ -97,7 +89,8 @@ func claudeAIExportFile(t *testing.T, n int) string {
 }
 
 func TestImportSessionsReplace(t *testing.T) {
-	testDataDir(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	clitest.DataDir(t)
 	require.NoError(t, importSessions(t.Context(), ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 2)}))
 	require.NoError(t, importSessions(t.Context(), ImportConfig{
 		Type: "claude-ai", Path: claudeAIExportFile(t, 1), Replace: []string{"claude-ai:replace-001"},
@@ -105,7 +98,7 @@ func TestImportSessionsReplace(t *testing.T) {
 
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
-	database, err := openDB(t.Context(), cfg)
+	database, err := daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	msgs, err := database.GetAllMessages(t.Context(), "claude-ai:replace-001")
@@ -118,7 +111,7 @@ func TestImportSessionsReplace(t *testing.T) {
 }
 
 func TestImportSessionsRejectsReplaceForGeminiApps(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	err := importSessions(t.Context(), ImportConfig{
 		Type: "gemini-apps", Path: filepath.Join(t.TempDir(), "missing.html"),
 		Replace: []string{"x"},
@@ -129,23 +122,10 @@ func TestImportSessionsRejectsReplaceForGeminiApps(t *testing.T) {
 	assert.Empty(t, entries, "the rejection must not create a database")
 }
 
-func isolateParseDiffEnv(t *testing.T) {
-	t.Helper()
-	testDataDir(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	for _, def := range parser.Registry {
-		if def.EnvVar != "" {
-			t.Setenv(def.EnvVar,
-				filepath.Join(home, "agent-dirs", string(def.Type)))
-		}
-	}
-}
-
 func TestParseDiff_UnknownAgentListsSupported(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"archive", "diff", "--agent", "definitely-not-an-agent")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(),
@@ -180,9 +160,9 @@ func TestParseDiff_RejectsAgentsWithoutOnDiskSource(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			testDataDir(t)
+			clitest.DataDir(t)
 
-			_, err := executeCommand(newRootCommand(),
+			_, err := clitest.ExecuteCommand(newRootCommand(),
 				"archive", "diff", "--agent", tc.agent)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), fmt.Sprintf(
@@ -192,9 +172,9 @@ func TestParseDiff_RejectsAgentsWithoutOnDiskSource(t *testing.T) {
 }
 
 func TestParseDiff_RejectsNegativeLimit(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 
-	_, err := executeCommand(newRootCommand(),
+	_, err := clitest.ExecuteCommand(newRootCommand(),
 		"archive", "diff", "--limit", "-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--limit must be >= 0")
@@ -290,7 +270,7 @@ func TestParseDiffSupportedAgentsIncludesProviderAuthoritativeAgents(t *testing.
 		if modes[def.Type] != parser.ProviderMigrationProviderAuthoritative {
 			continue
 		}
-		if _, ok := parser.ProviderFactoryByType(def.Type); !ok {
+		if _, ok := providers.FactoryByType(def.Type); !ok {
 			assert.False(t, parseDiffAgentSupported(def),
 				"parse-diff must exclude %s without a provider factory", def.Type)
 			assert.NotContains(t, supported, string(def.Type),
@@ -325,9 +305,9 @@ func TestParseDiffSupportedAgentsIncludesProviderAuthoritativeAgents(t *testing.
 }
 
 func TestParseDiff_EmptyArchiveRunsClean(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "archive", "diff")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "archive", "diff")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Parse diff: 0 files re-parsed (all agents)")
 	assert.Contains(t, out, "Summary")
@@ -338,9 +318,9 @@ func TestParseDiff_EmptyArchiveRunsClean(t *testing.T) {
 }
 
 func TestParseDiff_JSONShape(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "archive", "diff", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "archive", "diff", "--json")
 	require.NoError(t, err)
 
 	var got map[string]any
@@ -358,7 +338,7 @@ func TestParseDiff_JSONShape(t *testing.T) {
 }
 
 func TestDoParseDiff_FailOnChangeFalseOnEmptyArchive(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
 	var buf bytes.Buffer
 	failed := doParseDiff(t.Context(), ParseDiffConfig{
@@ -379,43 +359,43 @@ func TestDoParseDiff_FailOnChangeFalseOnEmptyArchive(t *testing.T) {
 func TestParseDiffExitFailure(t *testing.T) {
 	tests := []struct {
 		name         string
-		totals       sync.ParseDiffTotals
+		totals       parsediff.Totals
 		failOnChange bool
 		wantFail     bool
 		wantStderr   bool
 	}{
 		{
 			name:         "flag off never fails",
-			totals:       sync.ParseDiffTotals{Examined: 5, PendingResync: 5},
+			totals:       parsediff.Totals{Examined: 5, PendingResync: 5},
 			failOnChange: false,
 		},
 		{
 			name:         "identical passes",
-			totals:       sync.ParseDiffTotals{Examined: 5, Identical: 5},
+			totals:       parsediff.Totals{Examined: 5, Identical: 5},
 			failOnChange: true,
 		},
 		{
 			name:         "real change fails without stderr note",
-			totals:       sync.ParseDiffTotals{Examined: 5, Identical: 4, Changed: 1},
+			totals:       parsediff.Totals{Examined: 5, Identical: 4, Changed: 1},
 			failOnChange: true,
 			wantFail:     true,
 		},
 		{
 			name:         "parse error fails without stderr note",
-			totals:       sync.ParseDiffTotals{Examined: 1, Identical: 1, ParseErrors: 1},
+			totals:       parsediff.Totals{Examined: 1, Identical: 1, ParseErrors: 1},
 			failOnChange: true,
 			wantFail:     true,
 		},
 		{
 			name: "raced sessions alone do not fail",
-			totals: sync.ParseDiffTotals{
+			totals: parsediff.Totals{
 				Examined: 3, Identical: 2, Raced: 1,
 			},
 			failOnChange: true,
 		},
 		{
 			name: "a real change still fails alongside raced sessions",
-			totals: sync.ParseDiffTotals{
+			totals: parsediff.Totals{
 				Examined: 4, Identical: 2, Changed: 1, Raced: 1,
 			},
 			failOnChange: true,
@@ -423,27 +403,27 @@ func TestParseDiffExitFailure(t *testing.T) {
 		},
 		{
 			name:         "vacuous run fails with stderr note",
-			totals:       sync.ParseDiffTotals{Examined: 5, PendingResync: 5},
+			totals:       parsediff.Totals{Examined: 5, PendingResync: 5},
 			failOnChange: true,
 			wantFail:     true,
 			wantStderr:   true,
 		},
 		{
 			name: "partial pending resync is not vacuous",
-			totals: sync.ParseDiffTotals{
+			totals: parsediff.Totals{
 				Examined: 5, Identical: 1, PendingResync: 4,
 			},
 			failOnChange: true,
 		},
 		{
 			name:         "no examined sessions is not vacuous",
-			totals:       sync.ParseDiffTotals{},
+			totals:       parsediff.Totals{},
 			failOnChange: true,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &sync.ParseDiffReport{Totals: tc.totals}
+			r := &parsediff.Report{Totals: tc.totals}
 			var stderr bytes.Buffer
 			got := parseDiffExitFailure(r, tc.failOnChange, &stderr)
 			assert.Equal(t, tc.wantFail, got, "exit failure")
@@ -461,60 +441,60 @@ func TestParseDiffExitFailure(t *testing.T) {
 
 // changedSession builds a DiffChanged SessionDiff fixture.
 func changedSession(
-	agent, id string, fields ...sync.FieldDiff,
-) sync.SessionDiff {
-	return sync.SessionDiff{
+	agent, id string, fields ...parsediff.FieldDiff,
+) parsediff.SessionDiff {
+	return parsediff.SessionDiff{
 		SessionID: id,
 		Agent:     agent,
-		Class:     sync.DiffChanged,
+		Class:     parsediff.DiffChanged,
 		Fields:    fields,
 	}
 }
 
 // skewSession builds a DiffIncrementalSkew SessionDiff fixture.
 func skewSession(
-	agent, id string, fields ...sync.FieldDiff,
-) sync.SessionDiff {
-	return sync.SessionDiff{
+	agent, id string, fields ...parsediff.FieldDiff,
+) parsediff.SessionDiff {
+	return parsediff.SessionDiff{
 		SessionID: id,
 		Agent:     agent,
-		Class:     sync.DiffIncrementalSkew,
+		Class:     parsediff.DiffIncrementalSkew,
 		Fields:    fields,
 	}
 }
 
 func TestRenderParseDiffReport_ChangedSessions(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		GeneratedAt:   "2026-06-12T00:00:00Z",
 		DataVersion:   42,
 		Agents:        []string{"claude", "codex"},
 		FilesExamined: 7,
-		Totals: sync.ParseDiffTotals{
+		Totals: parsediff.Totals{
 			Examined:  5,
 			Identical: 3,
 			Changed:   2,
 		},
 		FieldCounts: map[string]int{
-			sync.FieldMessageCount: 2,
-			sync.FieldModels:       1,
+			parsediff.FieldMessageCount: 2,
+			parsediff.FieldModels:       1,
 		},
-		Sessions: []sync.SessionDiff{
+		Sessions: []parsediff.SessionDiff{
 			changedSession("claude", "abcdef1234567890",
-				sync.FieldDiff{
-					Field:  sync.FieldMessageCount,
+				parsediff.FieldDiff{
+					Field:  parsediff.FieldMessageCount,
 					Stored: "10",
 					Parsed: "11",
 				},
-				sync.FieldDiff{
-					Field:  sync.FieldModels,
+				parsediff.FieldDiff{
+					Field:  parsediff.FieldModels,
 					Stored: "opus",
 					Parsed: "opus, sonnet",
 				},
 			),
 			changedSession("codex", "ffff00001111",
-				sync.FieldDiff{
-					Field:  sync.FieldMessageCount,
+				parsediff.FieldDiff{
+					Field:  parsediff.FieldMessageCount,
 					Stored: "4",
 					Parsed: "5",
 				},
@@ -522,7 +502,7 @@ func TestRenderParseDiffReport_ChangedSessions(t *testing.T) {
 			{
 				SessionID: "skip-me",
 				Agent:     "claude",
-				Class:     sync.DiffSkipped,
+				Class:     parsediff.DiffSkipped,
 				Reason:    "source missing",
 			},
 		},
@@ -549,13 +529,13 @@ func TestRenderParseDiffReport_ChangedSessions(t *testing.T) {
 
 func TestRenderParseDiffReport_FieldCountOrdering(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		FieldCounts: map[string]int{
 			"alpha_field": 2,
 			"beta_field":  2,
 			"big_field":   9,
 		},
-		Totals: sync.ParseDiffTotals{Changed: 9, Examined: 9},
+		Totals: parsediff.Totals{Changed: 9, Examined: 9},
 	}
 
 	var buf bytes.Buffer
@@ -575,29 +555,29 @@ func TestRenderParseDiffReport_FieldCountOrdering(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_CapAndVerbose(t *testing.T) {
-	// IDs stay at 7 chars so shortID does not truncate them and
+	// IDs stay at 7 chars so ShortID does not truncate them and
 	// each compact line keeps a distinguishable id.
-	var sessions []sync.SessionDiff
+	var sessions []parsediff.SessionDiff
 	for i := range parseDiffChangedCap + 5 {
 		sessions = append(sessions, changedSession(
 			"claude",
 			fmt.Sprintf("sess-%02d", i),
-			sync.FieldDiff{
-				Field:  sync.FieldFirstMessage,
+			parsediff.FieldDiff{
+				Field:  parsediff.FieldFirstMessage,
 				Stored: "old",
 				Parsed: "new",
 				Detail: "lengths 3 vs 3",
 			},
-			sync.FieldDiff{
-				Field:         sync.FieldTerminationStatus,
+			parsediff.FieldDiff{
+				Field:         parsediff.FieldTerminationStatus,
 				Stored:        "completed",
 				Parsed:        "(null)",
 				Informational: true,
 			},
 		))
 	}
-	r := &sync.ParseDiffReport{
-		Totals: sync.ParseDiffTotals{
+	r := &parsediff.Report{
+		Totals: parsediff.Totals{
 			Examined: len(sessions),
 			Changed:  len(sessions),
 		},
@@ -639,20 +619,20 @@ func TestRenderParseDiffReport_CapAndVerbose(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_IncrementalSkewCapAndVerbose(t *testing.T) {
-	var sessions []sync.SessionDiff
+	var sessions []parsediff.SessionDiff
 	for i := range parseDiffChangedCap + 5 {
 		sessions = append(sessions, skewSession(
 			"claude",
 			fmt.Sprintf("skew-%02d", i),
-			sync.FieldDiff{
-				Field:  sync.FieldFirstMessage,
+			parsediff.FieldDiff{
+				Field:  parsediff.FieldFirstMessage,
 				Stored: "old",
 				Parsed: "new",
 			},
 		))
 	}
-	r := &sync.ParseDiffReport{
-		Totals: sync.ParseDiffTotals{
+	r := &parsediff.Report{
+		Totals: parsediff.Totals{
 			Examined:        len(sessions),
 			IncrementalSkew: len(sessions),
 		},
@@ -697,15 +677,15 @@ func TestRenderParseDiffReport_IncrementalSkewCapAndVerbose(t *testing.T) {
 // incremental-skew sessions, and is absent otherwise.
 func TestRenderParseDiffReport_ResyncNote(t *testing.T) {
 	t.Run("note present when incremental skew > 0", func(t *testing.T) {
-		r := &sync.ParseDiffReport{
-			Totals: sync.ParseDiffTotals{
+		r := &parsediff.Report{
+			Totals: parsediff.Totals{
 				Examined:        2,
 				Identical:       1,
 				IncrementalSkew: 1,
 			},
-			Sessions: []sync.SessionDiff{
-				skewSession("claude", "skew-1", sync.FieldDiff{
-					Field:  sync.FieldFirstMessage,
+			Sessions: []parsediff.SessionDiff{
+				skewSession("claude", "skew-1", parsediff.FieldDiff{
+					Field:  parsediff.FieldFirstMessage,
 					Stored: "a", Parsed: "b",
 				}),
 			},
@@ -722,16 +702,16 @@ func TestRenderParseDiffReport_ResyncNote(t *testing.T) {
 	})
 
 	t.Run("note absent without incremental skew", func(t *testing.T) {
-		r := &sync.ParseDiffReport{
-			Totals: sync.ParseDiffTotals{
+		r := &parsediff.Report{
+			Totals: parsediff.Totals{
 				Examined:  2,
 				Identical: 1,
 				Changed:   1,
 			},
-			FieldCounts: map[string]int{sync.FieldFirstMessage: 1},
-			Sessions: []sync.SessionDiff{
-				changedSession("claude", "chg-1", sync.FieldDiff{
-					Field:  sync.FieldFirstMessage,
+			FieldCounts: map[string]int{parsediff.FieldFirstMessage: 1},
+			Sessions: []parsediff.SessionDiff{
+				changedSession("claude", "chg-1", parsediff.FieldDiff{
+					Field:  parsediff.FieldFirstMessage,
 					Stored: "a", Parsed: "b",
 				}),
 			},
@@ -746,7 +726,7 @@ func TestRenderParseDiffReport_ResyncNote(t *testing.T) {
 
 func TestRenderParseDiffReport_EmptyReport(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		DataVersion: 7,
 		FieldCounts: map[string]int{},
 	}
@@ -768,9 +748,9 @@ func TestRenderParseDiffReport_EmptyReport(t *testing.T) {
 
 func TestRenderParseDiffReport_NonZeroTotalsOnly(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		FilesLimited: true,
-		Totals: sync.ParseDiffTotals{
+		Totals: parsediff.Totals{
 			Examined:    4,
 			Identical:   3,
 			Changed:     1,
@@ -800,21 +780,21 @@ func TestRenderParseDiffReport_NonZeroTotalsOnly(t *testing.T) {
 
 func TestRenderParseDiffReport_ParseErrorsListed(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		DataVersion: 39,
-		Totals:      sync.ParseDiffTotals{ParseErrors: 2},
+		Totals:      parsediff.Totals{ParseErrors: 2},
 		FieldCounts: map[string]int{},
-		Sessions: []sync.SessionDiff{
+		Sessions: []parsediff.SessionDiff{
 			{
 				SessionID: "broken-1", Agent: "claude",
 				FilePath: "/data/proj/broken-1.jsonl",
-				Class:    sync.DiffParseError,
+				Class:    parsediff.DiffParseError,
 				Reason:   "unexpected end of JSON input",
 			},
 			{
 				Agent:    "gemini",
 				FilePath: "/data/proj/headless.json",
-				Class:    sync.DiffParseError,
+				Class:    parsediff.DiffParseError,
 				Reason:   "invalid character '}'",
 			},
 		},
@@ -842,20 +822,20 @@ func TestRenderParseDiffReport_ParseErrorsListed(t *testing.T) {
 // `parse-diff --verbose` run.
 func TestRenderParseDiffReport_SanitizesControlSequences(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		DataVersion: 42,
-		Totals: sync.ParseDiffTotals{
+		Totals: parsediff.Totals{
 			Examined: 1, Changed: 1, ParseErrors: 1,
 		},
 		FieldCounts: map[string]int{
-			sync.FieldFirstMessage + "\x1b[31m": 1,
+			parsediff.FieldFirstMessage + "\x1b[31m": 1,
 		},
-		Sessions: []sync.SessionDiff{
+		Sessions: []parsediff.SessionDiff{
 			changedSession(
 				"claude\x1b[31m",
 				"evil\x1b]0;title\x07session",
-				sync.FieldDiff{
-					Field:  sync.FieldFirstMessage,
+				parsediff.FieldDiff{
+					Field:  parsediff.FieldFirstMessage,
 					Stored: "safe\x1b]52;c;ZXZpbA==\x07clip",
 					Parsed: "new\x1b[2K\rvalue",
 					Detail: "detail\x1b[1;31mred",
@@ -864,7 +844,7 @@ func TestRenderParseDiffReport_SanitizesControlSequences(t *testing.T) {
 			{
 				Agent:    "gemini",
 				FilePath: "/data/evil\x1b[8mhidden.jsonl",
-				Class:    sync.DiffParseError,
+				Class:    parsediff.DiffParseError,
 				Reason:   "bad\x1b]8;;https://evil.example\x07link",
 			},
 		},
@@ -897,9 +877,9 @@ func TestRenderParseDiffReport_SanitizesControlSequences(t *testing.T) {
 
 func TestRenderParseDiffReport_VacuousResyncWarning(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		DataVersion: 40,
-		Totals: sync.ParseDiffTotals{
+		Totals: parsediff.Totals{
 			Examined: 5, PendingResync: 5,
 		},
 		FieldCounts: map[string]int{},
@@ -913,7 +893,7 @@ func TestRenderParseDiffReport_VacuousResyncWarning(t *testing.T) {
 		"vacuous run must warn that no drift can be detected")
 
 	// A run with at least one comparable session is not vacuous.
-	r.Totals = sync.ParseDiffTotals{Examined: 5, Identical: 1, PendingResync: 4}
+	r.Totals = parsediff.Totals{Examined: 5, Identical: 1, PendingResync: 4}
 	var buf2 bytes.Buffer
 	renderParseDiffReport(&buf2, r, "db", "all agents", false)
 	assert.NotContains(t, buf2.String(), "Warning:",
@@ -922,17 +902,17 @@ func TestRenderParseDiffReport_VacuousResyncWarning(t *testing.T) {
 
 func TestRenderParseDiffReport_PendingResyncVerbose(t *testing.T) {
 	t.Parallel()
-	r := &sync.ParseDiffReport{
+	r := &parsediff.Report{
 		DataVersion: 40,
-		Totals:      sync.ParseDiffTotals{Examined: 1, PendingResync: 1},
+		Totals:      parsediff.Totals{Examined: 1, PendingResync: 1},
 		FieldCounts: map[string]int{},
-		Sessions: []sync.SessionDiff{{
+		Sessions: []parsediff.SessionDiff{{
 			SessionID:         "stale-1",
 			Agent:             "claude",
-			Class:             sync.DiffPendingResync,
+			Class:             parsediff.DiffPendingResync,
 			StoredDataVersion: 38,
-			Fields: []sync.FieldDiff{{
-				Field: sync.FieldFirstMessage, Stored: "old", Parsed: "new",
+			Fields: []parsediff.FieldDiff{{
+				Field: parsediff.FieldFirstMessage, Stored: "old", Parsed: "new",
 			}},
 		}},
 	}
@@ -951,9 +931,9 @@ func TestRenderParseDiffReport_PendingResyncVerbose(t *testing.T) {
 }
 
 func TestParseDiff_JSONSessionsAndDBPath(t *testing.T) {
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "archive", "diff", "--json")
+	out, err := clitest.ExecuteCommand(newRootCommand(), "archive", "diff", "--json")
 	require.NoError(t, err)
 
 	var got map[string]jsontext.Value
@@ -981,7 +961,7 @@ func TestDoParseDiff_FailOnChangeDirections(t *testing.T) {
 	// inherited dir from the developer or CI environment cannot be scanned and
 	// trip --fail-on-change with an unrelated parse error. The data dir and
 	// Claude dir is then overridden to the path this test controls.
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 	dataDir := os.Getenv("AGENTSVIEW_DATA_DIR")
 	require.NotEmpty(t, dataDir)
 	claudeDir := t.TempDir()
@@ -1045,7 +1025,7 @@ func TestDoParseDiff_RacedSessionDoesNotFail(t *testing.T) {
 	// inherited dir from the developer or CI environment cannot be scanned and
 	// trip --fail-on-change with an unrelated parse error. The data dir and
 	// Claude dir are then overridden to the paths this test controls.
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	claudeDir := t.TempDir()
@@ -1113,7 +1093,7 @@ func TestDoParseDiff_UntouchedDriftStillFails(t *testing.T) {
 	// inherited dir from the developer or CI environment cannot be scanned and
 	// trip --fail-on-change with an unrelated parse error. The data dir and
 	// Claude dir are then overridden to the paths this test controls.
-	isolateParseDiffEnv(t)
+	clitest.IsolateParseDiffEnv(t)
 	dataDir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	claudeDir := t.TempDir()

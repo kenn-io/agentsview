@@ -1,6 +1,9 @@
 package server
 
-import "go.kenn.io/agentsview/internal/db"
+import (
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+)
 
 type worktreeMappingsResponse struct {
 	Machine      string                      `json:"machine"`
@@ -25,7 +28,7 @@ type applyWorktreeMappingsRequest struct {
 
 type applyWorktreeMappingsResponse struct {
 	Machine string `json:"machine"`
-	db.ApplyWorktreeProjectMappingsResult
+	projectdb.ApplyWorktreeProjectMappingsResult
 }
 
 type worktreeReclassificationRequest struct {
@@ -38,12 +41,12 @@ type worktreeReclassificationRequest struct {
 	Enabled         *bool  `json:"enabled,omitempty"`
 }
 
-func (r worktreeReclassificationRequest) draft() db.WorktreeReclassificationDraft {
+func (r worktreeReclassificationRequest) draft() projectdb.WorktreeReclassificationDraft {
 	enabled := true
 	if r.Enabled != nil {
 		enabled = *r.Enabled
 	}
-	return db.WorktreeReclassificationDraft{
+	return projectdb.WorktreeReclassificationDraft{
 		Machine: r.Machine, PathPrefix: r.PathPrefix, Layout: r.Layout,
 		Project: r.Project, Pattern: r.Pattern, OriginalProject: r.OriginalProject, Enabled: enabled,
 	}
@@ -60,7 +63,7 @@ type worktreeReclassificationApplyRequest struct {
 	MappingToken    string `json:"mapping_token"`
 }
 
-func (r worktreeReclassificationApplyRequest) draft() db.WorktreeReclassificationDraft {
+func (r worktreeReclassificationApplyRequest) draft() projectdb.WorktreeReclassificationDraft {
 	return worktreeReclassificationRequest{
 		Machine: r.Machine, PathPrefix: r.PathPrefix, Layout: r.Layout,
 		Project: r.Project, Pattern: r.Pattern, OriginalProject: r.OriginalProject, Enabled: r.Enabled,
@@ -68,8 +71,8 @@ func (r worktreeReclassificationApplyRequest) draft() db.WorktreeReclassificatio
 }
 
 type worktreeReclassificationApplyResponse struct {
-	Mapping db.WorktreeProjectMapping          `json:"mapping"`
-	Result  db.WorktreeReclassificationPreview `json:"result"`
+	Mapping db.WorktreeProjectMapping                 `json:"mapping"`
+	Result  projectdb.WorktreeReclassificationPreview `json:"result"`
 }
 
 type sessionProjectAssignmentInput struct {

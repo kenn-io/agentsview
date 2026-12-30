@@ -1,9 +1,12 @@
 <script lang="ts">
   import { m } from "../../i18n/index.js";
   import {
+    backdropCloses,
     Button,
     CopyValue,
     EmptyState,
+    escapeLayer,
+    foldText,
     IconButton,
     KbdBadge,
     overlayScrollbars,
@@ -18,14 +21,18 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
-  import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
+  import { protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
     formatRelativeTime,
     truncate,
-    sanitizeSnippet, highlightTerms,
+    sanitizeSnippet,
+    highlightTerms,
+    searchTerms,
+    shortenLeadIn,
   } from "../../utils/format.js";
+  import { createOccurrenceMatcher, prepareSearchText } from "../../search/dom-text.js";
   import { agentInk, agentLabel } from "../../utils/agents.js";
   import { stripIdPrefix } from "../../utils/resume.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
@@ -43,8 +50,11 @@
 
   let paletteEl = $state<HTMLDivElement>();
   let hintStatus = $state<VectorBuildStatus | null>(null);
+  // The Turn on hint sits under keyword results: Full text's, or Hybrid's
+  // when search by meaning couldn't serve.
+  const keywordResults = $derived(searchStore.mode === "fulltext" || !!searchStore.note);
   $effect(() => {
-    if (searchStore.mode !== "fulltext") return;
+    if (!keywordResults) return;
     hintStatus = null;
     const controller = new AbortController();
     void EmbeddingsService.getApiV1EmbeddingsStatus({}, { signal: controller.signal })
@@ -100,7 +110,8 @@
   });
 
   // Two characters can form a whole word in unspaced text, such as 消融 or ดี.
-  const UNSPACED_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+  const UNSPACED_TEXT =
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
   function isServerSearchQuery(query: string): boolean {
     if (UNSPACED_TEXT.test(query)) return Array.from(query).length >= 2;
@@ -110,13 +121,13 @@
   // Filtered recent sessions (client-side filter)
   let recentSessions = $derived.by(() => {
     if (inputValue.length > 0 && !isServerSearchQuery(inputValue)) {
-      const q = inputValue.toLowerCase();
+      const q = foldText(inputValue);
       return sessions.sessions
         .filter(
           (s) =>
-            s.project.toLowerCase().includes(q) ||
-            (s.display_name?.toLowerCase().includes(q) ?? false) ||
-            (sessions.view(s).first_message?.toLowerCase().includes(q) ?? false),
+            foldText(s.project).includes(q) ||
+            foldText(s.display_name ?? "").includes(q) ||
+            foldText(sessions.view(s).first_message ?? "").includes(q),
         )
         .slice(0, 10);
     }
@@ -152,7 +163,9 @@
 
   let totalItems = $derived(
     showSearchResults
-      ? (searchStore.isSearching ? 0 : searchStore.results.length + (hasMore ? 1 : 0))
+      ? searchStore.isSearching
+        ? 0
+        : searchStore.results.length + (hasMore ? 1 : 0)
       : recentSessions.length,
   );
 
@@ -268,14 +281,10 @@
     if (button) button.tabIndex = -1;
   }
 
-  // The range picker claims Escape at document level. Handle the outer
-  // palette at window level so one keypress dismisses only the top layer.
-  function handleEscape(e: KeyboardEvent) {
-    if (e.key === "Escape" && !ignoreShortcut(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
+  // A typed query is a layer too: the first press clears it, the next closes.
+  function handleEscape() {
+    if (inputValue) clearSearch();
+    else close();
   }
 
   // Selects the more row's single cell before loading, so a click without a
@@ -338,27 +347,6 @@
     ui.activeModal = null;
   }
 
-  // A click event targets the common ancestor of its mousedown and mouseup, so a
-  // drag crossing the palette edge (selecting the query text, say) targets the
-  // overlay. Dismiss only when press and release both land on the overlay.
-  let pressedOverlay = false;
-
-  function isOverlay(e: MouseEvent) {
-    return (e.target as HTMLElement).classList.contains("palette-overlay");
-  }
-
-  function handleOverlayMousedown(e: MouseEvent) {
-    pressedOverlay = isOverlay(e);
-  }
-
-  function handleOverlayMouseup(e: MouseEvent) {
-    const pressed = pressedOverlay;
-    pressedOverlay = false;
-    if (pressed && isOverlay(e)) {
-      close();
-    }
-  }
-
   $effect(() => {
     if (inputRef) {
       inputRef.focus();
@@ -371,23 +359,58 @@
   $effect(() => {
     const _idx = selectedIndex;
     tick().then(() => {
-      const el = document.querySelector(
-        ".palette-results .palette-item.selected",
-      );
+      const el = document.querySelector(".palette-results .palette-item.selected");
       if (el) el.scrollIntoView({ block: "nearest" });
     });
   });
 </script>
 
-<svelte:window onkeydown={handleEscape} />
+<!-- A snippet is one line, so it starts near its first match to keep it in view. -->
+{#snippet snippetText(result: PaletteSearchResult)}
+  {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
+    {@const mark = result.snippet.search(/<mark>/i)}
+    {@html sanitizeSnippet(
+      shortenLeadIn(result.snippet.slice(0, mark)) + result.snippet.slice(mark),
+    )}
+  {:else}
+    <!-- Backends without match markers get the query words emphasized here. -->
+    {@const segments = highlightTerms(result.snippet, inputValue)}
+    {#each segments as segment, i}
+      {#if segment.match}
+        <mark>{segment.text}</mark>
+      {:else}
+        {i === 0 && segments.length > 1 ? shortenLeadIn(segment.text) : segment.text}
+      {/if}
+    {/each}
+  {/if}
+{/snippet}
+
+<!-- Marks why a project name matched. A match past the usual cut moves to the
+     front so it stays visible. -->
+{#snippet matchedProject(name: string)}
+  {@const match = createOccurrenceMatcher(searchTerms(inputValue).join(" "))(
+    prepareSearchText(name),
+  )[0]}
+  {#if match}
+    {@const from = match.end < 20 ? 0 : match.start}
+    {@const lead = from ? "…" : ""}
+    {@const start = lead.length + match.start - from}
+    {@const end = lead.length + match.end - from}
+    {@const shown = truncate(lead + name.slice(from), Math.max(20, end + 1))}
+    {shown.slice(0, start)}<mark>{shown.slice(start, end)}</mark>{shown.slice(end)}
+  {:else}
+    {truncate(name, 20)}
+  {/if}
+{/snippet}
 
 <!-- The backdrop: a press that starts and ends on it closes the palette;
-     keyboard users close it with Escape (handled on the window). -->
+     keyboard users clear it, then close it, with Escape. Both share kit-ui's
+     layer stack, so a list open in the palette closes first. -->
 <div
   class="palette-overlay"
   role="presentation"
-  onmousedown={handleOverlayMousedown}
-  onmouseup={handleOverlayMouseup}
+  {@attach (overlay) => escapeLayer(handleEscape, overlay)}
+  {@attach backdropCloses(close)}
 >
   <!-- trapFocus keeps Tab inside the modal and restores focus on close. -->
   <div
@@ -405,26 +428,23 @@
         bind:this={inputRef}
         type="text"
         class="palette-input"
-        role="combobox" /* kit-ui-check-ignore: the ARIA combobox pattern for a search launcher; kit-ui dropdowns pick a value instead. */
+        /* kit-ui-check-ignore: the ARIA combobox pattern for a search launcher; kit-ui dropdowns pick a value instead. */
+        role="combobox"
         aria-label={m.command_palette_input_label()}
         aria-autocomplete="list"
         aria-haspopup="grid"
         aria-expanded={resultsListed}
         aria-controls={resultsListed ? gridId : undefined}
-        aria-activedescendant={resultsListed && selectedIndex >= 0
-          ? cellId(selectedIndex, activeColumn)
-          : undefined}
+        aria-activedescendant={
+          resultsListed && selectedIndex >= 0 ? cellId(selectedIndex, activeColumn) : undefined
+        }
         placeholder={m.command_palette_placeholder()}
         value={inputValue}
         oninput={handleInput}
         onkeydown={handleKeydown}
       />
       {#if inputValue}
-        <IconButton
-          size="sm"
-          ariaLabel={m.command_palette_clear_search()}
-          onclick={clearSearch}
-        >
+        <IconButton size="sm" ariaLabel={m.command_palette_clear_search()} onclick={clearSearch}>
           <EraserIcon size="14" aria-hidden="true" />
         </IconButton>
       {/if}
@@ -471,26 +491,51 @@
             class:active={searchStore.sort === "relevance"}
             aria-pressed={searchStore.sort === "relevance"}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
-            onclick={() => { searchStore.setSort("relevance"); selectedIndex = 0; selectedColumn = 0; }}
-          >{m.command_palette_relevance()}</button>
+            onclick={() => {
+              searchStore.setSort("relevance");
+              selectedIndex = 0;
+              selectedColumn = 0;
+            }}
+          >
+            {m.command_palette_relevance()}
+          </button>
           <button
             type="button"
             class="sort-btn"
             class:active={searchStore.sort === "recency"}
             aria-pressed={searchStore.sort === "recency"}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
-            onclick={() => { searchStore.setSort("recency"); selectedIndex = 0; selectedColumn = 0; }}
-          >{m.command_palette_recency()}</button>
+            onclick={() => {
+              searchStore.setSort("recency");
+              selectedIndex = 0;
+              selectedColumn = 0;
+            }}
+          >
+            {m.command_palette_recency()}
+          </button>
         </div>
       {/if}
       {#if searchStore.mode !== "fulltext" && !searchStore.error}
-        <a class="palette-server-settings" href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers" target="_blank" rel="noreferrer">{m.command_palette_semantic_setup_local_link()}</a>
+        <a
+          class="palette-server-settings"
+          href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {m.command_palette_semantic_setup_local_link()}
+        </a>
       {/if}
     </div>
 
     {#if utcDateFilter}
-      <div class="palette-date-note">
+      <div class="palette-note">
         <StateNotice role="status" description={m.command_palette_local_date_unsupported()} />
+      </div>
+    {/if}
+
+    {#if showSearchResults && !searchStore.isSearching && searchStore.note}
+      <div class="palette-note">
+        <StateNotice role="status" description={searchStore.note} />
       </div>
     {/if}
 
@@ -586,21 +631,22 @@
                     {#if result.name}
                       <span class="item-name">{truncate(result.name, 60)}</span>
                     {/if}
-                    {#if result.snippet && result.snippet.replace(/<\/?mark>/g, '') !== result.name}
+                    {#if result.snippet && result.snippet.replace(/<\/?mark>/g, "") !== result.name}
                       <span class="item-snippet">
-                        {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
-                          {@html sanitizeSnippet(result.snippet)}
-                        {:else}
-                          <!-- Backends without match markers get the query words emphasized here. -->
-                          {#each highlightTerms(result.snippet, inputValue) as segment}{#if segment.match}<mark>{segment.text}</mark>{:else}{segment.text}{/if}{/each}
-                        {/if}
+                        {@render snippetText(result)}
                       </span>
                     {/if}
                   </span>
-                  <span class="item-agent" style:--agent-ink={agentInk(result.agent)}>{agentLabel(result.agent)}</span>
+                  <span class="item-agent" style:--agent-ink={agentInk(result.agent)}>
+                    {agentLabel(result.agent)}
+                  </span>
                   <span class="item-meta search-meta">
-                    <span class="item-project">{truncate(result.project, 20)}</span>
-                    {#if result.timestamp}<span class="item-date">{'\u00a0· '}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}</span>{/if}
+                    <span class="item-project">{@render matchedProject(result.project)}</span>
+                    {#if result.timestamp}
+                      <span class="item-date">
+                        {"\u00a0· "}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}
+                      </span>
+                    {/if}
                   </span>
                 </button>
                 <!-- Shows the eight characters after any agent prefix and copies
@@ -660,11 +706,15 @@
           </div>
         {/if}
       {:else}
-        <div class="palette-section-label" id="{uid}-recent-label">{m.command_palette_recent_sessions()}</div>
+        <div class="palette-section-label" id="{uid}-recent-label">
+          {m.command_palette_recent_sessions()}
+        </div>
         {#if recentSessions.length > 0}
           <div role="grid" id={gridId} aria-labelledby="{uid}-recent-label">
             {#each recentSessions as session, i}
-              {@const preview = session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message)}
+              {@const preview =
+                session.display_name ??
+                normalizeMessagePreview(sessions.view(session).first_message)}
               <div class="palette-row" role="row">
                 <button
                   type="button"
@@ -679,11 +729,13 @@
                   onmouseenter={() => (selectedIndex = i)}
                 >
                   <span class="item-body">
-                    <span class="item-name">{preview
-                      ? truncate(preview, 60)
-                      : session.project}</span>
+                    <span class="item-name">
+                      {preview ? truncate(preview, 60) : session.project}
+                    </span>
                   </span>
-                  <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
+                  <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>
+                    {agentLabel(session.agent, session.agent_label)}
+                  </span>
                   <span class="item-meta">
                     {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
                   </span>
@@ -693,21 +745,40 @@
           </div>
         {/if}
       {/if}
-      {#if showSearchResults && !searchStore.isSearching && !searchStore.error && searchStore.mode === "fulltext"}
-        <div class="meaning-hint"><SearchByMeaningControl status={hintStatus} hint onchange={() => { hintStatus = null; searchStore.setMode("semantic"); }} /></div>
+      {#if
+        showSearchResults &&
+        !searchStore.isSearching &&
+        !searchStore.error &&
+        keywordResults &&
+        hintStatus?.setup?.action === "turn-on"
+      }
+        <div class="meaning-hint">
+          <SearchByMeaningControl
+            status={hintStatus}
+            hint
+            onchange={() => {
+              hintStatus = null;
+              searchStore.setMode("semantic");
+            }}
+          />
+        </div>
       {/if}
     </div>
   </div>
 </div>
 
 <style>
-  .meaning-hint { padding: 8px 16px; }
-  .palette-date-note {
+  .meaning-hint {
+    padding: 8px 16px;
+  }
+  .palette-note {
     padding: 6px 14px;
     border-bottom: 1px solid var(--border-default);
     font-size: 12px;
   }
-  .palette-date-note :global(.state-notice__body) { font-size: 12px; }
+  .palette-note :global(.state-notice__body) {
+    font-size: 12px;
+  }
   .palette-overlay {
     position: fixed;
     /* kit-ui-check-ignore: top-aligned command-palette overlay with palette-owned focus handling; kit-ui Modal's centered dialog chrome does not apply — adopting kit-ui CommandPalette wholesale is tracked as a follow-up */
@@ -773,11 +844,7 @@
     flex: 1;
     padding: 4px 0 var(--palette-fade);
     scroll-padding-bottom: var(--palette-fade);
-    mask-image: linear-gradient(
-      to bottom,
-      #000 calc(100% - var(--palette-fade)),
-      transparent
-    );
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--palette-fade)), transparent);
   }
 
   .palette-controls {
@@ -854,7 +921,8 @@
     color: var(--text-secondary);
   }
 
-:global(:root.dark) .item-snippet :global(mark) {
+  :global(:root.dark) .item-snippet :global(mark),
+  :global(:root.dark) .item-project mark {
     background: color-mix(in srgb, var(--accent-amber) 35%, transparent);
     color: var(--text-primary);
   }
@@ -873,7 +941,11 @@
   }
 
   .palette-item.selected {
-    background: color-mix(in srgb, var(--accent-blue) var(--selected-result-tint, 9%), var(--bg-surface));
+    background: color-mix(
+      in srgb,
+      var(--accent-blue) var(--selected-result-tint, 9%),
+      var(--bg-surface)
+    );
     box-shadow: inset 3px 0 0 var(--accent-blue);
     /* Square the stripe's edge so the bar stays straight. */
     border-start-start-radius: 0;
@@ -1067,7 +1139,8 @@
     font-weight: var(--selected-strong-weight);
   }
 
-  .item-snippet :global(mark) {
+  .item-snippet :global(mark),
+  .item-project mark {
     padding: 0 1px;
     border-radius: 2px;
     background: color-mix(in srgb, var(--accent-amber) 26%, transparent);

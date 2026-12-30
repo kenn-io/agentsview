@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -46,7 +47,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 			infoBefore, err := os.Stat(path)
 			require.NoError(t, err)
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.Open(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 			require.NoError(t, err)
 			config := EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentGptme: {root}},
@@ -62,7 +63,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 			engine.Close()
 			require.NoError(t, database.Close())
 
-			conn, err := sql.Open("sqlite3", archivePath)
+			conn, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			switch tc.version {
 			case 139:
@@ -86,7 +87,7 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 
 			assert.Contains(t, db.ScopedDataVersionProviders(tc.version, tc.version+1), parser.AgentGptme,
 				"the repair must reparse only gptme sources in place")
-			reopened, err := db.Open(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, reopened.Close()) }()
 			upgraded := NewEngine(t.Context(), reopened, config)
