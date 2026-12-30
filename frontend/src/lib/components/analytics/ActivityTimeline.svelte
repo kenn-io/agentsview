@@ -1,7 +1,6 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
   import { Bar, BarChart } from "layerchart";
-  import { Button } from "@kenn-io/kit-ui";
   import { scaleUtc } from "d3-scale";
   import {
     utcDay,
@@ -513,14 +512,6 @@
             {m.analytics_activity_timeline_mode_percent()}
           </button>
         </div>
-      {/if}
-      {#if selectedRange}
-        <Button
-          size="sm"
-          surface="soft"
-          label={m.sidebar_clear_selection()}
-          onclick={clearDateRange}
-        />
       {/if}
       {#if metric === "messages"}
         <div class="segment-legend">

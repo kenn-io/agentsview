@@ -6,6 +6,27 @@ import Heatmap from "./Heatmap.svelte";
 
 const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
 
+// Weeks are 18px columns after 36px of labels; days are 18px rows after a
+// 16px header.
+async function drag(target: Element, from: [number, number], to: [number, number]) {
+  const send = (type: string, [week, day]: [number, number]) =>
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        isPrimary: true,
+        pointerId: 1,
+        clientX: 36 + week * 18 + 8,
+        clientY: 16 + day * 18 + 8,
+      }),
+    );
+  send("pointerdown", from);
+  send("pointermove", to);
+  await tick();
+  send("pointerup", to);
+  await tick();
+}
+
 describe("Heatmap", () => {
   afterEach(() => {
     analytics.heatmap = null;
@@ -109,10 +130,46 @@ describe("Heatmap", () => {
       false,
     );
     expect(cells[0]!.closest('[aria-hidden="true"]')).not.toBeNull();
-    cells[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    cells[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await drag(cells[0]!, [0, 0], [0, 0]);
+    await drag(cells[1]!, [0, 1], [0, 1]);
     expect(select.mock.calls).toEqual([["2026-03-02"]]);
 
+    unmount(component);
+  });
+
+  it("selects dragged days in date order, clears on repeat, and clears on Escape", async () => {
+    const set = vi.spyOn(analytics, "setActivitySelection").mockImplementation((from, to) => {
+      analytics.selectedActivityRange = { from, to };
+    });
+    const clear = vi.spyOn(analytics, "clearActivitySelection").mockImplementation(() => {
+      analytics.selectedActivityRange = null;
+    });
+    // Starts on a Wednesday, so the first column is partial.
+    analytics.heatmap = {
+      metric: "messages",
+      entries_from: "2026-03-04",
+      levels: { l1: 1, l2: 2, l3: 3, l4: 4 },
+      entries: Array.from({ length: 21 }, (_, index) => ({
+        date: `2026-03-${String(4 + index).padStart(2, "0")}`,
+        value: 1,
+        level: 1,
+      })),
+    };
+    const component = mount(Heatmap, { target: document.body });
+    await tick();
+    const cell = document.querySelector(".heatmap-cell")!;
+
+    // Tuesday of the third week back to Friday of the first.
+    await drag(cell, [2, 2], [0, 5]);
+    expect(set.mock.calls).toEqual([["2026-03-06", "2026-03-17"]]);
+    expect(document.querySelectorAll(".heatmap-cell.selected")).toHaveLength(12);
+
+    await drag(cell, [0, 5], [2, 2]);
+    expect(clear).toHaveBeenCalledOnce();
+
+    await drag(cell, [0, 5], [2, 2]);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(clear).toHaveBeenCalledTimes(2);
     unmount(component);
   });
 });

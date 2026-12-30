@@ -1,9 +1,8 @@
 <script lang="ts">
-  import WeekHoursChip from "./WeekHoursChip.svelte";
+  import SelectionChips from "./SelectionChips.svelte";
   import { analytics } from "../../stores/analytics.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import {
-    CalendarIcon,
     ClockIcon,
     CodeIcon,
     FolderIcon,
@@ -12,7 +11,7 @@
     XIcon,
   } from "../../icons.js";
   import { agentColor, agentLabel } from "../../utils/agents.js";
-  import { formatDayRange, m } from "../../i18n/index.js";
+  import { m } from "../../i18n/index.js";
   import {
     branchTokenLabel,
     BRANCH_LIST_SEP,
@@ -63,29 +62,15 @@
     parseTerminationStatuses(analytics.termination),
   );
 
-
-  const dateLabel = $derived.by(() => {
-    if (!analytics.selectedDate) return "";
-    const d = new Date(analytics.selectedDate + "T00:00:00");
-    return d.toLocaleDateString("en", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  });
-
-  const activityRangeLabel = $derived.by(() => {
-    const range = analytics.selectedActivityRange;
-    if (!range) return "";
-    return formatDayRange(range.from, range.to, false);
-  });
-
-  // The dashboard shows this chip in its toolbar, where it moves nothing.
-  const hasTime = $derived(!showPageFilters && analytics.selectedWeekHours.size > 0);
-
-  const filterCount = $derived(
+  // The dashboard shows these chips in its toolbar, where they move nothing.
+  // They still count toward Clear all there.
+  const selectionCount = $derived(
     (analytics.selectedDate !== null ? 1 : 0) +
     (analytics.selectedActivityRange !== null ? 1 : 0) +
+    (analytics.selectedWeekHours.size > 0 ? 1 : 0)
+  );
+
+  const filterCount = $derived(
     (project !== "" ? 1 : 0) +
     (analytics.excludeUnknownProject ? 1 : 0) +
     selectedMachines.length +
@@ -96,45 +81,16 @@
     (analytics.minUserMessages > 0 ? 1 : 0) +
     (!analytics.includeOneShot ? 1 : 0) +
     (automatedScope !== "human" ? 1 : 0) +
-    (analytics.recentlyActive ? 1 : 0) +
-    (hasTime ? 1 : 0)
+    (analytics.recentlyActive ? 1 : 0)
   );
 </script>
 
-{#if filterCount > 0}
+{#if filterCount > 0 || (!showPageFilters && selectionCount > 0)}
   <div class="active-filters">
     <span class="filters-label">{m.shared_active_filters_label()}</span>
 
-    {#if analytics.selectedDate}
-      <button
-        class="filter-chip"
-        onclick={() => analytics.clearDate()}
-        title={m.analytics_filters_clear_date()}
-      >
-        <span class="chip-icon">
-          <CalendarIcon size="10" strokeWidth="1.8" aria-hidden="true" />
-        </span>
-        {dateLabel}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
-    {/if}
-
-    {#if analytics.selectedActivityRange}
-      <button
-        class="filter-chip"
-        onclick={() => analytics.clearActivitySelection()}
-        title={m.sidebar_clear_selection()}
-      >
-        <span class="chip-icon">
-          <CalendarIcon size="10" strokeWidth="1.8" aria-hidden="true" />
-        </span>
-        {activityRangeLabel}
-        <span class="chip-x">
-          <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
-        </span>
-      </button>
+    {#if !showPageFilters}
+      <SelectionChips />
     {/if}
 
     {#if project}
@@ -299,11 +255,7 @@
       </button>
     {/if}
 
-    {#if hasTime}
-      <WeekHoursChip />
-    {/if}
-
-    {#if filterCount > 1}
+    {#if filterCount + selectionCount > 1}
       <button
         class="clear-all"
         onclick={() => analytics.clearAllFilters(showPageFilters)}

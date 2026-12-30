@@ -186,11 +186,14 @@ showing the full date range. The selected cell gets a highlighted border, and an
 active filter chip appears in the toolbar. Click the same cell again or dismiss
 the filter chip to clear the filter.
 
+Drag from one day to another to select every date between them. The activity
+timeline highlights the same dates, and the hour of week heatmap shows only
+those days. Select the same dates again or press `Esc` to clear them.
+
 The session list shows every session active on that day, while the dashboard
 counts a session on the day it started.
 
-While a day is selected, [Export CSV](#csv-export) downloads only that day's
-data.
+While days are selected, [Export CSV](#csv-export) downloads only their data.
 
 ![Heatmap filtered to a single day](/docs/assets/generated/screenshots/heatmap-filtered.png)
 

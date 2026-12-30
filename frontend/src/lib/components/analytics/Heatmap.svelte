@@ -5,7 +5,7 @@
   import { Table } from "@kenn-io/kit-ui";
   import PanelStatus from "./PanelStatus.svelte";
   import type { HeatmapMetric } from "../../stores/analytics.svelte.js";
-  import { formatDateTime, getLocale, m } from "../../i18n/index.js";
+  import { formatDateTime, formatDayRange, getLocale, m } from "../../i18n/index.js";
   import { heatmapLevelColor } from "./heatmapRamp.js";
 
   const MAX_CELL_SIZE = 16;
@@ -48,26 +48,109 @@
     });
   }
 
-  function handleCellHover(
-    e: MouseEvent,
-    cell: DayCell,
-  ) {
-    const rect = (
-      e.currentTarget as SVGElement
-    ).getBoundingClientRect();
-    tooltip = {
-      x: rect.left + rect.width / 2,
-      y: rect.top - 4,
-      text: `${dayLabel(cell.date)}: ${formatCount(cell.value)} ${metricLabel(analytics.metric)}`,
-    };
+  // Days being dragged over, in either direction. They become the filter only
+  // when the drag ends, so a drag loads the dashboard once.
+  let draft = $state.raw<{ from: DayCell; to: DayCell; pointerId: number } | null>(null);
+  let scrollEl = $state<HTMLDivElement>();
+  // Escape clears the selection only after the last press was on this chart.
+  let pressedHere = false;
+
+  const selection = $derived.by<{ from: string; to: string } | null>(() => {
+    if (draft) {
+      const [from, to] = [draft.from.date, draft.to.date].sort();
+      return { from: from!, to: to! };
+    }
+    if (analytics.selectedDate) {
+      return { from: analytics.selectedDate, to: analytics.selectedDate };
+    }
+    return analytics.selectedActivityRange;
+  });
+
+  function isSelected(cell: DayCell): boolean {
+    return selection !== null && cell.date >= selection.from && cell.date <= selection.to;
   }
 
-  function handleCellLeave() {
+  function showTooltip(target: Element, text: string) {
+    const rect = target.getBoundingClientRect();
+    tooltip = { x: rect.left + rect.width / 2, y: rect.top - 4, text };
+  }
+
+  function valueLabel(value: number): string {
+    return `${formatCount(value)} ${metricLabel(analytics.metric)}`;
+  }
+
+  // The day under the pointer, or the nearest one past an edge.
+  function cellAt(event: PointerEvent): DayCell {
+    const rect = scrollEl!.getBoundingClientRect();
+    // The app's zoom setting scales the rendered size but not chart units.
+    const scale = rect.width > 0 ? rect.width / scrollEl!.offsetWidth || 1 : 1;
+    const col = Math.floor(((event.clientX - rect.left) / scale - LABEL_WIDTH) / cellStep);
+    const row = Math.floor(((event.clientY - rect.top) / scale - HEADER_HEIGHT) / cellStep);
+    const days = grid.cols.flat();
+    const week = Math.min(grid.cols.length - 1, Math.max(0, col));
+    const index = week * 7 + Math.min(6, Math.max(0, row)) - days[0]!.dayOfWeek;
+    return days[Math.min(days.length - 1, Math.max(0, index))]!;
+  }
+
+  function handlePointerDown(event: PointerEvent) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    if (!(event.target instanceof Element) || !event.target.closest(".heatmap-cell")) return;
+    event.preventDefault();
+    scrollEl!.setPointerCapture?.(event.pointerId);
+    const cell = cellAt(event);
+    draft = { from: cell, to: cell, pointerId: event.pointerId };
+  }
+
+  function handlePointerMove(event: PointerEvent) {
+    if (!draft || draft.pointerId !== event.pointerId) return;
+    const to = cellAt(event);
+    if (to.date === draft.to.date) return;
+    draft = { ...draft, to };
+    const total = grid.cols.flat().reduce((sum, day) => sum + (isSelected(day) ? day.value : 0), 0);
+    const target = scrollEl!.querySelector(`[data-date="${to.date}"]`);
+    if (target) {
+      showTooltip(
+        target,
+        `${formatDayRange(selection!.from, selection!.to, false)} · ${valueLabel(total)}`,
+      );
+      // Above the grid, so the label does not cover the days being selected.
+      tooltip!.y = scrollEl!.getBoundingClientRect().top;
+    }
+  }
+
+  function handlePointerUp(event: PointerEvent) {
+    if (!draft || draft.pointerId !== event.pointerId) return;
+    const { from, to } = selection!;
+    const pressed = draft.from;
+    draft = null;
+    tooltip = null;
+    if (from === to) {
+      // A day without activity has nothing to show, unless it is selected
+      // and the click clears it.
+      if (pressed.value > 0 || analytics.selectedDate === from) analytics.selectDate(from);
+      return;
+    }
+    const current = analytics.selectedActivityRange;
+    if (current?.from === from && current.to === to) analytics.clearActivitySelection();
+    else analytics.setActivitySelection(from, to);
+  }
+
+  function cancelDraft() {
+    draft = null;
     tooltip = null;
   }
 
-  function handleCellClick(cell: DayCell) {
-    analytics.selectDate(cell.date);
+  function handleWindowPointerDown(event: PointerEvent) {
+    pressedHere = event.target instanceof Node && !!scrollEl?.contains(event.target);
+  }
+
+  function handleWindowKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !pressedHere || !selection) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (draft) cancelDraft();
+    else if (analytics.selectedDate) analytics.clearDate();
+    else analytics.clearActivitySelection();
   }
 
   // Use a simple pre-computed grid
@@ -148,6 +231,8 @@
   );
 </script>
 
+<svelte:window onpointerdowncapture={handleWindowPointerDown} onkeydowncapture={handleWindowKeydown} />
+
 <div class="heatmap-container" bind:clientWidth={chartAreaWidth}>
   <div class="heatmap-header">
     <h3 class="chart-title">{m.analytics_activity_title()}</h3>
@@ -184,15 +269,24 @@
     skeleton={{ kind: "cells", columns, left: LABEL_WIDTH, top: HEADER_HEIGHT, width: svgWidth }}
     height={svgHeight + 4}
   />
+  {#if analytics.heatmap?.entries_from && analytics.heatmap.entries_from > analytics.from}
+    <div class="clamp-note">{m.analytics_heatmap_showing_recent_year()}</div>
+  {/if}
   {#if grid.cols.length > 0}
-    {#if analytics.heatmap?.entries_from && analytics.heatmap.entries_from > analytics.from}
-      <div class="clamp-note">{m.analytics_heatmap_showing_recent_year()}</div>
-    {/if}
-    <!-- Clicking a day is a pointer shortcut; the date range picker can
-         filter to the same day from the keyboard. Screen readers read the
+    <!-- Clicking or dragging days is a pointer shortcut; the date range picker
+         can filter to the same days from the keyboard. Screen readers read the
          active days from the table below instead of a year of unlabelled
          squares. -->
-    <div class="heatmap-scroll" aria-hidden="true">
+    <div
+      class="heatmap-scroll"
+      class:dragging={draft !== null}
+      aria-hidden="true"
+      bind:this={scrollEl}
+      onpointerdown={handlePointerDown}
+      onpointermove={handlePointerMove}
+      onpointerup={handlePointerUp}
+      onpointercancel={cancelDraft}
+    >
       <Chart
         width={svgWidth}
         height={svgHeight}
@@ -229,12 +323,15 @@
                 height={cellSize}
                 rx={2}
                 fill={heatmapLevelColor(cell.level)}
-                class={`heatmap-cell${cell.value > 0 || analytics.selectedDate === cell.date ? " clickable" : ""}${analytics.selectedDate === cell.date ? " selected" : ""}`}
-                onmouseenter={(event) => handleCellHover(event, cell)}
-                onmouseleave={handleCellLeave}
-                onclick={() => {
-                  if (cell.value > 0 || analytics.selectedDate === cell.date)
-                    handleCellClick(cell);
+                class={`heatmap-cell clickable${isSelected(cell) ? " selected" : selection ? " dimmed" : ""}`}
+                data-date={cell.date}
+                onmouseenter={(event) => {
+                  if (!draft) {
+                    showTooltip(event.currentTarget, `${dayLabel(cell.date)}: ${valueLabel(cell.value)}`);
+                  }
+                }}
+                onmouseleave={() => {
+                  if (!draft) tooltip = null;
                 }}
               />
             {/each}
@@ -271,7 +368,7 @@
       </div>
     {/if}
   {:else if analytics.heatmap}
-    <div class="empty">{m.shared_no_data_for_period()}</div>
+    <div class="empty" style:height="{svgHeight + 4}px">{m.shared_no_data_for_period()}</div>
   {/if}
 </div>
 
@@ -330,6 +427,13 @@
     overflow: hidden;
     padding-bottom: 4px;
     min-width: 0;
+    /* Vertical touch swipes still scroll the page. */
+    touch-action: pan-y;
+    user-select: none;
+  }
+
+  .heatmap-scroll.dragging {
+    cursor: crosshair;
   }
 
   .heatmap-container :global(.heatmap-svg) {
@@ -344,10 +448,6 @@
     font-family: var(--font-sans);
   }
 
-  .heatmap-container :global(.heatmap-cell) {
-    cursor: default;
-  }
-
   .heatmap-container :global(.heatmap-cell.clickable) {
     cursor: pointer;
   }
@@ -359,8 +459,13 @@
   }
 
   .heatmap-container :global(.heatmap-cell.selected) {
-    stroke: var(--text-primary);
-    stroke-width: 2;
+    stroke: var(--accent-blue);
+    stroke-opacity: 0.6;
+    stroke-width: 1;
+  }
+
+  .heatmap-container :global(.heatmap-cell.dimmed) {
+    fill-opacity: 0.2;
   }
 
   .tooltip {
@@ -382,10 +487,12 @@
     margin-bottom: 4px;
   }
 
+  /* As tall as the chart, so a selection with no data moves nothing. */
   .empty {
+    display: grid;
+    place-items: center;
     color: var(--text-muted);
     font-size: 12px;
-    padding: 24px;
     text-align: center;
   }
 </style>

@@ -272,9 +272,7 @@ class AnalyticsStore {
    */
   clearAllFilters(includePageFilters = true) {
     const clearUnknown = includePageFilters || this.excludeUnknownProject;
-    const hadActivityRange = this.selectedActivityRange !== null;
-    this.forgetSelectedDay();
-    this.selectedActivityRange = null;
+    this.forgetSelectedDays();
     this.machine = "";
     this.branch = "";
     this.termination = "";
@@ -306,7 +304,6 @@ class AnalyticsStore {
     sessions.filters.minUserMessages = 0;
     sessions.filters.includeOneShot = true;
     sessions.filters.recentlyActive = false;
-    if (hadActivityRange) this.applySessionsParentRange();
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
@@ -392,7 +389,7 @@ class AnalyticsStore {
 
   clearDate() {
     this.selectedDate = null;
-    this.showSessionsDay(null);
+    this.showSessionsDays(null);
     void this.fetchSummary();
     void this.fetchProjects();
     void this.fetchSessionShape();
@@ -852,11 +849,9 @@ class AnalyticsStore {
 
   async fetchSignalsForQuality() {
     this.rollDates();
-    this.forgetSelectedDay();
-    if (this.selectedActivityRange !== null) {
-      this.selectedActivityRange = null;
-      this.restoreSessionsParentRange();
-    }
+    const hadActivityRange = this.selectedActivityRange !== null;
+    this.forgetSelectedDays();
+    if (hadActivityRange) this.showSessionsDays(null);
     this.selectedWeekHours = new Set();
     // The Quality page has no model control and the model filter is an
     // Analytics-only scope; omit it so a model selected on Analytics does not
@@ -883,14 +878,8 @@ class AnalyticsStore {
   }
 
   applyDateRange(from: string, to: string) {
-    if (
-      this.selectedActivityRange &&
-      (this.selectedActivityRange.from !== from || this.selectedActivityRange.to !== to)
-    ) {
-      this.selectedActivityRange = null;
-    }
     this.isPinned = true;
-    if (this.from !== from || this.to !== to) this.forgetSelectedDay();
+    if (this.from !== from || this.to !== to) this.forgetSelectedDays();
     this.from = from;
     this.to = to;
     this.selectedWeekHours = new Set();
@@ -898,20 +887,17 @@ class AnalyticsStore {
 
   applyRollingWindow(days: number) {
     const next = rollingRange(days);
-    if (this.from !== next.from || this.to !== next.to) this.forgetSelectedDay();
+    if (this.from !== next.from || this.to !== next.to) this.forgetSelectedDays();
     this.windowDays = days;
     this.isPinned = false;
     this.selectedWeekHours = new Set();
-    this.selectedActivityRange = null;
     this.rollDates();
   }
 
   setActivitySelection(from: string, to: string) {
-    this.forgetSelectedDay();
+    this.selectedDate = null;
     this.selectedActivityRange = { from, to };
-    sessions.applyPanelDateFilters({ date_from: from, date_to: to }, null);
-    sessions.activeSessionId = null;
-    void sessions.load();
+    this.showSessionsDays({ from, to });
     void this.fetchSummary();
     void this.fetchProjects();
     void this.fetchHourOfWeek();
@@ -926,7 +912,7 @@ class AnalyticsStore {
   clearActivitySelection() {
     if (this.selectedActivityRange === null) return;
     this.selectedActivityRange = null;
-    this.restoreSessionsParentRange();
+    this.showSessionsDays(null);
     void this.fetchSummary();
     void this.fetchProjects();
     void this.fetchHourOfWeek();
@@ -952,8 +938,9 @@ class AnalyticsStore {
     const hadActivityRange = this.selectedActivityRange !== null;
     this.selectedActivityRange = null;
     this.selectedDate = this.selectedDate === date ? null : date;
-    if (hadActivityRange) this.applySessionsParentRange();
-    this.showSessionsDay(this.selectedDate);
+    this.showSessionsDays(
+      this.selectedDate ? { from: this.selectedDate, to: this.selectedDate } : null,
+    );
     void this.fetchSummary();
     void this.fetchProjects();
     if (hadActivityRange) void this.fetchHourOfWeek(this.baseParams({ includeTime: false }));
@@ -965,28 +952,16 @@ class AnalyticsStore {
     void this.fetchSignals();
   }
 
-  private restoreSessionsParentRange() {
-    this.applySessionsParentRange();
+  private showSessionsDays(days: { from: string; to: string } | null) {
+    sessions.listDays = days;
     sessions.activeSessionId = null;
     void sessions.load();
   }
 
-  private applySessionsParentRange() {
-    sessions.applyPanelDateFilters(
-      { date_from: this.from, date_to: this.to },
-      this.isPinned ? null : this.windowDays,
-    );
-  }
-
-  private showSessionsDay(day: string | null) {
-    sessions.listDay = day;
-    sessions.activeSessionId = null;
-    void sessions.load();
-  }
-
-  private forgetSelectedDay() {
+  private forgetSelectedDays() {
     this.selectedDate = null;
-    sessions.listDay = null;
+    this.selectedActivityRange = null;
+    sessions.listDays = null;
   }
 
   setGranularity(g: Granularity) {

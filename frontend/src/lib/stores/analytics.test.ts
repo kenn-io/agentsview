@@ -251,7 +251,7 @@ describe("AnalyticsStore heatmap date in the session list", () => {
 
     analytics.selectDate("2024-01-15");
 
-    expect(sessions.listDay).toBe("2024-01-15");
+    expect(sessions.listDays).toEqual({ from: "2024-01-15", to: "2024-01-15" });
     expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual(dates);
     expect(loadSessions).toHaveBeenCalledOnce();
     loadSessions.mockClear();
@@ -259,7 +259,7 @@ describe("AnalyticsStore heatmap date in the session list", () => {
     clear();
 
     expect(analytics.selectedDate).toBeNull();
-    expect(sessions.listDay).toBeNull();
+    expect(sessions.listDays).toBeNull();
     expect(loadSessions).toHaveBeenCalledTimes(loads);
   });
 
@@ -274,7 +274,7 @@ describe("AnalyticsStore heatmap date in the session list", () => {
     apply();
 
     expect(analytics.selectedDate).toBe("2024-01-15");
-    expect(sessions.listDay).toBe("2024-01-15");
+    expect(sessions.listDays).toEqual({ from: "2024-01-15", to: "2024-01-15" });
   });
 });
 
@@ -650,8 +650,7 @@ describe("AnalyticsStore activity range selection", () => {
 
     expect(analytics.from).toBe("2024-01-01");
     expect(analytics.to).toBe("2024-01-31");
-    expect(sessions.filters.dateFrom).toBe("2024-01-10");
-    expect(sessions.filters.dateTo).toBe("2024-01-12");
+    expect(sessions.listDays).toEqual({ from: "2024-01-10", to: "2024-01-12" });
     expect(loadSessions).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsSummary.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({ from: "2024-01-10", to: "2024-01-12" }),
@@ -660,8 +659,9 @@ describe("AnalyticsStore activity range selection", () => {
     expect(analyticsService.getApiV1AnalyticsHeatmap).not.toHaveBeenCalled();
   });
 
-  it("clears the selection and restores the Sessions parent window", () => {
+  it("clears the selection without having changed the Sessions dates", () => {
     vi.spyOn(sessions, "load").mockResolvedValue();
+    const dates = [sessions.filters.dateFrom, sessions.filters.dateTo];
     analytics.setActivitySelection("2024-01-10", "2024-01-12");
     vi.clearAllMocks();
     mockAllAPIs();
@@ -669,8 +669,8 @@ describe("AnalyticsStore activity range selection", () => {
     analytics.clearActivitySelection();
 
     expect(analytics.selectedActivityRange).toBeNull();
-    expect(sessions.filters.dateFrom).toBe("2024-01-01");
-    expect(sessions.filters.dateTo).toBe("2024-01-31");
+    expect(sessions.listDays).toBeNull();
+    expect([sessions.filters.dateFrom, sessions.filters.dateTo]).toEqual(dates);
     expect(analyticsService.getApiV1AnalyticsSummary.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({ from: "2024-01-01", to: "2024-01-31" }),
     );
@@ -704,9 +704,7 @@ describe("AnalyticsStore activity range selection", () => {
 
     expect(analytics.selectedActivityRange).toBeNull();
     expect(analytics.selectedDate).toBe("2024-01-15");
-    expect(sessions.filters.dateFrom).toBe("2024-01-01");
-    expect(sessions.filters.dateTo).toBe("2024-01-31");
-    expect(sessions.listDay).toBe("2024-01-15");
+    expect(sessions.listDays).toEqual({ from: "2024-01-15", to: "2024-01-15" });
     expect(loadSessions).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek).toHaveBeenCalledOnce();
     expect(analyticsService.getApiV1AnalyticsHourOfWeek.mock.lastCall?.[0]).toEqual(
