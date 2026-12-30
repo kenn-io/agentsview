@@ -448,7 +448,9 @@ specific fix:
 - A missing endpoint means the remote host needs a newer AgentsView.
 - Connection refusal usually means the daemon is not running, is still bound to
   loopback, or uses a different port than the URL.
-- DNS and timeout messages point back to the configured `url`.
+- DNS and connection timeout messages point back to the configured `url`.
+- A sync that ran out of time reached the one-hour limit on scheduled syncs. The
+  message says whether it had started importing sessions.
 
 An HTTP remote that sends nothing for three minutes times out; transfers that
 keep making progress can take longer.

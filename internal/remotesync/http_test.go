@@ -240,8 +240,8 @@ func (c syncDeadlineContext) Err() error {
 func TestRemoteSyncTimeLimit(t *testing.T) {
 	t.Parallel()
 	const (
-		before = "remote sync ran out of time before it started importing sessions; the next sync will try again"
-		during = "remote sync ran out of time while importing sessions; the next sync will continue"
+		before = "remote sync ran out of time before importing sessions; the next sync will try again"
+		during = "remote sync ran out of time while importing sessions; the next sync will try again"
 	)
 	for _, stage := range []string{"download", "import", "write turn"} {
 		t.Run(stage, func(t *testing.T) {
@@ -299,7 +299,7 @@ func TestRemoteSyncPrepareErrorsAtTimeLimit(t *testing.T) {
 		want    string
 		offline bool
 	}{
-		{"canceled wait", expired, context.Canceled, "before it started importing", false},
+		{"canceled wait", expired, context.Canceled, "before importing sessions", false},
 		{"rejected token", expired, &StatusError{Code: http.StatusUnauthorized}, "rejected the sync token", false},
 		{"network timeout", t.Context(), context.DeadlineExceeded, "connection timed out", true},
 		{"cleanup", expired, &PreparedCleanupError{cause: context.Canceled}, "cleanup failed", false},
