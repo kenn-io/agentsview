@@ -118,8 +118,9 @@ GitHub cache backend. Pull-request workflow callers set `cache-mode: read` so
 jobs can restore caches without saving copies. Cache owners opt in with
 `owner: true` to keep build entries used during the run and outputs referenced
 by fresh action records when refreshing a daily cache. Module caches stay on
-their existing restore and save paths, with all modules retained. Playwright
-jobs run browsers in Microsoft's public MCR image through a remote server.
+their existing restore and save paths, with all modules retained, except in the
+[lint cache](#lint-cache). Playwright jobs run browsers in Microsoft's public
+MCR image through a remote server.
 
 `desktop-artifacts.yml` builds the frontend once on Linux and packages those
 assets in its Windows, Linux, and Linux ARM64 desktop builds.
@@ -229,11 +230,26 @@ golangci-lint stores each package's NilAway facts and results in
 checkout, so sibling worktrees do not share stale results. With a warm cache, a
 run reanalyzes only the packages that changed and the packages that import them.
 
-The Linux `lint` CI job sets `GOLANGCI_LINT_CACHE` to the same `.golangci-cache`
-directory in its job environment and passes it to `go-cache-restore` as
-`extra-path`. Pushes to `main` save it with the Go caches and pull requests
-restore it. If the job and the cache action name different directories, every
-run starts cold.
+## Lint cache
+
+The Linux `lint` CI job saves one cache with its linter results, the
+`custom-gcl` binary, and the Go caches. Pushes to `main` save it at most once an
+hour, because every run lints again what changed since the last save. Pull
+requests only restore it.
+
+- The job sets `GOLANGCI_LINT_CACHE` to `.golangci-cache` and lists the same
+  directory in the `extra-path` of `go-cache-restore`. If they differ, every
+  run starts cold.
+- The key names the fastgcl version and the hash of `.custom-gcl.yml`, so a
+  restored binary always fits. The job runs `touch` on it, or `make` would
+  build it again.
+- The cache actions do not delete linter results. golangci-lint drops what no
+  run has used for five days. Deleting what one run did not read made the next
+  edit in `internal/db` take 17 instead of 5 seconds to lint.
+- `trim-modules` in `go-cache-save` drops module versions that neither `go.mod`
+  nor `tools/go.mod` selects, and all module zip files. Without it, the cache
+  grows with every dependency update. A tool that the job runs from another
+  `go.mod` is downloaded again on each run.
 
 ## Frontend
 
