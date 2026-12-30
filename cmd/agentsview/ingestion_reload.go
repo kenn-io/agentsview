@@ -473,11 +473,7 @@ func (d *daemonIngestion) RefreshSessionDuringStartupCatchup(ctx context.Context
 	d.mu.Lock()
 	pending := !d.stopped && (!d.engine.StartupReconciled() || d.watcherCatchupPending)
 	d.mu.Unlock()
-	if !pending || d.database.NeedsResync() {
-		return
-	}
-	upgrade, err := d.database.ScopedUpgradePending(ctx)
-	if err != nil || upgrade {
+	if !pending || d.database.NeedsResync() || d.database.WriterClosed() {
 		return
 	}
 	done := d.sessionRefresh(sessionID)

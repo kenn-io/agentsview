@@ -602,8 +602,7 @@ func (fp *Processor) StatDigestCurrent(ctx context.Context, agent parser.AgentTy
 		return false
 	}
 	stored, ok, err := fp.Writer.DB.GetProviderStatHash(ctx, agent, hash.TargetKey)
-	return err == nil && ok && stored == hash.Digest &&
-		fp.ProviderFreshDigestSourceCurrentInDB(ctx, agent, hash.TargetKey)
+	return err == nil && ok && stored == hash.Digest
 }
 
 func (fp *Processor) providerSourceFreshBeforeFingerprint(
