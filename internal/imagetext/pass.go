@@ -112,7 +112,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	defer m.mu.Unlock()
 	if ctx.Err() != nil {
 		m.result = nil
-	} else {
+	} else if err != nil {
 		m.result = err
 	}
 	if errors.Is(err, errPassBudget) && ctx.Err() == nil {

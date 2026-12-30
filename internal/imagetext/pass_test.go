@@ -615,5 +615,10 @@ func TestImageTextServerUnreachable(t *testing.T) {
 		status, err := m.Status(ctx)
 		require.NoError(t, err)
 		require.Equal(t, "Couldn't reach the model server.", status.Error)
+
+		require.NoError(t, m.Run(ctx)) // The retry isn't due yet.
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "Couldn't reach the model server.", status.Error)
 	})
 }
