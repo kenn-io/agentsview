@@ -4,8 +4,8 @@
   import {
     Button,
     Card,
+    ConfirmDialog,
     EmptyState,
-    Modal,
     PageHeader,
     SearchInput,
     SegmentedControl,
@@ -533,53 +533,6 @@
   });
 </script>
 
-{#snippet generationActionFooter()}
-  {#if generationAction}
-    <span class="generation-modal-actions">
-      <Button
-        label={m.recall_page_generation_cancel()}
-        tone="neutral"
-        surface="outline"
-        disabled={generationActionLoading}
-        onclick={closeGenerationAction}
-      />
-      <Button
-        label={
-          generationAction.kind === "activate"
-            ? m.recall_page_generation_activate()
-            : m.recall_page_generation_retire()
-        }
-        tone={generationAction.kind === "activate" ? "info" : "danger"}
-        surface="solid"
-        disabled={generationActionLoading}
-        onclick={confirmGenerationAction}
-      />
-    </span>
-  {/if}
-{/snippet}
-
-{#snippet archiveReviewFooter()}
-  {#if archiveEntry}
-    {@const busy = reviewingEntryIds.includes(archiveEntry.id)}
-    <span class="review-modal-actions">
-      <Button
-        label={m.recall_page_review_cancel()}
-        tone="neutral"
-        surface="outline"
-        disabled={busy}
-        onclick={closeArchiveReview}
-      />
-      <Button
-        label={m.recall_page_review_archive()}
-        tone="danger"
-        surface="solid"
-        disabled={busy}
-        onclick={() => submitReview(archiveEntry!, "archive")}
-      />
-    </span>
-  {/if}
-{/snippet}
-
 <div class="recall-corpus-panel">
   <div class="recall-corpus-heading">
     <PageHeader title={m.recall_page_title()} level={2}>
@@ -846,50 +799,46 @@
   </Card>
 
   {#if generationAction}
-    <Modal
+    {@const { kind, generation } = generationAction}
+    {@const target = { model: generation.model, fingerprint: generation.fingerprint }}
+    <ConfirmDialog
+      open
       title={
-        generationAction.kind === "activate"
+        kind === "activate"
           ? m.recall_page_generation_activate_title()
           : m.recall_page_generation_retire_title()
       }
-      closeLabel={m.recall_page_generation_close()}
-      tone={generationAction.kind === "activate" ? "info" : "danger"}
-      width="460px"
-      closeOnOverlayClick={!generationActionLoading}
-      onclose={closeGenerationAction}
-      footer={generationActionFooter}
-    >
-      <p class="generation-modal-copy">
-        {generationAction.kind === "activate"
-          ? m.recall_page_generation_activate_message({
-              model: generationAction.generation.model,
-              fingerprint: generationAction.generation.fingerprint,
-            })
-          : m.recall_page_generation_retire_message({
-              model: generationAction.generation.model,
-              fingerprint: generationAction.generation.fingerprint,
-            })}
-      </p>
-      {#if generationActionError}
-        <p class="generation-action-error">{generationActionError}</p>
-      {/if}
-    </Modal>
+      message={
+        kind === "activate"
+          ? m.recall_page_generation_activate_message(target)
+          : m.recall_page_generation_retire_message(target)
+      }
+      error={generationActionError || undefined}
+      confirmLabel={
+        kind === "activate"
+          ? m.recall_page_generation_activate()
+          : m.recall_page_generation_retire()
+      }
+      cancelLabel={m.recall_page_generation_cancel()}
+      tone={kind === "activate" ? "info" : "danger"}
+      busy={generationActionLoading}
+      onconfirm={confirmGenerationAction}
+      oncancel={closeGenerationAction}
+    />
   {/if}
 
   {#if archiveEntry}
-    <Modal
+    {@const entry = archiveEntry}
+    <ConfirmDialog
+      open
       title={m.recall_page_review_archive_title()}
-      closeLabel={m.recall_page_review_close()}
-      tone="danger"
-      width="460px"
-      closeOnOverlayClick={!reviewingEntryIds.includes(archiveEntry.id)}
-      onclose={closeArchiveReview}
-      footer={archiveReviewFooter}
-    >
-      <p class="review-modal-copy">
-        {m.recall_page_review_archive_message({ title: archiveEntry.title })}
-      </p>
-    </Modal>
+      message={m.recall_page_review_archive_message({ title: entry.title })}
+      confirmLabel={m.recall_page_review_archive()}
+      cancelLabel={m.recall_page_review_cancel()}
+      busy={reviewingEntryIds.includes(entry.id)}
+      onconfirm={() => submitReview(entry, "archive")}
+      oncancel={closeArchiveReview}
+    />
   {/if}
 
   <div class="recall-toolbar">
@@ -1270,29 +1219,6 @@
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: 9px;
-  }
-
-  .generation-modal-actions {
-    display: contents;
-  }
-
-  .review-modal-actions {
-    display: contents;
-  }
-
-  .generation-modal-copy,
-  .generation-action-error,
-  .review-modal-copy {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 12px;
-    line-height: 1.55;
-    overflow-wrap: anywhere;
-  }
-
-  .generation-action-error {
-    margin-top: var(--space-4);
-    color: var(--slow-fg);
   }
 
   .progress-panel {

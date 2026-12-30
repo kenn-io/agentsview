@@ -27,12 +27,14 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1851,6 +1853,53 @@ func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, gone,
 		"authoritative watch-root reconciliation must tombstone stored descendants")
+}
+
+func TestWatchCatchupDuringScopedUpgrade(t *testing.T) {
+	ctx := t.Context()
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
+	write := func(id, message string) string {
+		return env.WriteClaudeSession(t, "project", id+".jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(syncenv.TsEarly, message).String())
+	}
+	write("affected", "old")
+	write("unchanged", "original")
+	write("edited", "initial")
+	require.Equal(t, 3, env.Engine.SyncAll(ctx, nil).Synced)
+	const v = db.DataVersion
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{v - 1: {}, v: {parser.AgentClaude}}))
+	t.Cleanup(coretest.InstallDataVersionSessionScopesForTest(map[int]string{v: "id = 'affected'"}))
+	require.NoError(t, env.DB.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version = ?", v-2); err != nil {
+			return err
+		}
+		return db.WriteUserVersion(ctx, tx, v-2)
+	}))
+	require.NoError(t, env.DB.SetDataVersion(ctx))
+	stats, err := env.Engine.SyncWatchBatchThenRun(ctx, filewatch.WatchBatch{FullSync: true, StartupCatchup: true}, &sync.WatchRecoveryScope{AvailableRoots: []string{env.ClaudeDir}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 2, stats.Skipped)
+	require.Equal(t, v, env.DB.GetSessionDataVersion(ctx, "unchanged"))
+
+	// A changed source can need a write even when its saved rows pass the condition.
+	require.NoError(t, env.DB.SetSessionDataVersion(ctx, "edited", v-2))
+	path := write("edited", "replacement content")
+	_, err = env.DB.Writer().Exec(ctx, `CREATE TRIGGER fail_edit BEFORE INSERT ON messages
+ WHEN NEW.session_id='edited' BEGIN SELECT RAISE(FAIL,'injected write failure'); END`)
+	require.NoError(t, err)
+	require.Error(t, env.Engine.SyncPathsContext(ctx, []string{path}))
+	before, err := env.DB.GetAllMessages(ctx, "edited")
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	assert.Equal(t, "initial", before[0].Content)
+	_, err = env.DB.Writer().Exec(ctx, "DROP TRIGGER fail_edit")
+	require.NoError(t, err)
+	require.Equal(t, 1, env.Engine.SyncAll(ctx, nil).Synced)
+	messages, err := env.DB.GetAllMessages(ctx, "edited")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "replacement content", messages[0].Content)
 }
 
 func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing.T) {

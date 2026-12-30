@@ -103,6 +103,7 @@
   }
 
   function handleBackKey(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
     const target = event.target as HTMLElement;
     if (
       !zoomedProject ||

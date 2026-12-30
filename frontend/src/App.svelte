@@ -756,6 +756,7 @@
 
   function showAbout() {
     if (ui.activeModal === "resync" && sync.syncing) return;
+    if (ui.publishPending) return;
     ui.activeModal = "about";
   }
 
