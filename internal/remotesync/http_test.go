@@ -298,7 +298,7 @@ func TestRemoteSyncRecordsOutcomeAfterBusySave(t *testing.T) {
 		want  string
 	}{
 		{"rejected token", time.Hour, "rejected the sync token"},
-		{"expired sync", time.Second, "ran out of time before importing sessions"},
+		{"expired sync", time.Second, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database, hs := newMirrorSync(t, newMirrorTestRemote(t), t.TempDir())
@@ -311,22 +311,31 @@ func TestRemoteSyncRecordsOutcomeAfterBusySave(t *testing.T) {
 				}
 			}
 			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
 				pass, cancel := context.WithTimeout(t.Context(), tc.limit)
 				defer cancel()
 				ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
 					select {
 					case <-lockCtx.Done():
 						return nil, lockCtx.Err()
-					case <-time.After(20 * time.Second):
+					case <-time.After(6 * time.Second):
 						return func() {}, nil
 					}
 				})
 				_, err := hs.Run(ctx)
 				require.Error(t, err)
+				if tc.want == "" {
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+					assert.Equal(t, tc.limit+5*time.Second, time.Since(start))
+				}
 			})
 			statuses, err := database.RemoteSyncStatuses(t.Context())
 			require.NoError(t, err)
-			assert.Contains(t, statuses[hs.Host].LastError, tc.want)
+			if tc.want == "" {
+				assert.NotContains(t, statuses, hs.Host)
+			} else {
+				assert.Contains(t, statuses[hs.Host].LastError, tc.want)
+			}
 		})
 	}
 }

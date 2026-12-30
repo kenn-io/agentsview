@@ -125,8 +125,8 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 	if err != nil {
 		summary = FailureSummary(err)
 	}
-	// Wait for the archive independently of the sync that just ended.
-	if recordErr := serialize(syncpkg.WithFreshWriteTurn(context.WithoutCancel(ctx)), func() error {
+	// Start a fresh wait, keeping the sync's deadline and cleanup grace.
+	if recordErr := serialize(context.WithoutCancel(syncpkg.WithFreshWriteTurn(ctx)), func() error {
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
