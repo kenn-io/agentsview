@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CopyValue, escapeLayer, overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
+  import { CopyValue, escapeLayer, InlineRename, isComposingKey, overlayScrollbars } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
@@ -53,12 +53,8 @@
 
   let { session, onBack }: Props = $props();
   let menuOpen = $state(false);
-  let renaming = $state(false);
-  let renameValue = $state("");
-  let renameInitialValue = "";
-  let renameError = $state("");
   let renameSessionId = $state<string | undefined>();
-  let renameInput = $state<HTMLInputElement | null>(null);
+  let renaming = $derived(renameSessionId !== undefined && renameSessionId === session?.id);
   let gradeBtnEl = $state<HTMLButtonElement | null>(null);
   async function hideDiagnostics() {
     ui.signalPanelOpen = false;
@@ -69,11 +65,7 @@
   let menuEl = $state<HTMLDivElement | null>(null);
 
   $effect(() => {
-    if (renameSessionId && renameSessionId !== session?.id) {
-      renaming = false;
-      renameError = "";
-      renameSessionId = undefined;
-    }
+    if (renameSessionId !== session?.id) renameSessionId = undefined;
   });
 
   const openers = new SessionOpeners(() => session);
@@ -154,42 +146,27 @@
   }
 
   function startRename() {
-    renameError = "";
-    if (!session) return;
-    renameSessionId = session.id;
-    renameValue =
-      session.display_name
-      ?? normalizeMessagePreview(session.first_message)
-      ?? "";
-    renameInitialValue = renameValue;
-    renaming = true;
+    renameSessionId = session?.id;
     closeMenu();
-    requestAnimationFrame(() => renameInput?.select());
   }
 
-  async function submitRename() {
-    if (!renaming || !session) return;
-    renaming = false;
-    if (renameValue === renameInitialValue) return;
-    const name = renameValue.trim() || null, id = session.id;
+  async function saveRename(name: string): Promise<string | void> {
+    // Showing another session removes the field, and that also sends a blur.
+    if (!session || session.id !== renameSessionId) return;
     try {
-      await sessions.renameSession(id, name);
+      await sessions.renameSession(session.id, name || null);
     } catch (error) {
-      if (id !== session?.id) return;
-      renameError = failureMessage(error);
-      renaming = true;
+      return failureMessage(error);
     }
   }
 
-  // One Escape press closes the menu or the rename, not the session too.
+  // One Escape press closes the menu, not the session too.
   // Not dismissable(): it ignores keyboard clicks outside the menu, which
-  // handleClickOutside closes it for. An open modal covers both, and the
+  // handleClickOutside closes it for. An open modal covers it, and the
   // command palette is not on the Escape stack, so leave the key to it.
   $effect(() => {
-    if ((!menuOpen && !renaming) || ui.activeModal !== null) return;
+    if (!menuOpen || ui.activeModal !== null) return;
     return escapeLayer(() => {
-      // Clear renaming before focus moves, so the input's blur saves nothing.
-      renaming = false;
       closeMenu();
       menuBtnEl?.focus({ preventScroll: true });
     });
@@ -394,19 +371,16 @@
     <span class="breadcrumb-link-label">{m.session_breadcrumb_sessions()}</span>
   </button>
   <span class="breadcrumb-sep">/</span>
-  {#if renaming}
-    <input
-      class="rename-input"
-      type="text"
-      bind:value={renameValue}
-      bind:this={renameInput}
-      onkeydown={(e) => {
-        if (isComposingKey(e)) return;
-        if (e.key === "Enter") submitRename();
-      }}
-      onblur={submitRename}
+  {#if renaming && session}
+    <InlineRename
+      class="rename-field"
+      name={session.display_name ?? normalizeMessagePreview(session.first_message) ?? ""}
+      ariaLabel={m.session_breadcrumb_rename()}
+      saveOnBlur
+      onsave={saveRename}
+      onclose={() => (renameSessionId = undefined)}
+      returnFocus={() => menuBtnEl}
     />
-    {#if renameError}<span class="rename-error" role="alert" title={renameError}>{renameError}</span>{/if}
   {:else}
     <span class="breadcrumb-current">
       {session?.display_name ?? session?.project ?? ""}
@@ -598,25 +572,10 @@
     margin-left: auto;
   }
 
-  .rename-error {
-    color: var(--accent-red);
-    font-size: 11px;
-  }
-
-  /* A 12rem basis keeps the typed title readable when an error sits
-     beside it; the controls wrap instead of squeezing the input. */
-  .rename-input {
+  /* A 12rem basis keeps the typed title readable; the controls wrap
+     instead of squeezing the field. */
+  .session-breadcrumb :global(.rename-field) {
     flex: 1 1 12rem;
-    min-width: 0;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--text-primary);
-    background: var(--bg-surface);
-    border: 1px solid var(--accent-blue);
-    border-radius: 4px;
-    padding: 2px 6px;
-    outline: none;
-    font-family: inherit;
   }
 
   .breadcrumb-meta {
@@ -1127,13 +1086,13 @@
     /* The title, or the rename input in its place, takes the room the
        transcript controls leave. */
     .breadcrumb-current,
-    .rename-input {
+    .session-breadcrumb :global(.rename-field) {
       flex: 1 1 6em;
       min-width: calc(32px * var(--agentsview-zoom-compensation, 1));
     }
 
     /* Keep the full error readable without taking space from the header. */
-    .rename-error {
+    .session-breadcrumb :global(.kit-inline-rename__error) {
       position: absolute;
       top: 100%;
       left: 6px;

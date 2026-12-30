@@ -652,7 +652,7 @@ for (const locale of PHONE_LOCALES) {
     const renamed = "A much longer session name than a phone header can show";
     await page.locator(".session-breadcrumb .actions-btn").click();
     await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
-    const input = page.locator(".session-breadcrumb .rename-input");
+    const input = page.locator(".session-breadcrumb .kit-inline-rename input");
     await expect(input).toBeFocused();
     await input.fill(renamed);
     await expectPhoneHeaderFits(page, "rename");
@@ -853,12 +853,12 @@ test("a failed rename at 320px shows its error and keeps every action on screen"
   );
   await page.locator(".session-breadcrumb .actions-btn").click();
   await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
-  const input = page.locator(".session-breadcrumb .rename-input");
+  const input = page.locator(".session-breadcrumb .kit-inline-rename input");
   await expect(input).toBeFocused();
   await input.fill("Synthetic name");
   await input.press("Enter");
 
-  const error = page.locator(".session-breadcrumb .rename-error");
+  const error = page.locator(".session-breadcrumb .kit-inline-rename__error");
   await expect(error).toHaveText(message);
   await expect(error).toHaveAttribute("title", message);
   await expect(error).toBeVisible();
@@ -979,7 +979,7 @@ test.describe("Escape in the session actions", () => {
     const title = await header.locator(".breadcrumb-current").textContent();
     await trigger.click();
     await header.getByRole("button", { name: "Rename" }).click();
-    const input = header.locator(".rename-input");
+    const input = header.locator(".kit-inline-rename input");
     await expect(input).toBeFocused();
     await input.fill("Discarded name");
 
