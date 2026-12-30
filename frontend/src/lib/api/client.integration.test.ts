@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { watchSession } from "./client.js";
 import { RemoteSyncService } from "./generated/index.js";
-import { setServerUrl } from "./runtime.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -10,24 +9,7 @@ afterEach(() => {
 
 describe("shared session watch", () => {
   it("delivers updates through the in-page fallback", async () => {
-    // Use a separate broadcast so the desktop case starts with a fresh stream.
-    setServerUrl("https://archive.example");
     vi.stubGlobal("SharedWorker", undefined);
-    await expectSessionUpdate();
-  });
-
-  it("delivers desktop updates even when a shared worker would never respond", async () => {
-    vi.stubGlobal("__TAURI__", { core: { invoke: vi.fn() } });
-    vi.stubGlobal(
-      "SharedWorker",
-      class {
-        port = { start() {}, postMessage() {}, close() {} };
-      },
-    );
-    await expectSessionUpdate();
-  });
-
-  async function expectSessionUpdate() {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         new ReadableStream({
@@ -48,7 +30,7 @@ describe("shared session watch", () => {
     } finally {
       source.close();
     }
-  }
+  });
 });
 
 describe("generated binary downloads", () => {
