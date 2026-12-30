@@ -9,15 +9,18 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/imagetext"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
@@ -331,5 +334,34 @@ func TestImageTextStartupCleanup(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, has)
 		})
+	}
+}
+
+func TestImageTextInvalidSavedSettings(t *testing.T) {
+	t.Parallel()
+	cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir()}
+	d := dbtest.OpenTestDB(t)
+	r, err := newImageTextRuntime(cfg, d)
+	require.NoError(t, err)
+	handler := server.New(cfg, d, nil, server.WithBaseContext(t.Context()), server.WithImageTextRuntime(r)).Handler()
+	const invalid = `[image_text]
+local = true
+endpoint = "http://127.0.0.1:1234/glmocr/parse"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte(invalid), 0600))
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		var body io.Reader
+		if method == http.MethodPut {
+			body = strings.NewReader(`{"paused":false}`)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/image-text", body)
+		req.Host = "127.0.0.1:0"
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("Origin", "http://127.0.0.1:0")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusInternalServerError, w.Code, method)
+		assert.Contains(t, w.Body.String(), "image_text: local cannot be combined with endpoint", method)
 	}
 }

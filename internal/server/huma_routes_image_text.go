@@ -39,7 +39,7 @@ func (s *Server) humaSetImageText(ctx context.Context, in *imageTextInput) (*jso
 			if errors.Is(err, ErrImageTextUnavailable) {
 				return nil, apiError(http.StatusNotImplemented, err.Error())
 			}
-			return nil, internalError("saving screenshot search settings", err)
+			return nil, apiError(http.StatusInternalServerError, err.Error())
 		}
 	}
 	return s.humaImageTextStatus(ctx, nil)
@@ -54,7 +54,7 @@ func (s *Server) humaImageTextStatus(ctx context.Context, _ *emptyInput) (*jsonO
 		return nil, apiError(http.StatusNotImplemented, err.Error())
 	}
 	if err != nil {
-		return nil, internalError("getting screenshot search status", err)
+		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
 	return &jsonOutput[imagetext.ImageTextStatus]{Body: status}, nil
 }
