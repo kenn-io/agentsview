@@ -434,6 +434,34 @@ test.describe("phone top bar", () => {
       );
       const box = (await grade.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(width - 11);
+      // The details sit closer to the title above than to the actions below.
+      const title = (await page.locator(".session-breadcrumb .breadcrumb-current").boundingBox())!;
+      const name = (await model.boundingBox())!;
+      const icon = (await page.locator(".session-breadcrumb .find-btn svg").boundingBox())!;
+      expect(icon.y - (name.y + name.height)).toBeGreaterThan(name.y - (title.y + title.height));
+    });
+
+    test(`the header actions stay put while the session loads at ${width}px`, async ({ page }) => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      for (const url of ["**/api/v1/sessions/*/messages*", "**/api/v1/sessions/*/usage**"]) {
+        await page.route(url, async (route) => {
+          await gate;
+          await route.continue();
+        });
+      }
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/sessions/test-session-duration-showcase");
+      const find = page.locator(".session-breadcrumb .find-btn");
+      await expect(find).toBeVisible();
+      await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
+      const model = page.locator(".session-breadcrumb .model-badge");
+      await expect(model).toBeHidden();
+      const before = (await find.boundingBox())!.y;
+      release();
+      await expect(model).toBeVisible();
+      await expect(page.locator(".session-breadcrumb .cost-badge")).toBeVisible();
+      expect((await find.boundingBox())!.y).toBe(before);
     });
   }
 

@@ -195,15 +195,14 @@
     }
   }
 
-  // The header is two rows. Above phone width: the title with its actions,
-  // then the session metadata; from 1100px, and on a mobile viewport, the
-  // transcript controls join the title row, otherwise they start the
-  // metadata row. On phones: the title with the transcript controls, then
-  // the metadata with the actions, which take a third row when both don't
-  // fit. The markup follows these rows directly
-  // (instead of CSS order) so keyboard focus moves through the header in the
-  // order it reads. Keep the widths in step with the media queries in the
-  // style block.
+  // The header is two rows, three on phones. Above phone width: the title
+  // with its actions, then the session metadata; from 1100px, and on a
+  // mobile viewport, the transcript controls join the title row, otherwise
+  // they start the metadata row. On phones: the title with the transcript
+  // controls, then the metadata, then the actions. The markup follows these
+  // rows directly (instead of CSS order) so keyboard focus moves through the
+  // header in the order it reads. Keep the widths in step with the media
+  // queries in the style block.
   const twoRowQuery = new MediaQuery("min-width: 641px");
   const wideQuery = new MediaQuery("min-width: 1100px");
   const twoRowHeader = $derived(twoRowQuery.current);
@@ -1097,21 +1096,26 @@
       max-width: none;
     }
 
+    /* The details fill their own row, so the actions below do not move
+       when the model name and cost load. */
     .breadcrumb-meta {
       gap: 1px;
-      flex: 1 1 auto;
+      flex: 1 1 100%;
       flex-wrap: wrap;
       min-width: min(100%, 150px);
     }
 
     /* Keep 48 screen pixels of metadata at any interface zoom. Reserve the
-       track height below the badges so it cannot intercept their clicks. */
+       track height below the badges so it cannot intercept their clicks.
+       The badges' 24px targets grow downward, so starting them at the top
+       keeps them up under the title they describe. */
     .meta-groups {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 1px;
+      padding-top: 1px;
       min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
-      min-height: calc(30px + var(--scrollbar-track-size));
+      min-height: calc(26px + var(--scrollbar-track-size));
       flex: 1 1 0;
       margin-right: 6px;
       padding-bottom: var(--scrollbar-track-size);
@@ -1136,6 +1140,12 @@
        identity group, so it drops the separators. */
     .meta-group + .meta-group::before {
       display: none;
+    }
+
+    /* A wider gap than the one above the details keeps them with the
+       title, and clears the strip's scrollbar track. */
+    .phone-actions {
+      margin-top: 10px;
     }
 
     .actions-wrapper {
