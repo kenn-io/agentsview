@@ -2286,12 +2286,10 @@ current occurrences in the same transaction as messages and tool results. The
 first enabled pass scans one session per transaction so sync can write between
 sessions. A restart resumes the scan after the last saved session. A full rebuild
 starts an unfinished scan over. Image reading starts when the scan finishes.
-
 The daemon reads images from the last 24 hours first, using the message time
 (the calling message for tool results), then the session end or start time.
 On battery, it finishes the current image and leaves older images pending
 until AC power returns.
-
 Extraction passes start requests for two minutes; each request stops after
 Docbank's timeout. Each image is read from a copy whose bytes match its hash,
 and its type is detected from those bytes.
