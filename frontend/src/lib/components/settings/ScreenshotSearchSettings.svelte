@@ -1,7 +1,7 @@
 <script lang="ts">
   import { SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
   import { onMount } from "svelte";
-  import { getLocale, m } from "../../i18n/index.js";
+  import { formatDateTime, getLocale, m } from "../../i18n/index.js";
   import { ImageTextService, type ImagetextImageTextStatus } from "../../api/generated/index";
   import { ApiError, isAbortError } from "../../api/runtime.js";
   import { failureMessage } from "../../utils/failure.js";
@@ -24,6 +24,15 @@
 
   const downloading = $derived(!!status?.enabled && status.download_bytes > 0);
   const paused = $derived(!!status?.enabled && status.paused);
+
+  const readError = $derived(
+    status?.last_failure
+      ? m.settings_screenshots_failed({
+          time: formatDateTime(status.last_failure.at, { timeStyle: "short" }),
+          error: status.last_failure.message,
+        })
+      : null,
+  );
 
   function formatSize(bytes: number): string {
     const gigabytes = bytes >= 1_000_000_000;
@@ -189,8 +198,8 @@
         onusebuiltin={() => void setPaused(true)}
       />
     </fieldset>
-    {#if saveError || loadError}
-      <p class="error" role="alert">{saveError || loadError}</p>
+    {#if saveError || loadError || readError}
+      <p class="error" role="alert">{saveError || loadError || readError}</p>
     {/if}
   {:else if loadError !== null}
     <LoadError message={loadError} onRetry={() => void refresh()} />

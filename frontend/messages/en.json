@@ -3534,6 +3534,7 @@
   "settings_screenshots_downloaded_tiny": "Already on this computer. Without an NVIDIA card or Apple silicon, a faster reader is used. It can miss small text and IDs.",
   "settings_screenshots_downloading": "Downloading, about {size}",
   "settings_screenshots_scanning": "Looking for screenshots",
+  "settings_screenshots_failed": "Last try failed at {time}: {error}",
   "settings_screenshots_left": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

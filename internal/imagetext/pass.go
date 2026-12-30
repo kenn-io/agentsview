@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ type Manager struct {
 	mu          sync.Mutex
 	first, last time.Time
 	timed       int64
+	failure     *ReadFailure
 }
 
 // passBudget bounds when a pass starts requests; the reader's timeout bounds the one in flight.
@@ -37,15 +39,21 @@ var passBudget = 2 * time.Minute
 
 const pageSize = 20
 
+type ReadFailure struct {
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
+}
+
 type ImageTextStatus struct {
-	Enabled         bool  `json:"enabled"`
-	Paused          bool  `json:"paused"`
-	Configured      bool  `json:"configured"`
-	Tiny            bool  `json:"tiny"`
-	DownloadBytes   int64 `json:"download_bytes"`
-	Scanning        bool  `json:"scanning"`
-	Left            int   `json:"left"`
-	ETAMilliseconds int64 `json:"eta_milliseconds"`
+	LastFailure     *ReadFailure `json:"last_failure,omitempty"`
+	Enabled         bool         `json:"enabled"`
+	Paused          bool         `json:"paused"`
+	Configured      bool         `json:"configured"`
+	Tiny            bool         `json:"tiny"`
+	DownloadBytes   int64        `json:"download_bytes"`
+	Scanning        bool         `json:"scanning"`
+	Left            int          `json:"left"`
+	ETAMilliseconds int64        `json:"eta_milliseconds"`
 }
 
 func (m *Manager) reader(ctx context.Context) (ocr.Identity, bool, error) {
@@ -72,9 +80,17 @@ func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
 	if r, ok := m.Client.(*LocalReader); ok {
 		s.DownloadBytes = r.downloading.Load()
 	}
+	m.mu.Lock()
+	previous := m.failure
+	m.mu.Unlock()
 	s.Left, s.Scanning, err = m.DB.CountPendingImageText(ctx, identity.Fingerprint, tiny)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A read may have failed while we counted. Only clear the failure we saw.
+	if err == nil && s.Left == 0 && previous == m.failure {
+		m.failure = nil
+	}
+	s.LastFailure = m.failure
 	if m.timed >= 5 {
 		s.ETAMilliseconds = m.last.Sub(m.first).Milliseconds() * int64(s.Left) / m.timed
 	}
@@ -85,7 +101,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	keepTiming := false
 	defer func() {
 		if !keepTiming {
-			m.ResetTiming()
+			m.resetProgress(false)
 		}
 	}()
 	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
@@ -99,7 +115,17 @@ func (m *Manager) Run(ctx context.Context) error {
 	cutoff := time.Now()
 	for {
 		pending, newest, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize, skipWithText)
-		if err != nil || len(pending) == 0 {
+		if err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			// A failed image may still be waiting for its retry, or have been deleted.
+			m.mu.Lock()
+			failed := m.failure != nil
+			m.mu.Unlock()
+			if failed {
+				_, err = m.Status(ctx)
+			}
 			return err
 		}
 		for i, hash := range pending {
@@ -120,14 +146,35 @@ func (m *Manager) Run(ctx context.Context) error {
 	}
 }
 
-// ResetTiming discards the reading speed measured so far.
-func (m *Manager) ResetTiming() {
+// Pause discards progress from before the pause.
+func (m *Manager) Pause() {
+	m.resetProgress(true)
+}
+
+func (m *Manager) resetProgress(clearFailure bool) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if clearFailure {
+		m.failure = nil
+	}
 	m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
+}
+
+func (m *Manager) recordFailure(ctx context.Context, err error) {
+	message := err.Error()
+	_, configured := m.Client.(*glmocr.Client)
+	_, requestFailed := errors.AsType[*url.Error](err)
+	if errors.Is(err, errReaderLost) || (configured && requestFailed) {
+		message = "Couldn't reach the model server."
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() == nil {
+		m.failure = &ReadFailure{At: time.Now(), Message: message}
+	}
 }
 
 func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash string) error {
@@ -172,11 +219,12 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 		}
 		result, err := m.Client.Process(ctx, source)
 		if err != nil {
-			if errors.Is(err, errReaderNotReady) {
-				return err
-			}
 			if ocr.ErrorKindOf(err) == ocr.ErrorInvalidInput {
 				return m.DB.SaveImageText(ctx, hash, identity, "", false)
+			}
+			m.recordFailure(ctx, err)
+			if errors.Is(err, errReaderNotReady) {
+				return err
 			}
 			if saveErr := m.DB.SaveImageText(ctx, hash, identity, "", true); saveErr != nil {
 				return saveErr
@@ -184,6 +232,7 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			return err
 		}
 		m.mu.Lock()
+		m.failure = nil
 		m.last = time.Now()
 		if m.first.IsZero() {
 			m.first = m.last

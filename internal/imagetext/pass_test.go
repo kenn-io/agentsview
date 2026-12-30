@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -153,6 +154,10 @@ func TestImageTextTimeout(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT failures FROM image_text_cache WHERE image_hash=?`, hash).Scan(&failures))
 		require.Equal(t, 1, failures)
 		require.NoError(t, manager.Run(ctx))
+		status, err := manager.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, status.Left)
+		require.Nil(t, status.LastFailure)
 		page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: "invoice"})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
@@ -568,5 +573,39 @@ func TestImageTextProgress(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 2, status.Left)
 		require.Zero(t, status.ETAMilliseconds)
+	})
+}
+
+func TestImageTextServerUnreachable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		policy, err := (config.ImageTextConfig{Enabled: true}).Policy()
+		require.NoError(t, err)
+		transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, syscall.ECONNREFUSED
+		})
+		client, err := glmocr.NewClient(policy, glmocr.ClientConfig{HTTPClient: &http.Client{Transport: transport}})
+		require.NoError(t, err)
+		m := Manager{DB: localArchive(t, pngHeader+"one"), Client: client}
+		require.ErrorIs(t, m.Run(ctx), syscall.ECONNREFUSED)
+		status, err := m.Status(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, status.LastFailure)
+		require.Equal(t, "Couldn't reach the model server.", status.LastFailure.Message)
+		require.Equal(t, time.Now(), status.LastFailure.At)
+		failure := status.LastFailure
+		time.Sleep(time.Second)
+
+		require.NoError(t, m.Run(ctx)) // The retry isn't due yet.
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Equal(t, failure, status.LastFailure)
+
+		require.NoError(t, m.DB.DeleteSession(ctx, "session0"))
+		status, err = m.Status(ctx)
+		require.NoError(t, err)
+		require.Zero(t, status.Left)
+		require.Nil(t, status.LastFailure)
 	})
 }
