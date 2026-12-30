@@ -62,3 +62,21 @@ it.each([
   document.querySelector("a")!.dispatchEvent(new MouseEvent("auxclick", { button, bubbles: true }));
   expect(reportTelemetry.mock.calls).toEqual(expected);
 });
+
+it("waits for a background tab to become visible", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const fetchMock = vi.fn(async () =>
+    Response.json({ text: "Join the beta:", url: "https://example.com/beta" }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  component = mount(DesktopBetaNotice, { target: document.body });
+  flushSync();
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  visibility.mockReturnValue("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(document.querySelector("a")).not.toBeNull());
+  expect(fetchMock).toHaveBeenCalledOnce();
+  visibility.mockRestore();
+});

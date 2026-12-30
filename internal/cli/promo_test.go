@@ -3,9 +3,12 @@ package cli
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/promo"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -53,8 +56,14 @@ func TestDesktopBetaNoticeSkipsNonTerminalWriters(t *testing.T) {
 	testutil.IsolateUserConfigDir(t)
 	t.Setenv("CI", "")
 	dir := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	ShowDesktopBetaNotice(dir, false, &stdout, &stderr)
-	assert.Empty(t, stdout.String()+stderr.String())
+	// A redirected stream is still a file, so only a real one tests the check.
+	path := filepath.Join(t.TempDir(), "output")
+	output, err := os.Create(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = output.Close() })
+	ShowDesktopBetaNotice(dir, false, output, output)
+	written, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Empty(t, written)
 	assert.True(t, promo.Claim(dir))
 }
