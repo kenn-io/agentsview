@@ -34,6 +34,23 @@ func reviewFixture(dims Dims) SessionInput {
 	return BuildSessionInput("s1", dims, false, msgs, calls, BuildOptions{})
 }
 
+func TestReviewSubagent(t *testing.T) {
+	t.Parallel()
+	for _, dims := range []Dims{{Agent: "claude"}, {Persona: "helper"}} {
+		in := reviewFixture(dims)
+		in.IsSubAgent = true
+		in.Messages[0].Text = "Check the failure path when it does not work."
+
+		var detectors []string
+		for _, s := range Review(in) {
+			detectors = append(detectors, s.Detector)
+		}
+		assert.Equal(t, []string{
+			DetectorError, DetectorWorkaround, DetectorDeferral, DetectorInterruption,
+		}, detectors, "dims: %+v", dims)
+	}
+}
+
 func TestReview(t *testing.T) {
 	t.Run("coding session order dims subject kind and seq", func(t *testing.T) {
 		dims := Dims{Seat: "seat-01", Agent: "claude", Machine: "laptop", Channel: "ignored"}
