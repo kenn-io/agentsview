@@ -920,3 +920,52 @@ test("the plan usage popup opens inside a 320px screen after scrolling into view
     expect(placed.y + placed.height).toBeLessThanOrEqual(800);
   }).toPass({ timeout: 1_500 });
 });
+
+test.describe("Escape in the session actions", () => {
+  test.beforeEach(async ({ page }) => {
+    const sp = new SessionsPage(page);
+    await sp.goto();
+    await sp.selectFirstSession();
+  });
+
+  test("closes the menu, then the session", async ({ page }) => {
+    const header = page.locator(".session-breadcrumb");
+    const trigger = header.getByRole("button", { name: "Session actions" });
+    const rename = header.getByRole("button", { name: "Rename" });
+    await trigger.click();
+    await rename.focus();
+
+    await page.keyboard.press("Escape");
+    await expect(rename).toBeHidden();
+    await expect(header).toBeVisible();
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(header).toBeHidden();
+  });
+
+  test("cancels a rename without saving it, then closes the session", async ({ page }) => {
+    const saves: string[] = [];
+    await page.route("**/api/v1/sessions/*/rename", async (route) => {
+      saves.push(route.request().postData() ?? "");
+      await route.abort();
+    });
+    const header = page.locator(".session-breadcrumb");
+    const trigger = header.getByRole("button", { name: "Session actions" });
+    const title = await header.locator(".breadcrumb-current").textContent();
+    await trigger.click();
+    await header.getByRole("button", { name: "Rename" }).click();
+    const input = header.locator(".rename-input");
+    await expect(input).toBeFocused();
+    await input.fill("Discarded name");
+
+    await page.keyboard.press("Escape");
+    await expect(input).toBeHidden();
+    await expect(header.locator(".breadcrumb-current")).toHaveText(title!.trim());
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(header).toBeHidden();
+    expect(saves).toEqual([]);
+  });
+});

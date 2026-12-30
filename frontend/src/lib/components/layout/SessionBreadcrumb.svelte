@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CopyValue, overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
+  import { CopyValue, escapeLayer, overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
@@ -181,9 +181,18 @@
     }
   }
 
-  function cancelRename() {
-    renaming = false;
-  }
+  // One Escape press closes the menu or the rename, not the session too.
+  // Not dismissable(): it ignores keyboard clicks outside the menu, which
+  // handleClickOutside closes it for.
+  $effect(() => {
+    if (!menuOpen && !renaming) return;
+    return escapeLayer(() => {
+      // Clear renaming before focus moves, so the input's blur saves nothing.
+      renaming = false;
+      closeMenu();
+      menuBtnEl?.focus({ preventScroll: true });
+    });
+  });
 
   async function handleDelete() {
     if (!session) return;
@@ -198,11 +207,7 @@
   function handleKeydown(e: KeyboardEvent) {
     if (isComposingKey(e)) return;
     if (e.key === "Escape") {
-      if (renaming) {
-        cancelRename();
-      } else if (menuOpen) {
-        closeMenu();
-      } else if (openers.menuOpen) {
+      if (openers.menuOpen) {
         openers.menuOpen = false;
         e.preventDefault();
       }
@@ -397,7 +402,6 @@
       onkeydown={(e) => {
         if (isComposingKey(e)) return;
         if (e.key === "Enter") submitRename();
-        if (e.key === "Escape") cancelRename();
       }}
       onblur={submitRename}
     />
