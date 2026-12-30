@@ -157,3 +157,39 @@ func TestClaudeSplitResponseUpgradeKeepsSavedMessages(t *testing.T) {
 	require.NotEmpty(t, messages)
 	assert.Equal(t, "saved prompt", messages[0].Content)
 }
+
+func TestCorrectionFailureKeepsPending(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "gone", "project")
+	for i := range 2 {
+		dbtest.SeedMessages(t, d, db.Message{
+			SessionID: "gone", Ordinal: i, Role: "assistant", ClaudeMessageID: "m", HasOutputTokens: true, OutputTokens: 5,
+		})
+	}
+	_, err := d.Writer().Exec(ctx, `
+		UPDATE sessions SET total_output_tokens = 10, data_version = 289 WHERE id = 'gone';
+		INSERT INTO stats(key,value) VALUES('scoped_upgrade_pending',?);
+		CREATE TRIGGER fail_correction BEFORE UPDATE OF total_output_tokens ON sessions
+		BEGIN SELECT RAISE(ABORT, 'failed correction'); END`, db.DataVersion)
+	require.NoError(t, err)
+	engine := sync.NewEngine(ctx, d, sync.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	assert.Equal(t, 1, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, 1, engine.LastSyncStats().Failed)
+	pending, err := d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.True(t, pending)
+
+	_, err = d.Writer().Exec(ctx, "DROP TRIGGER fail_correction")
+	require.NoError(t, err)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	pending, err = d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.False(t, pending)
+	session, err := d.GetSession(ctx, "gone")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 5, session.TotalOutputTokens)
+}

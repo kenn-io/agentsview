@@ -6801,10 +6801,15 @@ func (e *Engine) syncAllLocked(
 		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 	}
 	stats.recordS3ListingErrors(listings())
-	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
-	// value returned to the CLI summary. The deferred MergeInto only reads
-	// the accumulator, so folding a separate copy here does not
-	// double-count.
+	upgradePass := recordSyncState && since.IsZero() && !e.files.Ephemeral
+	var correctErr error
+	if upgradePass {
+		if correctErr = e.writer.DB.CorrectUnreachedClaudeOutput(ctx); correctErr != nil {
+			stats.RecordFailed()
+			log.Printf("correcting Claude output totals: %v", correctErr)
+		}
+	}
+	// Fold anomalies into a copy so LastSyncStats matches the CLI after the deferred merge.
 	persisted := stats
 	persisted.rebuildSuccessfulSources = nil
 	persisted.rebuildExcludedSources = nil
@@ -6819,19 +6824,14 @@ func (e *Engine) syncAllLocked(
 		e.recordSyncFinished(ctx)
 	}
 	// Hand off unfinished work before deciding whether the upgrade is complete.
-	if recordSyncState && since.IsZero() && !e.files.Ephemeral && !e.workerRetryHandoff &&
+	if upgradePass && !e.workerRetryHandoff &&
 		e.onRebuildDeferred != nil && !stats.deferredRetryScheduled && !stats.fileRetryScheduled &&
 		!stats.ArchiveRebuilt && (stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 		(stats.Failed == 0 || stats.OnlyFileFailures()) && stats.AuthoritativeDiscoveryComplete() {
 		e.QueueWorkerRetries(&stats, stats.OnlyFileFailures())
 	}
-	if recordSyncState && since.IsZero() && !e.files.Ephemeral {
-		if err := e.writer.DB.CorrectUnreachedClaudeOutput(ctx); err != nil {
-			log.Printf("correcting Claude output totals: %v", err)
-		}
-	}
 	// Only a full, authoritative pass has visited every affected source.
-	if recordSyncState && since.IsZero() && !e.files.Ephemeral && (!e.workerRetryHandoff || stats.Failed == 0) &&
+	if upgradePass && correctErr == nil && (!e.workerRetryHandoff || stats.Failed == 0) &&
 		(e.onRebuildDeferred == nil || !stats.OnlyFileFailures() || stats.fileRetryScheduled) &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.writer.DB.CompleteScopedUpgrade(ctx); err != nil {
