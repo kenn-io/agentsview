@@ -37,6 +37,26 @@ func cancelOnMessage(t *testing.T, database *archivedb.DB, n int, cancel context
 	}))
 }
 
+func pendingBatchResults(root string, ids []string) <-chan FileResult {
+	results := make(chan FileResult, len(ids))
+	for _, id := range ids {
+		path := filepath.Join(root, id+".jsonl")
+		results <- FileResult{
+			agent: parser.AgentZencoder, Path: path, machine: "local",
+			CacheAfterWrite: true, Mtime: 1,
+			Results: []parser.ParseResult{{
+				Session: parser.ParsedSession{
+					ID: id, Project: "project", Machine: "local", Agent: parser.AgentZencoder,
+					File: parser.FileInfo{Path: path, Size: 1, Mtime: 1},
+				},
+				Messages: []parser.ParsedMessage{{Role: "user", Content: id}},
+			}},
+		}
+	}
+	close(results)
+	return results
+}
+
 func TestCancelPendingBatch(t *testing.T) {
 	t.Parallel()
 	for name, mode := range map[string]sessionwrite.Mode{"default": sessionwrite.ModeDefault, "batched": sessionwrite.ModeBatched} {
@@ -62,22 +82,7 @@ func TestCancelPendingBatch(t *testing.T) {
 			engine := NewEngine(t.Context(), database, cfg)
 			defer engine.Close()
 			run := func(ctx context.Context) {
-				results := make(chan FileResult, len(ids))
-				for _, id := range ids {
-					path := filepath.Join(root, id+".jsonl")
-					results <- FileResult{
-						agent: parser.AgentZencoder, Path: path, machine: "local",
-						CacheAfterWrite: true, Mtime: 1,
-						Results: []parser.ParseResult{{
-							Session: parser.ParsedSession{
-								ID: id, Project: "project", Machine: "local", Agent: parser.AgentZencoder,
-								File: parser.FileInfo{Path: path, Size: 1, Mtime: 1},
-							},
-							Messages: []parser.ParsedMessage{{Role: "user", Content: id}},
-						}},
-					}
-				}
-				close(results)
+				results := pendingBatchResults(root, ids)
 				tracker := newReconciliationBaselineTracker()
 				ctx = context.WithValue(ctx, reconciliationBaselineContextKey{}, tracker)
 				stats := engine.collectAndBatchWithOptions(ctx, results, len(ids), len(ids), nil, mode, collectAndBatchOptions{})
@@ -131,7 +136,9 @@ func TestCancelChangedCodexSave(t *testing.T) {
 						return
 					}
 					stats := engine.SyncAll(ctx, nil)
-					assert.Zero(t, stats.Failed)
+					if ctx.Err() == nil {
+						assert.Zero(t, stats.Failed)
+					}
 				}
 				run(t.Context(), false)
 				messages := func() []string {
@@ -213,4 +220,37 @@ func TestCancelDBBackedSave(t *testing.T) {
 	stored, err = database.GetSession(t.Context(), "forge:conv-001")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
+}
+
+func TestCancelAtCommitKeepsSourceUncached(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	conn, err := database.Writer().Conn(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, conn.Raw(func(raw any) error {
+		c := raw.(*sqlite3.SQLiteConn)
+		inserted := false
+		c.RegisterUpdateHook(func(op int, _, table string, _ int64) {
+			inserted = inserted || (op == sqlite3.SQLITE_INSERT && table == "messages")
+		})
+		c.RegisterCommitHook(func() int {
+			if inserted {
+				cancel()
+			}
+			return 0
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	defer engine.Close()
+	results := pendingBatchResults(root, []string{"one"})
+	stats := engine.collectAndBatchWithOptions(ctx, results, 1, 1, nil, sessionwrite.ModeDefault, collectAndBatchOptions{})
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Failed, "the source baseline did not commit")
+	assert.NotContains(t, engine.SnapshotSkipCache(), filepath.Join(root, "one.jsonl"))
 }

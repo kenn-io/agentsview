@@ -8539,7 +8539,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				ctx, pending, outcome.Written,
 				exactBaselineOwnerships, rejectedBaselineOwnerships,
 			)
-			if baselineErr != nil && !errors.Is(baselineErr, context.Canceled) && !errors.Is(baselineErr, context.DeadlineExceeded) {
+			if baselineErr != nil {
 				log.Printf("baseline parsed session sources: %v", baselineErr)
 				outcome.FailedSessions++
 			}
