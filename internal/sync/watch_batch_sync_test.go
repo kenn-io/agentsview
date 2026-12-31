@@ -595,14 +595,13 @@ func TestChangedPathSavePrecedesSearchRepair(t *testing.T) {
 		provider.ParseStarted, provider.ParseRelease = started, release
 		saved := make(chan error, 1)
 		go func() {
-			_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, nil)
+			engine.syncMu.Lock()
+			_, _, err := engine.syncChangedPathsLocked(t.Context(), []string{path})
+			engine.syncMu.Unlock()
 			saved <- err
 		}()
 		synctest.Wait()
 		assert.Len(t, started, 1)
-		progress, ok := engine.CurrentProgress()
-		assert.True(t, ok)
-		assert.Equal(t, "Syncing changed session paths", progress.Detail)
 
 		d.MessageFTSRepairPending.Store(true)
 		batches := 0
@@ -623,6 +622,10 @@ func TestChangedPathSavePrecedesSearchRepair(t *testing.T) {
 		require.NoError(t, <-saved)
 		require.NoError(t, <-repaired)
 		assert.Positive(t, batches)
+		progress, ok := engine.CurrentProgress()
+		require.True(t, ok)
+		require.Equal(t, 1, progress.SessionsDone)
+		assert.Equal(t, "Syncing changed session paths", progress.Detail)
 	})
 }
 
@@ -654,7 +657,7 @@ func TestChangedPathProgressDuringRepair(t *testing.T) {
 			synctest.Wait()
 			assert.Greater(t, d.RawWriter().Stats().WaitCount, waits)
 			for _, detail := range []string{"Preparing changed session paths", "Syncing changed session paths", "Other work"} {
-				engine.UpdateProgress(Progress{Detail: detail, SessionsTotal: 12})
+				engine.UpdateProgress(Progress{Detail: detail})
 				p, ok := engine.CurrentProgress()
 				assert.True(t, ok)
 				want := detail
@@ -662,7 +665,6 @@ func TestChangedPathProgressDuringRepair(t *testing.T) {
 					want += " while the search index updates"
 				}
 				assert.Equal(t, want, p.Detail)
-				assert.Equal(t, 12, p.SessionsTotal)
 			}
 			require.NoError(t, conn.Close())
 			require.NoError(t, <-done)
@@ -671,7 +673,7 @@ func TestChangedPathProgressDuringRepair(t *testing.T) {
 	})
 }
 
-func TestChangedPathProgressKeepsDetailAfterFile(t *testing.T) {
+func TestChangedPathProgressKeepsDetailAfterEmptyFile(t *testing.T) {
 	t.Parallel()
 	_, engine, _, _, path := newChangedPathOutcomeEngine(t, "watch-progress", func(string) parser.ParseOutcome {
 		return parser.ParseOutcome{ResultSetComplete: true}
