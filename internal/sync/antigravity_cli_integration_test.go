@@ -597,6 +597,60 @@ func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T
 		"an unreadable DB must not replace the archived reply with history prompts")
 }
 
+func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
+	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	const sessionID = "antigravity-cli:" + uuid
+	dir := filepath.Join(env.AntigravityCLIDir, "conversations")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, uuid+".db")
+	createAntigravityCLIDisplayStepDB(t, path, "Initial database prompt text")
+	conn := openAntigravityCLITestDB(t, path)
+	insertAntigravityCLIStep(t, conn, 1, 15, "Initial assistant response text")
+	require.NoError(t, conn.Close())
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	messages := func() []string {
+		return antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID))
+	}
+	archived := messages()
+	require.Contains(t, archived, "Initial assistant response text")
+
+	conn = openAntigravityCLITestDB(t, path)
+	insertAntigravityCLIStep(t, conn, 2, 15, "Committed reply")
+	require.NoError(t, conn.Close())
+	// Recovery removes this incomplete header without rewriting the database.
+	require.NoError(t, os.WriteFile(path+"-journal", []byte{0xd9, 0xd5, 0x05, 0xf9}, 0o600))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), sessionID, db.CurrentDataVersion()-1))
+
+	first := env.Engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, first.Failed)
+	require.Contains(t, first.FileFailure, filepath.Base(path))
+	require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+
+	// Activity in another conversation changes the shared files, but not this transcript.
+	const other = "11111111-2222-4333-8444-555555555555"
+	history := `{"conversationId":"` + other + `","workspace":"/work/other","display":"Another prompt","timestamp":1716244800000}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
+	assert.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	cache := filepath.Join(env.AntigravityCLIDir, "cache", "last_conversations.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cache), 0o755))
+	require.NoError(t, os.WriteFile(cache, []byte(`{"/work/other":"`+other+`"}`), 0o600))
+	assert.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), []string{env.AntigravityCLIDir}, true))
+	assert.Equal(t, archived, messages())
+
+	// A writable connection lets SQLite remove the incomplete journal.
+	conn = openAntigravityCLITestDB(t, path)
+	var count int
+	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT count(*) FROM steps").Scan(&count))
+	require.NoError(t, conn.Close())
+	require.Equal(t, 3, count)
+	require.NoFileExists(t, path+"-journal")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path + "-journal"}))
+	assert.Equal(t, append(archived, "Committed reply"), messages())
+}
+
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
 	t.Parallel()
 	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)

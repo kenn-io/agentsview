@@ -36,6 +36,7 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 	require.Len(t, sources, 2) // Prefer the migrated conversation and retain the implicit source.
 	wal := filepath.Join(root, parser.AntigravitySummariesDBName+"-wal")
 	require.NoError(t, os.WriteFile(wal, nil, 0o600))
+	require.NoError(t, os.WriteFile(primary+"-journal", []byte("journal"), 0o600))
 	for _, source := range sources {
 		plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, source)
 		require.NoError(t, err)
@@ -44,6 +45,7 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 		assert.NotContains(t, plan.Entries, parser.RawCaptureEntry{Path: parser.AntigravitySummariesDBName + "-wal", LocalPath: wal})
 		if source.Key == primary {
 			assert.Equal(t, "conversations/"+id+".db", plan.SnapshotPath)
+			assert.NotContains(t, plan.Entries, parser.RawCaptureEntry{Path: plan.SnapshotPath + "-journal", LocalPath: primary + "-journal"})
 		}
 	}
 	for _, event := range []string{primary, primary + "-wal", filepath.Join(root, "annotations", id+".pbtxt"), filepath.Join(root, "brain", id, "notes.md")} {
