@@ -15,6 +15,9 @@ var (
 	// ErrMaintenanceRunning means compaction or another backup holds the archive.
 	ErrMaintenanceRunning = errors.New("another archive maintenance operation is already running")
 
+	// ErrCompactionUnfinished means that only a restart can recover the archive.
+	ErrCompactionUnfinished = errors.New("archive compaction did not finish; restart agentsview to recover the archive, then back up again")
+
 	backupDrainTimeout    = 5 * time.Second
 	backupDrainRetryDelay = 10 * time.Second
 )
@@ -24,25 +27,44 @@ const (
 	backupDrainPollInterval = 20 * time.Millisecond
 )
 
-// FreezeForBackup holds back writes and new reads, waits for running reads, and
+// HoldForBackup holds back writes and new reads, waits for running reads, and
 // moves the whole WAL into the database file. Until release runs, a backup
 // process can pin a read snapshot that is exactly the content of that file.
 // It gives running reads backupDrainTimeout to finish. If one is still running,
 // it lets the archive serve for a moment before it tries again, so one slow
 // read cannot hold up every other.
-func (db *DB) FreezeForBackup(ctx context.Context) (release func(), err error) {
+//
+// recoveryPending reports a compaction that needs a restart to recover. The
+// writer never comes back then, so there is nothing to wait for.
+func (db *DB) HoldForBackup(
+	ctx context.Context, recoveryPending func() (bool, error),
+) (release func(), err error) {
 	if db.readOnly {
 		return nil, ErrReadOnly
+	}
+	// Compaction holds this lock until its recovery is settled or recorded.
+	if !db.CompactMu.TryLock() {
+		return nil, ErrMaintenanceRunning
+	}
+	resume := db.CompactMu.Unlock
+	defer func() {
+		if err != nil {
+			resume()
+		}
+	}()
+	pending, err := recoveryPending()
+	if err != nil {
+		return nil, fmt.Errorf("checking for an unfinished compaction: %w", err)
+	}
+	if pending {
+		return nil, ErrCompactionUnfinished
 	}
 	// A sync worker can hold the writer for minutes. Wait before anything is paused.
 	if err := db.WaitForWriter(ctx); err != nil {
 		return nil, err
 	}
-	if !db.CompactMu.TryLock() {
-		return nil, ErrMaintenanceRunning
-	}
 	db.PauseBackground()
-	resume := func() {
+	resume = func() {
 		if err := db.ResumeBackground(); err != nil {
 			log.Printf("backup: restarting background work: %v", err)
 		}
@@ -54,12 +76,10 @@ func (db *DB) FreezeForBackup(ctx context.Context) (release func(), err error) {
 			return sync.OnceFunc(func() { thaw(); resume() }), nil
 		}
 		if !errors.Is(err, ErrWALCheckpointBusy) || attempt == backupDrainAttempts {
-			resume()
 			return nil, err
 		}
 		select {
 		case <-ctx.Done():
-			resume()
 			return nil, ctx.Err()
 		case <-time.After(backupDrainRetryDelay):
 		}
@@ -90,50 +110,69 @@ func (db *DB) drainForBackup(ctx context.Context) (_ func(), err error) {
 	if _, err := db.Writer().ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
 		return nil, fmt.Errorf("checkpoint before backup: %w", err)
 	}
+	drain, cancel := context.WithTimeoutCause(ctx, backupDrainTimeout, ErrWALCheckpointBusy)
+	defer cancel()
 
-	// Some writes skip db.Mu and wait for the only writer connection with
-	// ConnMu held. Pausing and resuming reads need ConnMu too, so take the
-	// connection after the pause and return it before the resume. Holding it in
-	// between keeps those writes out as well.
-	resumeReads := db.PauseReadsLocked()
+	resumeReads := db.holdNewReads()
 	thaw = func() { resumeReads(); db.Mu.Unlock() }
 	// Reads whose request already ended would only prolong the pause.
 	db.cancelHeldFills()
-	conn, err := db.Writer().Conn(ctx)
+	// Some writes skip db.Mu. Keeping the only writer connection holds them too.
+	conn, err := db.Writer().Conn(drain)
 	if err != nil {
-		return nil, fmt.Errorf("checkpoint before backup: %w", err)
+		return nil, drainError(drain, err)
 	}
 	thaw = func() { _ = conn.Close(); resumeReads(); db.Mu.Unlock() }
-	if err := checkpointWithoutBusyWait(ctx, conn); err != nil {
-		return nil, err
+	if err := checkpointWithoutBusyWait(drain, conn); err != nil {
+		return nil, drainError(drain, err)
 	}
 	return thaw, nil
 }
 
+// holdNewReads makes new reads wait until resume runs. It does not take ConnMu
+// as PauseReadsLocked does: a read or write that waits for a free connection
+// holds that lock, for as long as a slow query keeps the connection.
+func (db *DB) holdNewReads() (resume func()) {
+	ch := make(chan struct{})
+	db.readPause.Store(&ch)
+	return func() {
+		if db.readPause.CompareAndSwap(&ch, nil) {
+			close(ch)
+		}
+	}
+}
+
+// drainError names a used-up time limit, which SQLite reports as an interrupt.
+func drainError(drain context.Context, err error) error {
+	if cause := context.Cause(drain); errors.Is(cause, ErrWALCheckpointBusy) {
+		return fmt.Errorf("a running read or write did not finish within %s: %w", backupDrainTimeout, cause)
+	}
+	return fmt.Errorf("checkpoint before backup: %w", err)
+}
+
 // checkpointWithoutBusyWait polls, because SQLite ignores cancellation while it
 // waits for a busy reader.
-func checkpointWithoutBusyWait(ctx context.Context, conn *sql.Conn) error {
+func checkpointWithoutBusyWait(ctx context.Context, conn *sql.Conn) (err error) {
 	var busyTimeout int
 	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
-		return fmt.Errorf("checkpoint before backup: %w", err)
+		return err
 	}
 	defer func() {
 		restore := fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeout)
-		if _, err := conn.ExecContext(context.WithoutCancel(ctx), restore); err != nil {
-			log.Printf("backup: replacing the writer connection: %v", err)
+		if _, restoreErr := conn.ExecContext(context.WithoutCancel(ctx), restore); restoreErr != nil {
+			// The pool replaces a discarded connection, and the new one is not held.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, fmt.Errorf("restoring the writer's busy timeout: %w", restoreErr))
 		}
 	}()
 	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
-		return fmt.Errorf("checkpoint before backup: %w", err)
+		return err
 	}
-	timeout := time.NewTimer(backupDrainTimeout)
-	defer timeout.Stop()
 	for {
 		var busy, logPages, checkpointedPages int
 		if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").
 			Scan(&busy, &logPages, &checkpointedPages); err != nil {
-			return fmt.Errorf("checkpoint before backup: %w", err)
+			return err
 		}
 		if busy == 0 {
 			return nil
@@ -141,8 +180,6 @@ func checkpointWithoutBusyWait(ctx context.Context, conn *sql.Conn) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-timeout.C:
-			return fmt.Errorf("a running read did not finish within %s: %w", backupDrainTimeout, ErrWALCheckpointBusy)
 		case <-time.After(backupDrainPollInterval):
 		}
 	}

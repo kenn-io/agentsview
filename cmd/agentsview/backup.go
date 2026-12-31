@@ -270,7 +270,7 @@ func freezeArchive(ctx context.Context, cfg config.Config) (func(), error) {
 	release := func() { _ = lock.Close() }
 	pending, err := rebuilddb.CompactRecoveryPending(cfg.DBPath)
 	if err == nil && pending {
-		err = errors.New("archive compaction did not finish; start agentsview to recover the archive, then back up again")
+		err = db.ErrCompactionUnfinished
 	}
 	if err != nil {
 		release()

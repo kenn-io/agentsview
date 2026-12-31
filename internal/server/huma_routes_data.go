@@ -360,13 +360,6 @@ func (s *Server) humaDataBackupFreeze(ctx context.Context, _ *emptyInput) (*huma
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	// The writer stays closed after a compaction that needs recovery, so
-	// waiting for it would never end.
-	if pending, err := rebuilddb.CompactRecoveryPending(local.Path()); err != nil {
-		return nil, internalError("check compaction before backup error", err)
-	} else if pending {
-		return nil, apiError(http.StatusConflict, "archive compaction is running or did not finish; if this stays, restart agentsview to recover the archive")
-	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
 		if !ok {

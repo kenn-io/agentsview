@@ -557,16 +557,17 @@ leaves out:
 - The local artifact repository of
   [Artifact Folder Sync](/docs/artifact-sync/).
 
-`restore` needs a directory that does not exist yet. It checks each part of the
+`restore` needs a directory that does not exist yet, outside the repository. It checks each part of the
 database against the snapshot. Add `--integrity-check` to also run SQLite's own check,
 which can take an hour or more on a large archive. Set `AGENTSVIEW_DATA_DIR` to the restored
 directory to use it. It has the identity of the original installation, so do not
 run both.
 
 `verify` reads back every stored part of the latest snapshot. `verify` and
-`restore` take `--snapshot ID` to select an older one. `create` checks that the
-storage of the latest snapshot is present, but only `verify` reads it all, so
-run `verify` regularly.
+`restore` take `--snapshot ID` to select an older one. `create` checks that no
+stored files are missing, but only `verify` reads it all, so
+run `verify` regularly. `verify` and `restore` write a lock file, so mount the
+repository writable for them too.
 
 `forget` deletes snapshots and frees storage. First it reads back the newest
 snapshot that stays, and deletes nothing if that one is damaged. It also

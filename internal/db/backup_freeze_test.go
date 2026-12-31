@@ -15,12 +15,14 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-func TestFreezeForBackupHoldsWritesAndReadsUntilRelease(t *testing.T) {
+func noRecovery() (bool, error) { return false, nil }
+
+func TestHoldForBackupHoldsWritesAndReadsUntilRelease(t *testing.T) {
 	t.Parallel()
 	d := coretest.Open(t)
 	coretest.InsertSession(t, d, "before", "project")
 
-	release, err := d.FreezeForBackup(t.Context())
+	release, err := d.HoldForBackup(t.Context(), noRecovery)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	wal, err := os.Stat(d.Path() + "-wal")
@@ -47,12 +49,12 @@ func TestFreezeForBackupHoldsWritesAndReadsUntilRelease(t *testing.T) {
 	release()
 	require.NoError(t, <-wrote)
 	require.NoError(t, <-read)
-	again, err := d.FreezeForBackup(t.Context())
+	again, err := d.HoldForBackup(t.Context(), noRecovery)
 	require.NoError(t, err)
 	again()
 }
 
-func TestFreezeForBackupGivesUpOnARunningReadAndServesAgain(t *testing.T) {
+func TestHoldForBackupGivesUpOnARunningReadAndServesAgain(t *testing.T) {
 	db.ShortenBackupDrainForTest(t)
 	d := coretest.Open(t)
 	coretest.InsertSession(t, d, "first", "project")
@@ -63,7 +65,7 @@ func TestFreezeForBackupGivesUpOnARunningReadAndServesAgain(t *testing.T) {
 	require.NoError(t, rows.Err())
 	coretest.InsertSession(t, d, "second", "project")
 
-	_, err = d.FreezeForBackup(t.Context())
+	_, err = d.HoldForBackup(t.Context(), noRecovery)
 	require.ErrorIs(t, err, db.ErrWALCheckpointBusy)
 
 	coretest.InsertSession(t, d, "third", "project")
@@ -74,17 +76,17 @@ func TestFreezeForBackupGivesUpOnARunningReadAndServesAgain(t *testing.T) {
 	require.NoError(t, d.Writer().QueryRow(t.Context(), "PRAGMA busy_timeout").Scan(&busyTimeout))
 	assert.Equal(t, 5000, busyTimeout, "a failed freeze must not leave writes without their wait")
 	require.NoError(t, rows.Close())
-	release, err := d.FreezeForBackup(t.Context())
+	release, err := d.HoldForBackup(t.Context(), noRecovery)
 	require.NoError(t, err)
 	release()
 }
 
 // Freshness writes skip the archive's write lock and wait for the writer
 // connection, so they can meet the freeze at any point.
-func TestFreezeForBackupKeepsOutWritesThatSkipTheWriteLock(t *testing.T) {
+func TestHoldForBackupKeepsOutWritesThatSkipTheWriteLock(t *testing.T) {
 	t.Parallel()
 	d := coretest.Open(t)
-	release, err := d.FreezeForBackup(t.Context())
+	release, err := d.HoldForBackup(t.Context(), noRecovery)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	wrote := make(chan error, 1)
@@ -111,7 +113,7 @@ func TestFreezeForBackupKeepsOutWritesThatSkipTheWriteLock(t *testing.T) {
 	frozen := make(chan error, 1)
 	go func() {
 		for range 50 {
-			release, err := d.FreezeForBackup(t.Context())
+			release, err := d.HoldForBackup(t.Context(), noRecovery)
 			if err != nil {
 				frozen <- err
 				return
@@ -128,4 +130,67 @@ func TestFreezeForBackupKeepsOutWritesThatSkipTheWriteLock(t *testing.T) {
 	}
 	stop()
 	writers.Wait()
+}
+
+// A read that waits for a free connection holds a lock that closing the pools
+// needs. The backup must not wait for that lock while it holds back writes.
+func TestHoldForBackupStopsWaitingBehindAQueuedRead(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "one", "project")
+	pool := d.RawReader()
+	for range pool.Stats().MaxOpenConnections {
+		conn, err := pool.Conn(t.Context())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		_, err = conn.ExecContext(t.Context(), "BEGIN")
+		require.NoError(t, err)
+		var n int
+		require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions").Scan(&n))
+	}
+	coretest.InsertSession(t, d, "two", "project")
+	queuedCtx, endQueued := context.WithCancel(t.Context())
+	queued := make(chan struct{})
+	go func() {
+		defer close(queued)
+		var n int
+		_ = d.Reader().QueryRow(queuedCtx, "SELECT count(*) FROM sessions").Scan(&n)
+	}()
+	require.Eventually(t, func() bool { return pool.Stats().WaitCount > 0 }, 10*time.Second, time.Millisecond)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := d.HoldForBackup(ctx, noRecovery)
+		stopped <- err
+	}()
+	// Cancel once the backup holds back writes.
+	require.Eventually(t, func() bool {
+		if !d.Mu.TryLock() {
+			return true
+		}
+		d.Mu.Unlock()
+		return false
+	}, 10*time.Second, time.Millisecond)
+	cancel()
+	select {
+	case err := <-stopped:
+		require.Error(t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "the backup ignores cancellation behind a queued read")
+	}
+	endQueued()
+	<-queued
+}
+
+func TestHoldForBackupRefusesAnUnfinishedCompaction(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	require.NoError(t, d.CloseWriter())
+	_, err := d.HoldForBackup(t.Context(), func() (bool, error) { return true, nil })
+	require.ErrorIs(t, err, db.ErrCompactionUnfinished)
+	require.NoError(t, d.ReopenWriter())
+	release, err := d.HoldForBackup(t.Context(), noRecovery)
+	require.NoError(t, err)
+	release()
 }

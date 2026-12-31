@@ -17,7 +17,7 @@ func TestFreezerRefusesASnapshotThatMissesAWrite(t *testing.T) {
 	d := coretest.Open(t)
 	coretest.InsertSession(t, d, "before", "project")
 	endedEarly := func(ctx context.Context) (func(), error) {
-		release, err := d.FreezeForBackup(ctx)
+		release, err := d.HoldForBackup(ctx, func() (bool, error) { return false, nil })
 		if err == nil {
 			release()
 		}
@@ -29,7 +29,7 @@ func TestFreezerRefusesASnapshotThatMissesAWrite(t *testing.T) {
 		link = d.Path()
 	}
 	for i, path := range []string{d.Path(), link} {
-		f := &freezer{freeze: endedEarly, dbPath: path, frozen: func() error { return nil }}
+		f := &freezer{freeze: endedEarly, dbPath: path, collect: nothingToCollect}
 		require.NoError(t, f.Begin(t.Context()))
 		require.NoError(t, f.End(t.Context()))
 
@@ -51,7 +51,9 @@ func TestCollectFilesKeepsImagesThatAgentsViewRemovesLater(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 	for range 2 {
-		require.NoError(t, collectFiles(dataDir, files))
+		later, err := collectFiles(dataDir, files)
+		require.NoError(t, err)
+		require.NoError(t, later())
 	}
 	live, err := os.ReadFile(image)
 	require.NoError(t, err)
@@ -63,4 +65,49 @@ func TestCollectFilesKeepsImagesThatAgentsViewRemovesLater(t *testing.T) {
 	require.Equal(t, "image", string(kept))
 	require.NoFileExists(t, filepath.Join(files, "assets", "image.png.tmp-123"))
 	require.FileExists(t, filepath.Join(files, identityName))
+}
+
+func nothingToCollect() (func() error, error) { return func() error { return nil }, nil }
+
+func TestFreezerCollectsFilesBeforeAgentsViewCanRemoveThem(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	var steps []string
+	f := &freezer{
+		dbPath: d.Path(),
+		freeze: func(context.Context) (func(), error) {
+			return func() { steps = append(steps, "release") }, nil
+		},
+		collect: func() (func() error, error) {
+			steps = append(steps, "link")
+			return func() error { steps = append(steps, "copy"); return nil }, nil
+		},
+	}
+	require.NoError(t, d.CheckpointWALTruncate(t.Context()))
+	require.NoError(t, f.Begin(t.Context()))
+	require.NoError(t, f.End(t.Context()))
+	require.Equal(t, []string{"link", "release", "copy"}, steps)
+}
+
+func TestOpenOrInitNeverTouchesFilesItDidNotCreate(t *testing.T) {
+	t.Parallel()
+	taken := t.TempDir()
+	marker := filepath.Join(taken, markerName)
+	require.NoError(t, os.WriteFile(marker, []byte("my notes"), 0o600))
+	_, err := openOrInit(taken)
+	require.ErrorContains(t, err, "not a repository")
+	content, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, "my notes", string(content))
+}
+
+func TestOpenOrInitFinishesAnInterruptedCreation(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(path, markerName), []byte(markerContent), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(path, "snapshots"), 0o700))
+	_, err := openOrInit(path)
+	require.NoError(t, err)
+	_, err = open(path)
+	require.NoError(t, err)
 }

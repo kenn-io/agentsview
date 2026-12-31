@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -137,6 +138,9 @@ func Create(ctx context.Context, path string, opts CreateOptions) (*backup.Manif
 	if err != nil {
 		return nil, err
 	}
+	if err := checkStorage(repo); err != nil {
+		return nil, err
+	}
 	if err := checkLatest(ctx, repo); err != nil {
 		return nil, err
 	}
@@ -161,7 +165,7 @@ func Create(ctx context.Context, path string, opts CreateOptions) (*backup.Manif
 			Globs: []backup.ExtrasGlobSpec{{Pattern: "telemetry-install-created"}, {Pattern: "telemetry-setup-finished"}},
 		},
 		CacheDir: cache,
-		Freezer: &freezer{freeze: opts.Freeze, dbPath: opts.DBPath, frozen: func() error {
+		Freezer: &freezer{freeze: opts.Freeze, dbPath: opts.DBPath, collect: func() (func() error, error) {
 			return collectFiles(opts.DataDir, files)
 		}},
 		Progress: opts.Progress,
@@ -175,56 +179,51 @@ const (
 
 // collectFiles links the files that belong to the pinned database into one
 // directory. AgentsView can remove an image, or be writing one, while the
-// backup reads the database for minutes.
-func collectFiles(dataDir, files string) error {
+// backup reads the database for minutes. Some external drives have no hard
+// links. Copying takes longer, so later does it once AgentsView runs again.
+func collectFiles(dataDir, files string) (later func() error, err error) {
 	// The engine pins the database again if its file was replaced meanwhile.
 	if err := os.RemoveAll(files); err != nil {
-		return err
+		return nil, err
 	}
-	if err := os.Mkdir(files, 0o700); err != nil {
-		return err
+	if err := os.MkdirAll(filepath.Join(files, "assets"), 0o700); err != nil {
+		return nil, err
 	}
-	for _, name := range []string{identityName, "telemetry-install-created", "telemetry-setup-finished"} {
-		if err := linkOrCopy(filepath.Join(dataDir, name), filepath.Join(files, name)); err != nil {
-			return err
-		}
-	}
+	names := []string{identityName, "telemetry-install-created", "telemetry-setup-finished"}
 	entries, err := os.ReadDir(filepath.Join(dataDir, "assets"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Mkdir(filepath.Join(files, "assets"), 0o700); err != nil {
-		return err
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	for _, entry := range entries {
 		// An image has a .tmp- name until all of it is written.
-		if !entry.Type().IsRegular() || strings.Contains(entry.Name(), ".tmp-") {
-			continue
-		}
-		if err := linkOrCopy(filepath.Join(dataDir, "assets", entry.Name()), filepath.Join(files, "assets", entry.Name())); err != nil {
-			return err
+		if entry.Type().IsRegular() && !strings.Contains(entry.Name(), ".tmp-") {
+			names = append(names, filepath.Join("assets", entry.Name()))
 		}
 	}
-	return nil
+	var unlinked []string
+	for _, name := range names {
+		err := os.Link(filepath.Join(dataDir, name), filepath.Join(files, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			unlinked = append(unlinked, name)
+		}
+	}
+	return func() error {
+		for _, name := range unlinked {
+			if err := copyNew(filepath.Join(dataDir, name), filepath.Join(files, name)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, nil
 }
 
-// linkOrCopy skips a source that no longer exists. Some external drives have no
-// hard links.
-func linkOrCopy(source, target string) error {
-	if err := os.Link(source, target); err == nil || errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+// copyNew never writes to an existing target, which could be a link to the
+// live file.
+func copyNew(source, target string) error {
 	data, err := os.ReadFile(source)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
-		return err
+		return fmt.Errorf("a saved file was removed while the backup was starting; run the backup again: %w", err)
 	}
-	// Never write to an existing target. It could be a link to the live file.
 	f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -248,35 +247,101 @@ func removeOldFileSets(cache string) {
 	}
 }
 
-// markerName tells an AgentsView repository from one that another application
+// The marker tells an AgentsView repository from one that another application
 // made with the same engine. Forgetting snapshots there would destroy them.
-const markerName = "agentsview-backup"
+const (
+	markerName    = "agentsview-backup"
+	markerContent = "This directory is a repository of agentsview backup.\n"
+)
 
 func openOrInit(path string) (*backup.Repo, error) {
 	entries, err := os.ReadDir(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	// The marker alone is a repository whose creation was interrupted.
-	if len(entries) == 0 || len(entries) == 1 && entries[0].Name() == markerName {
+	if len(entries) == 0 {
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(filepath.Join(path, markerName), nil, 0o600); err != nil {
+		marker := filepath.Join(path, markerName)
+		if err := atomicfile.WriteNew(marker, []byte(markerContent)); err != nil {
 			return nil, err
 		}
 		return backup.Init(path)
 	}
-	return open(path)
+	if err := checkMarker(path); err != nil {
+		return nil, err
+	}
+	interrupted, err := holdsOnlyMarker(path)
+	if err != nil {
+		return nil, err
+	}
+	if interrupted {
+		return backup.Init(path)
+	}
+	return backup.Open(path)
+}
+
+// holdsOnlyMarker reports a repository whose creation stopped before the engine
+// wrote its configuration. It can hold empty directories.
+func holdsOnlyMarker(path string) (bool, error) {
+	only := true
+	err := filepath.WalkDir(path, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && name != filepath.Join(path, markerName) {
+			only = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return only, err
+}
+
+func checkMarker(path string) error {
+	marker := filepath.Join(path, markerName)
+	info, err := os.Lstat(marker)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && info.Mode().IsRegular() && info.Size() == int64(len(markerContent)) {
+		content, err := os.ReadFile(marker)
+		if err != nil {
+			return err
+		}
+		if string(content) == markerContent {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s is not a repository that agentsview backup created", path)
 }
 
 func open(path string) (*backup.Repo, error) {
-	if _, err := os.Stat(filepath.Join(path, markerName)); errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%s is not a repository that agentsview backup created", path)
-	} else if err != nil {
+	if err := checkMarker(path); err != nil {
 		return nil, err
 	}
 	return backup.Open(path)
+}
+
+// checkStorage refuses to build on a repository with missing storage. The new
+// snapshot shares what any earlier one stored, so it could not be restored.
+func checkStorage(repo *backup.Repo) error {
+	blobs, err := repo.LoadBlobIndex()
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	for _, blob := range blobs {
+		if seen[blob.PackID] {
+			continue
+		}
+		seen[blob.PackID] = true
+		if _, err := os.Stat(repo.Path("packs", blob.PackID[:2], blob.PackID+app{}.PackFileExtension())); err != nil {
+			return fmt.Errorf("the repository is damaged; back up to a new one and keep this one for recovery: %w", err)
+		}
+	}
+	return nil
 }
 
 // checkLatest refuses to build on a snapshot whose storage is missing. The new
@@ -298,9 +363,11 @@ func checkLatest(ctx context.Context, repo *backup.Repo) error {
 }
 
 type freezer struct {
-	freeze  func(context.Context) (func(), error)
-	dbPath  string
-	frozen  func() error // runs once the database view is pinned
+	freeze func(context.Context) (func(), error)
+	dbPath string
+	// collect runs once the database view is pinned, before AgentsView can
+	// remove files that the view names. Later it copies what it could not link.
+	collect func() (later func() error, err error)
 	release func()
 }
 
@@ -314,12 +381,15 @@ func (f *freezer) Begin(ctx context.Context) error {
 // backup reads the database file alone, so such a write would be missing from
 // it. This also catches a freeze that ended early.
 func (f *freezer) End(context.Context) error {
-	err := f.checkUnchanged()
+	later, err := f.collect()
+	if err == nil {
+		err = f.checkUnchanged()
+	}
 	f.release()
 	if err != nil {
 		return err
 	}
-	return f.frozen()
+	return later()
 }
 
 func (f *freezer) checkUnchanged() error {
@@ -374,6 +444,12 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	// A later backup clears the repository's working directories.
+	if overlap, err := artifact.PathsOverlap(repo.Root(), target); err != nil {
+		return nil, err
+	} else if overlap {
+		return nil, errors.New("the restored archive must be outside the backup repository")
+	}
 	scratch, err := os.MkdirTemp(filepath.Dir(target), ".agentsview-restore-")
 	if err != nil {
 		return nil, err
@@ -393,6 +469,9 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	if err := atomicfile.RenameNoReplace(staged, target); err != nil {
 		return nil, fmt.Errorf("moving the restored archive into place: %w", err)
 	}
+	if err := atomicfile.SyncDir(filepath.Dir(target)); err != nil {
+		return nil, fmt.Errorf("the archive was restored, but the disk did not confirm it: %w", err)
+	}
 	result.DBPath = filepath.Join(target, app{}.DBFileName())
 	return result, nil
 }
@@ -403,8 +482,8 @@ func checkDataVersion(ctx context.Context, path string) error {
 		return err
 	}
 	defer conn.Close()
-	var version int
-	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	version, _, err := db.ReadUserVersion(ctx, conn)
+	if err != nil {
 		return err
 	}
 	if version > db.CurrentDataVersion() {

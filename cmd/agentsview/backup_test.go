@@ -240,3 +240,47 @@ func TestRestoreRefusesASnapshotOfANewerArchive(t *testing.T) {
 	require.ErrorContains(t, err, "newer AgentsView")
 	assert.NoDirExists(t, target)
 }
+
+func TestBackupRestoresAnArchiveWithAPendingUsageBackfill(t *testing.T) {
+	dataDir, database := startBackupTestDaemon(t)
+	pending := db.CurrentDataVersion() + db.UsageCounterFillVersionBase
+	_, err := database.Writer().ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", pending))
+	require.NoError(t, err)
+	repository := filepath.Join(t.TempDir(), "repository")
+	_, err = archivebackup.Create(t.Context(), repository, archivebackup.CreateOptions{
+		DataDir: dataDir, DBPath: database.Path(), Freeze: database.FreezeForBackup,
+	})
+	require.NoError(t, err)
+	runBackup(t, "restore", repository, filepath.Join(t.TempDir(), "restored"))
+}
+
+func TestRestoreRefusesADirectoryInsideTheRepository(t *testing.T) {
+	startBackupTestDaemon(t)
+	repository := filepath.Join(t.TempDir(), "repository")
+	createBackup(t, repository)
+	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "restore", repository, filepath.Join(repository, "staging", "restored"))
+	require.ErrorContains(t, err, "outside the backup repository")
+}
+
+func TestBackupRefusesToReuseStorageThatOnlyAnOlderSnapshotLost(t *testing.T) {
+	dataDir, database := startBackupTestDaemon(t)
+	saveBackupTestSession(t, database, "one", "first")
+	repository := filepath.Join(t.TempDir(), "repository")
+	createBackup(t, repository)
+	packs := backupPacks(t, repository)
+	image := filepath.Join(dataDir, "assets", "image.png")
+	require.NoError(t, os.MkdirAll(filepath.Dir(image), 0o700))
+	clitest.WriteTestFile(t, image, []byte("image"))
+	createBackup(t, repository)
+	withImage := backupPacks(t, repository)
+	require.NoError(t, os.Remove(image))
+	createBackup(t, repository)
+	for _, pack := range withImage {
+		if !slices.Contains(packs, pack) {
+			require.NoError(t, os.Remove(pack))
+		}
+	}
+	clitest.WriteTestFile(t, image, []byte("image"))
+	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "create", repository)
+	require.ErrorContains(t, err, "the repository is damaged")
+}
