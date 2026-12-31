@@ -1101,7 +1101,7 @@ func TestSessionSearchHybridKeywordFallback(t *testing.T) {
 					assert.Equal(t, "true", r.URL.Query().Get("allow_keyword_fallback"))
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(service.ContentSearchResult{EffectiveMode: tc.mode, Note: tc.note})
+				assert.NoError(t, json.NewEncoder(w).Encode(service.ContentSearchResult{EffectiveMode: tc.mode, Note: tc.note}))
 			}))
 			defer ts.Close()
 			cmd := newRootCommand()
