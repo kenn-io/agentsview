@@ -136,12 +136,12 @@ their session ID and ordinal. With `active_since`, you can narrow the results:
 - Pass `exclude_labels` to skip sessions with any of the exact labels in the
   array. AgentsView applies this filter after fetching the session page.
 - Set `latest_only` to `true` for the newest valid summary per session.
-- Set `max_bytes` to a positive JSON byte budget (0 means unlimited). The tool
-  returns whole sessions in order and sets `truncated` if the page exceeds the
-  budget. It always keeps the first session with summaries, even if that takes
-  the result over budget. Sessions with only ambiguous labels use the
-  remaining space. Dropping their labels sets `truncated` but does not add
-  their IDs to `omitted_sessions`.
+- The default JSON budget is 12,000 bytes. Set `max_bytes` to change it or use
+  `0` for no limit. The tool returns whole sessions in order and sets
+  `truncated` if the page exceeds the budget. It always keeps the first session
+  with summaries, even if that takes the result over budget. Sessions with only
+  ambiguous labels use the remaining space. Dropping their labels sets
+  `truncated` but does not add their IDs to `omitted_sessions`.
 
 `limit` counts sessions before label exclusions (0 uses the default 20, max
 100). `next_cursor` advances past the entire page, including `omitted_sessions`.
@@ -171,7 +171,13 @@ events; matched over the whole session, while date filters select by session
 activity; each row lists its `models`), `include_children` (also return subagent
 and fork sessions, each matched on its own models), and `pr` (`owner/repo`,
 `owner/repo#123`, or `github.com::owner/repo#123`). Each returned row includes
-the session's labels, pull request links, and parent session. For details, see
+the session's labels, parent session, up to three pull request links, and
+`pull_request_count`. The `pr` filter checks all links. To read every link, call
+`get_session_overview` and pass `pull_requests_next_cursor` back as
+`pull_requests_cursor` until the response has no next cursor. The overview
+previews up to 500 characters per message. If it cuts the opening message, it
+sets `first_message_truncated`. It sets `truncated` on each shortened recent
+message. Use `get_messages` to read the rest. For details, see
 [labels](/docs/session-api/#agentsview-session-label) and
 [pull request links](/docs/session-api/#pull-request-links). The response sets
 `models_available` to `false` when the upstream server predates model reporting,
@@ -190,7 +196,7 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 112.9 KB.
+With Docbank and all optional tools, the full tool list is about 111.8 KB.
 `TestNewServer_CatalogFitsBudget` fails if it grows past 113 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
@@ -584,7 +590,30 @@ version 35 or later). Both tools report an error when the backend lacks
 [commit links](/docs/session-api/#commit-lookups).
 
 `get_child_sessions` returns the sub-agent and fork sessions started from
-`session_id`, along with each child's `relationship`.
+`session_id`, along with each child's `relationship` and the `total` child
+count.
+
+`get_child_sessions`, `list_sessions`, `search_sessions`, `get_usage_summary`,
+`get_skill_usage`, `get_tool_usage`, `get_commit_sessions`, `get_recent_edits`,
+`get_recent_reads`, `get_quality_signals`, and `get_term_trends` keep each
+response within 12,000 bytes, so a page can have fewer rows than you asked for.
+Pass `next_cursor` back as `cursor` with the same filters until the response has
+no next cursor. Pages read live data, so a row can repeat or be skipped if the
+data changes between calls. A past end date, where the tool accepts one, makes
+that less likely. If you need every row and the data changed, restart from the
+first page.
+
+- `get_commit_sessions` can split one commit's links across pages. Combine them
+  by SHA.
+- In `get_tool_usage`, `cursor` pages through `by_tool`, `by_agent`, then
+  `trend`.
+- `get_skill_usage` returns skills, then the trend. A null `project_breakdown`
+  means that skill's project list was too large to return. Set `project` to get
+  the counts for one project.
+- `get_quality_signals` returns example sessions, then the trend, then projects.
+- `get_term_trends` returns the same dates for every term on each page.
+- `get_activity_report` has the same size limit. Pass `sessions_next_cursor`
+  back as `sessions_cursor`.
 
 `compare_usage` compares two values across a `dimension` of `model` or
 `project`. Pass a single name or comma-separated names for `left` and `right`;
@@ -596,9 +625,21 @@ sessions.
 `get_usage_summary` and `list_sessions` accept `git_branch` with `project` to
 narrow results to one branch of one project; a branch name alone returns an
 error. Pass `by_branch: true` to `get_usage_summary` to get cost per
-`(project, branch)` in `branchTotals` and in each day's `branchBreakdowns`. Both
-lists are empty without it. Usage that no session owns, such as account-level
-billing rows, appears in the totals but under no branch.
+`(project, branch)` in `branchTotals`. Usage that no session owns, such as
+account-level billing rows, appears in the totals but under no branch.
+
+Every `get_usage_summary` page repeats the numeric totals for the whole date
+range, so don't add them up across pages. Pages list `modelTotals`,
+`agentTotals`, `projectTotals`, `branchTotals`, `machineTotals`,
+`unpricedModels`, `totals.copilotUnpricedModels`, then `daily`. The counts in
+`sessionCounts.byProject` cover only the projects on that page.
+
+Each `daily` row shows the date, token counts, and cost. To see one day's
+models, agents, projects, machines, and unpriced models, set `from` and `to` to
+that date and page through the lists above. Add `by_branch: true` for branches.
+To compare days for one model, project, agent, or machine, filter the range with
+`model`, `project`, `agent`, or `machine`. The `projects` and `pricing.models`
+maps are empty. Use `GET /api/v1/usage/summary` for those maps.
 
 `get_session_usage` reports tokens and cost for one session, matching the
 figures from
@@ -630,10 +671,11 @@ agent minutes, sessions, tokens, and cost, peak concurrent agents, and
 breakdowns by project, model, and agent, without the timeline buckets. Set
 `preset` to `day` (default), `week`, `month`, or `custom` with RFC3339 `from`
 and `to`. `date` picks the day, week, or month and defaults to today in
-[`timezone`](#time-zones). The session list returns 20 rows at a time (maximum
+[`timezone`](#time-zones). Each page has up to 20 sessions by default (maximum
 100), ordered longest first or most expensive first when you set
-`sessions_sort: "cost"`; pass `sessions_next_cursor` back as `sessions_cursor`
-for the next page.
+`sessions_sort: "cost"`. Pages show models, agents, and projects before
+sessions. The `sessions_limit` applies only to sessions. Pass
+`sessions_next_cursor` back as `sessions_cursor` even if a page has no sessions.
 
 `get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
 filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to

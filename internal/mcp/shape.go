@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"slices"
 	"sort"
 	"time"
@@ -151,4 +152,35 @@ func wholePrefix(s string, n int) string {
 	}
 	runes := []rune(s)
 	return string(runes[:min(n, len(runes))])
+}
+
+var errRowTooLarge = errors.New("response too large; narrow the request, such as by date range or project")
+
+// rowWindow spans consecutive lists in the order takeRows visits them.
+type rowWindow struct{ skip, left int }
+
+func takeRows[T any](w *rowWindow, rows []T) []T {
+	start := min(w.skip, len(rows))
+	w.skip -= start
+	n := min(w.left, len(rows)-start)
+	w.left -= n
+	return rows[start : start+n]
+}
+
+func fitPage(ctx context.Context, cursor, total int, next **int, build func(rowWindow) any) error {
+	if cursor < 0 {
+		return errors.New("cursor must not be negative")
+	}
+	remaining := max(total-cursor, 0)
+	fits := func(n int) bool {
+		*next = nil
+		if n < remaining {
+			*next = new(cursor + n)
+		}
+		return fitsResponse(ctx, build(rowWindow{cursor, n}))
+	}
+	if !fits(remaining) && fitPrefix(remaining, fits) == 0 {
+		return errRowTooLarge
+	}
+	return nil
 }

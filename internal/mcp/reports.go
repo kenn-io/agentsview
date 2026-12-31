@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -46,15 +47,21 @@ func (t *toolset) analyticsRequest(in analyticsIn) (service.AnalyticsRequest, er
 
 // --- get_tool_usage ---
 
+type toolUsageIn struct {
+	Cursor      int `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
+	analyticsIn `json:",inline"`
+}
+
 type toolUsageOut struct {
+	NextCursor                          *int   `json:"next_cursor,omitempty"`
 	Timezone                            string `json:"timezone"`
 	*analyticsdb.ToolsAnalyticsResponse `json:",inline"`
 }
 
 func (t *toolset) toolUsage(
-	ctx context.Context, _ *mcp.CallToolRequest, in analyticsIn,
+	ctx context.Context, _ *mcp.CallToolRequest, in toolUsageIn,
 ) (*mcp.CallToolResult, *toolUsageOut, error) {
-	filter, err := t.analyticsRequest(in)
+	filter, err := t.analyticsRequest(in.analyticsIn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -62,17 +69,27 @@ func (t *toolset) toolUsage(
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, &toolUsageOut{Timezone: filter.Timezone, ToolsAnalyticsResponse: res}, nil
+	page := *res
+	out := &toolUsageOut{Timezone: filter.Timezone, ToolsAnalyticsResponse: &page}
+	err = fitPage(ctx, in.Cursor, len(res.ByTool)+len(res.ByAgent)+len(res.Trend), &out.NextCursor, func(w rowWindow) any {
+		page.ByTool = takeRows(&w, res.ByTool)
+		page.ByAgent = takeRows(&w, res.ByAgent)
+		page.Trend = takeRows(&w, res.Trend)
+		return out
+	})
+	return nil, out, err
 }
 
 // --- get_skill_usage ---
 
 type skillUsageIn struct {
+	Cursor      int `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
 	analyticsIn `json:",inline"`
 	Granularity string `json:"granularity,omitempty" jsonschema:"Bucket size: day, week (default), or month."`
 }
 
 type skillUsageOut struct {
+	NextCursor                           *int   `json:"next_cursor,omitempty"`
 	Timezone                             string `json:"timezone"`
 	*analyticsdb.SkillsAnalyticsResponse `json:",inline"`
 }
@@ -90,21 +107,38 @@ func (t *toolset) skillUsage(
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, &skillUsageOut{Timezone: filter.Timezone, SkillsAnalyticsResponse: res}, nil
+	page := *res
+	out := &skillUsageOut{Timezone: filter.Timezone, SkillsAnalyticsResponse: &page}
+	skills := res.BySkill
+	total := len(skills) + len(res.Trend)
+	build := func(w rowWindow) any {
+		page.BySkill = takeRows(&w, skills)
+		page.Trend = takeRows(&w, res.Trend)
+		return out
+	}
+	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, build)
+	if errors.Is(err, errRowTooLarge) && in.Cursor < len(skills) {
+		skills = slices.Clone(skills)
+		skills[in.Cursor].ProjectBreakdown = nil
+		err = fitPage(ctx, in.Cursor, total, &out.NextCursor, build)
+	}
+	return nil, out, err
 }
 
 // --- get_quality_signals ---
 
 type qualitySignalsIn struct {
+	Cursor      int `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
 	analyticsIn `json:",inline"`
 	Signal      string `json:"signal,omitempty" jsonschema:"Also return example sessions for this signal, such as tool_failure_signals, tool_retries, edit_churn, outcome_errored, outcome_abandoned, high_pressure_sessions, runaway_tool_loop_count, or frustration_marker_count."`
 	Examples    int    `json:"examples,omitempty" jsonschema:"Max example sessions when signal is set, default 5, max 20."`
 }
 
 type qualitySignalsOut struct {
-	Timezone string                                `json:"timezone"`
-	Signals  *analyticsdb.SignalsAnalyticsResponse `json:"signals"`
-	Examples *analyticsdb.SignalSessionsResponse   `json:"examples,omitempty"`
+	NextCursor *int                                  `json:"next_cursor,omitempty"`
+	Timezone   string                                `json:"timezone"`
+	Signals    *analyticsdb.SignalsAnalyticsResponse `json:"signals"`
+	Examples   *analyticsdb.SignalSessionsResponse   `json:"examples,omitempty"`
 }
 
 func (t *toolset) qualitySignals(
@@ -131,18 +165,36 @@ func (t *toolset) qualitySignals(
 			return nil, qualitySignalsOut{}, err
 		}
 	}
-	return nil, out, nil
+	page := *signals
+	out.Signals = &page
+	var examples []analyticsdb.SignalSessionExample
+	if out.Examples != nil {
+		copyExamples := *out.Examples
+		out.Examples = &copyExamples
+		examples = copyExamples.Sessions
+	}
+	err = fitPage(ctx, in.Cursor, len(examples)+len(signals.Trend)+len(signals.ByProject), &out.NextCursor, func(w rowWindow) any {
+		if out.Examples != nil {
+			out.Examples.Sessions = takeRows(&w, examples)
+		}
+		page.Trend = takeRows(&w, signals.Trend)
+		page.ByProject = takeRows(&w, signals.ByProject)
+		return out
+	})
+	return nil, out, err
 }
 
 // --- get_term_trends ---
 
 type termTrendsIn struct {
+	Cursor      int `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
 	analyticsIn `json:",inline"`
 	Terms       []string `json:"terms" jsonschema:"Terms to count, one series each, max 12. Separate variants with |. Single words match on word boundaries and also count a plural formed by adding s."`
 	Granularity string   `json:"granularity,omitempty" jsonschema:"Bucket size: day, week (default), or month."`
 }
 
 type termTrendsOut struct {
+	NextCursor                       *int   `json:"next_cursor,omitempty"`
 	Timezone                         string `json:"timezone"`
 	*analyticsdb.TrendsTermsResponse `json:",inline"`
 }
@@ -160,7 +212,18 @@ func (t *toolset) termTrends(
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, &termTrendsOut{Timezone: filter.Timezone, TrendsTermsResponse: res}, nil
+	page := *res
+	page.Series = slices.Clone(res.Series)
+	out := &termTrendsOut{Timezone: filter.Timezone, TrendsTermsResponse: &page}
+	err = fitPage(ctx, in.Cursor, len(res.Buckets), &out.NextCursor, func(w rowWindow) any {
+		for i, series := range res.Series {
+			points := w
+			page.Series[i].Points = takeRows(&points, series.Points)
+		}
+		page.Buckets = takeRows(&w, res.Buckets)
+		return out
+	})
+	return nil, out, err
 }
 
 // --- get_activity_report ---
@@ -220,9 +283,10 @@ func (t *toolset) activityReport(
 	if err != nil {
 		return nil, activityReportOut{}, err
 	}
+	breakdowns := len(report.ByModel) + len(report.ByAgent) + len(report.ByProject)
 	page, err := activity.PageSessions(report.BySession, nil, activity.SessionPageOptions{
 		Limit:  clampLimit(in.SessionsLimit, defaultActivitySessions, maxActivitySessions),
-		Offset: in.SessionsCursor, Sort: sortKey, Direction: "desc",
+		Offset: max(in.SessionsCursor-breakdowns, 0), Sort: sortKey, Direction: "desc",
 	})
 	if err != nil {
 		return nil, activityReportOut{}, err
@@ -230,11 +294,24 @@ func (t *toolset) activityReport(
 	out := activityReportOut{
 		Timezone: report.Timezone, RangeStart: report.RangeStart, RangeEnd: report.RangeEnd,
 		Partial: report.Partial, Totals: report.Totals, Peak: report.Peak,
-		ByProject: report.ByProject, ByModel: report.ByModel, ByAgent: report.ByAgent,
-		Sessions: page.Sessions, SessionsTotal: page.Total,
+		SessionsTotal: page.Total,
 	}
-	if next := in.SessionsCursor + len(page.Sessions); next < page.Total {
-		out.SessionsNextCursor = &next
+	fits := func(n int) bool {
+		w := rowWindow{min(in.SessionsCursor, breakdowns), n}
+		out.ByModel = takeRows(&w, report.ByModel)
+		out.ByAgent = takeRows(&w, report.ByAgent)
+		out.ByProject = takeRows(&w, report.ByProject)
+		out.Sessions = takeRows(&w, page.Sessions)
+		next := in.SessionsCursor + n
+		out.SessionsNextCursor = nil
+		if next < breakdowns+page.Total {
+			out.SessionsNextCursor = new(next)
+		}
+		return fitsResponse(ctx, out)
+	}
+	size := max(breakdowns-in.SessionsCursor, 0) + len(page.Sessions)
+	if !fits(size) && fitPrefix(size, fits) == 0 {
+		return nil, activityReportOut{}, errRowTooLarge
 	}
 	return nil, out, nil
 }

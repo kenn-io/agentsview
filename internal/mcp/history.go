@@ -490,8 +490,17 @@ func (t *toolset) recentFilePage(
 	if out.Files == nil {
 		out.Files = []analyticsdb.FileActivity{}
 	}
-	if res.HasMore {
-		out.NextCursor = new(in.Cursor + len(out.Files))
+	files := out.Files
+	fits := func(n int) bool {
+		out.Files = files[:n]
+		out.NextCursor = nil
+		if res.HasMore || n < len(files) {
+			out.NextCursor = new(in.Cursor + n)
+		}
+		return fitsResponse(ctx, out)
+	}
+	if !fits(len(files)) && fitPrefix(len(files), fits) == 0 {
+		return nil, recentFilesOut{}, errRowTooLarge
 	}
 	return nil, out, nil
 }
@@ -515,21 +524,50 @@ func (t *toolset) sessionCommits(
 
 // --- get_commit_sessions ---
 
+type commitSessionsOut struct {
+	NextCursor                     *int `json:"next_cursor,omitempty"`
+	annotationdb.CommitSessionList `json:",inline"`
+}
+
 type commitSessionsIn struct {
+	Cursor int      `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
 	SHAs   []string `json:"shas" jsonschema:"1 to 200 commit SHAs or prefixes, each 7 to 64 hexadecimal characters."`
 	Origin string   `json:"origin,omitempty" jsonschema:"Git remote URL or host/path to match."`
 }
 
 func (t *toolset) commitSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in commitSessionsIn,
-) (*mcp.CallToolResult, *annotationdb.CommitSessionList, error) {
+) (*mcp.CallToolResult, *commitSessionsOut, error) {
 	res, err := t.svc.CommitSessions(ctx, in.SHAs, in.Origin)
-	return nil, res, err
+	if err != nil {
+		return nil, nil, err
+	}
+	total := 0
+	for _, c := range res.Commits {
+		total += max(1, len(c.Links))
+	}
+	out := &commitSessionsOut{}
+	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, func(w rowWindow) any {
+		out.Commits = make([]annotationdb.CommitSessionMatch, 0, len(res.Commits))
+		for _, c := range res.Commits {
+			if len(c.Links) == 0 {
+				out.Commits = append(out.Commits, takeRows(&w, []annotationdb.CommitSessionMatch{c})...)
+				continue
+			}
+			c.Links = takeRows(&w, c.Links)
+			if len(c.Links) > 0 {
+				out.Commits = append(out.Commits, c)
+			}
+		}
+		return out
+	})
+	return nil, out, err
 }
 
 // --- get_child_sessions ---
 
 type childSessionsIn struct {
+	Cursor    int    `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
 	SessionID string `json:"session_id" jsonschema:"A full stored session ID or a raw UUID that matches one session."`
 }
 
@@ -539,7 +577,9 @@ type childSession struct {
 }
 
 type childSessionsOut struct {
-	Sessions []childSession `json:"sessions"`
+	Total      int            `json:"total"`
+	NextCursor *int           `json:"next_cursor,omitempty"`
+	Sessions   []childSession `json:"sessions"`
 }
 
 func (t *toolset) childSessions(
@@ -553,11 +593,14 @@ func (t *toolset) childSessions(
 	if err != nil {
 		return nil, childSessionsOut{}, err
 	}
-	out := childSessionsOut{Sessions: make([]childSession, 0, len(children))}
-	for _, s := range children {
-		out.Sessions = append(out.Sessions, childSession{
-			sessionRow: toSessionRow(s), Relationship: s.RelationshipType,
-		})
-	}
-	return nil, out, nil
+	out := childSessionsOut{Total: len(children)}
+	err = fitPage(ctx, in.Cursor, len(children), &out.NextCursor, func(w rowWindow) any {
+		rows := takeRows(&w, children)
+		out.Sessions = make([]childSession, 0, len(rows))
+		for _, s := range rows {
+			out.Sessions = append(out.Sessions, childSession{sessionRow: toSessionRow(s), Relationship: s.RelationshipType})
+		}
+		return out
+	})
+	return nil, out, err
 }
