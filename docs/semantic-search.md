@@ -449,8 +449,8 @@ and indexed documents. AgentsView prepends `query_prefix` only when embedding a
 search query, and prepends `document_prefix` to every document chunk during
 manual, scheduled, and repair builds. Both prefixes default to empty in an
 explicit model recipe, which preserves the input bytes and generation
-fingerprints of older configurations. The default recipe (only
-`[vector] enabled = true`) uses `search_query: ` and `search_document: `.
+fingerprints of older configurations. The default Granite 30M recipe (only
+`[vector] enabled = true`) also uses no prefixes.
 
 Here is EmbeddingGemma's standard retrieval recipe without document titles:
 

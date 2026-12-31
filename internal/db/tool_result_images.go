@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -478,10 +479,10 @@ func (w *limitedImageWriter) Write(p []byte) (int, error) {
 }
 
 func projectToolResultImages(
-	messages []Message, policy config.ToolResultImages, assetsDir string,
+	messages []Message, policy config.ToolResultImages, assetsDir string, cutoff time.Time,
 ) ([]Message, ToolImageStats) {
 	return projectToolResultImagesWithPut(
-		messages, policy, assetsDir,
+		messages, policy, assetsDir, cutoff,
 		func(mediaType string, body []byte) (string, bool, error) {
 			return assets.Put(assetsDir, mediaType, body)
 		},
@@ -493,7 +494,7 @@ func ProjectToolResultImagesWithoutWriting(
 	messages []Message, policy config.ToolResultImages, assetsDir string,
 ) ([]Message, ToolImageStats) {
 	return projectToolResultImagesWithPut(
-		messages, policy, assetsDir,
+		messages, policy, assetsDir, time.Time{},
 		func(mediaType string, body []byte) (string, bool, error) {
 			ref, err := assets.Reference(mediaType, body)
 			return ref, false, err
@@ -502,7 +503,7 @@ func ProjectToolResultImagesWithoutWriting(
 }
 
 func projectToolResultImagesWithPut(
-	messages []Message, policy config.ToolResultImages, assetsDir string,
+	messages []Message, policy config.ToolResultImages, assetsDir string, cutoff time.Time,
 	put ImagePutFunc,
 ) ([]Message, ToolImageStats) {
 	if (policy != config.ToolResultImagesDrop && policy != config.ToolResultImagesOffload) || len(messages) == 0 {
@@ -521,6 +522,10 @@ func projectToolResultImagesWithPut(
 	copy(projected, messages)
 	var stats ToolImageStats
 	for i := range projected {
+		// Expiry will remove these results. Do not publish files for them.
+		if policy == config.ToolResultImagesOffload && ToolPayloadExpired(messages[i].Timestamp, cutoff) {
+			continue
+		}
 		projected[i].ToolCalls = append([]ToolCall(nil), messages[i].ToolCalls...)
 		for j := range projected[i].ToolCalls {
 			call := &projected[i].ToolCalls[j]
@@ -625,6 +630,10 @@ func (db *DB) ProjectToolResultImages(messages []Message) ([]Message, ToolImageS
 
 // ProjectToolResultImagesWithPolicy applies the image policy to retained content.
 func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy config.ToolResultImages) ([]Message, ToolImageStats) {
+	return db.ProjectToolResultImagesForWrite(messages, policy, db.ToolPayloadCutoff(time.Now()))
+}
+
+func (db *DB) ProjectToolResultImagesForWrite(messages []Message, policy config.ToolResultImages, cutoff time.Time) ([]Message, ToolImageStats) {
 	if !db.UsageOnlyStorage() {
 		assetsDir := db.AssetsDir()
 		if policy == config.ToolResultImagesDrop {
@@ -641,7 +650,7 @@ func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy confi
 		}
 		return messages, ToolImageStats{}
 	}
-	return projectToolResultImages(messages, policy, db.AssetsDir())
+	return projectToolResultImages(messages, policy, db.AssetsDir(), cutoff)
 }
 
 // PublishUserImages stores parsed prompt images before rows reference them.

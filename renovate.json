@@ -3,7 +3,7 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
-  "enabledManagers": ["dockerfile", "github-actions", "gomod", "bun", "custom.regex"],
+  "enabledManagers": ["docker-compose", "dockerfile", "github-actions", "gomod", "bun", "cargo", "pep621", "custom.regex"],
   "customManagers": [
     {
       "customType": "regex",
@@ -29,7 +29,7 @@
       "groupSlug": "dockerfile-dependencies"
     },
     {
-      "matchManagers": ["github-actions", "custom.regex"],
+      "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions dependencies",
       "groupSlug": "github-actions-dependencies",
       "separateMajorMinor": false,
@@ -91,18 +91,33 @@
       "allowedVersions": "<2"
     },
     {
-      "description": [
-        "tools/go.mod pins the kit checkers by hand. kennlint config -check must match the kit plugin version in .custom-gcl.yml, so bump them together."
-      ],
-      "matchManagers": ["gomod"],
-      "matchFileNames": ["tools/go.mod"],
+      "matchManagers": ["cargo"],
+      "groupName": "Rust dependencies",
+      "groupSlug": "rust-dependencies"
+    },
+    {
+      "description": ["zip and flate2 are here only to turn on Deflate in the copies that tauri-plugin-updater uses. A new major version would be a second copy, and the Windows updater could no longer unpack a release. Move them when the plugin does."],
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["zip", "flate2"],
+      "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "matchManagers": ["pep621"],
+      "groupName": "Docs dependencies",
+      "groupSlug": "docs-dependencies"
     },
     {
       "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
       "matchPackageNames": ["kenn-io/**", "github.com/kenn-io/**", "go.kenn.io/**", "@kenn-io/**"],
       "groupName": "kenn-io dependencies",
       "groupSlug": "kenn-io-dependencies"
+    },
+    {
+      "description": ["CI, Compose, and the Go integration tests run the same ClickHouse, so their pins move together."],
+      "matchPackageNames": ["clickhouse/clickhouse-server"],
+      "groupName": "ClickHouse",
+      "groupSlug": "clickhouse"
     },
     {
       "matchPackageNames": ["j178/prek"],

@@ -1135,13 +1135,36 @@ func TestGenerateExportMarkdown_Structure(t *testing.T) {
 		"# Session: my-project",
 		`<session id="test-id" project="my-project" agent="Claude"`,
 		`<message role="user" ordinal="0"`,
-		"Hello &lt;agent&gt;",
+		"Hello &lt;agent>",
 		`<thinking><![CDATA[` + "\nNeed inspect.\n" + `]]></thinking>`,
 		`<tool_call id="toolu_1" name="Task" category="Task">`,
 		`<arguments><![CDATA[` + "\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
 		`<tool_body><![CDATA[` + "\ninspect repo\n" + `]]></tool_body>`,
 		`<tool_result><![CDATA[` + "\ndone\n" + `]]></tool_result>`,
 	})
+}
+
+func TestMarkdownMessageText(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, input, want string }{
+		{"quote and command", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`"},
+		{"not HTML", "p99 <5ms, x < y", "p99 <5ms, x < y"},
+		{"call comparison", "Repeat while len(items)<limit && active", "Repeat while len(items)<limit && active"},
+		{"wrapped tag in quote", "> x <span id=\n> \"y\" style=\"display:none\">", "> x &lt;span id=\n> \"y\" style=\"display:none\">"},
+		{"inline tags", "Vec<T> text<b title=\"`x`\">", "Vec&lt;T> text&lt;b title=\"`x`\">"},
+		{"unfinished block", "> - <style", "> - &lt;style"},
+		{"placeholder", "Run `git checkout <branch>` for <name>", "Run `git checkout <branch>` for &lt;name>"},
+		{"unfinished HTML", "<!-- draft\n<style>", "&lt;!-- draft\n&lt;style>"},
+		{"unpaired backtick", "Press ` here <style>", "Press ` here &lt;style>"},
+		{"multiline inline code", "`first\n<style> last`", "`first\n&lt;style> last`"},
+		{"tilde fence", "~~~\n<name>\n~~~", "~~~\n<name>\n~~~"},
+		{"export tag in code", "`</message>`", "`&lt;/message>`"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, markdownMessageText(tc.input))
+		})
+	}
 }
 
 func TestGenerateExportMarkdown_HookRows(t *testing.T) {
@@ -1153,7 +1176,7 @@ func TestGenerateExportMarkdown_HookRows(t *testing.T) {
 	}
 	out := generateExportMarkdown(session, []db.Message{msg}, MarkdownOptions{})
 	assert.Contains(t, out, `label="Hook output"`)
-	assert.Contains(t, out, "[Thinking]literal &lt;output&gt;[/Thinking]\n[Bash]\necho hook")
+	assert.Contains(t, out, "[Thinking]literal &lt;output>[/Thinking]\n[Bash]\necho hook")
 	assert.NotContains(t, out, "<thinking>")
 }
 
@@ -1519,137 +1542,12 @@ func TestGenerateExportMarkdown_PreservesInlineBracketsInLegacyBodies(t *testing
 
 // --- GitHub API mock tests ---
 
-func TestCreateGist(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		respStatus int
-		respBody   string
-		cancelCtx  bool
-		wantErr    string
-		wantID     string
-		wantURL    string
-		wantLogin  string
-	}{
-		{
-			name:       "Success",
-			respStatus: http.StatusCreated,
-			respBody:   `{"id":"abc123","html_url":"https://gist.github.com/abc123","owner":{"login":"testuser"}}`,
-			wantID:     "abc123",
-			wantURL:    "https://gist.github.com/abc123",
-			wantLogin:  "testuser",
-		},
-		{
-			name:       "APIError",
-			respStatus: http.StatusUnprocessableEntity,
-			respBody:   `{"message":"Validation Failed"}`,
-			wantErr:    "422",
-		},
-		{
-			name:       "MalformedJSON",
-			respStatus: http.StatusOK,
-			respBody:   "not json",
-			wantErr:    "parsing",
-		},
-		{
-			name:       "MissingFields",
-			respStatus: http.StatusCreated,
-			respBody:   `{}`,
-		},
-		{
-			name:       "ContextCancelled",
-			respStatus: http.StatusOK,
-			respBody:   "",
-			cancelCtx:  true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			ts := stubServer(t, http.MethodPost, "tok", tt.respStatus, tt.respBody)
-			defer ts.Close()
-
-			ctx := t.Context()
-			if tt.cancelCtx {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithCancel(ctx)
-				cancel()
-			}
-
-			got, err := createGistWithURL(
-				ctx, ts.URL, "tok", "f.html", "desc", "content", true,
-			)
-
-			if tt.cancelCtx {
-				assertContextCancelled(t, err)
-				return
-			}
-
-			if tt.wantErr != "" {
-				assertErrorContains(t, err, tt.wantErr)
-				return
-			}
-			require.NoError(t, err)
-
-			assert.Equal(t, tt.wantID, got.ID)
-			assert.Equal(t, tt.wantURL, got.HTMLURL)
-			assert.Equal(t, tt.wantLogin, got.Owner.Login)
-		})
-	}
-}
-
-func TestCreateGistVisibility(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		public bool
-	}{
-		{name: "Public", public: true},
-		{name: "Secret", public: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var payload struct {
-				Public bool `json:"public"`
-			}
-			ts := httptest.NewServer(http.HandlerFunc(
-				func(w http.ResponseWriter, r *http.Request) {
-					assert.NoError(t,
-						json.UnmarshalRead(r.Body, &payload))
-					w.WriteHeader(http.StatusCreated)
-					w.Write([]byte(`{"id":"abc123",` +
-						`"html_url":"https://gist.github.com/abc123",` +
-						`"owner":{"login":"testuser"}}`))
-				},
-			))
-			defer ts.Close()
-
-			_, err := createGistWithURL(
-				t.Context(), ts.URL,
-				"tok", "f.html", "desc", "content", tt.public,
-			)
-			require.NoError(t, err)
-			assert.Equal(t, tt.public, payload.Public)
-		})
-	}
-}
-
 func TestResolveGitHubToken(t *testing.T) {
-	originalGhAuthTokenOutput := ghAuthTokenOutput
-	t.Cleanup(func() { ghAuthTokenOutput = originalGhAuthTokenOutput })
-
 	tests := []struct {
 		name       string
 		local      bool
 		configured string
 		env        string
-		ghOutput   string
-		ghErr      error
 		want       string
 	}{
 		{
@@ -1657,59 +1555,37 @@ func TestResolveGitHubToken(t *testing.T) {
 			local:      true,
 			configured: " saved-token ",
 			env:        "env-token",
-			ghOutput:   "gh-token\n",
 			want:       "saved-token",
 		},
 		{
-			name:     "EnvFallback",
-			local:    true,
-			env:      " env-token ",
-			ghOutput: "gh-token\n",
-			want:     "env-token",
-		},
-		{
-			name:     "GitHubCLIFallback",
-			local:    true,
-			ghOutput: "gh-token\n",
-			want:     "gh-token",
+			name:  "EnvFallback",
+			local: true,
+			env:   " env-token ",
+			want:  "env-token",
 		},
 		{
 			name:  "MissingSources",
 			local: true,
-			ghErr: errors.New("gh missing"),
 			want:  "",
 		},
 		{
 			name:       "ConfiguredTokenAllowedForRemoteCaller",
 			configured: " saved-token ",
 			env:        "env-token",
-			ghOutput:   "gh-token\n",
 			want:       "saved-token",
 		},
 		{
-			name:     "EnvFallbackDeniedForRemoteCaller",
-			env:      " env-token ",
-			ghOutput: "gh-token\n",
-			want:     "",
-		},
-		{
-			name:     "GitHubCLIFallbackDeniedForRemoteCaller",
-			ghOutput: "gh-token\n",
-			want:     "",
+			name: "EnvFallbackDeniedForRemoteCaller",
+			env:  " env-token ",
+			want: "",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_GITHUB_TOKEN", tt.env)
-			ghAuthTokenOutput = func(context.Context, string) ([]byte, error) {
-				if tt.ghErr != nil {
-					return nil, tt.ghErr
-				}
-				return []byte(tt.ghOutput), nil
-			}
 
-			got := ResolveGitHubToken(t.Context(), tt.configured, "github.com", tt.local)
+			got := ResolveGitHubToken(tt.configured, tt.local)
 
 			assert.Equal(t, tt.want, got)
 		})
@@ -2077,7 +1953,7 @@ func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 			}}}}
 			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
 			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
-			assert.Contains(t, out, "\n"+tc.text+"\n</message>")
+			assert.Contains(t, out, "\n\n"+tc.text+"\n\n</message>")
 			if tc.text != "done" {
 				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
 				assert.Equal(t, 1, strings.Count(out, tc.text))
@@ -2098,7 +1974,9 @@ func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
 ]]></skill>
+
 Remember the deadline.
+
 <skill name="check"><![CDATA[
 Check results.
 ]]></skill>`)

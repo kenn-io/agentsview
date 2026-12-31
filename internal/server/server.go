@@ -38,7 +38,6 @@ import (
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kept"
-	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/publish"
@@ -83,7 +82,7 @@ type VersionInfo struct {
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
 // See docs/internal/huma-api-routes.md for when to bump it.
 const (
-	APIVersion = 93
+	APIVersion = 94
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -126,7 +125,6 @@ const (
 type Server struct {
 	instanceID              uuid.UUID
 	modelGroups             service.ModelGroups
-	detectOpeners           func() []launch.Opener
 	mu                      gosync.RWMutex
 	cfg                     config.Config
 	activeDisabledAgents    []parser.AgentType
@@ -142,13 +140,6 @@ type Server struct {
 	scanFolderCheck   func(context.Context, string) error
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.
 	onDemandReconfigureMu gosync.Mutex
-	// localGitHubLogin is the last answer githubConfigured got from the
-	// environment or GitHub CLI. It never holds the token.
-	localGitHubLogin struct {
-		gosync.Mutex
-		checkedAt time.Time
-		found     bool
-	}
 	// pushTurn lets one archive push run at a time.
 	pushTurn              pushTurn
 	db                    archivedb.Store
@@ -354,7 +345,6 @@ func New(
 		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,
 		activityReports:           newActivityReportCache(),
-		detectOpeners:             launch.DetectOpeners,
 		activityReportFlights:     &kept.Flights[activity.CandidateArtifacts]{},
 		engine:                    engine,
 		sessions:                  sessions,
@@ -927,6 +917,7 @@ func (s *Server) routes() {
 	s.registerTypedAPIRoutes()
 	s.registerMemoryRefreshRoute()
 	s.registerTelemetryCaptureRoute()
+	s.registerDesktopBetaNoticeRoute()
 
 	if s.pprofEnabled {
 		s.handleHTTP(&huma.Operation{Method: http.MethodGet, Path: "/debug/pprof/", Hidden: true}, httppprof.Index)
@@ -1043,39 +1034,18 @@ func (s *Server) SetGithubToken(token string) {
 	s.cfg.GithubToken = token
 }
 
-// githubToken returns the configured GitHub token or a fallback token
-// from the process environment / GitHub CLI (thread-safe).
-func (s *Server) githubToken(ctx context.Context, host string) string {
+// githubToken returns the configured GitHub token or, for local callers,
+// AGENTSVIEW_GITHUB_TOKEN (thread-safe).
+func (s *Server) githubToken(ctx context.Context) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return publish.ResolveGitHubToken(ctx, s.cfg.GithubToken, host, isLocalhostContext(ctx))
+	return publish.ResolveGitHubToken(s.cfg.GithubToken, isLocalhostContext(ctx))
 }
 
-// githubLoginTTL is how long githubConfigured keeps an answer.
-const githubLoginTTL = 5 * time.Minute
-
-// githubConfigured reports whether githubToken would find a github.com token
-// for this caller, given the saved one. Every page load asks, so it keeps the
-// local answer for githubLoginTTL instead of running gh each time. Code that
-// uses the token calls githubToken, which always looks it up.
+// githubConfigured reports whether githubToken would find a token for this
+// caller, given the saved one.
 func (s *Server) githubConfigured(ctx context.Context, saved string) bool {
-	if strings.TrimSpace(saved) != "" {
-		return true
-	}
-	if !isLocalhostContext(ctx) {
-		return false
-	}
-	login := &s.localGitHubLogin
-	login.Lock()
-	defer login.Unlock()
-	if login.checkedAt.IsZero() || time.Since(login.checkedAt) >= githubLoginTTL {
-		// Other requests share the answer, so a caller that disconnects must
-		// not turn it into "no token". ResolveGitHubToken bounds the lookup.
-		login.found = publish.ResolveGitHubToken(
-			context.WithoutCancel(ctx), "", "github.com", true) != ""
-		login.checkedAt = time.Now()
-	}
-	return login.found
+	return publish.ResolveGitHubToken(saved, isLocalhostContext(ctx)) != ""
 }
 
 // Handler returns the http.Handler with middleware applied.

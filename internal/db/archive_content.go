@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
@@ -121,11 +122,18 @@ func (db *DB) SessionForStorage(session Session) Session {
 }
 
 func (db *DB) sessionAndMessagesForStorage(
-	session Session, messages []Message,
+	session Session, messages []Message, cutoff time.Time,
 ) (Session, []Message) {
 	return ProjectSessionForStoragePolicy(
-		session, messages, db.ArchiveContent(),
+		session, db.ProjectToolPayloads(messages, cutoff), db.ArchiveContent(),
 	)
+}
+
+// ToolPayloadStripped distinguishes discarded payloads from edits during later syncs.
+func (m Message) ToolPayloadStripped() bool {
+	return (m.Content == "" && isToolOutputRow(m)) || slices.ContainsFunc(m.ToolCalls, func(call ToolCall) bool {
+		return call.payloadStripped
+	})
 }
 
 // ProjectSessionForStoragePolicy applies an explicit storage policy without a
@@ -181,7 +189,7 @@ func sessionForStoragePolicy(
 func (db *DB) ProjectSessionForStorage(
 	session Session, messages []Message,
 ) (Session, []Message) {
-	return db.sessionAndMessagesForStorage(session, messages)
+	return db.sessionAndMessagesForStorage(session, messages, db.ToolPayloadCutoff(time.Now()))
 }
 
 func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Message {
@@ -191,7 +199,7 @@ func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Mess
 	case config.ArchiveContentTranscripts:
 		return transcriptMessages(messages)
 	default:
-		return messages
+		return db.ProjectToolPayloads(messages, db.ToolPayloadWriteCutoff(ctx))
 	}
 }
 
@@ -231,6 +239,74 @@ func (db *DB) subagentLinksForStorage(
 	}
 }
 
+// ToolPayloadCutoff returns zero when automatic expiry is disabled.
+func (db *DB) ToolPayloadCutoff(now time.Time) time.Time {
+	if db.ToolPayloadRetentionDays <= 0 {
+		return time.Time{}
+	}
+	return now.Add(-time.Duration(db.ToolPayloadRetentionDays) * 24 * time.Hour)
+}
+
+type toolPayloadCutoffKey struct{}
+
+// WithToolPayloadCutoff fixes the write's age boundary before deriving
+// findings and usage. Nested publication paths share that boundary.
+func (db *DB) WithToolPayloadCutoff(ctx context.Context, now time.Time) context.Context {
+	if db.ToolPayloadRetentionDays <= 0 || ctx.Value(toolPayloadCutoffKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, toolPayloadCutoffKey{}, db.ToolPayloadCutoff(now))
+}
+
+// ToolPayloadWriteCutoff uses the current time for standalone database writes.
+func (db *DB) ToolPayloadWriteCutoff(ctx context.Context) time.Time {
+	if cutoff, ok := ctx.Value(toolPayloadCutoffKey{}).(time.Time); ok {
+		return cutoff
+	}
+	return db.ToolPayloadCutoff(time.Now())
+}
+
+// ToolPayloadExpired uses the owning message, even for results arriving later.
+// A missing or invalid timestamp is insufficient evidence to discard content.
+func ToolPayloadExpired(timestamp string, cutoff time.Time) bool {
+	if cutoff.IsZero() {
+		return false
+	}
+	t, ok := ParseStoredTimestamp(timestamp)
+	return ok && isPlausibleTime(t) && t.Before(cutoff)
+}
+
+// ProjectToolPayloads clears structured inputs and results without rewriting conversation text.
+func (db *DB) ProjectToolPayloads(messages []Message, cutoff time.Time) []Message {
+	if cutoff.IsZero() || db.ArchiveContent().OmitsToolContent() {
+		return messages
+	}
+	var stored []Message
+	for i, m := range messages {
+		output := m.Role == "tool" || m.SourceSubtype == parser.SourceSubtypeToolResult
+		if !output && len(m.ToolCalls) == 0 && len(m.ToolResults) == 0 {
+			continue
+		}
+		if !ToolPayloadExpired(m.Timestamp, cutoff) {
+			continue
+		}
+		if stored == nil {
+			stored = slices.Clone(messages)
+		}
+		if output {
+			stored[i].Content = ""
+			stored[i].DialogueText = nil
+			stored[i].ContentLength = 0
+		}
+		stored[i].ToolResults = nil
+		stored[i].ToolCalls = strippedToolCalls(m.ToolCalls)
+	}
+	if stored == nil {
+		return messages
+	}
+	return stored
+}
+
 // transcriptMessages keeps every message row and tool call while dropping
 // the payloads that carry file contents and command output. Tool names,
 // categories, skill names, the target file path, result lengths, statuses,
@@ -266,22 +342,26 @@ func transcriptMessages(messages []Message) []Message {
 				stored[i].DialogueText = &redacted
 			}
 		}
-		calls := slices.Clone(stored[i].ToolCalls)
-		for j := range calls {
-			calls[j].InputJSON = ""
-			calls[j].ResultContent = ""
-			if len(calls[j].ResultEvents) == 0 {
-				continue
-			}
-			events := slices.Clone(calls[j].ResultEvents)
-			for k := range events {
-				events[k].Content = ""
-			}
-			calls[j].ResultEvents = events
-		}
-		stored[i].ToolCalls = calls
+		stored[i].ToolCalls = strippedToolCalls(stored[i].ToolCalls)
 	}
 	return stored
+}
+
+func strippedToolCalls(calls []ToolCall) []ToolCall {
+	calls = slices.Clone(calls)
+	for i := range calls {
+		call := &calls[i]
+		call.ResultContentLength = ResolveResultContentLength(call.ResultContent, call.ResultContentLength)
+		call.InputJSON, call.ResultContent, call.Rendering = "", "", ""
+		call.payloadStripped = true
+		call.ResultEvents = slices.Clone(call.ResultEvents)
+		for j := range call.ResultEvents {
+			event := &call.ResultEvents[j]
+			event.ContentLength = ResolveResultContentLength(event.Content, event.ContentLength)
+			event.Content = ""
+		}
+	}
+	return calls
 }
 
 // redactToolUseRenderings rewrites the tool call summaries that parsers
@@ -677,13 +757,13 @@ func ApplyArchiveContentToCopiedSessionsTx(
 	if err != nil {
 		return err
 	}
-	if err := refreshCopiedCodexForkDigestsTx(ctx, tx, tempIDsTable, policy == config.ArchiveContentUsage); err != nil {
+	where := "session_id IN (SELECT id FROM " + tempIDsTable + ")"
+	if err := refreshCodexForkDigestsTx(ctx, tx, where, policy == config.ArchiveContentUsage); err != nil {
 		return err
 	}
 	if active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx}); err != nil || !active {
 		return err
 	}
-	where := "session_id IN (SELECT id FROM " + tempIDsTable + ")"
 	if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, where); err != nil {
 		return err
 	}
@@ -717,7 +797,7 @@ func dropCopiedToolContentTx(
 		sql   string
 	}{
 		{"tool payloads", `
-			UPDATE tool_calls SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL, input_json = NULL, result_content = NULL
+			UPDATE tool_calls SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL, payload_stripped = 1, input_json = NULL, result_content = NULL
 			WHERE session_id` + inCopied},
 		{"tool result coordinates", `DELETE FROM tool_call_occurrence_agent_state WHERE session_id` + inCopied},
 		{"tool result events", `

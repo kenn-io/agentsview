@@ -361,7 +361,22 @@ func upsertConversation(
 	if metadataOnly {
 		err = store.UpsertSession(ctx, sess)
 	} else {
+		var cleanup func(context.Context) error
+		if local, ok := store.(*archivedb.DB); ok && existing != nil {
+			ctx = local.WithToolPayloadCutoff(ctx, time.Now())
+			cleanup, err = local.ExpiredToolImageCleanup(ctx, local.ToolPayloadWriteCutoff(ctx), s.ID)
+			if err != nil {
+				return importNew, fmt.Errorf("collecting expired tool images: %w", err)
+			}
+		}
 		err = store.UpsertSessionWithMessages(ctx, sess, msgs)
+		if err == nil && cleanup != nil {
+			// The conversation has committed. A cleanup failure is not a
+			// refused import.
+			if cleanupErr := cleanup(cleanupContext(ctx)); cleanupErr != nil {
+				log.Printf("import: removing expired tool images: %v", cleanupErr)
+			}
+		}
 	}
 	if err != nil {
 		if errors.Is(err, db.ErrSessionExcluded) {
@@ -531,7 +546,13 @@ func upsertChatGPTConversation(
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
-	stored, canonical := canonicalChatGPTConversation(store, importedSession(s), msgs, policy)
+	// Explicit imports can restore missing inputs after switching from
+	// transcripts to full storage. Only browser sync matches stripped history.
+	var syncHistory []db.Message
+	if sync {
+		syncHistory = archived
+	}
+	stored, canonical := canonicalChatGPTConversation(store, importedSession(s), msgs, syncHistory)
 	// Sync replaces rows that diverge itself.
 	if !sync && restoresChatGPTVoice(store, result, archived, canonical) {
 		restored := identityMessages(s.ID, result.Messages)
@@ -590,6 +611,13 @@ func upsertChatGPTConversation(
 	// The transcript changed, so stored quality signals and secret findings
 	// describe the older history. Clear them to version zero in the same
 	// write so the signal backfill recomputes them from the new rows.
+	// Completing a model or source identity must not rehydrate tool inputs
+	// that sync excluded from the comparison. Appends still use the source.
+	for _, i := range filled {
+		if sync && archived[i].ToolPayloadStripped() {
+			msgs[i].ToolCalls = canonical[i].ToolCalls
+		}
+	}
 	rows := syncedFillRows(archived, msgs, filled, sync)
 	rows = append(rows, msgs[len(archived):]...)
 	if err := appendSyncedMessages(
@@ -611,7 +639,7 @@ func restoresChatGPTVoice(store archivedb.Store, result parser.ParseResult, arch
 	old := alignChatGPTLegacyReplies(store, *result.ChatGPTUnvoiced, archived)
 	msgs := identityMessages(old.Session.ID, old.Messages)
 	_, canonical := canonicalChatGPTConversation(
-		store, importedSession(old.Session), msgs, storeArchiveContent(store),
+		store, importedSession(old.Session), msgs, nil,
 	)
 	return startsWithArchived(archived, canonical)
 }
@@ -738,11 +766,10 @@ func storeArchiveContent(store archivedb.Store) config.ArchiveContent {
 	return config.ArchiveContentFull
 }
 
-// canonicalChatGPTConversation applies the same validation and storage
-// projection the batch write applies, without writing anything.
+// canonicalChatGPTConversation compares each turn using the evidence still
+// stored for it. The original messages remain available for appends.
 func canonicalChatGPTConversation(
-	store archivedb.Store, sess db.Session, msgs []db.Message,
-	policy config.ArchiveContent,
+	store archivedb.Store, sess db.Session, msgs, syncHistory []db.Message,
 ) (db.Session, []db.Message) {
 	out := make([]db.Message, len(msgs))
 	copy(out, msgs)
@@ -750,12 +777,33 @@ func canonicalChatGPTConversation(
 		out[i].ToolCalls = slices.Clone(out[i].ToolCalls)
 	}
 	db.ValidateAndSanitize(&sess, out, nil)
+	// Explicit imports can restore individual inputs without changing the
+	// stripped marker. Compare restored fields and omit only missing ones.
+	if syncHistory != nil {
+		for i := range min(len(syncHistory), len(out)) {
+			old := syncHistory[i]
+			if !old.ToolPayloadStripped() || !sameTurn(old, out[i]) {
+				continue
+			}
+			for j := range min(len(old.ToolCalls), len(out[i].ToolCalls)) {
+				if old.ToolCalls[j].InputJSON == "" {
+					out[i].ToolCalls[j].InputJSON = ""
+				}
+				if old.ToolCalls[j].ResultContent == "" {
+					out[i].ToolCalls[j].ResultContent = ""
+				}
+			}
+		}
+	}
 	if localDB, ok := store.(*archivedb.DB); ok {
-		out, _ = localDB.ProjectToolResultImagesWithPolicy(
+		out, _ = localDB.ProjectToolResultImagesForComparison(
 			localDB.FilterBlockedResults(out), localDB.ToolResultImages(),
 		)
+		if syncHistory == nil {
+			return localDB.ProjectSessionForStorage(sess, out)
+		}
 	}
-	return db.ProjectSessionForStoragePolicy(sess, out, policy)
+	return db.ProjectSessionForStoragePolicy(sess, out, storeArchiveContent(store))
 }
 
 // rewriteSessionMessages replaces a chat's stored messages without the

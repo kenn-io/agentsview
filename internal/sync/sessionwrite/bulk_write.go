@@ -52,29 +52,44 @@ func (w *Writer) writeStagedFullParse(
 	ctx context.Context, s db.Session, msgs []db.Message, pw PendingWrite,
 	write *db.SessionBatchWrite,
 ) error {
-	if pw.Staged != nil {
-		if err := pw.Staged.PublishToolResultImages(ctx); err != nil {
-			return err
+	positions := StagedToolCallPositions(msgs)
+	if cutoff := w.DB.ToolPayloadWriteCutoff(ctx); !cutoff.IsZero() {
+		expired := make(map[int]bool)
+		for _, m := range msgs {
+			if db.ToolPayloadExpired(m.Timestamp, cutoff) {
+				expired[m.Ordinal] = true
+			}
+		}
+		for key, pos := range positions {
+			if expired[pos.Ordinal] {
+				delete(positions, key)
+			}
 		}
 	}
-	positions := StagedToolCallPositions(msgs)
-	if write != nil && write.CodexForkState != nil {
+	if write.CodexForkState != nil {
 		sourcePositions := make(map[string]db.StagedToolCallPosition, len(write.StagedToolKeys))
 		for final, source := range write.StagedToolKeys {
-			sourcePositions[source] = positions[final]
+			if pos, ok := positions[final]; ok {
+				sourcePositions[source] = pos
+			}
 		}
 		positions = sourcePositions
 	}
-	imagePolicy := w.ToolResultImages
-	if write != nil {
-		imagePolicy = *write.ToolResultImages
-	}
+	pw.Staged.RetainedCalls = positions
+	imagePolicy := *write.ToolResultImages
 	var closure db.StagedSignalsFunc
 	if !w.DisableSignalRecompute {
 		closure = func(verdicts map[string]db.StagedToolVerdict) (
 			db.SessionSignalUpdate, []db.SecretFinding, error,
 		) {
-			if write != nil && write.CodexForkState != nil {
+			if w.DB.ToolPayloadRetentionDays > 0 {
+				for key := range verdicts {
+					if _, ok := positions[key]; !ok {
+						delete(verdicts, key)
+					}
+				}
+			}
+			if write.CodexForkState != nil {
 				finalVerdicts := make(map[string]db.StagedToolVerdict, len(verdicts))
 				for final, source := range write.StagedToolKeys {
 					if verdict, ok := verdicts[source]; ok {
@@ -83,7 +98,7 @@ func (w *Writer) writeStagedFullParse(
 				}
 				verdicts = finalVerdicts
 			}
-			update, findings, err := w.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts, imagePolicy)
+			update, findings, err := w.computeFullSignalsAndSecretsForStorage(ctx, s, msgs, verdicts, imagePolicy)
 			if err != nil {
 				return db.SessionSignalUpdate{}, nil, err
 			}
@@ -108,15 +123,9 @@ func (w *Writer) writeStagedFullParse(
 		log.Printf("checkpoint build %s: %v", pw.Sess.File.Path, cpErr)
 		cp, blobs = nil, nil
 	}
-	var writeErr error
-	if write == nil {
-		writeErr = w.DB.ReplaceSessionContentStagedWithCheckpoint(ctx, s.ID, msgs, pw.Staged, w.BlockedResultCategories, closure, cp, blobs)
-	} else {
-		write.Checkpoint, write.CheckpointBlobs = cp, blobs
-		writeErr = w.DB.WriteSessionBatchStaged(ctx, *write, pw.Staged, w.BlockedResultCategories, closure)
-	}
-	if writeErr != nil {
-		return writeErr
+	write.Checkpoint, write.CheckpointBlobs = cp, blobs
+	if err := w.DB.WriteSessionBatchStaged(ctx, *write, pw.Staged, w.BlockedResultCategories, closure); err != nil {
+		return err
 	}
 	w.Anomalies.RecordSanitize(pw.Staged.ValidationStats())
 
@@ -134,6 +143,17 @@ func (w *Writer) WriteBatchBulkWithOutcome(
 func (w *Writer) WriteBatchBulkWithOutcomeContext(
 	ctx context.Context, batch []PendingWrite, forceReplace bool,
 ) BatchOutcome {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
+	return w.writeBatchWithResolver(ctx, batch, forceReplace, w.LoadWorktreeProjectResolverContext(ctx))
+}
+
+func canceledWrite(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func (w *Writer) writeBatchWithResolver(
+	ctx context.Context, batch []PendingWrite, forceReplace bool, resolveWorktreeProject WorktreeProjectResolver,
+) BatchOutcome {
 	outcome := BatchOutcome{
 		Written:   make([]bool, len(batch)),
 		Resolved:  make([]bool, len(batch)),
@@ -143,7 +163,6 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 	pendingIndexes := make([]int, 0, len(batch))
 	sources := make([]batchSourceFile, 0, len(batch))
 	pendingByID := make(map[string]PendingWrite, len(batch))
-	resolveWorktreeProject := w.LoadWorktreeProjectResolverContext(ctx)
 	var touchObserver batchTouchObserver
 	batchBytesLimit := w.RetentionBudget().writeBatchBytesLimit()
 	var assembledBytes int64
@@ -163,6 +182,9 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 		w.PhaseStats.BatchedWrites.Add(int64(result.WrittenSessions))
 		if err != nil {
 			outcome.Err = errors.Join(outcome.Err, err)
+			if canceledWrite(err) {
+				return false
+			}
 			log.Printf("write session batch: %v", err)
 			for _, pw := range pendingByID {
 				w.MarkStaleFailedMemberWrite(ctx, pw)
@@ -261,9 +283,7 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 				prepNanos:  prepNanos,
 			}
 		}
-		replaceMessages := shouldReplaceFullParseMessages(
-			pw, forceReplace, false, false,
-		)
+		replaceMessages := shouldReplaceFullParseMessages(pw, forceReplace)
 		update := prepared.Signals
 		findings := prepared.Findings
 		var scanNanos int64
@@ -470,11 +490,10 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 			}
 			if item.fatalErr != nil {
 				outcome.Err = errors.Join(outcome.Err, item.fatalErr)
-				outcome.FailedSessions++
-				if errors.Is(item.fatalErr, context.Canceled) ||
-					errors.Is(item.fatalErr, context.DeadlineExceeded) {
+				if canceledWrite(item.fatalErr) {
 					return outcome
 				}
+				outcome.FailedSessions++
 				w.MarkStaleFailedMemberWrite(ctx, pw)
 				// Commit already-prepared sessions before continuing so a
 				// single preparation error never drops prior valid writes.
@@ -491,6 +510,7 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 				case SessionWriteCwdFiltered:
 					outcome.CwdFiltered++
 				case sessionWriteLongerCopyKept:
+					outcome.Preserved[pendingIndex] = true
 					outcome.Resolved[pendingIndex] = true
 					w.CacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
@@ -498,11 +518,10 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 						ctx, ApplyIDPrefixToID(w.IDPrefix, pw.Sess.ID),
 					); err != nil {
 						outcome.Err = errors.Join(outcome.Err, err)
-						outcome.FailedSessions++
-						if errors.Is(err, context.Canceled) ||
-							errors.Is(err, context.DeadlineExceeded) {
+						if canceledWrite(err) {
 							return outcome
 						}
+						outcome.FailedSessions++
 						if !flushWrites() {
 							return outcome
 						}
@@ -519,10 +538,16 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 				err := w.writeAttachedStaged(ctx, item.prepared, pw, item.provenance)
 				if err != nil {
 					if IsIntentionalSessionSkip(err) {
+						if file := pw.Sess.File; file.Path != "" {
+							w.CacheSkip(file.Path, file.Mtime, file.Hash)
+						}
 						outcome.Resolved[pendingIndex] = true
 						continue
 					}
 					outcome.Err = errors.Join(outcome.Err, err)
+					if canceledWrite(err) {
+						return outcome
+					}
 					outcome.FailedSessions++
 					continue
 				}

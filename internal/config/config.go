@@ -43,18 +43,6 @@ import (
 	"go.kenn.io/kit/fsname"
 )
 
-// TerminalConfig holds terminal launch preferences.
-type TerminalConfig struct {
-	// Mode: "auto" (detect terminal), "custom" (use CustomBin),
-	// or "clipboard" (never launch, always copy).
-	Mode string `json:"mode" toml:"mode"`
-	// CustomBin is the terminal binary path (used when Mode == "custom").
-	CustomBin string `json:"custom_bin,omitempty" toml:"custom_bin"`
-	// CustomArgs is a template for terminal args. Use {cmd} as
-	// placeholder for the resume command (e.g. "-- bash -c {cmd}").
-	CustomArgs string `json:"custom_args,omitempty" toml:"custom_args"`
-}
-
 // ProxyConfig controls an optional managed reverse proxy.
 type ProxyConfig struct {
 	// Mode enables a managed proxy implementation.
@@ -1337,12 +1325,12 @@ type Config struct {
 	CursorAdminUserID    string                      `json:"cursor_admin_user_id,omitempty" toml:"cursor_admin_user_id"`
 	ResolvePushLinks     bool                        `json:"resolve_push_links" toml:"resolve_push_links"`
 	GithubToken          string                      `json:"github_token,omitempty" toml:"github_token"`
-	Terminal             TerminalConfig              `json:"terminal,omitempty" toml:"terminal"`
 	AuthToken            string                      `json:"auth_token,omitempty" toml:"auth_token"`
 	RequireAuth          bool                        `json:"require_auth" toml:"require_auth"`
 	AcceptSessionPush    bool                        `json:"-" toml:"accept_session_push"`
 	NoBrowser            bool                        `json:"no_browser" toml:"no_browser"`
 	DisableUpdateCheck   bool                        `json:"disable_update_check" toml:"disable_update_check"`
+	DisablePromo         bool                        `json:"-" toml:"disable_promo"`
 	PersistentDaemon     bool                        `json:"-" toml:"-"`
 	NoSync               bool                        `json:"-" toml:"-"`
 	SkipInitialSync      bool                        `json:"-" toml:"-"`
@@ -1384,7 +1372,8 @@ type Config struct {
 	CursorMaxTranscriptMB int `json:"-" toml:"cursor_max_transcript_mb"`
 
 	// AssetsMaxMB caps stored image bytes in MiB; zero disables eviction.
-	AssetsMaxMB int `json:"-" toml:"assets_max_mb"`
+	AssetsMaxMB              int `json:"-" toml:"assets_max_mb"`
+	ToolPayloadRetentionDays int `json:"tool_payload_retention_days,omitempty" toml:"tool_payload_retention_days"`
 
 	// AgentDirs maps each AgentType to its configured
 	// directories. Single-dir agents store a one-element
@@ -2205,6 +2194,10 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v == "1" || v == "true" {
 		c.DisableUpdateCheck = true
 	}
+	// KENN_NO_PROMO is shared by Kenn tools and also only opts out.
+	if v := c.env.Get("KENN_NO_PROMO"); v == "1" || v == "true" {
+		c.DisablePromo = true
+	}
 	return nil
 }
 
@@ -2319,6 +2312,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		CursorAdminEmail               string                 `toml:"cursor_admin_email"`
 		CursorAdminUserID              string                 `toml:"cursor_admin_user_id"`
 		CursorMaxTranscriptMB          int                    `toml:"cursor_max_transcript_mb"`
+		ToolPayloadRetentionDays       int                    `toml:"tool_payload_retention_days"`
 		AssetsMaxMB                    int                    `toml:"assets_max_mb"`
 		Host                           string                 `toml:"host"`
 		Port                           int                    `toml:"port"`
@@ -2334,12 +2328,12 @@ func (c *Config) applyConfigTOML(data string) error {
 		ResultContentBlockedCategories []string               `toml:"result_content_blocked_categories"`
 		ToolResultImages               string                 `toml:"tool_result_images"`
 		NoTrailerScan                  bool                   `toml:"disable_commit_trailer_scan"`
-		Terminal                       TerminalConfig         `toml:"terminal"`
 		AuthToken                      string                 `toml:"auth_token"`
 		RequireAuth                    bool                   `toml:"require_auth"`
 		AcceptSessionPush              bool                   `toml:"accept_session_push"`
 		RemoteAccess                   bool                   `toml:"remote_access"`
 		DisableUpdateCheck             bool                   `toml:"disable_update_check"`
+		DisablePromo                   bool                   `toml:"disable_promo"`
 		ArchiveContent                 string                 `toml:"archive_content"`
 		DefaultPG                      string                 `toml:"default_pg"`
 		PG                             PGConfig               `toml:"pg"`
@@ -2459,6 +2453,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		c.CursorAdminUserID = file.CursorAdminUserID
 	}
 	c.AssetsMaxMB = file.AssetsMaxMB
+	c.ToolPayloadRetentionDays = file.ToolPayloadRetentionDays
 	if file.CursorMaxTranscriptMB != 0 {
 		c.CursorMaxTranscriptMB = file.CursorMaxTranscriptMB
 	}
@@ -2521,15 +2516,13 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("disable_commit_trailer_scan") {
 		c.NoTrailerScan = file.NoTrailerScan
 	}
-	if file.Terminal.Mode != "" {
-		c.Terminal = file.Terminal
-	}
 	if file.AuthToken != "" && c.AuthToken == "" {
 		c.AuthToken = file.AuthToken
 	}
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
 	c.AcceptSessionPush = file.AcceptSessionPush
 	c.DisableUpdateCheck = file.DisableUpdateCheck
+	c.DisablePromo = file.DisablePromo
 	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
 		policy, err := ParseArchiveContent(file.ArchiveContent)
@@ -4686,33 +4679,6 @@ func setConfigKey(table map[string]any, name string, value any) {
 	table[name] = value
 }
 
-// SaveTerminalConfig persists terminal settings to the config file.
-func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
-	live := tc
-	expanded, err := pathutil.ExpandHomeIn(c.env, live.CustomBin)
-	if err != nil {
-		return fmt.Errorf("expanding terminal custom binary: %w", err)
-	}
-	live.CustomBin = expanded
-
-	return c.withConfigLock(func() error {
-		if err := c.editConfig(func(doc map[string]any) error {
-			terminal, err := configTable(doc, "terminal")
-			if err != nil {
-				return err
-			}
-			setConfigKey(terminal, "mode", tc.Mode)
-			setConfigKey(terminal, "custom_bin", tc.CustomBin)
-			setConfigKey(terminal, "custom_args", tc.CustomArgs)
-			return nil
-		}); err != nil {
-			return err
-		}
-		c.Terminal = live
-		return nil
-	})
-}
-
 // SaveSettings persists a partial settings update to the config file.
 // The patch map contains config keys mapped to their new values. Only
 // the keys present in patch are written; other config keys are preserved.
@@ -4834,21 +4800,6 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		// Update in-memory config for known keys.
 		if hasFriction {
 			c.Friction.Enabled = frictionEnabled.(bool)
-		}
-		if v, ok := patch["terminal"]; ok {
-			if tc, ok := v.(TerminalConfig); ok {
-				c.Terminal = tc
-			} else if m, ok := v.(map[string]any); ok {
-				if s, ok := m["mode"].(string); ok {
-					c.Terminal.Mode = s
-				}
-				if s, ok := m["custom_bin"].(string); ok {
-					c.Terminal.CustomBin = s
-				}
-				if s, ok := m["custom_args"].(string); ok {
-					c.Terminal.CustomArgs = s
-				}
-			}
 		}
 		if v, ok := patch["github_token"]; ok {
 			if s, ok := v.(string); ok {

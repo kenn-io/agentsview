@@ -56,7 +56,7 @@ test("route cleanup lets concurrent callbacks finish their responses", async ({ 
     release[0]!.resolve();
     await firstFinished;
     // Give the browser a round trip while the second callback is held.
-    await page.evaluate(() => fetch("/api/v1/openers").then((response) => response.text()));
+    await page.evaluate(() => fetch("/api/v1/settings").then((response) => response.text()));
   } finally {
     release[1]!.resolve();
   }
@@ -510,8 +510,8 @@ test("usage figures stay clear of the health grade on a phone", async ({ page })
   }
 });
 
-// Opens a resumable session with a long model name, a terminal
-// opener, and the given interface language.
+// Opens a resumable session at 320px with a long model name and the
+// given interface language.
 async function openPhoneHeader(
   page: Page,
   locale: string,
@@ -530,13 +530,6 @@ async function openPhoneHeader(
     }
     await route.fulfill({ response, json: body });
   });
-  await trackRoute(page, "**/api/v1/openers", (route) =>
-    route.fulfill({
-      json: {
-        openers: [{ id: "wt", name: "Windows Terminal", kind: "terminal", bin: "wt" }],
-      },
-    }),
-  );
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto(`/sessions/${PHONE_SESSION}`);
   await expect(page.locator(".model-badge")).toBeVisible();
@@ -764,12 +757,20 @@ for (const locale of PHONE_LOCALES) {
     await expect(page.locator(".session-breadcrumb .breadcrumb-current")).toHaveText(renamed);
     await expectPhoneHeaderFits(page, "renamed");
 
-    // A successful launch names the terminal in the Resume button.
+    // A successful copy shows feedback in the Resume button.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async () => {} },
+        configurable: true,
+      });
+    });
     await trackRoute(page, "**/api/v1/sessions/*/resume", (route) =>
-      route.fulfill({ json: { launched: true, terminal: "Windows Terminal" } }),
+      route.fulfill({
+        json: { command: "claude --resume synthetic-session", cwd: "/tmp/synthetic" },
+      }),
     );
     await page.locator(".session-breadcrumb .resume-btn").click();
-    await page.locator(".open-menu-item", { hasText: "Windows Terminal" }).click();
+    await page.locator(".open-menu-item").first().click();
     await expect(page.locator(".resume-btn.has-feedback-success")).toBeVisible();
     await expectPhoneHeaderFits(page, "resume feedback");
     if (locale === "en") {
@@ -856,7 +857,7 @@ test("the 320px Resume menu opens from the header's right edge inside the screen
   expect(placed.x + placed.width).toBeLessThanOrEqual(320);
   expect(header.x + header.width - (placed.x + placed.width)).toBeCloseTo(6, 0);
   expect(placed.y).toBeGreaterThanOrEqual(header.y + header.height);
-  await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
+  await expect(menu.locator(".open-menu-item", { hasText: "Copy command" })).toBeVisible();
 });
 
 for (const zoom of [175, 200]) {
@@ -872,7 +873,7 @@ for (const zoom of [175, 200]) {
     );
     await page.locator(".session-breadcrumb .resume-btn").click();
     const menu = page.locator(".session-breadcrumb .open-menu");
-    await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
+    await expect(menu.locator(".open-menu-item", { hasText: "Copy command" })).toBeVisible();
     const bounds = (await menu.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
@@ -890,7 +891,6 @@ test("phone Resume feedback names what happened in a visible status panel", asyn
   await trackRoute(page, "**/api/v1/sessions/*/resume", (route) =>
     route.fulfill({
       json: {
-        launched: false,
         command: "claude --resume synthetic-session",
         cwd: "/tmp/synthetic",
       },

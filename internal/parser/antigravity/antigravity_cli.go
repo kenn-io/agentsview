@@ -1432,6 +1432,28 @@ func AntigravityCLIFileInfo(path string) (os.FileInfo, error) {
 	), nil
 }
 
+// AntigravityCLISourceMtime returns the newest mtime among a conversation's own
+// files. It leaves out history.jsonl and cache/last_conversations.json, which
+// change whenever any conversation in the root is used.
+func AntigravityCLISourceMtime(path string) (int64, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	return parser.AntigravityCLICombinedFileInfo(
+		info,
+		antigravityCLIProviderCompanionPaths(path)...,
+	).ModTime().UnixNano(), nil
+}
+
+// IsAntigravityCLISharedPath reports whether eventPath is a file that the
+// conversation at sourcePath shares with every other conversation in its root.
+func IsAntigravityCLISharedPath(sourcePath, eventPath string) bool {
+	root := filepath.Dir(filepath.Dir(sourcePath))
+	return parser.SamePath(eventPath, filepath.Join(root, "history.jsonl")) ||
+		parser.SamePath(eventPath, filepath.Join(root, "cache", "last_conversations.json"))
+}
+
 func antigravityCLICompanionPaths(path string) []string {
 	root := filepath.Dir(filepath.Dir(path))
 	historyPath := filepath.Join(root, "history.jsonl")
@@ -1552,6 +1574,7 @@ func antigravityCLICompositeHash(ctx context.Context, path, id, workspace string
 				h,
 				filepath.Join(filepath.Dir(filepath.Dir(path)), "history.jsonl"),
 				strings.TrimPrefix(id, antigravityImplicitTag),
+				workspace,
 			); err != nil {
 				return err
 			}
@@ -1588,10 +1611,16 @@ func antigravityCLIProviderCompanionPaths(path string) []string {
 	return filtered
 }
 
+// addAntigravityCLIHistoryFingerprintPart hashes the history.jsonl rows that
+// can affect the parse of conversation id: its own rows, plus the untagged
+// rows the parser can match to it. Every conversation matches untagged runner
+// nudges, but only one with no known workspace infers its project from the
+// other untagged rows (see inferAntigravityProjectFromHistoryFallback).
 func addAntigravityCLIHistoryFingerprintPart(
 	h interface{ Write([]byte) (int, error) },
 	historyPath string,
 	id string,
+	workspace string,
 ) error {
 	f, err := os.Open(historyPath)
 	if err != nil {
@@ -1615,8 +1644,11 @@ func addAntigravityCLIHistoryFingerprintPart(
 		}
 		label := "history"
 		if cid == "" {
-			// Untagged rows are used by the project fallback matcher, whose
-			// source cannot be known from the row alone.
+			if workspace != "" && normalizedAntigravityPrompt(
+				gjson.GetBytes(line, "display").Str,
+			) != antigravityCLINoToolCallNudge {
+				continue
+			}
 			label = "history-untagged"
 		}
 		if _, err := fmt.Fprintf(h, "%s\x00%d\x00", label, len(line)); err != nil {

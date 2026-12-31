@@ -3,7 +3,6 @@
     CopyValue,
     escapeLayer,
     InlineRename,
-    isComposingKey,
     overlayScrollbars,
     Popover,
   } from "@kenn-io/kit-ui";
@@ -181,21 +180,6 @@
     }
   }
 
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.defaultPrevented || isComposingKey(e)) return;
-    if (openers.menuOpen && openers.canLaunch) {
-      // Number key shortcuts (1-9) for quick selection.
-      const num = parseInt(e.key);
-      if (num >= 1 && num <= 9) {
-        const idx = num - 1;
-        if (idx < openers.terminalOpeners.length) {
-          e.preventDefault();
-          openers.resumeIn(openers.terminalOpeners[idx]!);
-        }
-      }
-    }
-  }
-
   // The header is two rows. Above phone width: the title with its actions,
   // then the session metadata; from 1100px, and on a mobile viewport, the
   // transcript controls join the title row, otherwise they start the
@@ -230,7 +214,7 @@
   }
 </script>
 
-<svelte:document onkeydown={handleKeydown} onclick={handleClickOutside} />
+<svelte:document onclick={handleClickOutside} />
 
 {#snippet modelName()}
   <span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,7 +137,7 @@ func TestForkFromForkSessionKeepsTheSharedConversation(t *testing.T) {
 		removeMessagePointPrompts(t, sessionID, ordinal)
 		t.Cleanup(func() { removeMessagePointPrompts(t, sessionID, ordinal) })
 		assertStatus(t, te.post(t, "/api/v1/sessions/"+sessionID+"/resume",
-			fmt.Sprintf(`{"command_only":true,"from_ordinal":%d,"fork_session":true}`, ordinal),
+			fmt.Sprintf(`{"from_ordinal":%d,"fork_session":true}`, ordinal),
 		), http.StatusOK)
 		data, err := os.ReadFile(findSingleMessagePointPrompt(t, sessionID, ordinal))
 		require.NoError(t, err)
@@ -255,7 +254,7 @@ func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
 			removeMessagePointPrompts(t, tt.id, 0)
 			t.Cleanup(func() { removeMessagePointPrompts(t, tt.id, 0) })
 			assertStatus(t, te.post(t, "/api/v1/sessions/"+tt.id+"/resume",
-				`{"command_only":true,"from_ordinal":0,"fork_session":true}`,
+				`{"from_ordinal":0,"fork_session":true}`,
 			), http.StatusOK)
 			data, err := os.ReadFile(findSingleMessagePointPrompt(t, tt.id, 0))
 			require.NoError(t, err)
@@ -352,16 +351,14 @@ func TestResumeRemoteCommandOnly(t *testing.T) {
 		s.Agent = "claude"
 		s.Cwd = "/home/user/project"
 	})
-	w := te.post(t, "/api/v1/sessions/devbox1~claude:abc-123/resume", `{"command_only":true}`)
+	w := te.post(t, "/api/v1/sessions/devbox1~claude:abc-123/resume", `{}`)
 	t.Logf("status=%d body=%s", w.Code, w.Body.String())
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp struct {
-		Launched bool   `json:"launched"`
-		Command  string `json:"command"`
-		Cwd      string `json:"cwd"`
+		Command string `json:"command"`
+		Cwd     string `json:"cwd"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp.Launched)
 	assert.Equal(t, "cd '/home/user/project' && claude --resume abc-123", resp.Command)
 	assert.Equal(t, "/home/user/project", resp.Cwd)
 	assert.NotContains(t, resp.Command, "~")
@@ -385,7 +382,7 @@ func TestResumeRemotePiWindowsCommandOnly(t *testing.T) {
 		"devbox1~pi:session-1": `Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; pi --session 'C:\Users\O''Brien\.pi\s.jsonl'`,
 		"devbox1~pi:session-2": `pi --session 'C:\Users\O''Brien\.pi\t.jsonl'`,
 	} {
-		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var resp struct {
 			Command string `json:"command"`
@@ -397,34 +394,27 @@ func TestResumeRemotePiWindowsCommandOnly(t *testing.T) {
 
 func TestAntigravityResume(t *testing.T) {
 	te := setup(t)
-	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
-	assertStatus(t, w, http.StatusOK)
 	for _, tc := range []struct{ name, cwd string }{
 		{"empty", ""},
 		{"deleted", filepath.Join(t.TempDir(), "deleted")},
 	} {
-		for _, request := range []struct{ name, body string }{
-			{"command", `{"command_only":true}`},
-			{"launch", `{}`},
-		} {
-			t.Run(tc.name+"/"+request.name, func(t *testing.T) {
-				id := "antigravity-cli:" + tc.name + "-" + request.name
-				te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
-				w := te.post(t, "/api/v1/sessions/"+id+"/resume", request.body)
-				assertStatus(t, w, http.StatusConflict)
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			id := "antigravity-cli:" + tc.name
+			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = tc.cwd })
+			w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
+			assertStatus(t, w, http.StatusConflict)
+		})
 	}
 	t.Run("remote empty workspace", func(t *testing.T) {
 		id := "host~antigravity-cli:empty"
 		te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli"; s.Cwd = "" })
-		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 		assertStatus(t, w, http.StatusConflict)
 	})
 	for _, id := range []string{"antigravity-cli:implicit-abc", "host~antigravity-cli:implicit-abc"} {
 		t.Run(id, func(t *testing.T) {
 			te.seedSession(t, id, "project", 1, func(s *db.Session) { s.Agent = "antigravity-cli" })
-			w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+			w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
@@ -435,7 +425,7 @@ func TestAntigravityResume(t *testing.T) {
 		cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
 		srv := server.New(cfg, resumeIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
 		te.handler = wrapTestHandler(cfg, srv.Handler())
-		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 		assertStatus(t, w, http.StatusBadRequest)
 	})
 	t.Run("copied command uses selected directory", func(t *testing.T) {
@@ -451,7 +441,7 @@ func TestAntigravityResume(t *testing.T) {
 			s.Agent = "antigravity-cli"
 			s.Cwd = workspace
 		})
-		w := te.post(t, "/api/v1/sessions/antigravity-cli:"+id+"/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/antigravity-cli:"+id+"/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
 			Command string `json:"command"`
@@ -472,7 +462,7 @@ func TestAntigravityResume(t *testing.T) {
 			s.Agent = "antigravity-cli"
 			s.Cwd = `C:\work\it's project`
 		})
-		w := te.post(t, "/api/v1/sessions/host~antigravity-cli:windows/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/host~antigravity-cli:windows/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
 			Command string `json:"command"`
@@ -484,8 +474,6 @@ func TestAntigravityResume(t *testing.T) {
 
 func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 	te := setup(t)
-	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
-	assertStatus(t, w, http.StatusOK)
 	workspace := t.TempDir()
 	assertWorkspace := func(t *testing.T, body []byte, workspace string) {
 		t.Helper()
@@ -499,14 +487,13 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 	}
 	const conversation = "11111111-2222-4333-8444-555555555555.db"
 	for _, tc := range []struct {
-		name, path, body string
-		status           int
+		name, path string
+		status     int
 	}{
-		{"copy default profile", "/home/example/.gemini/antigravity-cli/conversations/" + conversation, `{"command_only":true}`, http.StatusOK},
-		{"copy windows profile", `C:\Users\example\.gemini\antigravity-cli\conversations\` + conversation, `{"command_only":true}`, http.StatusOK},
-		{"copy isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{"command_only":true}`, http.StatusConflict},
-		{"launch isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, `{}`, http.StatusConflict},
-		{"copy isolated windows profile", `C:\Users\example\.t3\userdata\providers\antigravity\instance\antigravity-acp\conversations\` + conversation, `{"command_only":true}`, http.StatusConflict},
+		{"copy default profile", "/home/example/.gemini/antigravity-cli/conversations/" + conversation, http.StatusOK},
+		{"copy windows profile", `C:\Users\example\.gemini\antigravity-cli\conversations\` + conversation, http.StatusOK},
+		{"copy isolated profile", "/home/example/.t3/userdata/providers/antigravity/instance/antigravity-acp/conversations/" + conversation, http.StatusConflict},
+		{"copy isolated windows profile", `C:\Users\example\.t3\userdata\providers\antigravity\instance\antigravity-acp\conversations\` + conversation, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := "antigravity-cli:" + strings.ReplaceAll(tc.name, " ", "-")
@@ -515,7 +502,7 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 				s.Cwd = workspace
 				s.FilePath = &tc.path
 			})
-			w := te.post(t, "/api/v1/sessions/"+id+"/resume", tc.body)
+			w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 			assertStatus(t, w, tc.status)
 			if tc.status == http.StatusOK {
 				assertWorkspace(t, w.Body.Bytes(), workspace)
@@ -531,7 +518,7 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 		cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
 		srv := server.New(cfg, readOnlyTestStore{Store: te.db}, nil)
 		te.handler = wrapTestHandler(cfg, srv.Handler())
-		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		assertWorkspace(t, w.Body.Bytes(), workspace)
 	})
@@ -545,13 +532,11 @@ func TestResumeSession(t *testing.T) {
 	t.Setenv("LocalAppData", cacheHome)   // Windows
 	te := setup(t)
 
-	t.Run("remote launch guard", func(t *testing.T) {
+	t.Run("remote message point fork guard", func(t *testing.T) {
 		te.seedSession(t, "devbox1~claude:guard", "remote", 1, func(s *db.Session) { s.Agent = "claude" })
-		for _, body := range []string{`{}`, `{"command_only":false}`, `{"opener_id":"claude-desktop"}`, `{"opener_id":"missing-terminal"}`, `{"command_only":true,"fork_session":true,"from_ordinal":0}`} {
-			w := te.post(t, "/api/v1/sessions/devbox1~claude:guard/resume", body)
-			assert.Equal(t, http.StatusBadRequest, w.Code)
-			assert.JSONEq(t, `{"error":"cannot resume remote session"}`, w.Body.String())
-		}
+		w := te.post(t, "/api/v1/sessions/devbox1~claude:guard/resume", `{"fork_session":true,"from_ordinal":0}`)
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.JSONEq(t, `{"error":"cannot resume remote session"}`, w.Body.String())
 	})
 
 	t.Run("transcript deleted by the agent", func(t *testing.T) {
@@ -568,20 +553,17 @@ func TestResumeSession(t *testing.T) {
 			s.FilePath = &transcript
 		})
 		te.seedMessages(t, "gone-transcript", 1)
-		assertStatus(t, te.post(t, "/api/v1/config/terminal", `{"mode":"clipboard"}`), http.StatusOK)
 		url := "/api/v1/sessions/gone-transcript/resume"
 
 		require.NoError(t, os.Rename(transcript, moved))
-		assertStatus(t, te.post(t, url, `{"command_only":true}`), http.StatusOK)
+		assertStatus(t, te.post(t, url, `{}`), http.StatusOK)
 
 		require.NoError(t, os.Remove(moved))
-		for _, body := range []string{`{}`, `{"command_only":true}`, `{"opener_id":"claude-desktop"}`} {
-			w := te.post(t, url, body)
-			assert.Equal(t, http.StatusConflict, w.Code)
-			assert.JSONEq(t, `{"code":"transcript_missing","error":"original transcript is gone"}`, w.Body.String())
-		}
+		w := te.post(t, url, `{}`)
+		assert.Equal(t, http.StatusConflict, w.Code)
+		assert.JSONEq(t, `{"code":"transcript_missing","error":"original transcript is gone"}`, w.Body.String())
 		// A message-point fork is built from the archived messages.
-		assertStatus(t, te.post(t, url, `{"command_only":true,"fork_session":true,"from_ordinal":0}`), http.StatusOK)
+		assertStatus(t, te.post(t, url, `{"fork_session":true,"from_ordinal":0}`), http.StatusOK)
 	})
 
 	t.Run("transcript in an unreadable project folder", func(t *testing.T) {
@@ -598,12 +580,12 @@ func TestResumeSession(t *testing.T) {
 		})
 		require.NoError(t, os.Chmod(project, 0))
 		t.Cleanup(func() { require.NoError(t, os.Chmod(project, 0o755)) })
-		assertStatus(t, te.post(t, "/api/v1/sessions/locked-transcript/resume", `{"command_only":true}`), http.StatusOK)
+		assertStatus(t, te.post(t, "/api/v1/sessions/locked-transcript/resume", `{}`), http.StatusOK)
 	})
 
 	t.Run("remote unsupported agent", func(t *testing.T) {
 		te.seedSession(t, "devbox1~unsupported", "remote", 1, func(s *db.Session) { s.Agent = "vscode-copilot" })
-		w := te.post(t, "/api/v1/sessions/devbox1~unsupported/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/devbox1~unsupported/resume", `{}`)
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 		assert.JSONEq(t, `{"error":"agent \"vscode-copilot\" does not support resume"}`, w.Body.String())
 	})
@@ -611,10 +593,8 @@ func TestResumeSession(t *testing.T) {
 	t.Run("remote deleted row precedes guard", func(t *testing.T) {
 		te.seedSession(t, "devbox1~deleted", "remote", 1)
 		require.NoError(t, te.db.SoftDeleteSession(t.Context(), "devbox1~deleted"))
-		for _, body := range []string{`{}`, `{"command_only":true}`} {
-			w := te.post(t, "/api/v1/sessions/devbox1~deleted/resume", body)
-			assert.Equal(t, http.StatusNotFound, w.Code)
-		}
+		w := te.post(t, "/api/v1/sessions/devbox1~deleted/resume", `{}`)
+		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
 
 	t.Run("local namespace false positive", func(t *testing.T) {
@@ -622,12 +602,9 @@ func TestResumeSession(t *testing.T) {
 			s.Agent = "codex"
 			s.Machine = "devbox1~remote"
 		})
-		assertStatus(t, te.post(t, "/api/v1/config/terminal", `{"mode":"clipboard"}`), http.StatusOK)
-		for _, body := range []string{`{}`, `{"command_only":true}`} {
-			w := te.post(t, "/api/v1/sessions/codex:local-id/resume", body)
-			assert.Equal(t, http.StatusOK, w.Code)
-			assert.JSONEq(t, `{"launched":false,"command":"codex resume local-id"}`, w.Body.String())
-		}
+		w := te.post(t, "/api/v1/sessions/codex:local-id/resume", `{}`)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.JSONEq(t, `{"command":"codex resume local-id"}`, w.Body.String())
 	})
 
 	t.Run("codex revert page resumes its thread", func(t *testing.T) {
@@ -640,10 +617,9 @@ func TestResumeSession(t *testing.T) {
 			s.Agent = "codex"
 			s.FilePath = &deleted
 		})
-		assertStatus(t, te.post(t, "/api/v1/config/terminal", `{"mode":"clipboard"}`), http.StatusOK)
 		w := te.post(t, "/api/v1/sessions/"+pageID+"/resume", `{}`)
 		assert.Equal(t, http.StatusOK, w.Code)
-		assert.JSONEq(t, `{"launched":false,"command":"codex resume `+thread+`"}`, w.Body.String())
+		assert.JSONEq(t, `{"command":"codex resume `+thread+`"}`, w.Body.String())
 	})
 
 	// Seed a claude session with an absolute project path.
@@ -661,8 +637,7 @@ func TestResumeSession(t *testing.T) {
 				m.Model = "claude sonnet"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/claude-model/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/claude-model/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -684,8 +659,7 @@ func TestResumeSession(t *testing.T) {
 				m.Model = "x'$(command)"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/claude-model-quoted/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/claude-model-quoted/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -705,8 +679,7 @@ func TestResumeSession(t *testing.T) {
 				m.Model = "o3-mini"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/codex-model/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/codex-model/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -722,8 +695,7 @@ func TestResumeSession(t *testing.T) {
 				m.Model = "x'$(command)"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/codex-model-quoted/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/codex-model-quoted/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -746,8 +718,7 @@ func TestResumeSession(t *testing.T) {
 				m.Model = "mixed-model-tie-a"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/mixed-model/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/mixed-model/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -755,8 +726,7 @@ func TestResumeSession(t *testing.T) {
 	})
 
 	t.Run("no_recorded_model", func(t *testing.T) {
-		w := te.post(t, "/api/v1/sessions/sess-1/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/sess-1/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -765,18 +735,13 @@ func TestResumeSession(t *testing.T) {
 	})
 
 	t.Run("command only", func(t *testing.T) {
-		w := te.post(t,
-			"/api/v1/sessions/sess-1/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/sess-1/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		assert.NotEmpty(t, resp.Command)
 		assertSamePath(t, "cwd", resp.Cwd, projectDir)
 	})
@@ -784,25 +749,20 @@ func TestResumeSession(t *testing.T) {
 	t.Run("fork session command only", func(t *testing.T) {
 		w := te.post(t,
 			"/api/v1/sessions/sess-1/resume",
-			`{"command_only":true,"fork_session":true}`,
+			`{"fork_session":true}`,
 		)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		assert.Contains(t, resp.Command, "claude --resume sess-1 --fork-session")
 		assertSamePath(t, "cwd", resp.Cwd, projectDir)
 	})
 
 	t.Run("not found", func(t *testing.T) {
-		w := te.post(t,
-			"/api/v1/sessions/nonexistent/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/nonexistent/resume", `{}`)
 		assertStatus(t, w, http.StatusNotFound)
 	})
 
@@ -813,17 +773,12 @@ func TestResumeSession(t *testing.T) {
 		te.seedSession(t, "copilot:abc123", projectDir, 3, func(s *db.Session) {
 			s.Agent = "copilot"
 		})
-		w := te.post(t,
-			"/api/v1/sessions/copilot:abc123/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/copilot:abc123/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
+			Command string `json:"command"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		assert.Equal(t, "copilot --resume=abc123", resp.Command)
 	})
 
@@ -838,17 +793,12 @@ func TestResumeSession(t *testing.T) {
 				m.Model = "model-bearing-non-target"
 			}
 		})
-		w := te.post(t,
-			"/api/v1/sessions/copilot:model-bearing/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/copilot:model-bearing/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
+			Command string `json:"command"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		assert.Equal(t, "copilot --resume=model-bearing", resp.Command)
 	})
 
@@ -870,7 +820,7 @@ func TestResumeSession(t *testing.T) {
 				s.Agent = "gemini"
 				s.Cwd = cwd
 			})
-			w := env.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{"command_only":true}`)
+			w := env.post(t, "/api/v1/sessions/gemini:abc-123/resume", `{}`)
 			assertStatus(t, w, http.StatusOK)
 			var resp struct {
 				Command string `json:"command"`
@@ -892,18 +842,13 @@ func TestResumeSession(t *testing.T) {
 			s.Agent = "kiro"
 			s.Cwd = projectDir
 		})
-		w := te.post(t,
-			"/api/v1/sessions/kiro:sqlite-chat/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/kiro:sqlite-chat/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		cmdPrefix, cmdSuffix := "cd '", "' && kiro-cli chat --resume-id sqlite-chat"
 		if runtime.GOOS == "windows" {
 			cmdPrefix, cmdSuffix = "Set-Location -LiteralPath '", "' -ErrorAction Stop; kiro-cli chat --resume-id sqlite-chat"
@@ -993,34 +938,18 @@ func TestResumeSession(t *testing.T) {
 			},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
-				w := te.post(t,
-					"/api/v1/sessions/"+tt.id+"/resume",
-					`{"command_only":true}`,
-				)
+				w := te.post(t, "/api/v1/sessions/"+tt.id+"/resume", `{}`)
 				t.Logf("id=%s command=%s", tt.id, w.Body.String())
 				assertStatus(t, w, http.StatusOK)
 				var resp struct {
-					Launched bool   `json:"launched"`
-					Command  string `json:"command"`
-					Cwd      string `json:"cwd"`
+					Command string `json:"command"`
+					Cwd     string `json:"cwd"`
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-				assert.False(t, resp.Launched, "expected launched=false for command_only")
 				assert.Equal(t, resumeInDir(tt.wantCwd, tt.wantSuffix), resp.Command)
 				assert.Equal(t, tt.wantCwd, resp.Cwd)
 			})
 		}
-	})
-
-	t.Run("claude desktop rejects non-claude agent", func(t *testing.T) {
-		te.seedSession(t, "codex-desk", t.TempDir(), 3, func(s *db.Session) {
-			s.Agent = "codex"
-		})
-		w := te.post(t,
-			"/api/v1/sessions/codex-desk/resume",
-			`{"opener_id":"claude-desktop"}`,
-		)
-		assertStatus(t, w, http.StatusBadRequest)
 	})
 
 	t.Run("cursor command only", func(t *testing.T) {
@@ -1036,18 +965,13 @@ func TestResumeSession(t *testing.T) {
 			s.Agent = "cursor"
 			s.FilePath = &sessionFile
 		})
-		w := te.post(t,
-			"/api/v1/sessions/cursor:chat-1/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/cursor:chat-1/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		wantProjectDir := canonicalTestPath(projectDir)
 		assert.Equal(t, "cursor agent --resume chat-1 --workspace '"+wantProjectDir+"'",
 			resp.Command)
@@ -1066,18 +990,13 @@ func TestResumeSession(t *testing.T) {
 			s.Agent = "cursor"
 			s.FilePath = &sessionFile
 		})
-		w := te.post(t,
-			"/api/v1/sessions/cursor:chat-2/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/cursor:chat-2/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		assert.Equal(t, "cursor agent --resume chat-2", resp.Command)
 		assertSamePath(t, "cwd", resp.Cwd, runDir)
 	})
@@ -1086,10 +1005,7 @@ func TestResumeSession(t *testing.T) {
 		te.seedSession(t, "vscode-1", "/tmp", 3, func(s *db.Session) {
 			s.Agent = "vscode-copilot"
 		})
-		w := te.post(t,
-			"/api/v1/sessions/vscode-1/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/vscode-1/resume", `{}`)
 		assertStatus(t, w, http.StatusBadRequest)
 	})
 
@@ -1103,16 +1019,14 @@ func TestResumeSession(t *testing.T) {
 
 		w := te.post(t,
 			"/api/v1/sessions/sess-2/resume",
-			`{"command_only":true,"from_ordinal":1,"fork_session":true}`,
+			`{"from_ordinal":1,"fork_session":true}`,
 		)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		promptPath := findSingleMessagePointPrompt(t, "sess-2", 1)
 		assertMessagePointCommandForRuntime(t, resp.Command, promptPath)
 		if runtime.GOOS != "windows" {
@@ -1156,16 +1070,14 @@ func TestResumeSession(t *testing.T) {
 
 		w := te.post(t,
 			"/api/v1/sessions/sess-sparse/resume",
-			`{"command_only":true,"from_ordinal":3,"fork_session":true}`,
+			`{"from_ordinal":3,"fork_session":true}`,
 		)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched, "expected launched=false for command_only")
 		promptPath := findSingleMessagePointPrompt(t, "sess-sparse", 3)
 		assertMessagePointCommandForRuntime(t, resp.Command, promptPath)
 		assertSamePath(t, "cwd", resp.Cwd, projectDir)
@@ -1187,7 +1099,7 @@ func TestResumeSession(t *testing.T) {
 		})
 		w := te.post(t,
 			"/api/v1/sessions/codex-desk/resume",
-			`{"command_only":true,"from_ordinal":0,"fork_session":true}`,
+			`{"from_ordinal":0,"fork_session":true}`,
 		)
 		assertStatus(t, w, http.StatusBadRequest)
 		assertNoMessagePointPrompts(t, "codex-desk", 0)
@@ -1203,26 +1115,10 @@ func TestResumeSession(t *testing.T) {
 
 		w := te.post(t,
 			"/api/v1/sessions/sess-need-fork/resume",
-			`{"command_only":true,"from_ordinal":0}`,
+			`{"from_ordinal":0}`,
 		)
 		assertStatus(t, w, http.StatusBadRequest)
 		assertNoMessagePointPrompts(t, "sess-need-fork", 0)
-	})
-
-	t.Run("message point rejects opener id", func(t *testing.T) {
-		removeMessagePointPrompts(t, "sess-opener", 0)
-
-		te.seedSession(t, "sess-opener", projectDir, 3, func(s *db.Session) {
-			s.Agent = "claude"
-		})
-		te.seedMessages(t, "sess-opener", 3)
-
-		w := te.post(t,
-			"/api/v1/sessions/sess-opener/resume",
-			`{"command_only":true,"from_ordinal":0,"fork_session":true,"opener_id":"claude-desktop"}`,
-		)
-		assertStatus(t, w, http.StatusBadRequest)
-		assertNoMessagePointPrompts(t, "sess-opener", 0)
 	})
 
 	t.Run("message point rejects missing ordinals", func(t *testing.T) {
@@ -1234,27 +1130,10 @@ func TestResumeSession(t *testing.T) {
 		te.seedMessages(t, "sess-3", 3)
 		w := te.post(t,
 			"/api/v1/sessions/sess-3/resume",
-			`{"command_only":true,"from_ordinal":99,"fork_session":true}`,
+			`{"from_ordinal":99,"fork_session":true}`,
 		)
 		assertStatus(t, w, http.StatusNotFound)
 		assertNoMessagePointPrompts(t, "sess-3", 99)
-	})
-
-	t.Run("message point remote launch rejects before writing prompt", func(t *testing.T) {
-		te := setupPGMode(t)
-		removeMessagePointPrompts(t, "sess-remote", 1)
-
-		te.seedSession(t, "sess-remote", projectDir, 3, func(s *db.Session) {
-			s.Agent = "claude"
-		})
-		te.seedMessages(t, "sess-remote", 3)
-
-		w := te.post(t,
-			"/api/v1/sessions/sess-remote/resume",
-			`{"from_ordinal":1,"fork_session":true}`,
-		)
-		assertStatus(t, w, http.StatusNotImplemented)
-		assertNoMessagePointPrompts(t, "sess-remote", 1)
 	})
 
 	t.Run("message point command only works in read only mode", func(t *testing.T) {
@@ -1268,52 +1147,16 @@ func TestResumeSession(t *testing.T) {
 
 		w := te.post(t,
 			"/api/v1/sessions/sess-remote-copy/resume",
-			`{"command_only":true,"from_ordinal":1,"fork_session":true}`,
+			`{"from_ordinal":1,"fork_session":true}`,
 		)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
+			Command string `json:"command"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched)
 		promptPath := findSingleMessagePointPrompt(t, "sess-remote-copy", 1)
 		assertMessagePointCommandForRuntime(t, resp.Command, promptPath)
 		t.Cleanup(func() { _ = os.Remove(promptPath) })
-	})
-
-	t.Run("whole session remote launch rejects before local launch", func(t *testing.T) {
-		dir := tempDirWithRetryCleanup(t)
-		dbPath := filepath.Join(dir, "test.db")
-		database := dbtest.OpenTestDBAt(t, dbPath)
-		store := failingResumeModelCountsStore{
-			readOnlyTestStore{Store: database},
-		}
-		cfg := config.Config{
-			Host:         "127.0.0.1",
-			Port:         0,
-			DataDir:      dir,
-			DBPath:       dbPath,
-			WriteTimeout: 30 * time.Second,
-		}
-		srv := server.New(cfg, store, nil)
-		te := &testEnv{
-			srv:         srv,
-			handler:     wrapTestHandler(cfg, srv.Handler()),
-			db:          database,
-			engine:      nil,
-			broadcaster: nil,
-			dataDir:     dir,
-		}
-		te.seedSession(t, "sess-remote-launch", projectDir, 3, func(s *db.Session) {
-			s.Agent = "claude"
-		})
-
-		w := te.post(t,
-			"/api/v1/sessions/sess-remote-launch/resume",
-			`{}`,
-		)
-		assertStatus(t, w, http.StatusNotImplemented)
 	})
 
 	t.Run("whole session command only works in read only mode", func(t *testing.T) {
@@ -1327,18 +1170,13 @@ func TestResumeSession(t *testing.T) {
 			}
 		})
 
-		w := te.post(t,
-			"/api/v1/sessions/sess-remote-command/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/sess-remote-command/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched)
 		assert.Contains(
 			t,
 			resp.Command,
@@ -1380,17 +1218,12 @@ func TestResumeSession(t *testing.T) {
 			}
 		})
 
-		w := te.post(t,
-			"/api/v1/sessions/sess-remote-compact/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/sess-remote-compact/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
+			Command string `json:"command"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.False(t, resp.Launched)
 		assert.Contains(
 			t,
 			resp.Command,
@@ -1426,10 +1259,7 @@ func TestResumeSession(t *testing.T) {
 			s.Agent = "claude"
 		})
 
-		w := te.post(t,
-			"/api/v1/sessions/sess-remote-error/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/sess-remote-error/resume", `{}`)
 		assertStatus(t, w, http.StatusInternalServerError)
 	})
 
@@ -1438,10 +1268,7 @@ func TestResumeSession(t *testing.T) {
 			s.Agent = "claude"
 		})
 		require.NoError(t, te.db.SoftDeleteSession(t.Context(), "del-1"))
-		w := te.post(t,
-			"/api/v1/sessions/del-1/resume",
-			`{"command_only":true}`,
-		)
+		w := te.post(t, "/api/v1/sessions/del-1/resume", `{}`)
 		assertStatus(t, w, http.StatusNotFound)
 	})
 }
@@ -1464,8 +1291,7 @@ func TestPrimaryResumeModel(t *testing.T) {
 				m.Model = "mixed-model-tie-a"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/model-selection/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/model-selection/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -1487,8 +1313,7 @@ func TestPrimaryResumeModel(t *testing.T) {
 				m.Model = "earlier-model"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/model-selection-count/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/model-selection-count/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -1507,8 +1332,7 @@ func TestPrimaryResumeModel(t *testing.T) {
 				m.Model = "\U00010000"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/model-selection-utf16/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/model-selection-utf16/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -1524,8 +1348,7 @@ func TestPrimaryResumeModel(t *testing.T) {
 				m.Model = "<synthetic>"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/model-selection-synthetic/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/model-selection-synthetic/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -1545,8 +1368,7 @@ func TestPrimaryResumeModel(t *testing.T) {
 				m.Model = "real-model"
 			}
 		})
-		w := te.post(t, "/api/v1/sessions/model-selection-real/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/model-selection-real/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp resumeTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -1581,12 +1403,11 @@ func TestResumeRemoteCwd(t *testing.T) {
 					s.Cwd = cwd
 					s.FilePath = &file
 				})
-				w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true,"opener_id":"missing-terminal"}`)
+				w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				var resp struct {
-					Launched bool   `json:"launched"`
-					Command  string `json:"command"`
-					Cwd      string `json:"cwd"`
+					Command string `json:"command"`
+					Cwd     string `json:"cwd"`
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 				want := tc.command
@@ -1595,7 +1416,6 @@ func TestResumeRemoteCwd(t *testing.T) {
 				}
 				assert.Equal(t, want, resp.Command)
 				assert.Equal(t, cwd, resp.Cwd)
-				assert.False(t, resp.Launched)
 			})
 		}
 	}
@@ -1990,146 +1810,6 @@ func TestGetSessionDirectory(t *testing.T) {
 	})
 }
 
-func TestOpenSessionDirectoryValidation(t *testing.T) {
-	te := setup(t)
-
-	t.Run("unusable_candidates", func(t *testing.T) {
-		removedParent := t.TempDir()
-		removedDir := filepath.Join(removedParent, "removed")
-		require.NoError(t, os.Mkdir(removedDir, 0o755))
-		require.NoError(t, os.Remove(removedDir))
-
-		embeddedSource := filepath.Join(t.TempDir(), "embedded.jsonl")
-		embeddedJSON, err := json.Marshal(removedDir)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(
-			embeddedSource,
-			[]byte(`{"cwd":`+string(embeddedJSON)+"}\n"),
-			0o600,
-		))
-
-		recordedFile := filepath.Join(t.TempDir(), "recorded.txt")
-		require.NoError(t, os.WriteFile(recordedFile, []byte("synthetic"), 0o600))
-
-		cases := []struct {
-			name  string
-			id    string
-			setup func(*db.Session)
-		}{
-			{
-				name: "removed_directory",
-				id:   "open-removed-directory",
-				setup: func(s *db.Session) {
-					s.FilePath = &embeddedSource
-					s.Project = "relative-project"
-				},
-			},
-			{
-				name: "regular_file",
-				id:   "open-regular-file",
-				setup: func(s *db.Session) {
-					s.Cwd = recordedFile
-					s.Project = "relative-project"
-				},
-			},
-			{
-				name: "relative_only",
-				id:   "open-relative-only",
-				setup: func(s *db.Session) {
-					s.Cwd = filepath.Join("relative", "cwd")
-					s.Project = "relative-project"
-				},
-			},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				te.seedSession(t, tc.id, "relative-project", 1, func(s *db.Session) {
-					s.Agent = "claude"
-					tc.setup(s)
-				})
-				w := te.post(t, "/api/v1/sessions/"+tc.id+"/open",
-					`{"opener_id":"__agentsview_missing_opener__"}`)
-				t.Logf("status=%d body=%s", w.Code, w.Body.String())
-				assertStatus(t, w, http.StatusBadRequest)
-				assert.Contains(t, w.Body.String(), "session has no project directory")
-			})
-		}
-	})
-
-	t.Run("existing_fallback", func(t *testing.T) {
-		removedParent := t.TempDir()
-		removedDir := filepath.Join(removedParent, "removed")
-		require.NoError(t, os.Mkdir(removedDir, 0o755))
-		require.NoError(t, os.Remove(removedDir))
-		embeddedSource := filepath.Join(t.TempDir(), "embedded.jsonl")
-		embeddedJSON, err := json.Marshal(removedDir)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(
-			embeddedSource,
-			[]byte(`{"cwd":`+string(embeddedJSON)+"}\n"),
-			0o600,
-		))
-
-		cachedDir := t.TempDir()
-		projectDir := t.TempDir()
-		cases := []struct {
-			name  string
-			id    string
-			setup func(*db.Session)
-		}{
-			{
-				name: "cached_directory",
-				id:   "open-existing-cached",
-				setup: func(s *db.Session) {
-					s.FilePath = &embeddedSource
-					s.Cwd = cachedDir
-				},
-			},
-			{
-				name: "project_directory",
-				id:   "open-existing-project",
-				setup: func(s *db.Session) {
-					s.FilePath = &embeddedSource
-				},
-			},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				te.seedSession(t, tc.id, projectDir, 1, func(s *db.Session) {
-					s.Agent = "claude"
-					tc.setup(s)
-				})
-				w := te.post(t, "/api/v1/sessions/"+tc.id+"/open",
-					`{"opener_id":"__agentsview_missing_opener__"}`)
-				t.Logf("status=%d body=%s", w.Code, w.Body.String())
-				assertStatus(t, w, http.StatusBadRequest)
-				assert.Contains(t, w.Body.String(), "opener")
-				assert.NotContains(t, w.Body.String(), "session has no project directory")
-			})
-		}
-	})
-
-	t.Run("lookup_boundaries", func(t *testing.T) {
-		readOnly := setupPGMode(t)
-		readOnly.seedSession(t, "open-read-only", t.TempDir(), 1)
-		w := readOnly.post(t, "/api/v1/sessions/open-read-only/open",
-			`{"opener_id":"__agentsview_missing_opener__"}`)
-		t.Logf("read-only status=%d body=%s", w.Code, w.Body.String())
-		assertStatus(t, w, http.StatusNotImplemented)
-		assert.Contains(t, w.Body.String(), "not available in remote mode")
-
-		te.seedSession(t, "open-trashed", t.TempDir(), 1)
-		require.NoError(t, te.db.SoftDeleteSession(t.Context(), "open-trashed"))
-		w = te.post(t, "/api/v1/sessions/open-trashed/open",
-			`{"opener_id":"__agentsview_missing_opener__"}`)
-		t.Logf("trashed status=%d body=%s", w.Code, w.Body.String())
-		assertStatus(t, w, http.StatusNotFound)
-		assert.Contains(t, w.Body.String(), "session not found")
-	})
-}
-
 func TestResumeSessionDirectoryValidation(t *testing.T) {
 	te := setup(t)
 
@@ -2156,17 +1836,14 @@ func TestResumeSessionDirectoryValidation(t *testing.T) {
 					s.Agent = "claude"
 					s.Cwd = tc.cwd
 				})
-				w := te.post(t, "/api/v1/sessions/"+tc.id+"/resume",
-					`{"command_only":true}`)
+				w := te.post(t, "/api/v1/sessions/"+tc.id+"/resume", `{}`)
 				assertStatus(t, w, http.StatusOK)
 				var resp struct {
-					Launched bool   `json:"launched"`
-					Command  string `json:"command"`
-					Cwd      string `json:"cwd"`
+					Command string `json:"command"`
+					Cwd     string `json:"cwd"`
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 				t.Logf("status=%d cwd=%q command=%q", w.Code, resp.Cwd, resp.Command)
-				assert.False(t, resp.Launched)
 				assert.Empty(t, resp.Cwd)
 				assert.Equal(t, "claude --resume "+tc.id, resp.Command)
 				assert.NotContains(t, resp.Command, "cd ")
@@ -2184,193 +1861,17 @@ func TestResumeSessionDirectoryValidation(t *testing.T) {
 			s.Agent = "claude"
 			s.Cwd = removedDir
 		})
-		w := te.post(t, "/api/v1/sessions/resume-existing-fallback/resume",
-			`{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/resume-existing-fallback/resume", `{}`)
 		assertStatus(t, w, http.StatusOK)
 		var resp struct {
-			Launched bool   `json:"launched"`
-			Command  string `json:"command"`
-			Cwd      string `json:"cwd"`
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		t.Logf("status=%d cwd=%q command=%q", w.Code, resp.Cwd, resp.Command)
-		assert.False(t, resp.Launched)
 		assert.Equal(t, projectDir, resp.Cwd)
 		assert.Equal(t, resumeInDir(projectDir, "claude --resume resume-existing-fallback"), resp.Command)
 	})
-}
-
-func TestListOpeners(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-
-	w := te.get(t, "/api/v1/openers")
-	assertStatus(t, w, http.StatusOK)
-
-	var resp struct {
-		Openers []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-			Kind string `json:"kind"`
-			Bin  string `json:"bin"`
-		} `json:"openers"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	// The response should always be an array (possibly empty),
-	// never null.
-	assert.NotNil(t, resp.Openers, "openers should be [] not null")
-}
-
-func TestGetTerminalConfig(t *testing.T) {
-	te := setup(t)
-
-	t.Run("default config", func(t *testing.T) {
-		w := te.get(t, "/api/v1/config/terminal")
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Mode string `json:"mode"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, "auto", resp.Mode)
-	})
-
-	t.Run("set and get", func(t *testing.T) {
-		w := te.post(t,
-			"/api/v1/config/terminal",
-			`{"mode":"clipboard"}`,
-		)
-		assertStatus(t, w, http.StatusOK)
-
-		w = te.get(t, "/api/v1/config/terminal")
-		assertStatus(t, w, http.StatusOK)
-		var resp struct {
-			Mode string `json:"mode"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		assert.Equal(t, "clipboard", resp.Mode)
-	})
-
-	t.Run("invalid mode", func(t *testing.T) {
-		w := te.post(t,
-			"/api/v1/config/terminal",
-			`{"mode":"invalid"}`,
-		)
-		assertStatus(t, w, http.StatusBadRequest)
-	})
-
-	t.Run("custom requires bin", func(t *testing.T) {
-		w := te.post(t,
-			"/api/v1/config/terminal",
-			`{"mode":"custom","custom_bin":""}`,
-		)
-		assertStatus(t, w, http.StatusBadRequest)
-	})
-}
-
-func TestSetTerminalConfigExpandsHomeBeforeImmediateResume(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test fixture uses a POSIX executable script")
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	binDir := filepath.Join(home, "bin")
-	require.NoError(t, os.MkdirAll(binDir, 0o755))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(binDir, "test-terminal"),
-		[]byte("#!/bin/sh\nexit 0\n"),
-		0o755,
-	))
-
-	te := setup(t)
-	projectDir := t.TempDir()
-	te.seedSession(t, "live-terminal-config", projectDir, 1, func(s *db.Session) {
-		s.Agent = "claude"
-	})
-
-	w := te.post(t,
-		"/api/v1/config/terminal",
-		`{"mode":"custom","custom_bin":"~/bin/test-terminal"}`,
-	)
-	assertStatus(t, w, http.StatusOK)
-
-	w = te.post(t, "/api/v1/sessions/live-terminal-config/resume", `{}`)
-	assertStatus(t, w, http.StatusOK)
-	var resp struct {
-		Launched bool   `json:"launched"`
-		Terminal string `json:"terminal"`
-		Error    string `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.True(t, resp.Launched)
-	assert.Equal(t, "test-terminal", resp.Terminal)
-	assert.Empty(t, resp.Error)
-}
-
-func TestResumeTerminalSurvivesRequestCancellation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test fixture uses a POSIX executable script")
-	}
-	home := t.TempDir()
-	started := filepath.Join(home, "started")
-	completed := filepath.Join(home, "completed")
-	release := filepath.Join(home, "release")
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("RESUME_STARTED", started)
-	t.Setenv("RESUME_COMPLETED", completed)
-	t.Setenv("RESUME_RELEASE", release)
-	binDir := filepath.Join(home, "bin")
-	require.NoError(t, os.MkdirAll(binDir, 0o755))
-	require.NoError(t, exec.CommandContext(t.Context(), "mkfifo", release).Run())
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, "test-terminal"),
-		[]byte("#!/bin/sh\nprintf started > \"$RESUME_STARTED\"\nIFS= read -r _ < \"$RESUME_RELEASE\"\nprintf completed > \"$RESUME_COMPLETED\"\n"), 0o755))
-	releaseFile, err := os.OpenFile(release, os.O_RDWR, 0o600)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = releaseFile.WriteString("\n")
-		_ = releaseFile.Close()
-	})
-
-	te := setup(t)
-	projectDir := t.TempDir()
-	te.seedSession(t, "cancelled-resume", projectDir, 1, func(s *db.Session) {
-		s.Agent = "claude"
-	})
-	w := te.post(t, "/api/v1/config/terminal",
-		`{"mode":"custom","custom_bin":"~/bin/test-terminal"}`)
-	assertStatus(t, w, http.StatusOK)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost,
-		"/api/v1/sessions/cancelled-resume/resume", strings.NewReader(`{}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://127.0.0.1:0")
-	response := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		te.handler.ServeHTTP(response, req)
-		close(done)
-	}()
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(started)
-		return err == nil
-	}, time.Second, 5*time.Millisecond)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		require.FailNow(t, "resume request did not return")
-	}
-	// Cancellation can interrupt the HTTP response; check the terminal itself.
-	assert.NoFileExists(t, completed)
-	_, err = releaseFile.WriteString("release\n")
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(completed)
-		return err == nil
-	}, time.Second, 5*time.Millisecond)
 }
 
 // resumeInDir is the copied command for an apostrophe-free POSIX or drive dir.
@@ -2387,7 +1888,7 @@ func TestResumeGeminiSubagent(t *testing.T) {
 		s.Agent = "gemini"
 		s.RelationshipType = "subagent"
 	})
-	w := te.post(t, "/api/v1/sessions/gemini:worker/resume", `{"command_only":true}`)
+	w := te.post(t, "/api/v1/sessions/gemini:worker/resume", `{}`)
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "Gemini subagents")
 }
@@ -2405,7 +1906,7 @@ func TestResumeClaudeSubagent(t *testing.T) {
 		})
 	}
 	assertRefused := func(id string) {
-		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{}`)
 		assertStatus(t, w, http.StatusBadRequest)
 		assert.Contains(t, w.Body.String(), "Claude Code cannot resume a subagent")
 	}

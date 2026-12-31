@@ -264,14 +264,17 @@ func (fp *Processor) providerFingerprintHashMatchesDB(ctx context.Context,
 // member's full parse input (session row, messages, selected transcript), so
 // a matching stored hash bounds re-parse and rewrite work to the changed
 // members instead of the whole archive. Octop threads inherit octop.db's size
-// the same way, and their hash is the thread's change token. Providers whose
-// fingerprint stat is per-source stay stat-gated: a stat mismatch there means
-// real change.
+// the same way, and their hash is the thread's change token. Antigravity CLI
+// sessions add the size and mtime of the root's shared history and workspace
+// cache, and their hash covers the session's own files plus its part of the
+// shared ones. Providers whose fingerprint stat is per-source stay stat-gated: a
+// stat mismatch there means real change.
 func providerFingerprintHashEstablishesFreshness(agent parser.AgentType) bool {
 	return agent == parser.AgentHermes ||
 		agent == parser.AgentAugureDesktop ||
 		agent == parser.AgentFreebuffDesktop ||
-		agent == parser.AgentOctop
+		agent == parser.AgentOctop ||
+		agent == parser.AgentAntigravityCLI
 }
 
 // shouldSkipByPath checks file size and mtime against what is

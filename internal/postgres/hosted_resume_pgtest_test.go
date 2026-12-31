@@ -64,7 +64,7 @@ func TestHostedResumeUsesCapturedProviderIdentity(t *testing.T) {
 			// Both a base URL and an anchored variant must recover the native ID,
 			// without passing a public branch suffix or private row ID to the CLI.
 			for _, id := range []string{outcome.Results[0].Result.Session.ID, f.alias(t, m)} {
-				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/sessions/"+id+"/resume", strings.NewReader(`{"command_only":true}`))
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/sessions/"+id+"/resume", strings.NewReader(`{}`))
 				req.Host = "localhost:8080"
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Origin", "http://localhost:8080")
@@ -72,12 +72,10 @@ func TestHostedResumeUsesCapturedProviderIdentity(t *testing.T) {
 				app.Handler().ServeHTTP(w, req)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				var response struct {
-					Command  string `json:"command"`
-					Launched bool   `json:"launched"`
+					Command string `json:"command"`
 				}
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 				assert.Equal(t, tc.command, response.Command)
-				assert.False(t, response.Launched)
 			}
 		})
 	}

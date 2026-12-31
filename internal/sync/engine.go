@@ -2027,6 +2027,13 @@ func providerChangedPathForceParse(
 	if agent == parser.AgentGrok {
 		return false
 	}
+	// One prompt rewrites files every Antigravity CLI conversation shares. Each
+	// conversation's hash covers what it reads from them, including after a
+	// removal, so only the conversations they affect need a parse.
+	if agent == parser.AgentAntigravityCLI &&
+		antigravity.IsAntigravityCLISharedPath(sourcePath, eventPath) {
+		return false
+	}
 	// Codebuff changed-path events must always force a fingerprint
 	// comparison. The composite stat-only freshness gate may skip
 	// same-size, same-mtime rewrites, so a concrete changed-path
@@ -2562,6 +2569,10 @@ func (e *Engine) swapResyncDatabaseLocked(
 	ops = ops.withDefaults()
 	origDB := e.writer.DB
 	origPath := origDB.Path()
+	cleanup, err := origDB.ExpiredToolImageCleanup(ctx, origDB.ToolPayloadCutoff(time.Now()))
+	if err != nil {
+		return false, fmt.Errorf("collecting expired tool images before swap: %w", err)
+	}
 	reportResyncPhase := func(phase Phase, detail string) {
 		e.reportProgress(onProgress, Progress{
 			Phase: phase, Detail: detail, Resync: true,
@@ -2653,6 +2664,20 @@ func (e *Engine) swapResyncDatabaseLocked(
 		}
 	}
 	stats.ArchiveRebuilt = true
+	// Both archives share the asset directory. Only the installed replacement
+	// can tell us which prompt and tool images the narrower policy retained.
+	if origDB.ArchiveContent().OmitsToolContent() {
+		// Cancellation can no longer restore the previous archive.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		if err := origDB.RemoveUnreferencedAssets(ctx); err != nil {
+			return true, fmt.Errorf("removing unused images after swap: %w", err)
+		}
+	} else if cleanup != nil {
+		if err := cleanup(ctx); err != nil {
+			return true, fmt.Errorf("removing expired tool images after swap: %w", err)
+		}
+	}
 	return true, nil
 }
 
@@ -7932,6 +7957,9 @@ func (e *Engine) syncProviderDBBackedAgent(
 					}
 				}
 			}
+			if outcome.ImageCleanupFailed {
+				stats.addUniqueWarning("could not remove expired tool images")
+			}
 			written += outcome.WrittenSessions
 			for range outcome.FailedSessions {
 				stats.RecordFailed()
@@ -7952,6 +7980,8 @@ func (e *Engine) syncProviderDBBackedAgent(
 				switch {
 				case err == nil:
 					written++
+				case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+					complete = false
 				case sessionwrite.IsIntentionalSessionSkip(err), errors.Is(err, sessionwrite.ErrSessionPreserved):
 					// Intentional skip, not a failure.
 					complete = false
@@ -8444,8 +8474,12 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 			} else {
 				outcome = e.writer.WriteBatchContext(
-					completionCtx, pending, writeMode, false,
+					ctx, pending, writeMode, false,
 				)
+			}
+			stopped := ctx.Err() != nil && slices.Contains(outcome.Resolved, false)
+			if stopped {
+				stats.Aborted = true
 			}
 			if ctx.Err() != nil && e.writer.DiscardWritesOnCancel {
 				return
@@ -8518,12 +8552,15 @@ func (e *Engine) collectAndBatchWithOptions(
 				log.Printf("baseline parsed session sources: %v", baselineErr)
 				outcome.FailedSessions++
 			}
-			if outcome.FailedSessions == 0 && outcome.CwdFiltered == 0 {
+			if !stopped && outcome.FailedSessions == 0 && outcome.CwdFiltered == 0 {
 				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 					tracker.stageCacheWrites(pendingCacheWrites)
 				} else {
 					e.promoteSkipCacheWrites(pendingCacheWrites)
 				}
+			}
+			if outcome.ImageCleanupFailed {
+				stats.Warnings = append(stats.Warnings, "could not remove expired tool images")
 			}
 			stats.RecordSynced(outcome.WrittenSessions)
 			if outcome.WrittenSessions > 0 && options.afterWrite != nil {
@@ -10477,11 +10514,13 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		}
 	}
 	if def.Type == parser.AgentAntigravityCLI {
-		info, err := antigravity.AntigravityCLIFileInfo(path)
+		// The session watcher force-syncs an open session when this value
+		// moves, so it must not follow files shared with other sessions.
+		mtime, err := antigravity.AntigravityCLISourceMtime(path)
 		if err != nil {
 			return 0
 		}
-		return info.ModTime().UnixNano()
+		return mtime
 	}
 	if def.Type == parser.AgentAntigravity {
 		info, err := antigravity.AntigravityFileInfo(path)
@@ -11146,10 +11185,8 @@ func (e *Engine) processAndWriteSessionFile(
 		repairQueued = true
 		writeErr := e.writer.WriteSessionFullWithResolver(ctx, write, e.writer.LoadWorktreeProjectResolverContext(ctx))
 		memberPolicySkipped := sourceCompletionSkipped[resultIDs[i]]
-		// Full-write stages commit independently. Message content (and a new
-		// spawn edge) can persist even when a later usage, data-version, or
-		// sibling write fails, so discover and queue children after every
-		// attempt rather than waiting for the entire result set to finish.
+		// Each sibling commits independently. Queue its children before
+		// attempting a later sibling that might fail.
 		queueErr := queueWrittenChildren([]string{resultIDs[i]})
 		if writeErr == nil {
 			resolved++
@@ -11161,11 +11198,6 @@ func (e *Engine) processAndWriteSessionFile(
 			!sessionwrite.IsIntentionalSessionSkip(writeErr) &&
 			!memberPolicySkipped &&
 			!errors.Is(writeErr, sessionwrite.ErrSessionPreserved) {
-			// Mirror the batch write paths: a partial write (session
-			// row updated, messages or usage not) must demote the
-			// stored data version, or the next container parse would
-			// compare the member as unchanged and never repair it.
-			e.writer.MarkStaleFailedMemberWrite(ctx, write)
 			if queueErr != nil {
 				writeErr = errors.Join(writeErr, queueErr)
 			}

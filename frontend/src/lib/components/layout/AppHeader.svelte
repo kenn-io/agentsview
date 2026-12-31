@@ -21,9 +21,7 @@
     CopyIcon,
     DatabaseBackupIcon,
     DownloadIcon,
-    GlobeIcon,
     LinkIcon,
-    LockIcon,
     MenuIcon,
     MoonIcon,
     CircleQuestionMarkIcon,
@@ -142,14 +140,6 @@
     if (!filePath) return;
     const ok = await copyToClipboard(filePath);
     if (!ok) return;
-  }
-
-  function openPublish(secret: boolean) {
-    const id = sessions.activeSessionId;
-    if (!id) return;
-    ui.publishSecret = secret;
-    ui.setPublishTarget({ kind: "session", id });
-    ui.activeModal = "publish";
   }
 
   function openCommandPalette() {
@@ -328,16 +318,6 @@
               {m.header_actions_copy_source_path()}
             </MenuItem>
           {/if}
-          <MenuSeparator />
-          <MenuItem onselect={() => openPublish(false)} keyshortcuts="P">
-            {#snippet icon()}<GlobeIcon size="14" />{/snippet}
-            {#snippet trailing()}<span class="menu-key">P</span>{/snippet}
-            {m.header_actions_publish_public()}
-          </MenuItem>
-          <MenuItem onselect={() => openPublish(true)}>
-            {#snippet icon()}<LockIcon size="14" />{/snippet}
-            {m.header_actions_publish_secret()}
-          </MenuItem>
           <MenuSeparator />
         {/if}
         <MenuItem onselect={() => ui.openImport()} disabled={sync.readOnly || sync.archiveOnly}>
