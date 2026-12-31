@@ -41,7 +41,7 @@ var (
 )
 
 // Source files may have expired, so recover speed directly from archived usage.
-const claudeFastFilter = `provider_id = '' AND token_usage != ''
+const ClaudeFastFilter = `provider_id = '' AND token_usage != ''
  AND CASE WHEN json_valid(token_usage) THEN json_extract(token_usage, '$.speed') END = 'fast'`
 
 // Ordinary opens hold the writer throughout. The daemon yields it between batches.
@@ -61,7 +61,7 @@ func (db *DB) restoreClaudeFastPricing(ctx context.Context, locked *WriteHandle)
 		return err
 	}
 	for _, id := range ids {
-		matches, err := readClaudeFastColumn(ctx, db, locked, `SELECT ordinal FROM messages WHERE session_id = ? AND `+claudeFastFilter, id)
+		matches, err := readClaudeFastColumn(ctx, db, locked, `SELECT ordinal FROM messages WHERE session_id = ? AND `+ClaudeFastFilter, id)
 		if err != nil {
 			return err
 		}
@@ -88,7 +88,7 @@ func (db *DB) restoreClaudeFastBatch(ctx context.Context, w *WriteHandle, id str
 	in, args := InPlaceholders(ordinals)
 	args = append([]any{pricing.AnthropicFastProviderID, id}, args...)
 	result, err := tx.ExecContext(ctx, `UPDATE messages SET provider_id = ?
-		WHERE session_id IN (`+claudeFastSessions+` AND id = ?) AND ordinal IN `+in+` AND `+claudeFastFilter, args...)
+		WHERE session_id IN (`+claudeFastSessions+` AND id = ?) AND ordinal IN `+in+` AND `+ClaudeFastFilter, args...)
 	if err != nil {
 		return fmt.Errorf("restoring Claude fast pricing: %w", err)
 	}

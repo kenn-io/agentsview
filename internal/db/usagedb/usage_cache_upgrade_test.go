@@ -78,6 +78,8 @@ func TestDailyUsageBeforeClaudeFastRepair(t *testing.T) {
 	started := "2026-08-10T08:00:00Z"
 	coretest.InsertSession(t, core, "claude", "project", func(s *db.Session) { s.Agent = "claude"; s.StartedAt = &started })
 	coretest.InsertMessages(t, core, db.Message{SessionID: "claude", Role: "assistant", Timestamp: started, Model: "opus", TokenUsage: []byte(`{"input_tokens":100}`)})
+	coretest.InsertSession(t, core, "standard", "project", func(s *db.Session) { s.Agent = "claude"; s.StartedAt = &started })
+	coretest.InsertMessages(t, core, db.Message{SessionID: "standard", Role: "assistant", Timestamp: started, Model: "opus", TokenUsage: []byte(`{"output_tokens":10,"speed":"standard"}`)})
 	cache := warmJournaledUsage(t, store, filter)
 	// The old cache priced this fast request at the standard rate.
 	_, err = core.Writer().Exec(ctx, `UPDATE messages SET token_usage='{"input_tokens":100,"speed":"fast"}' WHERE session_id='claude'`)
@@ -102,9 +104,17 @@ func TestDailyUsageBeforeClaudeFastRepair(t *testing.T) {
 	reopened := New(core)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	reopened.SetEffectivePricing(rates)
+	upgraded, err := reopened.UsageCache.Generation(ctx, id)
+	require.NoError(t, err)
+	var extracted []string
+	upgraded.Fill.observer.beforeExtract = func(versions []usageSourceVersion) {
+		extracted = append(extracted, usageSourceVersionIDs(versions)...)
+	}
 	got, err := reopened.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.EqualValues(t, 800, got.Totals.TotalCost.Microdollars)
+	assert.Equal(t, 10, got.Totals.OutputTokens)
+	assert.Equal(t, []string{"claude"}, extracted)
 }
 
 func TestUsageCacheUpgradeRechecksTrashedSessions(t *testing.T) {
