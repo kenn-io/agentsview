@@ -101,7 +101,7 @@ test("sync progress reads from its start on one line on a phone", async ({ page 
         last_sync: "",
         progress: {
           phase: "syncing",
-          detail: "Updating search index; syncing changes",
+          detail: "Updating search; saving",
           projects_total: 0,
           projects_done: 0,
           sessions_total: 12,
@@ -116,22 +116,12 @@ test("sync progress reads from its start on one line on a phone", async ({ page 
       },
     }),
   );
-  await page.route("**/api/v1/version", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      response,
-      json: {
-        ...((await response.json()) as Record<string, unknown>),
-        version: "v0.49.1-64-g3a7ba8d04d",
-      },
-    });
-  });
   await page.goto("/");
 
   const progress = page.locator(".sync-progress");
   await expect(progress).toBeVisible();
   await expect(page.locator(".kit-status-bar")).toHaveCSS("height", "24px");
-  // The progress text and the version are whole inside their section.
+  // The Perf button and the progress text are whole inside their section.
   const clipped = (item: typeof progress) =>
     item.evaluate((el) => {
       const box = el.getBoundingClientRect();
@@ -142,5 +132,7 @@ test("sync progress reads from its start on one line on a phone", async ({ page 
       };
     });
   await expect.poll(() => clipped(progress)).toEqual({ start: 0, end: 0 });
-  await expect.poll(() => clipped(page.locator(".version"))).toEqual({ start: 0, end: 0 });
+  const perf = page.locator(".perf-toggle");
+  await expect(perf).toBeVisible();
+  await expect.poll(() => clipped(perf)).toEqual({ start: 0, end: 0 });
 });

@@ -658,8 +658,8 @@ func TestChangedPathProgressDuringRepair(t *testing.T) {
 			synctest.Wait()
 			assert.Greater(t, d.RawWriter().Stats().WaitCount, waits)
 			updating := map[string]string{
-				"Preparing changed session paths": "Updating search index; preparing to sync changes",
-				"Syncing changed session paths":   "Updating search index; syncing changes",
+				"Preparing changed session paths": "Updating search; saving",
+				"Syncing changed session paths":   "Updating search; saving",
 				"Other work":                      "Other work",
 			}
 			for detail, want := range updating {

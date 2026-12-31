@@ -611,43 +611,5 @@
     .counts {
       display: none;
     }
-
-    /* A phone needs the room for the progress text: while a sync runs with
-       no warning, the Perf toggle steps out and a long version ellipsizes. */
-    :global(
-      .kit-status-bar
-        .kit-status-bar__section.kit-status-bar__section--right:has(.sync-progress):not(
-          :has(.remote-sync-trigger, .remote-retry, .archive-warn)
-        )
-    ) {
-      justify-content: safe flex-end;
-    }
-
-    :global(
-        .kit-status-bar__section--right:has(.sync-progress):not(
-            :has(.remote-sync-trigger, .remote-retry, .archive-warn)
-          )
-      )
-      .perf-toggle,
-    :global(
-        .kit-status-bar__section--right:has(.sync-progress):not(
-            :has(.remote-sync-trigger, .remote-retry, .archive-warn)
-          )
-      )
-      .perf-toggle
-      + .sep {
-      display: none;
-    }
-
-    :global(
-        .kit-status-bar__section--right:has(.sync-progress):not(
-            :has(.remote-sync-trigger, .remote-retry, .archive-warn)
-          )
-      )
-      .version {
-      min-width: 2.5em;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
   }
 </style>
