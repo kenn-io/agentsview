@@ -468,6 +468,38 @@ describe("SearchStore", () => {
     expect(store.isSearching).toBe(false);
   });
 
+  it("shows results automatically after the search index rebuilds", async () => {
+    const store = createSearchStore(memoryStorage());
+    const rebuilding = new ApiError(503, "Rebuilding", "search_rebuilding");
+    searchService.getApiV1Search.mockRejectedValue(rebuilding);
+    store.search("needle", "alpha");
+    await runDebounce();
+    expect(store.error?.detail).toBe("Rebuilding");
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(searchService.getApiV1Search).toHaveBeenCalledTimes(2);
+    expect(store.error?.detail).toBe("Rebuilding");
+    expect(reportErrorShown).toHaveBeenCalledTimes(1);
+
+    searchService.getApiV1Search.mockResolvedValue(fullTextResponse("needle"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store.error).toBeNull();
+    expect(store.results[0]?.session_id).toBe("full-0");
+  });
+
+  it.each(["clear", "new query"] as const)("stops rebuild checks on %s", async (action) => {
+    const store = createSearchStore(memoryStorage());
+    searchService.getApiV1Search
+      .mockRejectedValueOnce(new ApiError(503, "Rebuilding", "search_rebuilding"))
+      .mockResolvedValue(fullTextResponse("another"));
+    store.search("needle");
+    await runDebounce();
+    if (action === "clear") store.clear();
+    else store.search("another");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(searchService.getApiV1Search).toHaveBeenCalledTimes(action === "clear" ? 1 : 2);
+  });
+
   it("recovers a search after its response body is interrupted", async () => {
     const actual = await vi.importActual<typeof import("../api/generated/index.js")>(
       "../api/generated/index.js",
