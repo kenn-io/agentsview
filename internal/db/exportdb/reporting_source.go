@@ -111,6 +111,8 @@ type reportingCodexCloudRepeats struct {
 	usageOwner map[string]string
 }
 
+const reportingGroupSize = 500
+
 type reportingGroupOptions struct {
 	chunkSize    int
 	beforeCommit func([]string)
@@ -174,10 +176,7 @@ func (store *Export) loadReportingExportSource(ctx context.Context, start, end t
 	if err != nil {
 		return source, err
 	}
-	journals := []struct {
-		key, table string
-		revision   int64
-	}{
+	journals := []reportingJournal{
 		{db.ArchiveMetadataUsageChangeRevisionKey, "usage_session_changes", 0},
 		{projectdb.ArchiveMetadataProjectIdentityRevisionKey, "session_project_identity_snapshot_changes", 0},
 	}
@@ -207,66 +206,26 @@ func (store *Export) loadReportingExportSource(ctx context.Context, start, end t
 	if err := store.addReportingUsageSessions(ctx, q, ids, w.lowerBound, w.upperBound); err != nil {
 		return source, err
 	}
-	listed := db.SortedKeys(ids)
-	if grouped {
-		if err := store.loadReportingGroups(ctx, listed, w, groups, &source); err != nil {
+	reordered := false
+	if !grouped {
+		listed := db.SortedKeys(ids)
+		if err := store.readReportingGroups(ctx, tx, listed, w, groups, &source); err != nil {
 			return source, err
 		}
-		tx, err = store.BeginReadTx(ctx)
+		if len(startFolders) > 0 {
+			if err := source.checkReportingSessions(ctx, tx, listed, nil, startFolders, false); err != nil {
+				return source, err
+			}
+		}
+	} else {
+		tx, reordered, err = store.reconcileReportingGroups(ctx, ids, w, groups, &source, databaseID, journals, startFolders)
 		if err != nil {
 			return source, err
 		}
 		defer tx.Rollback()
-		current, _, err := db.DatabaseIDAndUsagePricingRevisionFrom(ctx, tx)
-		if err != nil {
-			return source, err
-		}
-		if current != databaseID {
-			return source, fmt.Errorf("archive rebuilt during reporting; run the export again")
-		}
-	} else if err := store.readReportingGroups(ctx, tx, listed, w, groups, &source); err != nil {
-		return source, err
 	}
 	if afterSnapshot != nil {
 		afterSnapshot()
-	}
-	// Every row retained from a group must still be current in this read.
-	// The journals also find sessions that were absent from the listing.
-	changed := make(map[string]bool)
-	if grouped {
-		for _, j := range journals {
-			through, err := db.ArchiveJournalRevision(ctx, tx, j.key, j.table)
-			if err != nil {
-				return source, err
-			}
-			delta, err := db.LoadSessionJournalChanges(ctx, tx, j.table, j.table, j.revision, through)
-			if err != nil {
-				return source, err
-			}
-			for _, id := range delta {
-				if id != "" {
-					changed[id] = true
-					if !ids[id] {
-						listed = append(listed, id)
-						ids[id] = true
-					}
-				}
-			}
-		}
-	}
-	if grouped || len(startFolders) > 0 {
-		if err := source.checkReportingSessions(ctx, tx, listed, changed, startFolders, grouped); err != nil {
-			return source, err
-		}
-	}
-	if len(changed) > 0 {
-		source.removeSessions(changed)
-		if err := store.readReportingGroups(ctx, tx, db.SortedKeys(changed), w, reportingGroupOptions{}, &source); err != nil {
-			return source, err
-		}
-		slices.SortFunc(source.activitySessions, func(a, b reportingSourceSession) int { return strings.Compare(a.meta.SessionID, b.meta.SessionID) })
-		slices.SortStableFunc(source.activityEvents, func(a, b activity.ActivityEvent) int { return strings.Compare(a.SessionID, b.SessionID) })
-		slices.SortFunc(source.usageSessions, func(a, b activity.SessionMeta) int { return strings.Compare(a.SessionID, b.SessionID) })
 	}
 	source.generations = nil
 	source.pricing, source.pricingDigest, err = store.LoadExportPricingSnapshot(ctx, tx, databaseID)
@@ -312,6 +271,11 @@ func (store *Export) loadReportingExportSource(ctx context.Context, start, end t
 	if err := tx.Commit(); err != nil {
 		return source, err
 	}
+	if reordered {
+		slices.SortFunc(source.activitySessions, func(a, b reportingSourceSession) int { return strings.Compare(a.meta.SessionID, b.meta.SessionID) })
+		slices.SortStableFunc(source.activityEvents, func(a, b activity.ActivityEvent) int { return strings.Compare(a.SessionID, b.SessionID) })
+		slices.SortFunc(source.usageSessions, func(a, b activity.SessionMeta) int { return strings.Compare(a.SessionID, b.SessionID) })
+	}
 	if export.IsTouchReportingSchema(schemaVersion) {
 		source.localProjectKeys = reportingLocalProjectKeys(source.projectObservations, source.archiveScope)
 		if len(projectKeys) > 0 {
@@ -335,6 +299,106 @@ func (store *Export) loadReportingExportSource(ctx context.Context, start, end t
 		afterSourceLoad(source.observerStats())
 	}
 	return source, nil
+}
+
+type reportingJournal struct {
+	key, table string
+	revision   int64
+}
+
+// Only keep a snapshot open for the shared data and at most one group
+// of changed sessions. Larger changes go through the normal group reads.
+func (store *Export) reconcileReportingGroups(ctx context.Context, ids map[string]bool, w reportingWindow, groups reportingGroupOptions, source *reportingExportSource, databaseID string, journals []reportingJournal, folders []string) (*sql.Tx, bool, error) {
+	pending := db.SortedKeys(ids)
+	reordered := false
+	for {
+		if err := store.loadReportingGroups(ctx, pending, w, groups, source); err != nil {
+			return nil, false, err
+		}
+		tx, err := store.BeginReadTx(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		changed, err := source.reportingChanges(ctx, tx, databaseID, journals, ids, folders)
+		if err != nil {
+			tx.Rollback()
+			return nil, false, err
+		}
+		if len(changed) == 0 {
+			return tx, reordered, nil
+		}
+		pending = db.SortedKeys(changed)
+		fits, err := groups.fitsOneRead(ctx, tx, pending)
+		if err != nil {
+			tx.Rollback()
+			return nil, false, err
+		}
+		if !fits {
+			if err := tx.Commit(); err != nil {
+				return nil, false, err
+			}
+		}
+		source.removeSessions(changed)
+		reordered = true
+		if fits {
+			group, err := store.loadReportingSessionGroup(ctx, tx, pending, w, source.archiveScope)
+			if err != nil {
+				tx.Rollback()
+				return nil, false, err
+			}
+			source.appendGroup(group)
+			return tx, true, nil
+		}
+	}
+}
+
+// Check all previously loaded sessions, including those from earlier passes.
+// The journals also find sessions that were absent from the original listing.
+func (source *reportingExportSource) reportingChanges(ctx context.Context, tx *sql.Tx, databaseID string, journals []reportingJournal, ids map[string]bool, folders []string) (map[string]bool, error) {
+	current, _, err := db.DatabaseIDAndUsagePricingRevisionFrom(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if current != databaseID {
+		return nil, fmt.Errorf("archive rebuilt during reporting; run the export again")
+	}
+	changed := make(map[string]bool)
+	for i, j := range journals {
+		through, err := db.ArchiveJournalRevision(ctx, tx, j.key, j.table)
+		if err != nil {
+			return nil, err
+		}
+		delta, err := db.LoadSessionJournalChanges(ctx, tx, j.table, j.table, j.revision, through)
+		if err != nil {
+			return nil, err
+		}
+		journals[i].revision = through
+		for _, id := range delta {
+			if id != "" {
+				changed[id] = true
+				ids[id] = true
+			}
+		}
+	}
+	return changed, source.checkReportingSessions(ctx, tx, db.SortedKeys(ids), changed, folders, true)
+}
+
+// Finish under the final snapshot only when the remaining histories fit
+// the same budget as one group. A single session always stays together.
+func (opts reportingGroupOptions) fitsOneRead(ctx context.Context, tx *sql.Tx, ids []string) (bool, error) {
+	if len(ids) <= 1 {
+		return true, nil
+	}
+	limit := cmp.Or(opts.size, reportingGroupSize)
+	if len(ids) > min(limit, db.MaxSQLVars) {
+		return false, nil
+	}
+	ph, args := db.InPlaceholders(ids)
+	var messages int
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(message_count),0) FROM sessions WHERE id IN "+ph, args...).Scan(&messages); err != nil {
+		return false, err
+	}
+	return len(ids)+messages <= limit, nil
 }
 
 func (source *reportingExportSource) appendGroup(group reportingExportSource) {
@@ -472,7 +536,7 @@ func (store *Export) loadReportingChunk(ctx context.Context, ids []string, w rep
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	limit := cmp.Or(opts.size, 500)
+	limit := cmp.Or(opts.size, reportingGroupSize)
 	for len(ids) > 0 {
 		n, size := 0, 0
 		for n < len(ids) && (n == 0 || size+1+counts[ids[n]] <= limit) {

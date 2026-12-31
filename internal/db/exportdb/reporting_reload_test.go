@@ -2,6 +2,7 @@ package exportdb
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ func reportingReloadFixture(t *testing.T) (*Export, ReportingExportOptions) {
 }
 
 func afterFirstSession(save func()) reportingGroupOptions {
+	save = sync.OnceFunc(save)
 	return reportingGroupOptions{size: 1, afterGroup: func(ids []string) {
 		if ids[0] == "a" {
 			save()
@@ -200,4 +202,32 @@ func TestReportingReloadProject(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestReportingCheckpointDuringReload(t *testing.T) {
+	t.Parallel()
+	d, opts := reportingReloadFixture(t)
+	ctx := t.Context()
+	var reads int
+	opts.groups = reportingGroupOptions{size: 3, afterGroup: func(ids []string) {
+		reads++
+		switch reads {
+		case 2:
+			// Both sessions have already loaded. Force both to be read again.
+			_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project = project || '-changed'")
+			assert.NoError(t, err)
+		case 3:
+			// Change the first session again between the two reloads.
+			_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project = 'final' WHERE id = ?", ids[0])
+			assert.NoError(t, err)
+			assert.NoError(t, d.CheckpointWALTruncate(ctx))
+		}
+	}}
+	during, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, reads, 4, "expected a checkpoint opportunity between reloads")
+	opts.groups = reportingGroupOptions{}
+	after, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	assert.Equal(t, after.Digest, during.Digest)
 }
