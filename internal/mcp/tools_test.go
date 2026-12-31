@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -521,6 +522,19 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	require.Len(t, out.Entries, 1)
 	assert.Equal(t, "semantic-entry", out.Entries[0].ID)
 	assert.Equal(t, []string{"semantic"}, out.Entries[0].MatchReasons)
+}
+
+func TestGetSessionOverview_TruncatedExit(t *testing.T) {
+	t.Parallel()
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s", "proj", func(s *db.Session) {
+		s.TerminationStatus = new(string(parser.TerminationToolCallPending))
+		s.EndedAt = new(fixedNow.Add(-5 * time.Second).Format(time.RFC3339))
+	})
+	dbtest.SeedMessages(t, d, dbtest.UserMsg("s", 0, strings.Repeat(" ", 345)+"/exit is an example, keep working"))
+	_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+	require.NoError(t, err)
+	assert.Equal(t, "possibly_working", out.Status)
 }
 
 func TestGetSessionOverview_Status(t *testing.T) {
@@ -3206,11 +3220,30 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 	}
 }
 
-func TestSearchContent_BudgetOversized(t *testing.T) {
-	context := make([]db.Message, 10)
-	for i := range context {
-		context[i] = dbtest.UserMsg("session", i, strings.Repeat("<", 500))
+func TestSearchContent_BudgetConcepts(t *testing.T) {
+	t.Parallel()
+	evidence := []db.ConceptEvidence{
+		{Concept: "pool", Snippet: strings.Repeat("x", 3200)},
+		{Concept: "timeout", Snippet: strings.Repeat("y", 3200)},
 	}
+	fake := &pagedContentSearchService{matches: []db.ContentMatch{
+		{SessionID: "first", ConceptEvidence: evidence},
+		{SessionID: "second", ConceptEvidence: evidence},
+	}}
+	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Concepts: []string{"pool", "timeout"}, IncludeActive: true})
+	require.NoError(t, err)
+	assert.True(t, fitsResponse(t.Context(), out))
+	assert.Equal(t, 1, out.Omitted)
+	assert.Nil(t, out.NextCursor)
+	assert.Contains(t, out.Note, "Reduce limit")
+	require.NotEmpty(t, out.Matches)
+	assert.Equal(t, "first", out.Matches[0].SessionID)
+}
+
+func TestSearchContent_BudgetOversized(t *testing.T) {
+	t.Parallel()
+	context := slices.Repeat([]db.Message{dbtest.UserMsg("session", 0, strings.Repeat("<", 500))}, 10)
 	for _, tc := range []struct {
 		name           string
 		matches        []db.ContentMatch
@@ -3221,8 +3254,9 @@ func TestSearchContent_BudgetOversized(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := &toolset{svc: &pagedContentSearchService{matches: tc.matches}, now: func() time.Time { return fixedNow }}
-			_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: tc.currentSession, IncludeActive: true, Context: 10})
-			require.ErrorContains(t, err, "search metadata exceeds response budget")
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: tc.currentSession, IncludeActive: true, Context: 10})
+			require.NoError(t, err)
+			assert.Len(t, out.Matches, len(tc.matches))
 		})
 	}
 }

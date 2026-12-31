@@ -459,9 +459,10 @@ request. Counts report `more than N` when a bounded probe finds more results, or
 candidate limits prevent an exact count. Failed probes add no hint, and the
 default scope already includes child sessions.
 
-Pattern searches, `get_messages`, and `get_tool_calls` cap responses at 12,000
-bytes, and when a page is cut, `omitted` tells you how many items were held
-back. Pageable searches report `total` up to 500, along with `total_capped` when
+`search_content`, `get_messages`, and `get_tool_calls` use a 12,000-byte response
+budget. Searches keep the first match even if it exceeds the budget.
+`omitted` tells you how many items were held back to fit the response.
+Pageable searches report `total` up to 500, along with `total_capped` when
 more matches exist, while message pages report `message_count`. Ranked searches
 have no cursor; if results are omitted, reduce `limit`.
 

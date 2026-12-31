@@ -655,7 +655,7 @@ func (t *toolset) sessionOverview(
 	if n := len(out.LastMessages); n > 0 {
 		last := out.LastMessages[n-1]
 		exited = detail.Agent == string(parser.AgentClaude) &&
-			last.Role == "user" && strings.TrimSpace(last.Content) == "/exit"
+			last.Role == "user" && !last.Truncated && strings.TrimSpace(last.Content) == "/exit"
 	}
 	out.Status, out.StatusGuess = sessionStatus(
 		strval(detail.TerminationStatus),
@@ -1646,7 +1646,7 @@ func (t *toolset) searchContent(
 	}
 	out.Hints = service.SearchContentHints(ctx, t.svc, req, res, false, keepMatch)
 	// Hints come only with an empty page.
-	if len(in.Concepts) == 0 && !fitsResponse(ctx, out) {
+	if !fitsResponse(ctx, out) {
 		items := out.Matches
 		ranked := mode == "semantic" || mode == "hybrid"
 		if ranked {
@@ -1657,7 +1657,7 @@ func (t *toolset) searchContent(
 				return nil, searchContentOut{}, err
 			}
 		}
-		n := fitPrefix(len(items), func(k int) bool {
+		fitRows(len(items), func(k int) bool {
 			out.Matches, out.Omitted = items[:k], len(items)-k
 			if !ranked && k > 0 {
 				next := in.Cursor + rawIndexes[k-1] + 1
@@ -1665,9 +1665,6 @@ func (t *toolset) searchContent(
 			}
 			return fitsResponse(ctx, out)
 		})
-		if n == 0 {
-			return nil, searchContentOut{}, errors.New("search metadata exceeds response budget")
-		}
 	}
 	return nil, out, nil
 }
