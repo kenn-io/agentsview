@@ -15,7 +15,7 @@ func releaseClient() selfupdate.Client {
 		Repo:       "agentsview",
 		BinaryName: "agentsview",
 		UserAgent:  "agentsview-update",
-		// Releases publish SHA256SUMS without a signature.
+		// Check the archive against SHA256SUMS without verifying SHA256SUMS.sig.
 		AllowUnsignedChecksums: true,
 	}
 }
