@@ -4339,19 +4339,20 @@ struct BackendPingResponse {
 }
 
 impl BackendProbeState {
-    /// Reload once when the port or server instance changes. Without two
-    /// IDs to compare, fall back to an outage followed by an answer.
-    /// A slow read only counts before we have a baseline for this page.
+    /// Reload on a port change. On the same port, a restart between
+    /// successful probes may already have reloaded the page via Settings.
+    /// Only check for recovery after a failed probe, counting a slow
+    /// read only if we have a previous instance ID to compare.
     fn observe(&mut self, port: u16, result: BackendProbe) -> bool {
         let BackendProbe::Answered(id) = result else {
-            if result == BackendProbe::Down || self.last.is_none() {
+            if result == BackendProbe::Down || matches!(self.last, Some((_, Some(_)))) {
                 self.was_down = true;
             }
             return false;
         };
         let reload = match (&self.last, &id) {
             (Some((previous_port, _)), _) if *previous_port != port => true,
-            (Some((_, Some(previous_id))), Some(id)) => previous_id != id,
+            (Some((_, Some(previous_id))), Some(id)) => self.was_down && previous_id != id,
             _ => self.was_down,
         };
         self.last = Some((port, id));
@@ -7523,11 +7524,11 @@ agentsview running at http://127.0.0.1:18082
         let a = || Answered(Some("a".into()));
         let b = || Answered(Some("b".into()));
         for (first, gap, port, answer, reload) in [
-            (None, Some(Slow), 8080, a(), true),
+            (None, Some(Slow), 8080, a(), false),
             (Some(a()), Some(Down), 8080, a(), false),
             (Some(a()), Some(Down), 8080, b(), true),
             (Some(a()), Some(Slow), 8080, b(), true),
-            (Some(a()), None, 8080, b(), true),
+            (Some(a()), None, 8080, b(), false),
             (Some(Answered(None)), Some(Slow), 8080, Answered(None), false),
             (Some(Answered(None)), Some(Down), 8080, Answered(None), true),
             (Some(a()), None, 9090, b(), true),
