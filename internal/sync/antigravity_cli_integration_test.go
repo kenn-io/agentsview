@@ -627,6 +627,16 @@ func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
 	require.Equal(t, 1, first.Failed)
 	require.Contains(t, first.FileFailure, filepath.Base(path))
 	require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+
+	// Activity in another conversation changes the shared files, but not this transcript.
+	const other = "11111111-2222-4333-8444-555555555555"
+	history := `{"conversationId":"` + other + `","workspace":"/work/other","display":"Another prompt","timestamp":1716244800000}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
+	assert.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	cache := filepath.Join(env.AntigravityCLIDir, "cache", "last_conversations.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cache), 0o755))
+	require.NoError(t, os.WriteFile(cache, []byte(`{"/work/other":"`+other+`"}`), 0o600))
+	assert.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
 	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), []string{env.AntigravityCLIDir}, true))
 	assert.Equal(t, archived, messages())
 

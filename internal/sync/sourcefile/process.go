@@ -451,7 +451,8 @@ func (fp *Processor) PathInStaleIdentitySet(
 
 // SourceFailureCacheIdentity uses the provider's pre-parse fingerprint. Virtual
 // SQLite sources also include container state: repairing a schema need not
-// change a session's own timestamp.
+// change a session's own timestamp. For Antigravity CLI, only the hash
+// filters unrelated conversations out of the shared history and workspace cache.
 func (fp *Processor) SourceFailureCacheIdentity(
 	file parser.DiscoveredFile, fingerprint parser.SourceFingerprint,
 ) (failurecache.Identity, bool) {
@@ -476,13 +477,13 @@ func (fp *Processor) SourceFailureCacheIdentity(
 	if factory == nil {
 		return id, false
 	}
-	caps := factory.Capabilities()
-	if (caps.Source.CompositeFingerprint == parser.CapabilitySupported ||
-		caps.Source.MultiFileStatHash == parser.CapabilitySupported) && fingerprint.Hash == "" &&
-		!sessionwrite.IsCodexFormatAgent(file.Agent) {
-		return id, false
+	if file.Agent == parser.AgentAntigravityCLI && fingerprint.Hash != "" {
+		return failurecache.Identity{Fingerprint: fingerprint.Hash}, true
 	}
-	return id, true
+	source := factory.Capabilities().Source
+	composite := source.CompositeFingerprint == parser.CapabilitySupported ||
+		source.MultiFileStatHash == parser.CapabilitySupported
+	return id, !composite || fingerprint.Hash != "" || sessionwrite.IsCodexFormatAgent(file.Agent)
 }
 
 func (fp *Processor) SourcePathMissing(file parser.DiscoveredFile) bool {
