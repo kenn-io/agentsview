@@ -3,11 +3,15 @@ package clickhouse
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"log"
 	"maps"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -154,7 +158,7 @@ func (s *Sync) pushVectors(
 			return err
 		}
 		res.SessionsPushed += len(batch.sessions)
-		res.DocsPushed += batch.docs
+		res.DocsPushed += len(batch.docRows)
 		res.ChunksPushed += len(batch.chunkRows)
 		batch.reset()
 		report()
@@ -200,6 +204,12 @@ func (s *Sync) pushVectors(
 			continue
 		}
 		batch.add(sessionID, agg, docs)
+		// A full or repair push must send every row. A session without a
+		// state row has at most what an interrupted first push left, so
+		// reading the mirror for it would seldom save a write.
+		if hasState && fullSince == 0 && !slices.Contains(repair, sessionID) {
+			batch.compare = append(batch.compare, sessionID)
+		}
 		if batch.full() {
 			if err := flush(); err != nil {
 				return res, err
@@ -505,16 +515,66 @@ type vectorBatch struct {
 	maxSessions int
 	sessions    []string
 	stateHashes []string
-	docRows     [][]any
-	chunkRows   [][]any
-	// keys holds the key of every document and chunk row, for the flush's
-	// DELETEs to spare.
+	// compare names the sessions whose rows the flush checks against the
+	// mirror, to send only those that differ.
+	compare   []string
+	docRows   []vectorDocRow
+	chunkRows []vectorChunkRow
+	// keys holds the key of every document and chunk the sessions hold,
+	// whether or not the flush sends its row, for the flush's DELETEs to
+	// spare.
 	keys  []vectorFlushKey
-	docs  int
 	bytes int
 }
 
-// vectorFlushKey is the key of one row a flush writes: a document's when
+// vectorDocIdentity is a vector_documents row without its content, which
+// contentHash stands for. Two rows with equal identities store the same
+// values.
+type vectorDocIdentity struct {
+	docKey, sessionID, sourceUUID string
+	ordinal, ordinalEnd           int64
+	subordinate                   bool
+	offsets, contentHash          string
+}
+
+type vectorDocRow struct {
+	vectorDocIdentity
+	content string
+}
+
+type vectorChunkRow struct {
+	docKey     string
+	chunkIndex int64
+	sessionID  string
+	embedding  []float32
+}
+
+// vectorChunkIdentity is a vector_chunks row of one generation with its
+// embedding replaced by the embedding's hash.
+type vectorChunkIdentity struct {
+	docKey        string
+	chunkIndex    int64
+	sessionID     string
+	embeddingHash string
+}
+
+func (r vectorChunkRow) identity() vectorChunkIdentity {
+	return vectorChunkIdentity{r.docKey, r.chunkIndex, r.sessionID, vectorEmbeddingHash(r.embedding)}
+}
+
+// vectorEmbeddingHashSQL hashes the embedding column as vectorEmbeddingHash
+// does. hex writes a Float32 as its four little-endian bytes, zeros included.
+const vectorEmbeddingHashSQL = "hex(SHA256(arrayStringConcat(arrayMap(x -> hex(x), embedding))))"
+
+func vectorEmbeddingHash(embedding []float32) string {
+	raw := make([]byte, 0, 4*len(embedding))
+	for _, v := range embedding {
+		raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(v))
+	}
+	return fmt.Sprintf("%X", sha256.Sum256(fmt.Appendf(nil, "%X", raw)))
+}
+
+// vectorFlushKey is the key of one row a flush's sessions hold: a document's when
 // chunk is -1, else one of its chunks'. Sorted by (docKey, chunk), a
 // document's key comes just before its chunks' keys.
 type vectorFlushKey struct {
@@ -544,29 +604,28 @@ func (s *Sync) newVectorBatch(fingerprint string) *vectorBatch {
 	return &vectorBatch{fingerprint: fingerprint, maxSessions: maxSessions}
 }
 
-// add queues one session's documents and chunks. Rows carry no push version
-// yet: the flush stamps one version on the whole batch.
+// add queues one session's documents and chunks.
 func (b *vectorBatch) add(sessionID, aggHash string, docs []storage.VectorPushDoc) {
 	b.sessions = append(b.sessions, sessionID)
 	b.stateHashes = append(b.stateHashes, aggHash)
-	b.docs += len(docs)
 	for _, doc := range docs {
 		offsets := doc.OffsetsJSON
 		if offsets == "" {
 			offsets = "[]"
 		}
-		b.docRows = append(b.docRows, []any{
-			doc.DocKey, doc.SessionID, doc.SourceUUID,
-			int64(doc.Ordinal), int64(doc.OrdinalEnd), doc.Subordinate,
-			offsets, doc.Content, doc.ContentHash, nil,
+		b.docRows = append(b.docRows, vectorDocRow{
+			docKey: doc.DocKey, sessionID: doc.SessionID, sourceUUID: doc.SourceUUID,
+			ordinal: int64(doc.Ordinal), ordinalEnd: int64(doc.OrdinalEnd),
+			subordinate: doc.Subordinate, offsets: offsets, contentHash: doc.ContentHash,
+			content: doc.Content,
 		})
 		b.keys = append(b.keys, vectorFlushKey{docKey: doc.DocKey, chunk: -1, sessionID: doc.SessionID})
 		b.bytes += len(doc.DocKey) + len(doc.SessionID) + len(doc.SourceUUID) +
 			len(offsets) + len(doc.Content) + len(doc.ContentHash)
 		for _, chunk := range doc.Chunks {
-			b.chunkRows = append(b.chunkRows, []any{
-				b.fingerprint, doc.DocKey, int64(chunk.ChunkIndex), sessionID,
-				chunk.Embedding, nil,
+			b.chunkRows = append(b.chunkRows, vectorChunkRow{
+				docKey: doc.DocKey, chunkIndex: int64(chunk.ChunkIndex),
+				sessionID: sessionID, embedding: chunk.Embedding,
 			})
 			b.keys = append(b.keys, vectorFlushKey{docKey: doc.DocKey, chunk: chunk.ChunkIndex})
 			b.bytes += len(doc.DocKey) + len(sessionID) + 4*len(chunk.Embedding)
@@ -581,37 +640,122 @@ func (b *vectorBatch) full() bool {
 }
 
 func (b *vectorBatch) reset() {
-	b.sessions, b.stateHashes = b.sessions[:0], b.stateHashes[:0]
+	b.sessions, b.stateHashes, b.compare = b.sessions[:0], b.stateHashes[:0], b.compare[:0]
 	b.docRows, b.chunkRows = nil, nil
 	b.keys = nil
-	b.docs, b.bytes = 0, 0
+	b.bytes = 0
 }
 
-// flushVectorBatch rewrites the batch's documents, chunks, and push state for
-// the generation under one push version. Rows are inserted first, then the
-// batch sessions' rows the new rows do not replace are deleted, then the
+// dropMirroredVectorRows removes from b every document and chunk row of its
+// compare sessions that the mirror already holds with the same values. It
+// compares stored values, not push state or versions, because the rows may be
+// from an interrupted flush or another archive: a document can be current
+// while this generation's chunks still embed its old text. b.keys keeps the
+// dropped rows' keys, so the flush's DELETEs spare the mirror's copies.
+//
+// The filters are in PREWHERE because final = 1 otherwise reads the embedding
+// of every row in the key range before filtering. That is safe under FINAL:
+// doc_key names the session, so every version of a row passes or fails alike.
+func (s *Sync) dropMirroredVectorRows(ctx context.Context, b *vectorBatch) error {
+	if len(b.compare) == 0 {
+		return nil
+	}
+	keys, params := vectorKeyCondition(b.compare)
+	params["vector_compare_sessions"] = chStringArrayLiteral(b.compare)
+	params["vector_compare_fingerprint"] = chParamString(b.fingerprint)
+	ctx = chdriver.Context(ctx, chdriver.WithParameters(params))
+
+	docs, err := readVectorIdentities(ctx, s.conn, `
+		SELECT doc_key, session_id, source_uuid, ordinal, ordinal_end, subordinate, offsets, content_hash
+		FROM vector_documents
+		PREWHERE session_id IN {vector_compare_sessions:Array(String)} AND `+keys,
+		func(d *vectorDocIdentity) []any {
+			return []any{
+				&d.docKey, &d.sessionID, &d.sourceUUID, &d.ordinal, &d.ordinalEnd,
+				&d.subordinate, &d.offsets, &d.contentHash,
+			}
+		})
+	if err != nil {
+		return fmt.Errorf("comparing clickhouse vector documents for %d session(s): %w", len(b.compare), err)
+	}
+	chunks, err := readVectorIdentities(ctx, s.conn, `
+		SELECT doc_key, chunk_index, session_id, `+vectorEmbeddingHashSQL+`
+		FROM vector_chunks
+		PREWHERE generation_fingerprint = {vector_compare_fingerprint:String}
+		  AND session_id IN {vector_compare_sessions:Array(String)} AND `+keys,
+		func(c *vectorChunkIdentity) []any {
+			return []any{&c.docKey, &c.chunkIndex, &c.sessionID, &c.embeddingHash}
+		})
+	if err != nil {
+		return fmt.Errorf("comparing clickhouse vector chunks for %d session(s): %w", len(b.compare), err)
+	}
+	b.docRows = slices.DeleteFunc(b.docRows, func(r vectorDocRow) bool {
+		return docs[r.vectorDocIdentity]
+	})
+	if len(chunks) > 0 {
+		b.chunkRows = slices.DeleteFunc(b.chunkRows, func(r vectorChunkRow) bool {
+			return chunks[r.identity()]
+		})
+	}
+	return nil
+}
+
+// readVectorIdentities returns the set of rows query selects, each scanned
+// into the fields that fields returns.
+func readVectorIdentities[T comparable](
+	ctx context.Context, conn *sql.DB, query string, fields func(*T) []any,
+) (map[T]bool, error) {
+	rows, err := conn.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	held := map[T]bool{}
+	for rows.Next() {
+		var row T
+		if err := rows.Scan(fields(&row)...); err != nil {
+			return nil, err
+		}
+		held[row] = true
+	}
+	return held, rows.Err()
+}
+
+// flushVectorBatch brings the mirror's documents, chunks, and push state for
+// the batch's sessions up to date under one push version. Rows the mirror
+// already holds are dropped first (dropMirroredVectorRows). The rest are
+// inserted, then the rows the sessions no longer hold are deleted, then the
 // state rows land, so an interrupted flush leaves every batch session's state
 // row behind and the next push repeats those sessions instead of trusting
 // half-written ones.
 func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
-	version := newPushVersion()
-	for _, row := range b.docRows {
-		row[len(row)-1] = version
-	}
-	for _, row := range b.chunkRows {
-		row[len(row)-1] = version
-	}
-	if err := insertRows(ctx, s.conn, "vector_documents", b.docRows); err != nil {
+	if err := s.dropMirroredVectorRows(ctx, b); err != nil {
 		return err
 	}
-	if err := insertRows(ctx, s.conn, "vector_chunks", b.chunkRows); err != nil {
+	version := newPushVersion()
+	docRows := make([][]any, len(b.docRows))
+	for i, r := range b.docRows {
+		docRows[i] = []any{
+			r.docKey, r.sessionID, r.sourceUUID, r.ordinal, r.ordinalEnd,
+			r.subordinate, r.offsets, r.content, r.contentHash, version,
+		}
+	}
+	chunkRows := make([][]any, len(b.chunkRows))
+	for i, r := range b.chunkRows {
+		chunkRows[i] = []any{b.fingerprint, r.docKey, r.chunkIndex, r.sessionID, r.embedding, version}
+	}
+	if err := insertRows(ctx, s.conn, "vector_documents", docRows); err != nil {
+		return err
+	}
+	if err := insertRows(ctx, s.conn, "vector_chunks", chunkRows); err != nil {
 		return err
 	}
 	// Older rows these sessions no longer hold are now stale: this
-	// generation's chunks whose key the flush did not rewrite, every
+	// generation's chunks whose key is not in b.keys, every
 	// generation's chunks for documents that vanished locally (a document is
 	// shared across generations, so a vanished doc's rows are stale
-	// everywhere), and documents whose key the flush did not rewrite. Rows
+	// everywhere), and documents whose key is not in b.keys. b.keys also
+	// names the unchanged rows the flush did not send, so those survive. Rows
 	// the flush rewrote under the same key are left to ReplacingMergeTree,
 	// which keeps the newest version on merge and on every final=1 read.
 	// Deleting them too would write a patch row per rewritten row, and every
@@ -664,7 +808,7 @@ func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
 }
 
 // vectorFlushedDocsSQL and vectorFlushedChunksSQL select the (session_id,
-// doc_key) and (doc_key, chunk_index) keys a flush rewrote, from the query
+// doc_key) and (doc_key, chunk_index) keys a flush's sessions hold, from the query
 // parameters vectorFlushRange.withParams attaches.
 const (
 	vectorFlushedDocsSQL   = "SELECT untuple(arrayJoin({vector_flushed_docs:Array(Tuple(String, String))}))"
@@ -673,7 +817,7 @@ const (
 
 // withVectorFlushParams returns the doc_key condition and the query parameters
 // every flush DELETE reads: the condition's values and the flush's sessions,
-// generation, and version. The rewritten keys come per range from
+// generation, and version. The held keys come per range from
 // vectorFlushRange.withParams. Under the default lightweight_delete_mode a
 // DELETE runs as a mutation, which cannot see the query's external tables;
 // ClickHouse substitutes parameters before it runs or stores a statement, so a
@@ -688,7 +832,7 @@ func withVectorFlushParams(b *vectorBatch, version uint64) (string, chdriver.Par
 	return keys, params
 }
 
-// vectorFlushKeysBytes bounds the URL-encoded size of each rewritten-key
+// vectorFlushKeysBytes bounds the URL-encoded size of each held-key
 // parameter of one flush DELETE over HTTP. The driver sends parameters in the
 // request URL, and the server rejects a field over http_max_field_value_size
 // (128 KiB by default, counted before decoding) and a URL over

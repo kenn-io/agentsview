@@ -212,6 +212,8 @@ func TestVectorPushRoundTripDeltaAndEviction(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, full.Vectors.SessionsPushed)
 	assert.Zero(t, full.Vectors.SessionsUnchanged)
+	assert.Equal(t, 2, full.Vectors.DocsPushed, "a full push sends unchanged documents")
+	assert.Equal(t, 3, full.Vectors.ChunksPushed, "a full push sends unchanged chunks")
 	assert.Equal(t, 3, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID),
 		"a full re-push replaces rows instead of duplicating them")
 }
@@ -259,8 +261,8 @@ func TestVectorPushBatchReplacesEachSessionsRows(t *testing.T) {
 			res, err := s.Push(ctx, false, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 2, res.Vectors.SessionsPushed)
-			assert.Equal(t, 3, res.Vectors.DocsPushed)
-			assert.Equal(t, 3, res.Vectors.ChunksPushed)
+			assert.Equal(t, 2, res.Vectors.DocsPushed, "beta's first document is unchanged")
+			assert.Equal(t, 1, res.Vectors.ChunksPushed, "both first documents keep their embeddings")
 
 			assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "session_id = ?", fixtureAlphaID))
 			assert.Equal(t, 0, chtest.Count(t, conn, "vector_documents", "doc_key = ?", fixtureDocKey(fixtureAlphaID, "d1")))
@@ -277,6 +279,170 @@ func TestVectorPushBatchReplacesEachSessionsRows(t *testing.T) {
 				"session_id = ? AND doc_agg_hash = ?", fixtureBetaID, "beta-v2"))
 		})
 	}
+}
+
+// newestVersion returns the newest push version in a vector table.
+func newestVersion(t *testing.T, conn *sql.DB, table string) uint64 {
+	t.Helper()
+	var version uint64
+	require.NoError(t, conn.QueryRowContext(t.Context(),
+		"SELECT max(push_version) FROM "+table).Scan(&version))
+	return version
+}
+
+// TestVectorPushSendsOnlyChangedRows pins that a changed session sends the
+// documents and chunks that differ from the mirror and no others, that a
+// change to any stored column counts as a difference, and that the rows it
+// does not send survive the flush's deletes. The steps run in order on one
+// mirror.
+func TestVectorPushSendsOnlyChangedRows(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	source := newFixtureVectorSource()
+	key := func(uuid string) string { return fixtureDocKey(fixtureAlphaID, uuid) }
+	docs := make([]storage.VectorPushDoc, 6)
+	for i := range docs {
+		docs[i] = vdoc(fixtureAlphaID, key(fmt.Sprintf("d%d", i)), i,
+			fmt.Sprintf("text %d", i), fmt.Sprintf("h%d", i), vecAlpha0a, vecAlpha0b)
+	}
+	source.docs[fixtureAlphaID] = docs
+	s := newTestSync(t, local, target, storage.PusherOptions{VectorSource: source})
+	conn := chtest.Open(t, target.URL, target.Database)
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	for i, step := range []struct {
+		name                  string
+		change                func(docs []storage.VectorPushDoc) []storage.VectorPushDoc
+		sentDocs, sentChunks  int
+		totalDocs, totalChunk int
+	}{
+		{"added document", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			return append(d, vdoc(fixtureAlphaID, key("d6"), 6, "text 6", "h6", vecAlpha1, vecBeta0))
+		}, 1, 2, 7, 14},
+		{"grown last document", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[6] = vdoc(fixtureAlphaID, key("d6"), 6, "text 6 grown", "h6b", vecAlpha1, vecChild0, vecBeta0)
+			return d
+		}, 1, 2, 7, 15},
+		{"source uuid", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[0].SourceUUID = "moved"
+			return d
+		}, 1, 0, 7, 15},
+		{"ordinal", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[1].Ordinal = 40
+			return d
+		}, 1, 0, 7, 15},
+		{"ordinal end", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[1].OrdinalEnd = 41
+			return d
+		}, 1, 0, 7, 15},
+		{"subordinate", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[2].Subordinate = true
+			return d
+		}, 1, 0, 7, 15},
+		{"offsets", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[3].OffsetsJSON = "[0,4]"
+			return d
+		}, 1, 0, 7, 15},
+		{"embedding", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[4].Chunks[1].Embedding = vecChild0
+			return d
+		}, 0, 1, 7, 15},
+		{"dropped chunk", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			d[6].Chunks = d[6].Chunks[:2]
+			return d
+		}, 0, 0, 7, 14},
+		{"dropped document", func(d []storage.VectorPushDoc) []storage.VectorPushDoc {
+			return d[1:]
+		}, 0, 0, 6, 12},
+	} {
+		docsBefore, chunksBefore := newestVersion(t, conn, "vector_documents"), newestVersion(t, conn, "vector_chunks")
+		source.docs[fixtureAlphaID] = step.change(source.docs[fixtureAlphaID])
+		source.hashes[fixtureAlphaID] = fmt.Sprintf("alpha-step-%d", i)
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err, step.name)
+		assert.Equal(t, 1, res.Vectors.SessionsPushed, step.name)
+		assert.Equal(t, step.sentDocs, res.Vectors.DocsPushed, step.name)
+		assert.Equal(t, step.sentChunks, res.Vectors.ChunksPushed, step.name)
+		assert.Equal(t, step.sentDocs, chtest.Count(t, conn, "vector_documents", "push_version > ?", docsBefore), step.name)
+		assert.Equal(t, step.sentChunks, chtest.Count(t, conn, "vector_chunks", "push_version > ?", chunksBefore), step.name)
+		assert.Equal(t, step.totalDocs, chtest.Count(t, conn, "vector_documents", "session_id = ?", fixtureAlphaID), step.name)
+		assert.Equal(t, step.totalChunk, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID), step.name)
+	}
+
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents",
+		"doc_key = ? AND ordinal = 40 AND ordinal_end = 41", key("d1")))
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "doc_key = ? AND subordinate", key("d2")))
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "doc_key = ? AND offsets = '[0,4]'", key("d3")))
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "doc_key = ? AND content = 'text 6 grown'", key("d6")))
+	assert.Equal(t, 0, chtest.Count(t, conn, "vector_documents", "doc_key = ?", key("d0")))
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_chunks",
+		"doc_key = ? AND chunk_index = 1 AND embedding = [0, 0, 0, 1]", key("d4")))
+}
+
+// TestVectorPushReplacesChunksBehindACurrentDocument pins that a document row
+// that already matches does not vouch for its chunks. A flush that stopped
+// between its two inserts, or another archive pushing the session under a
+// different generation, leaves the new document next to this generation's
+// chunks of its old text.
+func TestVectorPushReplacesChunksBehindACurrentDocument(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	source := newFixtureVectorSource()
+	s := newTestSync(t, local, target, storage.PusherOptions{VectorSource: source})
+	conn := chtest.Open(t, target.URL, target.Database)
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	betaKey := fixtureDocKey(fixtureBetaID, "d0")
+	require.NoError(t, insertRows(ctx, conn, "vector_documents", [][]any{{
+		betaKey, fixtureBetaID, "", int64(0), int64(0), false, "[]", "beta edited", "h-b0-edited", newPushVersion(),
+	}}))
+	source.hashes[fixtureBetaID] = "beta-v2"
+	source.docs[fixtureBetaID] = []storage.VectorPushDoc{
+		vdoc(fixtureBetaID, betaKey, 0, "beta edited", "h-b0-edited", vecChild0),
+	}
+	res, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	assert.Zero(t, res.Vectors.DocsPushed)
+	assert.Equal(t, 1, res.Vectors.ChunksPushed)
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_chunks",
+		"doc_key = ? AND embedding = [0, 0, 0, 1]", betaKey))
+}
+
+// TestVectorPushNewGenerationSendsEveryChunk pins that a new generation
+// receives all of its chunks although the mirror already holds the documents
+// and another generation's chunks for them.
+func TestVectorPushNewGenerationSendsEveryChunk(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	source := newFixtureVectorSource()
+	s := newTestSync(t, local, target, storage.PusherOptions{VectorSource: source})
+	conn := chtest.Open(t, target.URL, target.Database)
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	source.gen.Fingerprint = "fp-next-gen"
+	res, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Vectors.SessionsPushed)
+	assert.Equal(t, 4, res.Vectors.ChunksPushed)
+
+	// A later change under the new generation compares against its own
+	// chunks and leaves the old generation's alone.
+	source.hashes[fixtureBetaID] = "beta-v2"
+	source.docs[fixtureBetaID] = append(source.docs[fixtureBetaID],
+		vdoc(fixtureBetaID, fixtureDocKey(fixtureBetaID, "d1"), 1, "beta second", "h-b1", vecAlpha1))
+	res, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Vectors.DocsPushed)
+	assert.Equal(t, 1, res.Vectors.ChunksPushed)
+	assert.Equal(t, 5, chtest.Count(t, conn, "vector_chunks", "generation_fingerprint = ?", "fp-next-gen"))
+	assert.Equal(t, 4, chtest.Count(t, conn, "vector_chunks", "generation_fingerprint = ?", vectorFixtureFP))
 }
 
 // TestVectorStatementsFindSessionsWithUnusualIDs pins that the flush and
@@ -968,5 +1134,7 @@ func TestVectorPushRepairsNamedSessions(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, repair.Vectors.SessionsPushed, "the named session is re-sent")
+	assert.Equal(t, 2, repair.Vectors.DocsPushed, "a repair sends unchanged documents")
+	assert.Equal(t, 3, repair.Vectors.ChunksPushed, "a repair sends unchanged chunks")
 	assert.Equal(t, 1, repair.Vectors.SessionsUnchanged, "other sessions keep the hash skip")
 }
