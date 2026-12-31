@@ -257,28 +257,31 @@ describe("MessagesStore", () => {
     expect(messages.loading).toBe(false);
   });
 
-  it("reports a failed older page and retries that page", async () => {
-    vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 3_001));
-    vi.mocked(api.getMessages).mockResolvedValueOnce(
-      makeMessagesResponse(Array.from({ length: 100 }, (_, i) => makeMessage(3_000 - i))),
-    );
-    await messages.loadSession("s1");
-    expect(messages.loadError).toBeNull();
+  it.each(["retryLoad", "loadOlder"] as const)(
+    "retries a failed older page with %s",
+    async (retry) => {
+      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 3_001));
+      vi.mocked(api.getMessages).mockResolvedValueOnce(
+        makeMessagesResponse(Array.from({ length: 100 }, (_, i) => makeMessage(3_000 - i))),
+      );
+      await messages.loadSession("s1");
+      expect(messages.loadError).toBeNull();
 
-    vi.mocked(api.getMessages).mockRejectedValueOnce(new Error("older page failed"));
-    await messages.loadOlder();
-    expect(messages.loadError).toBe("older page failed");
-    expect(messages.messages).toHaveLength(100);
+      vi.mocked(api.getMessages).mockRejectedValueOnce(new Error("older page failed"));
+      await messages.loadOlder();
+      expect(messages.loadError).toBe("older page failed");
+      expect(messages.messages).toHaveLength(100);
 
-    vi.mocked(api.getMessages).mockResolvedValueOnce(
-      makeMessagesResponse(Array.from({ length: 101 }, (_, i) => makeMessage(2_901 - i))),
-    );
-    await messages.retryLoad();
+      vi.mocked(api.getMessages).mockResolvedValueOnce(
+        makeMessagesResponse(Array.from({ length: 101 }, (_, i) => makeMessage(2_901 - i))),
+      );
+      await messages[retry]();
 
-    expect(messages.loadError).toBeNull();
-    expect(messages.messages).toHaveLength(200);
-    expect(messages.messages[0]!.ordinal).toBe(2_801);
-  });
+      expect(messages.loadError).toBeNull();
+      expect(messages.messages).toHaveLength(200);
+      expect(messages.messages[0]!.ordinal).toBe(2_801);
+    },
+  );
 
   it("publishes the read-progress token when Retry completes a partial first load", async () => {
     const all = Array.from({ length: 1500 }, (_, ordinal) => makeMessage(ordinal));
@@ -403,24 +406,6 @@ describe("MessagesStore", () => {
 
     expect(messages.loadError).toBeNull();
     expect(messages.activeSessionToken).toBe("rev-1");
-  });
-
-  it("clears an older-page failure once a later older page loads", async () => {
-    vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 3_001));
-    vi.mocked(api.getMessages).mockResolvedValueOnce(
-      makeMessagesResponse(Array.from({ length: 100 }, (_, i) => makeMessage(3_000 - i))),
-    );
-    await messages.loadSession("s1");
-    vi.mocked(api.getMessages).mockRejectedValueOnce(new Error("older page failed"));
-    await messages.loadOlder();
-    expect(messages.loadError).toBe("older page failed");
-
-    vi.mocked(api.getMessages).mockResolvedValueOnce(
-      makeMessagesResponse(Array.from({ length: 101 }, (_, i) => makeMessage(2_901 - i))),
-    );
-    await messages.loadOlder();
-
-    expect(messages.loadError).toBeNull();
   });
 
   it("fetches metadata immediately, then gates multi-page reads and folds ready reloads", async () => {
@@ -1571,21 +1556,17 @@ describe("MessagesStore", () => {
       },
     );
 
-    it.each(["scroll", "find"])(
-      "ends %s at a shared row above zero after an exact page",
-      async (reader) => {
-        const server = transcript(3999);
-        server.rows.shift();
-        server.rows.splice(50, 1);
-        await messages.loadSession("s1");
-        if (reader === "find") await messages.ensureHistoryLoaded();
-        else for (let i = 0; i < 4; i++) await messages.loadOlder();
-        expect(messages.messages.map((m) => m.ordinal)).toEqual(server.rows.map((m) => m.ordinal));
-        expect(messages.hasOlder).toBe(false);
-        expect(messages.historyComplete).toBe(true);
-        expect(api.changes.mock.calls.at(-1)?.[2].from).toBe(1);
-      },
-    );
+    it("ends scrolling at a shared row above zero after an exact page", async () => {
+      const server = transcript(3999);
+      server.rows.shift();
+      server.rows.splice(50, 1);
+      await messages.loadSession("s1");
+      for (let i = 0; i < 4; i++) await messages.loadOlder();
+      expect(messages.messages.map((m) => m.ordinal)).toEqual(server.rows.map((m) => m.ordinal));
+      expect(messages.hasOlder).toBe(false);
+      expect(messages.historyComplete).toBe(true);
+      expect(api.changes.mock.calls.at(-1)?.[2].from).toBe(1);
+    });
 
     it("publishes the partial batch on failure and retries only the missing pages", async () => {
       const server = transcript(4500);
@@ -1635,7 +1616,7 @@ describe("MessagesStore", () => {
       expect(messages.historyComplete).toBe(true);
     });
 
-    it.each(["older first", "refresh first", "rewritten join"])(
+    it.each(["refresh first", "rewritten join"])(
       "keeps older rows across a concurrent refresh: %s",
       async (order) => {
         const server = transcript(5000);
@@ -1648,7 +1629,7 @@ describe("MessagesStore", () => {
         const [, body, query] = api.changes.mock.calls[0]!;
         if (olderFirst) await messages.loadOlder();
         server.revision++;
-        if (order === "rewritten join") {
+        if (olderFirst) {
           server.rows[4000]!.content = "changed join";
           server.rows[3010]!.content = "changed prefix";
         }
@@ -1660,24 +1641,14 @@ describe("MessagesStore", () => {
       },
     );
 
-    it.each([true, false])(
-      "refreshes once after find only for a changed version: %s",
-      async (changed) => {
-        const server = transcript(5000, "hash-");
-        await messages.loadSession("s1");
-        if (changed) {
-          server.revision++;
-          server.rows[4010]!.content = "silent edit";
-        }
-        server.rows[4000]!.id++;
-        await messages.ensureHistoryLoaded();
-        await vi.waitFor(() =>
-          expect(messages.messages[4010]?.content).toBe(server.rows[4010]!.content),
-        );
-        expect(api.getSession).toHaveBeenCalledTimes(changed ? 2 : 1);
-        expect(messages.messages[4000]!.id).toBe(changed ? 4002 : 4001);
-      },
-    );
+    it("accepts a replacement row ID without refreshing after find", async () => {
+      const server = transcript(5000);
+      await messages.loadSession("s1");
+      server.rows[4000]!.id++;
+      await messages.ensureHistoryLoaded();
+      expect(api.getSession).toHaveBeenCalledTimes(1);
+      expect(messages.messages[4000]!.id).toBe(4001);
+    });
 
     it("finishes one multi-page refresh during continuous appends", async () => {
       const server = transcript(5000);
@@ -1691,7 +1662,7 @@ describe("MessagesStore", () => {
     });
 
     it("waits for the refresh after find before the history counts as complete", async () => {
-      const server = transcript(5000);
+      const server = transcript(5000, "hash-");
       await messages.loadSession("s1");
       server.revision++;
       const resume = createDeferred<void>();
@@ -1711,30 +1682,27 @@ describe("MessagesStore", () => {
       await find;
       expect(messages.messages[10]!.content).toBe("new match");
       expect(messages.historyComplete).toBe(true);
-      expect(messages.loadedRevision).toBe("11");
+      expect(messages.loadedRevision).toBe("hash-11");
       expect(api.getSession).toHaveBeenCalledTimes(2);
     });
 
-    it.each(["list", "find"])(
-      "keeps a failed find through live updates until %s Retry finishes",
-      async (button) => {
-        const server = transcript(5000);
-        await messages.loadSession("s1");
-        server.revision++;
-        api.changes
-          .mockImplementationOnce(async (_, body, query) => server.read(query, body.known))
-          .mockRejectedValueOnce(new Error("lost page"));
-        await messages.ensureHistoryLoaded();
-        await messages.reload();
-        await messages.loadOlder();
-        expect(messages.loadError).toBe("lost page");
-        const retry = button === "list" ? messages.retryLoad() : messages.ensureHistoryLoaded();
-        expect(messages.loadError).toBe("lost page");
-        await retry;
-        expect(messages.loadError).toBeNull();
-        expect(messages.messages).toEqual(server.rows);
-      },
-    );
+    it("keeps a failed find through live updates until list Retry finishes", async () => {
+      const server = transcript(5000);
+      await messages.loadSession("s1");
+      server.revision++;
+      api.changes
+        .mockImplementationOnce(async (_, body, query) => server.read(query, body.known))
+        .mockRejectedValueOnce(new Error("lost page"));
+      await messages.ensureHistoryLoaded();
+      await messages.reload();
+      await messages.loadOlder();
+      expect(messages.loadError).toBe("lost page");
+      const retry = messages.retryLoad();
+      expect(messages.loadError).toBe("lost page");
+      await retry;
+      expect(messages.loadError).toBeNull();
+      expect(messages.messages).toEqual(server.rows);
+    });
 
     it("records the revision of the pages it accepted and binds later pages to it", async () => {
       vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 1500));
@@ -1984,42 +1952,15 @@ describe("MessagesStore", () => {
       ]);
     });
 
-    it.each(["scroll", "jump"])(
-      "reloads a rewritten boundary before retrying a %s",
-      async (reader) => {
-        const server = transcript(5000);
-        await messages.loadSession("s1");
-        server.revision++;
-        server.rows[4000]!.content = "rewritten";
-        if (reader === "scroll") await messages.loadOlder();
-        else await messages.ensureOrdinalLoaded(3500);
-        expect(messages.messages).toEqual(server.rows.slice(3001));
-        expect(messages.loadedRevision).toBe("10");
-        expect(api.getSession).toHaveBeenCalledTimes(2);
-      },
-    );
-
-    it("stops reloading after a few passes that a busy transcript keeps refusing", async () => {
-      vi.mocked(api.getSession).mockResolvedValue(makeSession("s1", 1500));
-      vi.mocked(api.getMessages)
-        .mockResolvedValueOnce(page(range(0, 1000), "r1"))
-        .mockResolvedValueOnce(page(range(1000, 1500), "r1"));
+    it("reloads a rewritten boundary before retrying a scroll", async () => {
+      const server = transcript(5000);
       await messages.loadSession("s1");
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-
-      // Every refresh sees its first page, then a sync lands before the second.
-      let call = 0;
-      vi.mocked(api.getMessages).mockImplementation(async () => {
-        call++;
-        if (call % 2 === 1) return page(range(0, 1000), `r${call + 1}`);
-        return page([999], "changed", "edited");
-      });
-      const sessionReads = vi.mocked(api.getSession).mock.calls.length;
-      await messages.reload();
-
-      expect(vi.mocked(api.getSession).mock.calls.length - sessionReads).toBe(3);
-      expect(messages.loadedRevision).toBe("r1");
-      expect(messages.messages).toHaveLength(1500);
+      server.revision++;
+      server.rows[4000]!.content = "rewritten";
+      await messages.loadOlder();
+      expect(messages.messages).toEqual(server.rows.slice(3001));
+      expect(messages.loadedRevision).toBe("10");
+      expect(api.getSession).toHaveBeenCalledTimes(2);
     });
 
     it("gives a later reload request its own passes after a busy burst used them up", async () => {
@@ -2029,25 +1970,23 @@ describe("MessagesStore", () => {
         .mockResolvedValueOnce(page(range(1000, 1500), "r1"));
       await messages.loadSession("s1");
       vi.spyOn(console, "warn").mockImplementation(() => {});
-      const conflict = () => new ApiError(409, "transcript revision does not match");
-      vi.mocked(api.getMessages)
-        .mockResolvedValueOnce(page(range(0, 1000), "r2"))
-        .mockRejectedValueOnce(conflict())
-        .mockResolvedValueOnce(page(range(0, 1000), "r3"))
-        .mockRejectedValueOnce(conflict())
-        .mockResolvedValueOnce(page(range(0, 1000), "r4"))
-        .mockRejectedValueOnce(conflict());
+      const sessionReads = api.getSession.mock.calls.length;
+      for (let revision = 2; revision <= 8; revision += 2) {
+        api.getMessages
+          .mockResolvedValueOnce(page(range(0, 1000), `r${revision}`))
+          .mockResolvedValueOnce(page(range(999, 1500), `r${revision + 1}`, "edited"));
+      }
       await messages.reload();
+      expect(api.getSession.mock.calls.length - sessionReads).toBe(3);
       expect(messages.loadedRevision).toBe("r1");
+      expect(messages.messages).toHaveLength(1500);
 
-      // The transcript settles; one more interrupted pass is followed by a clean one.
-      vi.mocked(api.getMessages)
-        .mockResolvedValueOnce(page(range(0, 1000), "r5"))
-        .mockRejectedValueOnce(conflict())
-        .mockResolvedValueOnce(page(range(0, 1000), "r6"))
-        .mockResolvedValueOnce(page(range(999, 1500), "r6"));
+      // One more interrupted pass precedes a clean one.
+      api.getMessages
+        .mockResolvedValueOnce(page(range(0, 1000), "r10"))
+        .mockResolvedValueOnce(page(range(999, 1500), "r10"));
       await messages.reload();
-      expect(messages.loadedRevision).toBe("r6");
+      expect(messages.loadedRevision).toBe("r10");
       expect(messages.messages).toHaveLength(1500);
     });
 

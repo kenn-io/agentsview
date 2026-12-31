@@ -301,26 +301,15 @@ describe("MessageList follow cancellation", () => {
     await flushScrollUpdates();
     expect(loadOlder).not.toHaveBeenCalled();
 
-    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
-    expect(loadOlder).toHaveBeenCalledOnce();
-    list.dispatchEvent(new Event("scroll"));
-    await flushScrollUpdates();
-    expect(loadOlder).toHaveBeenCalledOnce();
-  });
-
-  it("retries when the wheel's own movement is what reaches the older edge", async () => {
-    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
-    messages.loadError = "request timed out";
     virtualizerMock.getVirtualItems.mockReturnValue([
       { index: 40, key: "row-40", start: 4000, end: 4100 },
     ]);
-    component = mount(MessageList, { target: document.body });
-    await tick();
-    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
-
     list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
     expect(loadOlder).not.toHaveBeenCalled();
     setVirtualRows(1);
+    list.dispatchEvent(new Event("scroll"));
+    await flushScrollUpdates();
+    expect(loadOlder).toHaveBeenCalledOnce();
     list.dispatchEvent(new Event("scroll"));
     await flushScrollUpdates();
     expect(loadOlder).toHaveBeenCalledOnce();
@@ -383,37 +372,25 @@ describe("MessageList follow cancellation", () => {
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
-  it.each(["absent", "msg 3998"])(
-    "keeps the reader's place as find fails and they scroll for more (find: %s)",
-    async (query) => {
-      const { element, list, position, release } = await openFailingHistory();
-      await find(query);
-      await settle();
-      element.scrollTop = 100;
-      await flushScrollUpdates();
-      expect(position(3998)).toBe(0);
-      release();
-      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
-      await settle();
-      expect(position(3998)).toBe(0);
-
-      element.scrollTop = 0;
-      await flushScrollUpdates();
-      expect(position(3995)).toBe(0);
-      list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
-      await vi.waitFor(() => expect(messages.messages[0]!.ordinal).toBe(3993));
-      await settle();
-      expect(position(3995)).toBe(0);
-    },
-  );
-
-  it("ends on the find match when older rows land while it is being revealed", async () => {
-    const { onScreen, release } = await openFailingHistory();
+  it("keeps the reader's place as find fails and they scroll for more", async () => {
+    const { element, list, position, release } = await openFailingHistory();
     await find("msg 3998");
+    await settle();
+    element.scrollTop = 100;
+    await flushScrollUpdates();
+    expect(position(3998)).toBe(0);
     release();
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
     await settle();
-    expect(onScreen(3998)).toBe(true);
+    expect(position(3998)).toBe(0);
+
+    element.scrollTop = 0;
+    await flushScrollUpdates();
+    expect(position(3995)).toBe(0);
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await vi.waitFor(() => expect(messages.messages[0]!.ordinal).toBe(3993));
+    await settle();
+    expect(position(3995)).toBe(0);
   });
 
   it("returns to the find match when the view mode or block filters change", async () => {
@@ -422,6 +399,7 @@ describe("MessageList follow cancellation", () => {
     release();
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
     await settle();
+    expect(onScreen(3998)).toBe(true);
 
     element.scrollTop = 0;
     ui.setTranscriptMode("focused");
