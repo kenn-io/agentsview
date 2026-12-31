@@ -1639,11 +1639,8 @@ The sidebar's recursive child lookup and parent-only lookups share
 and excludes null parents. Add new sidebar row fields to this index so the
 tree walk can return them without fetching each descendant by ID. Keep the
 teammate expression identical in the query and index to avoid reading first
-messages. The default automation filter can still read an icodemate file path.
+messages.
 
-`idx_sessions_recent_utc` skips deleted and empty sessions in activity order.
-If neither recent window fills the page, SQLite ranks trees by activity using
-`idx_sessions_message_count` for roots and `idx_sessions_parent` for children.
 Add new root filter fields to `sessionMessageCountIndexColumns`. The project
 and branch, agent, and machine indexes share those fields. Let SQLite choose
 among them without forcing an index. Keep `idx_sessions_project` narrow so
