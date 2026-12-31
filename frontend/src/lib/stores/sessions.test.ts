@@ -831,6 +831,7 @@ describe("SessionsStore", () => {
     const order = ["prev", ...children.map((child) => child.id), "root", "next"];
 
     function serve(list: () => object[], whole: object[] = tree) {
+      sessions.expandedGroups = new Set(["root"]);
       api.getSidebarSessionIndex.mockImplementation(async (params: any) => ({
         sessions: params.session_id ? whole : list(),
         total: 3,

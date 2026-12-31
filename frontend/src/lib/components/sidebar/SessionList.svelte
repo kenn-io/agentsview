@@ -253,6 +253,12 @@
     return () => ro.disconnect();
   });
 
+  // A refresh releases the left-out rows of closed conversations.
+  $effect(() => {
+    sessions.expandedGroups = expandedGroups;
+    return () => (sessions.expandedGroups = new Set());
+  });
+
   // Read a shortened conversation once it is open or holds the selected session.
   // Declared before the reveal effect, which waits for the read.
   $effect(() => {
@@ -264,7 +270,7 @@
       for (const s of group.sessions) {
         const runs = s.omitted_runs;
         if (!runs) continue;
-        if (open || (activeId && runs.some((run) => run.indexOf(activeId) > 0))) {
+        if (open || sessions.unlinked(runs, activeId)) {
           untrack(() => void sessions.loadTree(s.id));
         }
       }

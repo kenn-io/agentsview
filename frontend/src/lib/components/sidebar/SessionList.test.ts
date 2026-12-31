@@ -489,6 +489,60 @@ describe("SessionList visible hydration", () => {
     expect(read.mock.calls.filter(([params]) => params?.session_id)).toHaveLength(1);
   });
 
+  it("releases a closed conversation's rows, keeping the open session and its path", async () => {
+    const sub = (id: string, parent: string) =>
+      makeSession({ id, parent_session_id: parent, relationship_type: "subagent" });
+    const root = makeSession({ id: "root" });
+    const tree = [
+      root,
+      sub("kept", "root"),
+      sub("middle", "root"),
+      sub("deep", "middle"),
+      sub("other", "root"),
+    ];
+    const listed = [{ ...root, omitted_runs: [["kept", "middle", "deep", "other"]] }, tree[1]!];
+    const read = vi
+      .spyOn(SessionsService, "getApiV1SessionsSidebarIndex")
+      .mockImplementation((async (params: { session_id?: string }) => ({
+        sessions: params.session_id ? tree : listed,
+        total: 1,
+      })) as never);
+    vi.spyOn(SessionsService, "getApiV1SessionsById").mockImplementation((async ({ id }) =>
+      tree.find((s) => s.id === id)!) as typeof SessionsService.getApiV1SessionsById);
+    const treeReads = () => read.mock.calls.filter(([params]) => params?.session_id).length;
+    const loaded = () => sessions.sessions.map((s) => s.id).sort();
+    const click = async (label: string) => {
+      await tick();
+      document
+        .querySelector<HTMLButtonElement>(`[data-session-id="root"] button[aria-label="${label}"]`)!
+        .click();
+      await tick();
+    };
+    const refresh = async () => {
+      await sessions.load({ force: true });
+      await tick();
+      await vi.waitFor(() => expect(sessions.treeLoading).toBe(false));
+    };
+
+    component = mount(SessionList, { target: document.body });
+    await sessions.load();
+    await click("Expand");
+    await vi.waitFor(() => expect(sessions.sessions).toHaveLength(5));
+    await click("Collapse");
+    await refresh();
+    expect(loaded()).toEqual(["kept", "root"]);
+    expect(treeReads()).toBe(1);
+
+    await click("Expand");
+    await vi.waitFor(() => expect(sessions.sessions).toHaveLength(5));
+    sessions.selectSession("deep");
+    await click("Collapse");
+    await refresh();
+    expect(loaded()).toEqual(["deep", "kept", "middle", "root"]);
+    // One read before publishing, to keep the open session current.
+    expect(treeReads()).toBe(3);
+  });
+
   it("hydrates visible viewport rows plus overscan", async () => {
     const viewportHeight = ITEM_HEIGHT * 2.5;
     clientHeightSpy!.mockReturnValue(viewportHeight);

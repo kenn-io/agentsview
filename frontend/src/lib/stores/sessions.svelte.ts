@@ -135,6 +135,8 @@ class SessionsStore {
   private listedPages = 0;
   // Counts a page still loading, so a refresh that overtakes it reads it.
   private requestedPages = 0;
+  // Keys of the conversations open in the sidebar.
+  expandedGroups: ReadonlySet<string> = $state.raw(new Set());
   // Conversations whose left-out sessions are being read.
   private treeReads = new SvelteSet<string>();
   #savedFilters = loadSavedFilters();
@@ -522,7 +524,7 @@ class SessionsStore {
       );
       const order = new Set(orderedIds(Array.from(listed.values())));
       // Rows added for opened conversations stay while the list still names them.
-      for (const s of this.sessions) {
+      for (const s of this.keptRows()) {
         if (!order.has(s.id) || listed.has(s.id)) continue;
         const fresh = reread.rows.get(s.id);
         rows.push(fresh ? this.sidebarRowWithRenames(fresh, renamedDuringLoad) : s);
@@ -566,8 +568,37 @@ class SessionsStore {
     }
   }
 
-  // A list read sends no left-out rows, so reread each conversation that has
-  // some loaded to pick up their changes.
+  // A session and the IDs above it, including parents that have no row.
+  private lineage(ids: Iterable<string>): Set<string> {
+    const all = new Set(ids);
+    // The loop also visits the parents it adds.
+    for (const id of all) {
+      const row = this.byId.get(id);
+      for (const parent of [row?.parent_session_id, ...(row?.parent_session_ids ?? [])]) {
+        if (parent) all.add(parent);
+      }
+    }
+    return all;
+  }
+
+  // Rows a refresh holds on to when the list leaves them out: those in open
+  // conversations, and the open and selected sessions with their parents.
+  private keptRows(): Session[] {
+    const kept = this.lineage([this.activeSessionId ?? "", ...this.selectedIds]);
+    for (const group of this.groupedSessions) {
+      if (this.expandedGroups.has(group.key)) for (const s of group.sessions) kept.add(s.id);
+    }
+    return this.sessions.filter((s) => kept.has(s.id));
+  }
+
+  /** Whether `runs` leaves out `id` and it, or a session above it, has no row. */
+  unlinked(runs: string[][], id: string | null): boolean {
+    if (!id || !runs.some((run) => run.indexOf(id) > 0)) return false;
+    return [...this.lineage([id])].some((x) => this.sidebarIndexIds.has(x) && !this.byId.has(x));
+  }
+
+  // A list read sends no left-out rows, so reread each conversation that holds
+  // on to some, to pick up their changes.
   private async rereadLeftOut(
     listed: Map<string, SessionGroupInput>,
     params: SidebarIndexParams,
@@ -576,9 +607,9 @@ class SessionsStore {
     const { limit: _limit, max_descendants: _max, ...treeParams } = params;
     const rows = new Map<string, SessionGroupInput>();
     let error: string | null = null;
-    const loaded = (id: string) => this.byId.has(id) && !listed.has(id);
+    const loaded = new Set(this.keptRows().flatMap((s) => (listed.has(s.id) ? [] : [s.id])));
     for (const { id, omitted_runs: runs } of listed.values()) {
-      if (!runs?.some(([, ...omitted]) => omitted.some(loaded))) continue;
+      if (!runs?.some(([, ...omitted]) => omitted.some((other) => loaded.has(other)))) continue;
       try {
         const tree = await SessionsService.getApiV1SessionsSidebarIndex(
           { ...treeParams, session_id: id },
