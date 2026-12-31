@@ -426,11 +426,17 @@ var FTSSyntaxDB = sync.OnceValue(func() *sql.DB {
 	return conn
 })
 
+// Callers wait here and not in the connection pool: a pool waiter inside a
+// synctest bubble crashes the process when a caller outside returns the connection.
+var ftsSyntaxMu sync.Mutex
+
 func ftsReadable(raw string) bool {
 	conn := FTSSyntaxDB()
 	if conn == nil {
 		return true
 	}
+	ftsSyntaxMu.Lock()
+	defer ftsSyntaxMu.Unlock()
 	var n int
 	err := conn.QueryRowContext(context.Background(), "SELECT 1 FROM f WHERE f MATCH ?", raw).Scan(&n)
 	return err == nil || err == sql.ErrNoRows
