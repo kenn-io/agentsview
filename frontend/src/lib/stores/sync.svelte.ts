@@ -1,3 +1,4 @@
+import { whileVisible } from "@kenn-io/kit-ui";
 import { supportsLiveSessionUpdates } from "../api/remoteVersion.js";
 import type { LiveSource } from "../api/client.js";
 import { triggerResync, triggerSync, watchSession, type SyncHandle } from "../api/client.js";
@@ -122,7 +123,8 @@ class SyncStore {
   }
 
   private watchEventSource: LiveSource | null = null;
-  private watchVisibilityHandler: ((event?: Event) => void) | null = null;
+  private stopWatching?: () => void;
+  private recoverSession?: (event?: Event) => void;
   private pollVisibilityHandler: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastStatsParams: {
@@ -250,7 +252,7 @@ class SyncStore {
     };
     document.addEventListener("visibilitychange", this.pollVisibilityHandler);
     this.pollTimer = setInterval(() => {
-      this.watchVisibilityHandler?.();
+      this.recoverSession?.();
       this.pollVisibilityHandler?.();
     }, POLL_INTERVAL_MS);
   }
@@ -457,26 +459,35 @@ class SyncStore {
     };
     if (typeof document === "undefined") {
       open();
+      this.stopWatching = () => this.closeSessionStream();
       return ready;
     }
-    this.watchVisibilityHandler = (event) => {
-      if (document.hidden) return this.closeSessionStream();
-      if (this.watchEventSource && this.watchEventSource.readyState !== 2) return;
+    let initial = true;
+    this.stopWatching = whileVisible(() => {
+      open();
+      if (!initial) void onUpdate();
+      return () => this.closeSessionStream();
+    });
+    initial = false;
+    if (!this.watchEventSource) settle(false);
+
+    // A stream can fail without the tab ever becoming hidden.
+    this.recoverSession = (event) => {
+      if (this.watchEventSource?.readyState !== 2) return;
       open();
       if (event) void onUpdate();
     };
-    document.addEventListener("visibilitychange", this.watchVisibilityHandler);
-    if (!document.hidden) open();
-    else settle(false);
+    document.addEventListener("visibilitychange", this.recoverSession);
     return ready;
   }
 
   unwatchSession() {
-    if (this.watchVisibilityHandler) {
-      document.removeEventListener("visibilitychange", this.watchVisibilityHandler);
-      this.watchVisibilityHandler = null;
+    if (this.recoverSession) {
+      document.removeEventListener("visibilitychange", this.recoverSession);
+      this.recoverSession = undefined;
     }
-    this.closeSessionStream();
+    this.stopWatching?.();
+    this.stopWatching = undefined;
   }
 
   private closeSessionStream() {
