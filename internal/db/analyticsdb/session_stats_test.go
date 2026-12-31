@@ -3098,6 +3098,7 @@ func TestOutcomeStatsWithBusyWriter(t *testing.T) {
 			}
 			release = sync.OnceFunc(release)
 			defer release()
+			output := testutil.CaptureLog(t)
 			waits := writer.Stats().WaitCount
 			var stats *SessionStats
 			var err error
@@ -3118,6 +3119,7 @@ func TestOutcomeStatsWithBusyWriter(t *testing.T) {
 				assert.Equal(t, waits, writer.Stats().WaitCount)
 				return
 			}
+			assert.NotContains(t, output.String(), db.ErrCacheWriteBusy.Error())
 			assert.Zero(t, rows())
 			release()
 			check(d.GetSessionStats(ctx, filter))

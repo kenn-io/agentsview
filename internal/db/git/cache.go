@@ -149,7 +149,7 @@ func (c *Cache) store(
 ) error {
 	tx, release, err := c.begin(ctx)
 	if err != nil {
-		return err
+		return nil // Silently skip a cache save that cannot start.
 	}
 	defer release()
 	defer func() { _ = tx.Rollback() }()
