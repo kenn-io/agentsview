@@ -1752,10 +1752,24 @@ func TestToolSubstringScopedCandidates(t *testing.T) {
 UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T12:00:00Z' WHERE id = 'outside'`)
 	require.NoError(t, err)
 	project := db.ContentSearchFilter{Pattern: "review", Project: "proj", Sources: []string{"tool_input", "tool_result"}, Limit: 4}
+	_, err = d.Writer().ExecContext(ctx, "UPDATE tool_result_events SET status='errored' WHERE session_id!='outside'")
+	require.NoError(t, err)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
 	tx := snapshot.Tx
+	t.Run("failed results read only events", func(t *testing.T) {
+		f := db.ContentSearchFilter{Pattern: project.Pattern, Project: project.Project, Limit: project.Limit, FailedOnly: true}
+		require.NoError(t, ApplyToolFilters(&f))
+		c, err := d.SubstringCandidates(ctx, tx, f, [][]string{{f.Pattern}}, db.SubstringMaterializeLimit, db.ToolSubstringCandidateLimit, db.ToolSubstringInitialLimit)
+		require.NoError(t, err)
+		rows, _, err := exactContentRows(ctx, tx, f, c, 1)
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		var legacy int
+		require.NoError(t, tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_temp_master WHERE name='content_sub_cands_tr'").Scan(&legacy))
+		assert.Zero(t, legacy)
+	})
 	got, err := d.SubstringCandidates(ctx, tx, project, [][]string{{project.Pattern}}, db.SubstringMaterializeLimit, db.ToolSubstringCandidateLimit, db.ToolSubstringInitialLimit)
 	require.NoError(t, err)
 	require.NoError(t, walkContentSessions(ctx, tx, &got, func(string, []any) (bool, error) { return false, nil }))

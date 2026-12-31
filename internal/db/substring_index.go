@@ -1056,7 +1056,7 @@ func (db *DB) SubstringCandidates(
 		// Reuse either an exact count or a known lower bound across fields.
 		out.counts = make(map[string]scopeCount)
 		for i, branch := range branches {
-			if !HasSource(f, branch.source) {
+			if !HasSource(f, branch.source) || branch.filter == &out.ToolResult && !f.ToolResultLegacyBranches() {
 				continue
 			}
 			n, err := materializeSubstringCandidates(ctx, tx, branch.field.Index, branch.temp, query, initialLimit, "", nil)
