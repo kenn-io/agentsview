@@ -2902,9 +2902,10 @@ ID, and checksums from listing or stat calls, downloading object content only
 when that metadata shows a parse may be needed.
 
 Files that produce no session, such as ones with no interactive content, are
-cached in `skipped_files`. Source files that are missing or have malformed
-content are cached in `source_failures`, even when the sync pass that found them
-did not complete. An unchanged cached failure counts as a skip so watcher
+cached in `skipped_files`. AgentsView records missing or malformed files in
+`source_failures`, along with databases where SQLite needs to replay a journal
+after an interrupted write. It saves these failures even if sync stops early.
+An unchanged cached failure counts as a skip so watcher
 retries can finish. Failure identities include the provider's pre-parse
 fingerprint (including content hashes and companion files where available), and
 SQLite schema failures also track database and WAL changes so repairing a schema

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,6 +22,11 @@ func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
 		{name: "permission", err: errors.New("permission denied"), want: false},
 		{name: "scan", err: errors.New("temporary scan failure"), want: false},
 		{name: "locked", err: errors.New("database is locked"), want: false},
+		{name: "rollback required", err: fmt.Errorf("query steps: %w", sqlite3.Error{
+			Code: sqlite3.ErrReadonly, ExtendedCode: sqlite3.ErrReadonlyRollback,
+		}), want: true},
+		{name: "readonly", err: fmt.Errorf("query steps: %w", sqlite3.Error{Code: sqlite3.ErrReadonly}), want: false},
+		{name: "busy", err: fmt.Errorf("query steps: %w", sqlite3.Error{Code: sqlite3.ErrBusy}), want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

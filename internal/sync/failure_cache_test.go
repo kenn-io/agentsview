@@ -347,7 +347,7 @@ func TestCompositeProviderFailureBypassesFailureCache(t *testing.T) {
 	assert.Equal(t, int32(2), provider.ParseCalls.Load())
 }
 
-func TestFailureCacheBypassesStaleDataVersion(t *testing.T) {
+func TestFailureCacheSkipsStaleDataVersion(t *testing.T) {
 	t.Parallel()
 	const agent parser.AgentType = "stale-failure"
 
@@ -375,9 +375,9 @@ func TestFailureCacheBypassesStaleDataVersion(t *testing.T) {
 	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
 
 	second := engine.files.Process(t.Context(), file)
-	require.Error(t, second.Err)
-	assert.False(t, second.CachedFailure)
-	assert.Equal(t, int32(2), provider.ParseCalls.Load())
+	require.NoError(t, second.Err)
+	assert.True(t, second.CachedFailure)
+	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 }
 
 // A resync is how a parser upgrade reaches sources that never produced a

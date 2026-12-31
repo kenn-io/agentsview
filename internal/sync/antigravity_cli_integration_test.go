@@ -597,6 +597,78 @@ func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T
 		"an unreadable DB must not replace the archived reply with history prompts")
 }
 
+func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
+	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	const sessionID = "antigravity-cli:" + uuid
+	dir := filepath.Join(env.AntigravityCLIDir, "conversations")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, uuid+".db")
+	createAntigravityCLIDisplayStepDB(t, path, "Initial database prompt text")
+	conn := openAntigravityCLITestDB(t, path)
+	insertAntigravityCLIStep(t, conn, 1, 15, "Initial assistant response text")
+	require.NoError(t, conn.Close())
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	messages := func() []string {
+		return antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID))
+	}
+	archived := messages()
+	require.Contains(t, archived, "Initial assistant response text")
+
+	conn = openAntigravityCLITestDB(t, path)
+	insertAntigravityCLIStep(t, conn, 2, 15, "Committed reply")
+	require.NoError(t, conn.Close())
+	interruptAntigravityCLIWrite(t, path)
+
+	first := env.Engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, first.Failed)
+	require.Contains(t, first.FileFailure, filepath.Base(path))
+	require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), []string{env.AntigravityCLIDir}, true))
+	assert.Equal(t, archived, messages())
+
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), sessionID, db.CurrentDataVersion()-1))
+	require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	assert.Equal(t, archived, messages())
+
+	// A writable reader lets SQLite roll back the interrupted transaction.
+	conn = openAntigravityCLITestDB(t, path)
+	var count int
+	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT count(*) FROM steps").Scan(&count))
+	require.NoError(t, conn.Close())
+	require.Equal(t, 3, count)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	assert.Equal(t, append(archived, "Committed reply"), messages())
+	assert.Equal(t, db.CurrentDataVersion(), env.DB.GetSessionDataVersion(t.Context(), sessionID))
+}
+
+func interruptAntigravityCLIWrite(t *testing.T, path string) {
+	t.Helper()
+	copyFile := func(src, dst string) {
+		t.Helper()
+		data, err := os.ReadFile(src)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(dst, data, 0o600))
+	}
+	scratch := filepath.Join(t.TempDir(), "writer.db")
+	copyFile(path, scratch)
+	writer := openAntigravityCLITestDB(t, scratch)
+	defer writer.Close()
+	writer.SetMaxOpenConns(1)
+	// Spill dirty pages to disk, then capture the files as a crashed writer
+	// would leave them, without carrying over its locks.
+	_, err := writer.ExecContext(t.Context(), "PRAGMA cache_size=1; BEGIN")
+	require.NoError(t, err)
+	for idx := 3; idx < 12; idx++ {
+		insertAntigravityCLIStep(t, writer, idx, 15, strings.Repeat("uncommitted", 1024))
+	}
+	copyFile(scratch, path)
+	copyFile(scratch+"-journal", path+"-journal")
+	_, err = writer.ExecContext(t.Context(), "ROLLBACK")
+	require.NoError(t, err)
+}
+
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
 	t.Parallel()
 	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)

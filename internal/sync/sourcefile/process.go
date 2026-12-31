@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
@@ -507,6 +508,11 @@ func SourceParseFailureCacheable(err error, paths ...string) bool {
 	if _, ok := errors.AsType[*os.PathError](err); ok {
 		return false
 	}
+	// A read-only connection can't replay a hot journal. Recovery by the
+	// writer changes the database and invalidates the cached failure.
+	if cause, ok := errors.AsType[sqlite3.Error](err); ok && cause.ExtendedCode == sqlite3.ErrReadonlyRollback {
+		return true
+	}
 	if _, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
 		return true
 	}
@@ -557,13 +563,13 @@ func markSourceFailure(
 }
 
 func (fp *Processor) CachedSourceFailure(
-	ctx context.Context, file parser.DiscoveredFile, id failurecache.Identity,
+	file parser.DiscoveredFile, id failurecache.Identity,
 ) (Result, bool) {
 	key := sessionwrite.ProviderAgentSkipCacheKey(file.Path, file.Agent)
 	if !fp.Failures.Check(key, id) {
 		return Result{}, false
 	}
-	if fp.ForceParseBypassesCache(file) || fp.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
+	if fp.ForceParseBypassesCache(file) {
 		fp.Failures.Clear(key)
 		return Result{}, false
 	}
@@ -614,7 +620,7 @@ func (fp *Processor) ProcessProviderFile(
 			fp.Failures.Clear(failureKey)
 		} else if id.Missing {
 			if fp.SourcePathMissing(file) {
-				if cached, ok := fp.CachedSourceFailure(ctx, file, id); ok {
+				if cached, ok := fp.CachedSourceFailure(file, id); ok {
 					return cached, true
 				}
 			} else {
@@ -1317,7 +1323,7 @@ func (fp *Processor) ProcessProviderFile(
 		}
 		if forceFailureRefresh || codexForceFullParse || codexAuditDeepVerify {
 			fp.Failures.Clear(failureKey)
-		} else if cached, ok := fp.CachedSourceFailure(ctx, cacheFile, failureIdentity); ok {
+		} else if cached, ok := fp.CachedSourceFailure(cacheFile, failureIdentity); ok {
 			return cached, true
 		}
 	}
