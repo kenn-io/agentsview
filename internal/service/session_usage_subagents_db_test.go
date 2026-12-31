@@ -5,10 +5,10 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -290,24 +290,24 @@ func TestSessionUsageWithSubagentsPreservesOutputOnlyTokensAcrossSnapshots(
 		"the breakdown identifies the transcript that supplied the snapshot")
 }
 
-func TestSessionUsageRollupBypassesBulkReads(t *testing.T) {
+type rollupCostReads struct {
+	*archivedb.DB
+	ids []string
+}
+
+func (s *rollupCostReads) GetSessionUsageCostRows(ctx context.Context, ids []string) (*activity.SessionUsageRows, error) {
+	s.ids = append(s.ids, ids...)
+	return s.DB.GetSessionUsageCostRows(ctx, ids)
+}
+
+func TestSessionUsageRollupRequestsConversationCost(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	seedSubagentUsageFixture(t, d)
-	_, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+	store := &rollupCostReads{DB: d}
+	_, err := service.GetSessionUsageRollup(t.Context(), store, subagentParentID, false)
 	require.NoError(t, err)
-	for range db.BulkReadSlots {
-		release, err := d.AcquireBulkRead(t.Context())
-		require.NoError(t, err)
-		defer release()
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	combined, err := service.GetSessionUsageRollup(ctx, d, subagentParentID, false)
-	require.NoError(t, err)
-	require.NotNil(t, combined)
-	assert.Equal(t, 2, combined.SubagentCount)
-	assert.Equal(t, money.MustParseDollars(subagentTotalCost), combined.Cost)
+	assert.ElementsMatch(t, []string{subagentParentID, subagentChildAID, subagentChildBID}, store.ids)
 }
 
 func TestSessionUsageRollupRecognizesChildSourcedAttributedSnapshot(

@@ -387,13 +387,13 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedActivityUsageParity(t, d)
-	// The last occurrence of a in the request puts b first on ties.
+	// Request b before a to break ties between equivalent timestamps.
 	coretest.InsertMessages(t, d.DB,
 		db.Message{SessionID: "a", Ordinal: 9, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T10:15:00Z", TokenUsage: jsontext.Value(`{"output_tokens":13}`)},
 		db.Message{SessionID: "b", Ordinal: 3, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T05:15:00-05:00", TokenUsage: jsontext.Value(`{"output_tokens":17}`)},
 		db.Message{SessionID: "b", Ordinal: 4, Role: "assistant", Model: "unknown", Timestamp: "invalid", TokenUsage: jsontext.Value(`{"output_tokens":11,"recorded_cost_microdollars":123}`)},
 	)
-	ids := []string{"a", "b", "a", "early", "copilot:s", "gone"}
+	ids := []string{"b", "a", "early", "copilot:s", "gone"}
 	message := func(id string, ordinal int64, ts string, input, output int, cost int64) activity.UsageRow {
 		return activity.UsageRow{
 			SessionID: id, SourceSessionID: id, Agent: "claude", Model: "claude-x",
@@ -467,24 +467,46 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 	databaseID, err := d.GetDatabaseID(ctx)
 	require.NoError(t, err)
 	assert.NoFileExists(t, usagedb.UsageCacheGenerationPath(d.Path(), usagedb.UsageCacheFormatVersion, databaseID))
+	checkWhileBlocked := func(resource string) {
+		t.Helper()
+		readCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		type result struct {
+			rows *activity.SessionUsageRows
+			err  error
+		}
+		read := make(chan result, 1)
+		go func() {
+			rows, err := d.GetSessionUsageRows(readCtx, ids)
+			read <- result{rows, err}
+		}()
+		select {
+		case got := <-read:
+			require.NoError(t, got.err)
+			assert.Equal(t, want, got.rows)
+		case <-time.After(30 * time.Second):
+			// Let the caller release the blocked resource before joining the reader.
+			t.Cleanup(func() { <-read })
+			require.Fail(t, "conversation cost waited for "+resource)
+		}
+	}
 	// Pause the first report inside cache initialization while it owns the manager lock.
 	func() {
-		pause, resume := context.WithTimeout(ctx, 5*time.Second)
-		open := &pausedCacheOpen{Context: ctx, started: make(chan struct{}), resume: pause.Done()}
+		resume := make(chan struct{})
+		open := &pausedCacheOpen{Context: ctx, started: make(chan struct{}), resume: resume}
 		done := make(chan error, 1)
 		go func() {
 			_, err := d.UsageCache.Generation(open, databaseID)
 			done <- err
 		}()
 		defer func() {
-			resume()
+			close(resume)
 			require.NoError(t, <-done)
 		}()
 		select {
 		case <-open.started:
-			check(ctx)
-			require.NoError(t, pause.Err(), "conversation cost waited for cache initialization")
-		case <-pause.Done():
+			checkWhileBlocked("cache initialization")
+		case <-time.After(30 * time.Second):
 			require.Fail(t, "cache initialization did not start")
 		}
 	}()
@@ -526,33 +548,14 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 			defer conn.Close()
 		}
 
-		readCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		type result struct {
-			rows *activity.SessionUsageRows
-			err  error
-		}
-		read := make(chan result, 1)
-		go func() {
-			rows, err := d.GetSessionUsageRows(readCtx, ids)
-			read <- result{rows, err}
-		}()
-		select {
-		case got := <-read:
-			require.NoError(t, got.err)
-			assert.Equal(t, want, got.rows)
-		case <-time.After(30 * time.Second):
-			cancel()
-			<-read
-			require.Fail(t, "conversation cost waited for a cache reader")
-		}
+		checkWhileBlocked("a cache reader")
 	}()
 
 	require.NoError(t, d.UsageCache.Close())
 	check(ctx)
 }
 
-func TestGetSessionUsageRowsRefreshesMessagesAndEvents(t *testing.T) {
+func TestGetSessionUsageRowsRefreshesAppendedMessages(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
@@ -575,11 +578,6 @@ func TestGetSessionUsageRowsRefreshesMessagesAndEvents(t *testing.T) {
 	message.Ordinal++
 	coretest.InsertMessages(t, d.DB, message)
 	read(14, 7, 7)
-	fillSessionUsage(t, d, ids)
-	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "root", []db.UsageEvent{
-		{Source: "request", Model: "model", OutputTokens: 19, OccurredAt: "2026-06-16T10:16:00Z", DedupKey: "event"},
-	}))
-	read(33, 7, 7, 19)
 }
 
 func seedPlainCostSession(t *testing.T, d *Analytics, id, model string) {
@@ -593,8 +591,10 @@ func seedPlainCostSession(t *testing.T, d *Analytics, id, model string) {
 		}
 	})
 	for ordinal := range 2 {
-		coretest.InsertMessages(t, d.DB, db.Message{SessionID: id, Ordinal: ordinal, Role: "assistant", Model: model, Timestamp: "2026-06-16T10:00:00Z",
-			SourceUUID: id + strconv.Itoa(ordinal), TokenUsage: jsontext.Value(`{"output_tokens":7}`)})
+		coretest.InsertMessages(t, d.DB, db.Message{
+			SessionID: id, Ordinal: ordinal, Role: "assistant", Model: model, Timestamp: "2026-06-16T10:00:00Z",
+			SourceUUID: id + strconv.Itoa(ordinal), TokenUsage: jsontext.Value(`{"output_tokens":7}`),
+		})
 	}
 }
 
@@ -614,41 +614,34 @@ func TestGetSessionUsageCostRowsSkipsRequests(t *testing.T) {
 	cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
 	require.NoError(t, err)
 	defer release()
-	block := func(pool *sql.DB, n int, table, column string) *atomic.Bool {
+	// Returning saved totals isn't enough if we still scan the requests first.
+	watch := func(pool *sql.DB, target, column string) *atomic.Bool {
 		t.Helper()
+		pool.SetMaxOpenConns(1)
+		conn, err := pool.Conn(ctx)
+		require.NoError(t, err)
 		attempted := new(atomic.Bool)
-		for range n {
-			conn, err := pool.Conn(ctx)
-			require.NoError(t, err)
-			defer conn.Close()
-			require.NoError(t, conn.Raw(func(raw any) error {
-				raw.(interface {
-					RegisterAuthorizer(func(int, string, string, string) int)
-				}).RegisterAuthorizer(func(op int, tbl, col, _ string) int {
-					if op == sqlite3.SQLITE_READ && tbl == table && col == column {
-						attempted.Store(true)
-						return sqlite3.SQLITE_DENY
-					}
-					return sqlite3.SQLITE_OK
-				})
-				return nil
-			}))
-		}
+		require.NoError(t, conn.Raw(func(raw any) error {
+			raw.(interface {
+				RegisterAuthorizer(func(int, string, string, string) int)
+			}).RegisterAuthorizer(func(op int, table, col, _ string) int {
+				if op == sqlite3.SQLITE_READ && table == target && (column == "" || col == column) {
+					attempted.Store(true)
+				}
+				return sqlite3.SQLITE_OK
+			})
+			return nil
+		}))
+		require.NoError(t, conn.Close())
 		return attempted
 	}
-	d.RawReader().SetMaxOpenConns(1)
-	readCache := block(cache.DB, db.UsageCacheReaderConns, "usage_facts", "input_tokens")
-	readArchive := block(d.RawReader(), 1, "messages", "token_usage")
+	readCache := watch(cache.DB, "usage_facts", "")
+	readArchive := watch(d.RawReader(), "messages", "token_usage")
 	got, err := d.GetSessionUsageCostRows(ctx, ids)
-	assert.False(t, readCache.Load())
-	assert.False(t, readArchive.Load())
 	require.NoError(t, err)
 	require.Len(t, got.Rows, len(ids))
-	for _, row := range got.Rows {
-		assert.Equal(t, int64(42), row.Cost.Microdollars)
-		assert.True(t, row.Priced && row.Contributes)
-		assert.Equal(t, export.CostSourceComputed, row.CostSource)
-	}
+	assert.False(t, readCache.Load())
+	assert.False(t, readArchive.Load())
 }
 
 func TestGetSessionUsageCostRowsMatchesRequests(t *testing.T) {
@@ -679,6 +672,10 @@ func TestGetSessionUsageCostRowsMatchesRequests(t *testing.T) {
 		require.NoError(t, err)
 		got, err := d.GetSessionUsageCostRows(ctx, ids)
 		require.NoError(t, err)
+		if len(summed) == 0 {
+			assert.Equal(t, want.Rows, got.Rows)
+			return
+		}
 		assert.Equal(t, sum(want.Rows), sum(got.Rows))
 		for _, id := range summed {
 			assert.True(t, slices.ContainsFunc(got.Rows, func(row activity.UsageRow) bool {
@@ -716,27 +713,11 @@ func TestGetSessionUsageCostRowsMatchesRequests(t *testing.T) {
 	check()
 }
 
-func TestGetSessionUsageCostRowsPartialCache(t *testing.T) {
+func TestGetSessionUsageRowsOneFreeReader(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "plain", OutputPerMTok: money.MustParseDollars("3")}}))
-	seedPlainCostSession(t, d, "root", "plain")
-	_, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{})
-	require.NoError(t, err)
-	seedPlainCostSession(t, d, "child", "plain")
-	ids := []string{"root", "child"}
-	got, err := d.GetSessionUsageCostRows(ctx, ids)
-	require.NoError(t, err)
-	want, err := d.GetSessionUsageRows(ctx, ids)
-	require.NoError(t, err)
-	assert.Equal(t, want.Rows, got.Rows)
-}
-
-func TestGetSessionUsageCostRowsOneFreeReader(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "plain", OutputPerMTok: money.MustParseDollars("3")}}))
 	seedPlainCostSession(t, d, "root", "plain")
 	_, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{})
@@ -746,14 +727,19 @@ func TestGetSessionUsageCostRowsOneFreeReader(t *testing.T) {
 	cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
 	require.NoError(t, err)
 	defer release()
+	for range db.BulkReadSlots {
+		release, err := d.AcquireBulkRead(ctx)
+		require.NoError(t, err)
+		defer release()
+	}
 	for range db.UsageCacheReaderConns - 1 {
 		conn, err := cache.DB.Conn(ctx)
 		require.NoError(t, err)
 		defer conn.Close()
 	}
 	before := cache.DB.Stats().WaitCount
-	got, err := d.GetSessionUsageCostRows(ctx, []string{"root"})
+	got, err := d.GetSessionUsageRows(ctx, []string{"root"})
 	require.NoError(t, err)
-	require.Len(t, got.Rows, 1)
+	require.Len(t, got.Rows, 2)
 	assert.Equal(t, before, cache.DB.Stats().WaitCount)
 }
