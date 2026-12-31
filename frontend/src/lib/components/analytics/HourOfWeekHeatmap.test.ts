@@ -248,7 +248,7 @@ describe("HourOfWeekHeatmap", () => {
       [7, -0.4, 0.4, 1],
       [-1, 22.6, 23.4, 22],
     ] as const) {
-      analytics.selectedWeekHours = new Set([...Array(24).keys()]);
+      analytics.selectedWeekHours = new Set(Array(24).keys());
       await drag([row, from], [row, to]);
       expect(selected()).toEqual([hour]);
     }

@@ -308,9 +308,9 @@ describe("shared live stream", () => {
     next.emit("session_ready", "b", "1:b");
     next.emit("session.timing", '{"session_id":"b"}');
     next.emit("events_ready", "{}");
-    expect(a.postMessage.mock.calls.map(([frame]) => frame.type)).toEqual([
-      ...(scenario.ready ? ["session_ready", "session.timing"] : []),
-    ]);
+    expect(a.postMessage.mock.calls.map(([frame]) => frame.type)).toEqual(
+      scenario.ready ? ["session_ready", "session.timing"] : [],
+    );
     expect(b.postMessage.mock.calls.map(([frame]) => frame.type)).toEqual([
       "session_ready",
       "session.timing",

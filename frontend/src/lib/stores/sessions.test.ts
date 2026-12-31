@@ -816,6 +816,150 @@ describe("SessionsStore", () => {
     });
   });
 
+  describe("trimmed conversation trees", () => {
+    const row = (id: string, parent?: string, extra: Record<string, unknown> = {}) =>
+      makeSkinnyRow({
+        id,
+        ...(parent ? { parent_session_id: parent, relationship_type: "subagent" } : {}),
+        ...extra,
+      });
+    const whole = [row("root"), row("new", "root"), row("mid", "root"), row("old", "mid")];
+    const trimmed = [row("root", undefined, { omitted_descendants: 2 }), row("new", "root")];
+
+    function serve(listed: object[], tree: object[] = whole) {
+      api.getSidebarSessionIndex.mockImplementation(async (params: any) => ({
+        sessions: params.session_id ? tree : listed,
+        total: 1,
+      }));
+    }
+    const requests = () => api.getSidebarSessionIndex.mock.calls.map((call) => call[0] as any);
+    const treeRequests = () => requests().filter((params) => params.session_id);
+    const listedIds = () => sessions.sessions.map((session) => session.id).sort();
+    const settled = () => vi.waitFor(() => expect(sessions.treeLoading).toBe(false));
+
+    it("keeps an opened tree through refreshes until it closes", async () => {
+      serve(trimmed);
+      await sessions.load();
+      await sessions.loadTree("root");
+      expect(listedIds()).toEqual(["mid", "new", "old", "root"]);
+      expect(sessions.byId.get("root")?.omitted_descendants).toBeUndefined();
+      expect(treeRequests()).toHaveLength(1);
+      expect(treeRequests()[0]).not.toHaveProperty("limit");
+      expect(treeRequests()[0]).not.toHaveProperty("cursor");
+      expect(treeRequests()[0]).not.toHaveProperty("max_descendants");
+
+      await sessions.load({ force: true });
+      expect(listedIds()).toEqual(["mid", "new", "old", "root"]);
+      expect(treeRequests()).toHaveLength(2);
+
+      sessions.closeTree("root");
+      await sessions.load({ force: true });
+      expect(listedIds()).toEqual(["new", "root"]);
+      expect(treeRequests()).toHaveLength(2);
+    });
+
+    it("limits descendants on every page, but not under the starred filter", async () => {
+      api.getSidebarSessionIndex.mockResolvedValue({
+        sessions: [],
+        total: 2,
+        next_cursor: "page-2",
+      });
+      await sessions.load();
+      await sessions.loadMore();
+      await sessions.load({ force: true });
+      expect(requests().map((params) => params.max_descendants)).toEqual([50, 50, 50, 50]);
+
+      starred.filterOnly = true;
+      await sessions.load({ force: true });
+      expect(requests().at(-1).max_descendants).toBeUndefined();
+    });
+
+    it("drops a tree that answers after a newer list load began", async () => {
+      serve(trimmed);
+      await sessions.load();
+      const late = Promise.withResolvers<{ sessions: object[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(late.promise);
+      const tree = sessions.loadTree("root");
+
+      serve([row("root")]);
+      sessions.filters.agent = "codex";
+      await sessions.load();
+      late.resolve({ sessions: whole, total: 1 });
+      await tree;
+
+      expect(listedIds()).toEqual(["root"]);
+      expect(sessions.treeLoading).toBe(false);
+    });
+
+    it("reports a failed tree and reads it again on retry", async () => {
+      serve(trimmed);
+      await sessions.load();
+      api.getSidebarSessionIndex.mockRejectedValueOnce(new ApiError(503, "busy"));
+      await sessions.loadTree("root");
+      expect(sessions.sidebarLoadError).toContain("busy");
+      expect(listedIds()).toEqual(["new", "root"]);
+
+      await sessions.retrySidebar();
+      expect(sessions.sidebarLoadError).toBeNull();
+      expect(listedIds()).toEqual(["mid", "new", "old", "root"]);
+    });
+
+    it.each(["list", "session"])(
+      "puts an omitted session under its conversation when the %s arrives first",
+      async (first) => {
+        serve(trimmed);
+        api.getSession.mockImplementation(async (id: string) =>
+          makeSession({
+            id,
+            parent_session_id: id === "old" ? "mid" : "root",
+            relationship_type: "subagent",
+          }),
+        );
+        if (first === "list") await sessions.load();
+        await sessions.navigateToSession("old");
+        if (first === "session") await sessions.load();
+        await settled();
+
+        expect(treeRequests().map((params) => params.session_id)).toEqual(["root"]);
+        expect(sessions.groupedSessions).toHaveLength(1);
+        expect(listedIds()).toEqual(["mid", "new", "old", "root"]);
+      },
+    );
+
+    it("loads every conversation of an omitted session with two parents", async () => {
+      const roots = [
+        row("a", undefined, { omitted_descendants: 1 }),
+        row("b", undefined, { omitted_descendants: 1 }),
+      ];
+      serve(roots, []);
+      api.getSession.mockImplementation(async (id: string) =>
+        makeSession({ id, parent_session_ids: ["a", "b"], relationship_type: "subagent" }),
+      );
+      await sessions.load();
+      await sessions.navigateToSession("shared");
+      await settled();
+
+      expect(
+        treeRequests()
+          .map((params) => params.session_id)
+          .sort(),
+      ).toEqual(["a", "b"]);
+    });
+
+    it("stops climbing at a parent cycle", async () => {
+      serve(trimmed);
+      api.getSession.mockImplementation(async (id: string) =>
+        makeSession({ id, parent_session_id: id === "x" ? "y" : "x" }),
+      );
+      await sessions.load();
+      await sessions.navigateToSession("x");
+      await settled();
+
+      expect(api.getSession).toHaveBeenCalledTimes(2);
+      expect(treeRequests()).toEqual([]);
+    });
+  });
+
   describe("sidebar loading", () => {
     it("updates index facts when selecting an indexed session", async () => {
       mockSidebarIndex([makeSkinnyRow({ id: "parent" }), makeSkinnyRow({ id: "child" })]);

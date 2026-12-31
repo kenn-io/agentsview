@@ -350,3 +350,50 @@ test("Escape clears selected sessions before it closes the open one", async ({ p
   await page.keyboard.press("Escape");
   await expect(header).toBeHidden();
 });
+
+test("a conversation over the descendant limit opens whole when asked", async ({ page }) => {
+  const [root, newest, middle, old] = createMockSessions(4, "tree", () => "project-tree").map(
+    (session, i) => ({
+      ...session,
+      id: ["tree-root", "tree-new", "tree-mid", "tree-old"][i]!,
+      display_name: ["Root task", "Newest step", "Middle step", "Oldest step"][i]!,
+      parent_session_id: [null, "tree-root", "tree-root", "tree-mid"][i]!,
+      relationship_type: i === 0 ? null : "subagent",
+    }),
+  );
+  const whole = [root!, newest!, middle!, old!];
+  let listReads = 0;
+  await page.clock.install();
+  await page.route(sessionsRoutePattern, async (route) => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.endsWith("/sidebar-index")) {
+      await handleSessionsRoute([{ sessions: whole, project: null }])(route);
+      return;
+    }
+    const tree = url.searchParams.has("session_id");
+    if (!tree) listReads += 1;
+    const sessions = tree ? whole : [{ ...root!, omitted_descendants: 2 }, newest!];
+    await route.fulfill({ json: { sessions, total: 1 } });
+  });
+
+  const sp = new SessionsPage(page);
+  const row = (id: string) => page.locator(`.session-item[data-session-id="${id}"]`);
+
+  // Opening an omitted session by link lists it under its conversation.
+  await page.goto("/sessions/tree-old");
+  await expect(row("tree-old")).toHaveClass(/active/);
+  await expect(row("tree-mid")).toBeVisible();
+
+  await row("tree-root").getByRole("button", { name: "Collapse" }).click();
+  await expect(sp.sessionItems).toHaveCount(1);
+  await row("tree-root").getByRole("button", { name: "Expand" }).click();
+  await expect(sp.sessionItems).toHaveCount(4);
+
+  await row("tree-mid").click();
+  await expect(row("tree-mid")).toHaveClass(/active/);
+
+  const reads = listReads;
+  await page.clock.fastForward("05:01");
+  await expect.poll(() => listReads).toBeGreaterThan(reads);
+  await expect(sp.sessionItems).toHaveCount(4);
+});

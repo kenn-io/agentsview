@@ -9,10 +9,12 @@ import {
   buildDisplayItems,
   computeTotalSize,
   findStart,
+  groupSessionCount,
   subagentDescendantMatcher,
   selectPrimaryId,
 } from "./session-list-utils.js";
 import type { DisplayItem } from "./session-list-utils.js";
+import { getSessionStatus } from "../../stores/sessionStatus.svelte.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -974,5 +976,62 @@ describe("nested subagent rows", () => {
     },
   ])("renders $name", ({ run, expected }) => {
     expect(run()).toEqual(expected);
+  });
+});
+
+describe("trimmed conversations", () => {
+  const sub = (id: string, parent: string, ended_at: string) =>
+    makeSession({ id, parent_session_id: parent, relationship_type: "subagent", ended_at });
+  const summary = (all: Session[]) =>
+    buildSessionGroups(all).map((group) => ({
+      key: group.key,
+      primary: group.primarySessionId,
+      status: getSessionStatus(
+        group.sessions.find((s) => s.id === group.primarySessionId)!,
+        group.sessions,
+      ),
+    }));
+
+  it("shows the same main session, status, and position as the whole tree", () => {
+    const root = makeSession({ id: "root", ended_at: "2025-01-01T01:00:00Z" });
+    const other = makeSession({ id: "other", ended_at: "2025-01-02T00:00:00Z" });
+    const newest = sub("new", "root", "2025-01-03T00:00:00Z");
+    const old = [
+      sub("old-1", "root", "2025-01-01T02:00:00Z"),
+      sub("old-2", "root", "2025-01-01T03:00:00Z"),
+    ];
+
+    expect(summary([other, { ...root, omitted_descendants: 2 }, newest])).toEqual(
+      summary([other, root, newest, ...old]),
+    );
+  });
+
+  it("adds omitted sessions to the row's total and not to its child headers", () => {
+    const [group] = buildSessionGroups([
+      makeSession({ id: "root", omitted_descendants: 10 }),
+      sub("kept", "root", "2025-01-01T02:00:00Z"),
+    ]);
+    const items = buildDisplayItems(
+      [group!],
+      [],
+      "none",
+      new Set(),
+      new Set(["root", "subagent:root"]),
+    );
+
+    expect(groupSessionCount(group!)).toBe(12);
+    expect(items.find((item) => item.type === "subagent-group")?.count).toBe(1);
+  });
+
+  it("adds the omitted sessions of an adopted teammate", () => {
+    const groups = buildSessionGroups([
+      makeSession({ id: "root", omitted_descendants: 3 }),
+      sub("kept", "root", "2025-01-01T02:00:00Z"),
+      makeSession({ id: "mate", is_teammate: true, omitted_descendants: 2 }),
+      sub("mate-kept", "mate", "2025-01-01T02:00:00Z"),
+    ]);
+
+    expect(groups).toHaveLength(1);
+    expect(groupSessionCount(groups[0]!)).toBe(9);
   });
 });

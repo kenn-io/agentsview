@@ -38,8 +38,10 @@ import {
   type Filters,
 } from "./sessionFilters.js";
 import {
+  findPublicRoots,
   groupSessions,
   orderSessionGroups,
+  parentIds,
   statusTiers,
   type SessionGroupInput,
 } from "./sessionGroups.js";
@@ -79,6 +81,8 @@ type MachineResolution = {
 };
 
 const SESSION_PAGE_SIZE = 500;
+// Descendants listed under each conversation until its tree is opened.
+const SIDEBAR_MAX_DESCENDANTS = 50;
 const LIVE_REFRESH_DEBOUNCE_MS = 300;
 const SAFETY_NET_REFRESH_MS = 5 * 60 * 1000;
 const RECENTLY_DELETED_TTL_MS = 10_000;
@@ -124,6 +128,12 @@ class SessionsStore {
   private listedPages = 0;
   // Counts a page still loading, so a refresh that overtakes it reads it.
   private requestedPages = 0;
+  // Conversations to read whole on every list load.
+  private openedTrees = new Set<string>();
+  private treeRequests = new Map<string, { generation: number; promise: Promise<void> }>();
+  // Changes when a list load starts, which outdates tree reads begun before it.
+  private listGeneration = 0;
+  private treeReads = $state(0);
   #savedFilters = loadSavedFilters();
   private filterPersistenceHeld = false;
   filters: Filters = $state(this.#savedFilters.filters);
@@ -286,6 +296,11 @@ class SessionsStore {
     };
   }
 
+  // The starred filter needs every starred descendant, so it lists whole trees.
+  private get maxDescendants(): number | undefined {
+    return starred.filterOnly ? undefined : SIDEBAR_MAX_DESCENDANTS;
+  }
+
   private resetPagination() {
     this.sessions = [];
     this.sidebarIndexIds = new Set();
@@ -417,6 +432,7 @@ class SessionsStore {
     const params = {
       ...this.apiParams,
       limit: SESSION_PAGE_SIZE,
+      max_descendants: this.maxDescendants,
     };
     const signature = JSON.stringify(params);
     if (
@@ -460,6 +476,7 @@ class SessionsStore {
 
   private async loadSidebarPage(params: SidebarIndexParams, signal: AbortSignal, retry = false) {
     const version = ++this.loadVersion;
+    this.listGeneration++;
     const indexVersion = this.sidebarIndexVersion + 1;
     const renamedDuringLoad = new Map<string, string | undefined>();
     // active_since follows the clock, so only whether it is set names the list.
@@ -491,6 +508,18 @@ class SessionsStore {
         if (this.loadVersion !== version) return;
         for (const row of index.sessions) listed.set(row.id, row);
       }
+      // Reread opened trees too, so a refresh never shrinks one. The set can
+      // grow while this loop runs.
+      const { limit: _limit, max_descendants: _max, ...treeParams } = params;
+      for (const id of this.openedTrees) {
+        if (!listed.get(id)?.omitted_descendants) continue;
+        const tree = await SessionsService.getApiV1SessionsSidebarIndex(
+          { ...treeParams, session_id: id },
+          { signal },
+        );
+        if (this.loadVersion !== version) return;
+        for (const row of tree.sessions) listed.set(row.id, row);
+      }
 
       this.sidebarIndexVersion = indexVersion;
       this.hydratedSessionsByVersion.set(indexVersion, new Map());
@@ -516,6 +545,7 @@ class SessionsStore {
       void this.refreshArchiveEmpty(version);
       this.sidebarLoadError = null;
       this.sidebarPageFailed = false;
+      void this.revealActiveTree();
     } catch (error) {
       if (this.loadVersion !== version) return;
       this.sidebarPageFailed = false;
@@ -678,6 +708,7 @@ class SessionsStore {
           ...this.apiParams,
           cursor: this.nextCursor!,
           limit: SESSION_PAGE_SIZE,
+          max_descendants: this.maxDescendants,
         },
         { signal },
       );
@@ -707,6 +738,11 @@ class SessionsStore {
         this.sidebarLoadError = null;
         this.sidebarPageFailed = false;
       }
+      // An opened conversation can arrive trimmed on a later page.
+      for (const row of index.sessions) {
+        if (row.omitted_descendants && this.openedTrees.has(row.id)) void this.loadTree(row.id);
+      }
+      void this.revealActiveTree();
     } catch (error) {
       if (signal.aborted || isAbortError(error) || this.loadVersion !== version) return;
       this.requestedPages = 0;
@@ -737,6 +773,114 @@ class SessionsStore {
   retrySidebar(): Promise<void> {
     if (this.sidebarPageFailed && this.nextCursor) return this.loadNextPage();
     return this.load({ force: true });
+  }
+
+  get treeLoading(): boolean {
+    return this.treeReads > 0;
+  }
+
+  /** List a conversation's whole tree, and keep it whole until closeTree. */
+  loadTree(id: string): Promise<void> {
+    this.openedTrees.add(id);
+    if (!this.byId.get(id)?.omitted_descendants) return Promise.resolve();
+    const pending = this.treeRequests.get(id);
+    if (pending?.generation === this.listGeneration) return pending.promise;
+    const request = { generation: this.listGeneration, promise: Promise.resolve() };
+    this.treeRequests.set(id, request);
+    request.promise = this.readTree(id).finally(() => {
+      if (this.treeRequests.get(id) === request) this.treeRequests.delete(id);
+    });
+    return request.promise;
+  }
+
+  closeTree(id: string) {
+    this.openedTrees.delete(id);
+  }
+
+  private async readTree(id: string) {
+    const generation = this.listGeneration;
+    const signal = this.routeSignal();
+    const renamedDuringLoad = new Map<string, string | undefined>();
+    this.treeReads++;
+    this.inFlightLoadRenames.add(renamedDuringLoad);
+    try {
+      const tree = await SessionsService.getApiV1SessionsSidebarIndex(
+        { ...this.apiParams, session_id: id },
+        { signal },
+      );
+      if (this.listGeneration !== generation) return;
+      this.mergeTree(
+        id,
+        tree.sessions.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad)),
+      );
+    } catch (error) {
+      if (signal.aborted || isAbortError(error) || this.listGeneration !== generation) return;
+      // Retry reloads the list, which rereads the opened trees.
+      this.sidebarLoadError = failureMessage(error);
+      this.sidebarPageFailed = false;
+    } finally {
+      this.inFlightLoadRenames.delete(renamedDuringLoad);
+      this.treeReads--;
+    }
+  }
+
+  // Update listed rows in place and add the rest after the conversation's row.
+  private mergeTree(rootId: string, tree: Session[]) {
+    if (!this.byId.has(rootId)) return;
+    const added = new Map(tree.map((row) => [row.id, row]));
+    for (const id of added.keys()) this.sidebarIndexIds.add(id);
+    const rows = this.sessions.map((row) => {
+      const fresh = added.get(row.id);
+      added.delete(row.id);
+      return fresh ?? row;
+    });
+    const at = rows.findIndex((row) => row.id === rootId) + 1;
+    this.reconcileRows([...rows.slice(0, at), ...added.values(), ...rows.slice(at)]);
+  }
+
+  // Load the conversations of an open session that trimming left off the list:
+  // climb every parent path to a listed session, then read the trees above it.
+  private async revealActiveTree() {
+    const id = this.activeSessionId;
+    if (!id || this.sidebarIndexIds.has(id) || !this.byId.has(id)) return;
+    if (!this.sessions.some((row) => row.omitted_descendants)) return;
+    const generation = this.listGeneration;
+    const signal = this.routeSignal();
+    const isCurrent = () =>
+      !signal.aborted && this.listGeneration === generation && this.activeSessionId === id;
+    this.treeReads++;
+    try {
+      const pending = [id];
+      const visited = new Set<string>();
+      const roots = new Set<string>();
+      while (pending.length) {
+        const current = pending.pop()!;
+        if (visited.has(current)) continue;
+        visited.add(current);
+        if (this.sidebarIndexIds.has(current)) {
+          for (const root of findPublicRoots(current, this.byId)) roots.add(root);
+          continue;
+        }
+        let session = this.byId.get(current) ?? this.details.get(current);
+        if (!session) {
+          try {
+            session = await SessionsService.getApiV1SessionsById({ id: current }, { signal });
+          } catch (error) {
+            if (isNotFoundError(error)) continue;
+            throw error;
+          }
+          if (!isCurrent()) return;
+        }
+        pending.push(...parentIds(session));
+      }
+      await Promise.all(Array.from(roots, (root) => this.loadTree(root)));
+    } catch (error) {
+      if (!isCurrent() || isAbortError(error)) return;
+      this.sidebarLoadError = failureMessage(error);
+      this.sidebarPageFailed = false;
+    } finally {
+      this.treeReads--;
+    }
   }
 
   /**
@@ -942,6 +1086,7 @@ class SessionsStore {
     this.setActiveSession(id);
     const existing = this.byId.get(id);
     if (existing) {
+      void this.revealActiveTree();
       await this.hydrateSelectedIndexOnlySession(id);
       return;
     }
@@ -958,6 +1103,7 @@ class SessionsStore {
             this.updateActiveIndex(session);
           }
           this.markActiveSessionFound(id);
+          void this.revealActiveTree();
         }
       } catch (err) {
         if (isNotFoundError(err) && isRawLookupInput(id)) {
@@ -1840,6 +1986,7 @@ class SessionsStore {
     this.refreshRead.cancel();
     this.childSessionsRead.cancel();
     this.loadVersion++;
+    this.listGeneration++;
     this.refreshVersion++;
     this.childSessionsVersion++;
     this.loading = false;
@@ -1871,6 +2018,7 @@ class SessionsStore {
       this.safetyNetTimer = null;
     }
     this.cancelRouteReads();
+    this.openedTrees.clear();
     this.liveRefreshStarted = false;
   }
 }

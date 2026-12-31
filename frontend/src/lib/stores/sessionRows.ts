@@ -50,6 +50,7 @@ export function indexFields(row: SessionGroupInput) {
     transcript_revision: row.transcript_revision,
     is_automated: row.is_automated ?? false,
     is_teammate: row.is_teammate,
+    omitted_descendants: row.omitted_descendants,
     created_at: row.created_at,
   };
 }

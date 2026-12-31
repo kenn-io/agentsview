@@ -24,6 +24,8 @@ export interface SessionGroupInput {
   is_automated?: boolean;
   is_teammate?: boolean;
   is_index_only?: boolean;
+  /** Descendants the list left out of this conversation. */
+  omitted_descendants?: number;
 }
 
 export interface SessionGroup {
@@ -85,9 +87,17 @@ function findRoot(
   return cur;
 }
 
+export function parentIds(row: SessionGroupInput): string[] {
+  if (row.parent_session_ids?.length) return row.parent_session_ids;
+  return row.parent_session_id ? [row.parent_session_id] : [];
+}
+
 // A hosted equal-content child may belong to several proven parent cohorts.
 // Keep every reachable loaded root, without choosing a representative parent.
-function findPublicRoots(id: string, byId: Map<string, SessionGroupInput>): string[] {
+export function findPublicRoots(
+  id: string,
+  byId: ReadonlyMap<string, SessionGroupInput>,
+): string[] {
   const pending = [id];
   const visited = new Set<string>();
   const roots = new Set<string>();
@@ -96,13 +106,7 @@ function findPublicRoots(id: string, byId: Map<string, SessionGroupInput>): stri
     if (visited.has(current)) continue;
     visited.add(current);
     const row = byId.get(current);
-    const parents = (
-      row?.parent_session_ids?.length
-        ? row.parent_session_ids
-        : row?.parent_session_id
-          ? [row.parent_session_id]
-          : []
-    ).filter((parent) => byId.has(parent));
+    const parents = (row ? parentIds(row) : []).filter((parent) => byId.has(parent));
     if (!parents.length) roots.add(current);
     else pending.push(...parents);
   }

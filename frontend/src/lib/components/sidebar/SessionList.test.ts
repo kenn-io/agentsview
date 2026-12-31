@@ -14,7 +14,12 @@ import { ui } from "../../stores/ui.svelte.js";
 import AppHeader from "../layout/AppHeader.svelte";
 import { m, setLocale } from "../../i18n/index.js";
 import { navigateRegisteredSessionList } from "../../utils/arrow-target.js";
-import { ITEM_HEIGHT, OVERSCAN, STORAGE_KEY_GROUP } from "./session-list-utils.js";
+import {
+  ITEM_HEIGHT,
+  OVERSCAN,
+  STORAGE_KEY_GROUP,
+  groupSessionCount,
+} from "./session-list-utils.js";
 
 vi.mock("../../api/client.js", () => ({
   listSessions: vi.fn().mockResolvedValue({
@@ -451,6 +456,51 @@ describe("SessionList visible hydration", () => {
     readProgress.reset();
     ui.sidebarOpen = true;
     vi.restoreAllMocks();
+  });
+
+  it("loads and closes every tree of a conversation with an adopted teammate", async () => {
+    const sub = (id: string, parent: string) =>
+      makeSession({ id, parent_session_id: parent, relationship_type: "subagent" });
+    const root = makeSession({ id: "root", display_name: "root" });
+    const mate = makeSession({ id: "mate", display_name: "mate", is_teammate: true });
+    const trees: Record<string, Session[]> = {
+      root: [root, ...["a", "b", "c"].map((id) => sub(id, "root"))],
+      mate: [mate, ...["d", "e"].map((id) => sub(id, "mate"))],
+    };
+    const listed = [
+      { ...root, omitted_descendants: 2 },
+      trees.root![1]!,
+      { ...mate, omitted_descendants: 1 },
+      trees.mate![1]!,
+    ];
+    const read = vi
+      .spyOn(SessionsService, "getApiV1SessionsSidebarIndex")
+      .mockImplementation((async (params: { session_id?: string }) => ({
+        sessions: params.session_id ? trees[params.session_id] : listed,
+        total: 1,
+      })) as never);
+    const treeReads = () =>
+      read.mock.calls.flatMap(([params]) => (params?.session_id ? [params.session_id] : []));
+    const total = () => groupSessionCount(sessions.groupedSessions[0]!);
+
+    component = mount(SessionList, { target: document.body });
+    await sessions.load();
+    await tick();
+    expect(total()).toBe(7);
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Expand"]')!.click();
+    await vi.waitFor(() => expect(sessions.sessions).toHaveLength(7));
+    expect(total()).toBe(7);
+
+    await sessions.load({ force: true });
+    expect(sessions.sessions).toHaveLength(7);
+    expect(treeReads()).toEqual(["root", "mate", "root", "mate"]);
+
+    await tick();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Collapse"]')!.click();
+    await sessions.load({ force: true });
+    expect(sessions.sessions).toHaveLength(4);
+    expect(treeReads()).toHaveLength(4);
   });
 
   it("hydrates visible viewport rows plus overscan", async () => {

@@ -88,6 +88,11 @@ export function groupPrimary(g: SessionGroup): SessionGroupInput | undefined {
   return g.sessions.find((s) => s.id === g.primarySessionId) ?? g.sessions[0];
 }
 
+/** Sessions in a group, counting those the list left out. */
+export function groupSessionCount(g: SessionGroup): number {
+  return g.sessions.reduce((n, s) => n + (s.omitted_descendants ?? 0), g.sessions.length);
+}
+
 /**
  * Build grouped sections from flat session groups.
  * Groups by agent name or project depending on mode.

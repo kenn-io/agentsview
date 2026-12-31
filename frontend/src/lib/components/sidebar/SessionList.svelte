@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { oneOf } from "../../utils/settings.js";
   import { desktopSetting } from "../../api/desktopPreferences.js";
   import { m } from "../../i18n/index.js";
   import { sessions } from "../../stores/sessions.svelte.js";
+  import { parentIds, type SessionGroup } from "../../stores/sessionGroups.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { starred } from "../../stores/starred.svelte.js";
   import SessionItem from "./SessionItem.svelte";
@@ -36,6 +37,7 @@
     computeTotalSize,
     findStart,
     groupPrimary,
+    groupSessionCount,
     subagentDescendantMatcher,
     selectPrimaryId,
   } from "./session-list-utils.js";
@@ -203,6 +205,21 @@
     expandedGroups = next;
   }
 
+  // A group can hold several top sessions, each with its own tree.
+  function openTrees(group: SessionGroup) {
+    const ids = new Set(group.sessions.map((s) => s.id));
+    for (const s of group.sessions) {
+      if (!parentIds(s).some((parent) => ids.has(parent))) void sessions.loadTree(s.id);
+    }
+  }
+
+  function toggleConversation(group: SessionGroup) {
+    const opening = !expandedGroups.has(group.key);
+    toggleChainExpand(group.key);
+    if (opening) openTrees(group);
+    else for (const s of group.sessions) sessions.closeTree(s.id);
+  }
+
   function sessionForItem(item: DisplayItem) {
     if (item.type !== "session") return undefined;
     if (item.isChild) return item.session;
@@ -274,7 +291,7 @@
     if (activeId === prevRevealedId && (prevRevealedIndexed || !indexed)) {
       return;
     }
-    if (sessions.loading) return;
+    if (sessions.loading || sessions.treeLoading) return;
     if (!containerRef || !ui.sidebarOpen) return;
     // Track viewportHeight so reopening or resizing from 0px re-runs reveal,
     // while checking the live DOM height so a hidden display:none container
@@ -322,6 +339,7 @@
         const keys = [g.key, `subagent:${g.key}`, `team:${g.key}`];
         if (keys.some((key) => !expandedGroups.has(key))) {
           expandedGroups = new Set([...expandedGroups, ...keys]);
+          untrack(() => openTrees(g));
         }
         return;
       }
@@ -507,7 +525,7 @@
     })}
   </span>
   <div class="header-actions">
-    {#if sessions.loading}
+    {#if sessions.loading || sessions.treeLoading}
       <span class="loading-indicator">{m.sidebar_loading()}</span>
     {/if}
     <button
@@ -739,7 +757,7 @@
             {#if primary}
               <SessionItem
                 session={primary}
-                continuationCount={item.group.sessions.length}
+                continuationCount={groupSessionCount(item.group)}
                 groupSessionIds={
                   item.group.sessions.length > 1 ? item.group.sessions.map((s) => s.id) : undefined
                 }
@@ -748,9 +766,7 @@
                 hideProject={groupMode === "project"}
                 expanded={expandedGroups.has(item.group.key)}
                 onToggleExpand={
-                  item.group.sessions.length > 1
-                    ? () => toggleChainExpand(item.group!.key)
-                    : undefined
+                  item.group.sessions.length > 1 ? () => toggleConversation(item.group!) : undefined
                 }
                 depth={0}
                 hasSubagents={groupHasSubagents}
