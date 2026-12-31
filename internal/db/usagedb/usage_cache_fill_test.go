@@ -838,6 +838,42 @@ func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 	assert.Equal(t, int32(1), extractions.Load())
 }
 
+func TestUsageFillSmallReadBypassesQueuedBatch(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := testDB(t)
+		for i := range usageDeferredRefreshLimit + 1 {
+			seedJournaledUsage(t, d, fmt.Sprintf("session-%d", i))
+		}
+		snapshot, err := d.CaptureUsageQuery(t.Context(), UsageFilter{}, UsageQueryKindToken)
+		require.NoError(t, err)
+		defer snapshot.Close()
+		cache, err := d.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
+		require.NoError(t, err)
+		for range db.BulkReadSlots - 1 {
+			release, err := d.AcquireBulkRead(t.Context())
+			require.NoError(t, err)
+			defer release()
+		}
+		release, err := d.AcquireBulkRead(t.Context())
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() {
+			_, err := cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
+			done <- err
+		}()
+		synctest.Wait()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		fills, err := cache.Fill.Ensure(ctx, snapshot.Versions[:1], 0)
+		assert.NoError(t, err)
+		assert.Contains(t, fills, snapshot.Versions[0].SessionID)
+		assert.Empty(t, done)
+		release()
+		require.NoError(t, <-done)
+	})
+}
+
 func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)

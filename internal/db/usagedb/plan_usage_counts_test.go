@@ -174,7 +174,7 @@ func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
 			_, err := d.WriteSessionBatch(writes)
 			require.NoError(t, err)
 		}
-		addPlans(0, 1)
+		addPlans(0, planUsageReadLimit)
 		var releases []func()
 		for range db.BulkReadSlots {
 			release, err := d.AcquireBulkRead(t.Context())
@@ -189,8 +189,8 @@ func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
 		filter := UsageFilter{From: "2026-09-10", To: "2026-09-12", Timezone: "UTC"}
 		counts, err := d.GetPlanUsageSessionCounts(t.Context(), filter)
 		require.NoError(t, err)
-		require.Equal(t, 1, counts.PlanOnly)
-		addPlans(1, usageDeferredRefreshLimit)
+		require.Equal(t, planUsageReadLimit, counts.PlanOnly)
+		addPlans(planUsageReadLimit, 1)
 		done := make(chan error, 1)
 		go func() {
 			_, err := d.GetPlanUsageSessionCounts(t.Context(), filter)

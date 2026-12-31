@@ -230,21 +230,27 @@ WHERE ` + eventWhere
 	return query, args
 }
 
+// Plan counts visit messages even outside the requested dates. Cold reads
+// took under a second at 65 sessions and several seconds at 256.
+const planUsageReadLimit = 65
+
 // GetPlanUsageSessionCounts counts the sessions a usage report leaves out
 // as plan-only and the sessions it undercounts as partly captured.
 func (store *Usage) GetPlanUsageSessionCounts(
 	ctx context.Context, f UsageFilter,
 ) (PlanUsageSessionCounts, error) {
 	query, args := planUsageCountSQL(f)
-	var count int64
-	if err := store.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM session_plan_usage LIMIT ?)`, usageDeferredRefreshLimit+1).Scan(&count); err != nil {
-		return PlanUsageSessionCounts{}, fmt.Errorf("counting plan usage rows: %w", err)
+	var bulk bool
+	if err := store.Reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_plan_usage LIMIT 1 OFFSET ?)`, planUsageReadLimit).Scan(&bulk); err != nil {
+		return PlanUsageSessionCounts{}, fmt.Errorf("checking plan usage size: %w", err)
 	}
-	release, err := store.acquireUsageRead(ctx, count)
-	if err != nil {
-		return PlanUsageSessionCounts{}, err
+	if bulk {
+		release, err := store.AcquireBulkRead(ctx)
+		if err != nil {
+			return PlanUsageSessionCounts{}, err
+		}
+		defer release()
 	}
-	defer release()
 	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return PlanUsageSessionCounts{}, fmt.Errorf("querying plan usage session counts: %w", err)
