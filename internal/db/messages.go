@@ -2513,6 +2513,12 @@ func BumpTranscriptRevisionTx(tx transactionQueries, sessionID string) error {
 	if err := bumpTranscriptRevision(tx, sessionID, true); err != nil {
 		return err
 	}
+	// The previous revision's signal state can contain expired tool inputs.
+	// Full writes install any new state after this bump. Incremental writes
+	// advance the revision separately so they can still use the prior state.
+	if _, err := tx.Exec("DELETE FROM session_signal_state WHERE session_id = ?", sessionID); err != nil {
+		return err
+	}
 	if err := removeStrippedToolErrorsTx(tx, sessionID); err != nil {
 		return err
 	}

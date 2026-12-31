@@ -78,11 +78,6 @@ func ExpireToolPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string, cut
 			return false, err
 		}
 	}
-	// The incremental analysis cache can hold raw inputs. Drop it before
-	// publication and let the existing deferred worker rebuild observations.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_signal_state WHERE session_id = ?`, sessionID); err != nil {
-		return false, err
-	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET signals_pending_since =
 		COALESCE(signals_pending_since, strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id = ?`, sessionID); err != nil {
 		return false, err

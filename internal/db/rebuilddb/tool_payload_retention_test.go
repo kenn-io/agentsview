@@ -651,6 +651,7 @@ func TestToolPayloadRetentionArtifactUpdate(t *testing.T) {
 		t.Helper()
 		image := coretest.TestImageMessage(id)
 		image.Timestamp = coretest.TsZero
+		image.ToolCalls[0].InputJSON = `{"path":"old-argument"}`
 		result, err := store.ApplyArtifactImportedSession(ctx, artifactdb.ArtifactImportedSession{
 			Origin: origin, GID: id, ImportedSessionID: id, ManifestHash: strings.Repeat(hash, 64),
 		}, db.SessionBatchWrite{
@@ -664,8 +665,21 @@ func TestToolPayloadRetentionArtifactUpdate(t *testing.T) {
 	files, err := os.ReadDir(d.AssetsDir())
 	require.NoError(t, err)
 	require.Len(t, files, 1)
+	revision, err := d.TranscriptRevision(ctx, id)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSessionSignalState(ctx, db.SessionSignalState{
+		SessionID: id, TranscriptRevision: revision, SignalVersion: db.CurrentQualitySignalVersion,
+		State: []byte("old-argument"),
+	}))
+	_, err = d.Writer().Exec(ctx, `CREATE TRIGGER require_in_place BEFORE DELETE ON messages
+		BEGIN SELECT RAISE(ABORT, 'expected in-place replacement'); END`)
+	require.NoError(t, err)
+	d.SetBlockedResultFilter(nil, ingest.ComputeSignalsAndSecrets)
 	d.ToolPayloadRetentionDays = 30
 	update("b")
+	_, found, err := d.GetSessionSignalState(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, found)
 	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
 	_, err = d.ExpireToolPayloads(ctx, time.Now())
 	require.NoError(t, err)
