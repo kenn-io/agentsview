@@ -41,6 +41,11 @@ checksum = "sha256:db6b7cd50c3ef04829f2d188d1ca78c4c3a5779f3dc9818229d83d08686ad
 url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
+[tools.python."platforms.windows-arm64"]
+checksum = "sha256:a42d463c7183f29fcdcacae8ffec343afd54d2479e0e756e60dae9b54e223254"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-aarch64-pc-windows-msvc-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
 [tools.python."platforms.windows-x64"]
 checksum = "sha256:54093039080d089b12c3f769ce81cbe7f5b1508de1b228acd9f336d5d41d01ae"
 url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
@@ -73,6 +78,12 @@ provenance = "github-attestations"
 checksum = "sha256:07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45"
 url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898258066"
+provenance = "github-attestations"
+
+[tools.uv."platforms.windows-arm64"]
+checksum = "sha256:4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898258082"
 provenance = "github-attestations"
 
 [tools.uv."platforms.windows-x64"]
