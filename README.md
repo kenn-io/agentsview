@@ -826,9 +826,9 @@ benchmark.
 
 Pre-commit and pre-push hooks via [prek](https://github.com/j178/prek): run
 `make install-hooks` after cloning (requires `uv` and a `prek` version that
-meets the minimum in [prek.toml](prek.toml)). The hooks and `make lint` also need
-[mise](https://mise.jdx.dev), which installs the Markdown formatter and the lint
-builder at the versions in `mise.lock`.
+meets the minimum in [prek.toml](prek.toml)). The hooks and `make lint` also
+need [mise](https://mise.jdx.dev), which installs the Markdown formatter and the
+lint builder at the versions in `mise.lock`.
 
 ### Shared Go build cache
 
