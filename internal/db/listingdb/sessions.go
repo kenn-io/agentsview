@@ -471,26 +471,15 @@ func sidebarRecentWhere(f db.SessionFilter) string {
 // ancestor. Keep up on the outside and seek sessions by primary key.
 func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, window int) string {
 	activity := db.SQLiteInstant(db.ActivityCoalesceSQLite)
-	bound, recentBound, rootBound := "", "", ""
+	where := sidebarRecentWhere(f)
+	bound, recentBound, rootBound, newer := "", "", "", ""
 	if f.Cursor != "" {
 		bound = "bound(activity, id) AS (SELECT " + db.SQLiteInstant("?") + ", ?),"
 		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
 		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
-	}
-	// Every root above the first page's boundary has its newest member
-	// in recent. Walk only the paths to those members. After a cursor,
-	// a newer member outside recent could put the root on an earlier page.
-	edges := ""
-	children := "sessions s ON s.parent_session_id = t.id WHERE " + predicates.treeMemberWhere
-	activityRows, memberActivity := "sessions s ON s.id = t.id", sidebarActivityExprSQLiteS
-	if f.Cursor == "" {
-		edges = `edges(id, parent_session_id) AS MATERIALIZED (
-			SELECT s.id, s.parent_session_id
-			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
-			WHERE s.parent_session_id IS NOT NULL AND ` + predicates.treeMemberWhere + `
-		),`
-		children = "edges s ON s.parent_session_id = t.id"
-		activityRows, memberActivity = "recent ON recent.src_id = t.id", "recent.src_activity"
+		// A newer member can put a conversation on an earlier page.
+		// Include it in the tree walk, but not in the window's boundary.
+		newer = "UNION ALL SELECT id, " + activity + " FROM sessions WHERE " + where + " AND " + activity + " > (SELECT activity FROM bound)"
 	}
 	return fmt.Sprintf(`
 		WITH RECURSIVE %s recent(src_id, src_activity) AS MATERIALIZED (
@@ -500,8 +489,12 @@ func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, w
 		boundary(activity) AS (
 			SELECT CASE WHEN COUNT(*) < %d THEN NULL ELSE MIN(src_activity) END FROM recent
 		),
+		members AS (
+			SELECT * FROM recent
+			%s
+		),
 		up(node_id) AS (
-			SELECT src_id FROM recent
+			SELECT src_id FROM members
 			UNION
 			SELECT s.parent_session_id
 			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
@@ -512,24 +505,27 @@ func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, w
 			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
 			WHERE %s
 		),
-		%s
+		edges(id, parent_session_id) AS MATERIALIZED (
+			SELECT s.id, s.parent_session_id
+			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
+			WHERE s.parent_session_id IS NOT NULL AND %s
+		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
 			UNION
 			SELECT t.root_id, s.id
 			FROM tree t
-			CROSS JOIN %s
+			CROSS JOIN edges s ON s.parent_session_id = t.id
 		),
 		root_activity(id, activity) AS (
-			SELECT t.root_id, MAX(%s)
-			FROM tree t JOIN %s
+			SELECT t.root_id, MAX(m.src_activity)
+			FROM tree t JOIN members m ON m.src_id = t.id
 			GROUP BY t.root_id
 		)
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
 		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
-		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
-		predicates.treeMemberWhere, predicates.rootWhere,
-		edges, children, memberActivity, activityRows, rootBound)
+		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, where, recentBound, activity, window, window,
+		newer, predicates.treeMemberWhere, predicates.rootWhere, predicates.treeMemberWhere, rootBound)
 }
 
 // A nil result asks the caller to use the full root query.
@@ -537,7 +533,7 @@ func (store *Listing) sidebarFirstRootPage(ctx context.Context, f db.SessionFilt
 	args := []any{}
 	probes := 3
 	if f.Cursor != "" {
-		// Later pages walk whole trees, making a third probe expensive.
+		// Later pages revisit newer sessions on each probe.
 		probes = 2
 		args = append(args, cur.EndedAt, cur.ID)
 	}

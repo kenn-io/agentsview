@@ -322,7 +322,8 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
 	f.Cursor = "next"
 	plan = coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4), "2024-01-01", "id")
-	assert.Contains(t, plan, "SEARCH sessions USING INDEX idx_sessions_recent_utc")
+	// Both the page window and the newer members should seek by activity.
+	assert.Equal(t, 2, strings.Count(plan, "SEARCH sessions USING INDEX idx_sessions_recent_utc"), "%s", plan)
 }
 
 func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
@@ -348,7 +349,7 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 	}
 }
 
-func TestSidebarFirstPageStopsAtIntermediateWindow(t *testing.T) {
+func TestSidebarPagesSkipOlderSessions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	// At limit 2, the first 12 sessions all belong to one conversation.
@@ -366,7 +367,7 @@ func TestSidebarFirstPageStopsAtIntermediateWindow(t *testing.T) {
 	require.NoError(t, err)
 	var sawOldest bool
 	require.NoError(t, conn.Raw(func(raw any) error {
-		return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("record_root", func(id string) bool {
+		return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("record_visit", func(id string) bool {
 			sawOldest = sawOldest || id == "session-00"
 			return true
 		}, false)
@@ -374,10 +375,24 @@ func TestSidebarFirstPageStopsAtIntermediateWindow(t *testing.T) {
 	require.NoError(t, conn.Close())
 	f := db.SessionFilter{Limit: 2, IncludeOrphans: true, SidebarTree: true}
 	predicates := buildSidebarPredicates(f)
-	predicates.rootWhere += " AND record_root(sessions.id)"
+	predicates.rootWhere += " AND record_visit(sessions.id)"
 	roots, err := d.sidebarFirstRootPage(t.Context(), f, db.SessionCursor{}, predicates, 4*(f.Limit+1))
 	require.NoError(t, err)
 	require.Len(t, roots, 3)
+	assert.False(t, sawOldest)
+
+	// Page two needs session-28, but its oldest child can't affect the order.
+	_, err = d.Writer().ExecContext(t.Context(), `
+		UPDATE sessions SET parent_session_id = 'session-28', relationship_type = 'subagent'
+		WHERE id = 'session-00'`)
+	require.NoError(t, err)
+	f.Cursor = "next"
+	cur := db.SessionCursor{ID: roots[1].id, EndedAt: roots[1].activity}
+	predicates.treeMemberWhere += " AND record_visit(s.id)"
+	roots, err = d.sidebarFirstRootPage(t.Context(), f, cur, predicates, 4*(f.Limit+1))
+	require.NoError(t, err)
+	require.Len(t, roots, 3)
+	assert.Equal(t, "session-28", roots[0].id)
 	assert.False(t, sawOldest)
 }
 
