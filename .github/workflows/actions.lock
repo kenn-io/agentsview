@@ -8,6 +8,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.0.0'
         - 'actions/upload-artifact@v7.0.2'
+        - 'jdx/mise-action@v5.6.2'
         - 'kenn-io/kit@v0.82.0'
     '.github/workflows/ci-pr.yml': []
     '.github/workflows/ci.yml':
@@ -18,6 +19,7 @@ workflows:
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.3.3'
+        - 'jdx/mise-action@v5.6.2'
         - 'kenn-io/actions@main'
         - 'kenn-io/kit@v0.82.0'
         - 'msys2/setup-msys2@v2.33.0'
@@ -117,6 +119,11 @@ dependencies:
         commit: 'sha1-df2a88e9fe4098bad09cb42c3dec7187f15861fc'
         owner_id: 1940490
         repo_id: 260749683
+    'jdx/mise-action@v5.6.2':
+        ref: 'v5.6.2'
+        commit: 'sha1-409a78585f16b1cb5a75497118d8054c35839b01'
+        owner_id: 216188
+        repo_id: 738284564
     'kenn-io/actions@main':
         ref: 'main'
         commit: 'sha1-0275b7bfe16ba7d0d7c086e00598fb315a7f32ca'

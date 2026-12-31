@@ -1,0 +1,10 @@
+# Images that .github/workflows/ci.yml starts with `docker run`. The jobs read
+# them with `docker compose config --images`; do not start this file. The
+# ClickHouse image comes from docker-compose.test.yml.
+services:
+  debian:
+    image: debian:trixie-slim
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+  cockroach:
+    image: cockroachdb/cockroach:v25.4.6

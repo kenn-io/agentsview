@@ -132,17 +132,20 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Resolve linter version
-        id: linter
-        run: |
-          version="$(sed -n 's/^FASTGCL_VERSION := //p' Makefile)"
-          echo "version=${version:?Makefile sets no FASTGCL_VERSION}" >> "$GITHUB_OUTPUT"
+      # `make` runs fastgcl through mise. The task installs it when needed.
+      - name: Set up mise
+        uses: jdx/mise-action@v5.6.2
+        with:
+          install: false
+
+      - name: Check that mise.lock matches mise.toml
+        run: mise lock --check
 
       - name: Restore Go caches
         uses: $/.github/actions/go-cache-restore
         with:
           # Another linter version cannot use the old results or the old binary.
-          group: lint-${{ steps.linter.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
+          group: lint-${{ hashFiles('.custom-gcl.yml', 'mise.lock') }}
           owner: "true"
           # Every package merged since the last save is linted again.
           hourly: "true"
@@ -459,8 +462,7 @@ jobs:
           # under QEMU in plain amd64 Debian (deb.debian.org CDN) instead of
           # Ubuntu's apt archive, whose Azure mirror periodically throttles
           # package downloads to ~50 kB/s and times out this step.
-          # renovate: datasource=docker
-          image="debian:trixie-slim"
+          image="$(docker compose -f docker-compose.ci.yml config --images debian)"
           kit-retry 3 5 docker pull "$image"
           goroot=$(go env GOROOT)
           # A fresh build cache keeps the runner's x86-64-v3 C objects out of
@@ -620,18 +622,6 @@ jobs:
         env:
           CGO_ENABLED: "1"
 
-      - name: Resolve linter version
-        id: linter_version
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          version="$(sed -nE "/^[[:space:]]*FASTGCL_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
-          if [ -z "$version" ]; then
-            echo "Makefile FASTGCL_VERSION must be nonempty" >&2
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       - name: Run pooled Go tests (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -674,10 +664,16 @@ jobs:
         if: runner.os == 'macOS'
         uses: $/.github/actions/go-cache-restore
         with:
-          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
+          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'mise.lock') }}
           include-go-cache: "false"
           owner: "true"
           extra-path: ${{ runner.temp }}/golangci-lint
+
+      - name: Set up mise
+        if: runner.os == 'macOS'
+        uses: jdx/mise-action@v5.6.2
+        with:
+          install: false
 
       - name: Prepare Go linters (macOS)
         id: prepare_macos_linter
@@ -939,8 +935,7 @@ jobs:
 
       - name: Start PostgreSQL and ClickHouse
         run: |
-          # renovate: datasource=docker
-          image="pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d"
+          image="$(docker compose -f docker-compose.ci.yml config --images postgres)"
           kit-retry 3 5 docker pull "$image"
           # PG18 stores data under /var/lib/postgresql/18/docker. Keep the
           # disposable cluster in memory while tests rebuild its schemas.
@@ -950,8 +945,7 @@ jobs:
             -e POSTGRES_DB=agentsview_test -e POSTGRES_INITDB_ARGS='-c max_locks_per_transaction=256' \
             --health-cmd 'pg_isready -h 127.0.0.1 -U agentsview_test -d agentsview_test' \
             --health-interval 2s --health-timeout 5s --health-retries 10 "$image"
-          # renovate: datasource=docker
-          image="clickhouse/clickhouse-server:26.8@sha256:3ddc359dd4c29921f1b926559344c14c7d98f024e1db9d9d02926e182426fba2"
+          image="$(docker compose -f docker-compose.test.yml config --images clickhouse)"
           kit-retry 3 5 docker pull "$image"
           docker run -d --name integration-clickhouse --user clickhouse \
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse:uid=101,gid=101,mode=0700 \
@@ -1038,8 +1032,7 @@ jobs:
       - name: Run CockroachDB integration tests
         if: matrix.cockroach
         run: |
-          # renovate: datasource=docker
-          image="cockroachdb/cockroach:v25.4.6"
+          image="$(docker compose -f docker-compose.ci.yml config --images cockroach)"
           kit-retry 3 5 docker pull "$image"
           docker run -d --name cockroach-schema --user "$(id -u):$(id -g)" -p 127.0.0.1:26257:26257 --entrypoint /cockroach/cockroach "$image" start-single-node --insecure --listen-addr=0.0.0.0:26257 --store=type=mem,size=4GiB
           for i in {1..60}; do

@@ -1,0 +1,18 @@
+# The oldest release tested that reads this lockfile format.
+min_version = "2026.11.16"
+
+# Only this repository's tools must be in mise.lock.
+[tool_config]
+locked = true
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64"]
+
+# fastgcl builds ./custom-gcl: golangci-lint with the kit and NilAway plugins
+# and a faster engine. .custom-gcl.yml pins the golangci-lint version, and each
+# fastgcl release supports exactly one, so update both together.
+[tasks.custom-gcl]
+description = "Build golangci-lint with the plugins in .custom-gcl.yml"
+tools = { "go:go.kenn.io/fastgcl" = "v0.0.6" }
+run = "fastgcl -destination . -name custom-gcl"

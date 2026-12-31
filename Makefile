@@ -39,10 +39,6 @@ LDFLAGS = -X main.version=$(VERSION) \
 
 LDFLAGS_RELEASE = $(LDFLAGS) -s -w
 DESKTOP_DIST_DIR := dist/desktop
-# fastgcl builds ./custom-gcl: golangci-lint with the kit and NilAway plugins and
-# a faster engine. .custom-gcl.yml pins the golangci-lint version, and each
-# fastgcl release supports exactly one, so update both together.
-FASTGCL_VERSION := v0.0.6
 # Isolate each checkout from stale sibling-worktree fixes and issue positions.
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
@@ -687,12 +683,12 @@ lint-huma: pricing-snapshot ensure-embed-dir
 # VCS-stamped build fail with exit 128. The list comes from
 # `git rev-parse --local-env-vars` so it tracks whatever Git considers
 # repo-local at runtime. An existing binary is reused while it comes from
-# fastgcl and is newer than .custom-gcl.yml and this file, which pin all versions.
+# fastgcl and is newer than .custom-gcl.yml and mise.lock, which pin all versions.
 nilaway-golangci-build:
-	@if [ -x "$(CUSTOM_GCL)$(GOEXE)" ] && [ "$(CUSTOM_GCL)$(GOEXE)" -nt .custom-gcl.yml ] && [ "$(CUSTOM_GCL)$(GOEXE)" -nt Makefile ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in *-custom-gcl-fast-*) exit 0;; esac; fi; \
+	@if [ -x "$(CUSTOM_GCL)$(GOEXE)" ] && [ "$(CUSTOM_GCL)$(GOEXE)" -nt .custom-gcl.yml ] && [ "$(CUSTOM_GCL)$(GOEXE)" -nt mise.lock ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in *-custom-gcl-fast-*) exit 0;; esac; fi; \
 	unset_args=$$(git rev-parse --local-env-vars 2>/dev/null | sed 's/^/-u /' | tr '\n' ' '); \
 	env $$unset_args GOFLAGS=-buildvcs=false \
-		go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination . -name custom-gcl
+		mise run custom-gcl
 
 # Run NilAway through the custom golangci-lint module plugin, once over the
 # whole module. golangci-lint caches each package's NilAway facts and results

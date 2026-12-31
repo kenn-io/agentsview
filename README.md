@@ -826,7 +826,9 @@ benchmark.
 
 Pre-commit and pre-push hooks via [prek](https://github.com/j178/prek): run
 `make install-hooks` after cloning (requires `uv` and a `prek` version that
-meets the minimum in [prek.toml](prek.toml)).
+meets the minimum in [prek.toml](prek.toml)). `make lint` and the pre-push hooks
+also need [mise](https://mise.jdx.dev), which installs the lint builder at the
+version in `mise.lock`.
 
 ### Shared Go build cache
 
