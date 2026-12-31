@@ -393,50 +393,22 @@ func (store *Project) UpsertSessionWithProjectIdentity(ctx context.Context,
 	obs export.ProjectIdentityObservation,
 	snapshotProject string,
 ) error {
-	_, err := store.upsertSessionWithProjectIdentity(ctx,
-		s, obs, snapshotProject, true,
-	)
-	return err
-}
-
-// UpsertSessionPendingContentWithProjectIdentity atomically updates a session
-// and its parser-time project identity without reviving a source-missing
-// tombstone. The returned bool reports whether retained content must be
-// replaced before the caller makes the session visible again.
-func (store *Project) UpsertSessionPendingContentWithProjectIdentity(ctx context.Context,
-	s db.Session,
-	obs export.ProjectIdentityObservation,
-	snapshotProject string,
-) (bool, error) {
-	result, err := store.upsertSessionWithProjectIdentity(ctx,
-		s, obs, snapshotProject, false,
-	)
-	return result.SourceMissing, err
-}
-
-func (store *Project) upsertSessionWithProjectIdentity(ctx context.Context,
-	s db.Session,
-	obs export.ProjectIdentityObservation,
-	snapshotProject string,
-	reviveSourceMissing bool,
-) (db.SessionUpsertResult, error) {
 	s = store.SessionForStorage(s)
 	if err := store.RequireWritable(); err != nil {
-		return db.SessionUpsertResult{}, err
+		return err
 	}
 	if strings.TrimSpace(s.ID) == "" {
-		return db.SessionUpsertResult{}, errors.New("session id is required")
+		return errors.New("session id is required")
 	}
 	normalized, err := db.NormalizeProjectIdentityObservation(obs)
 	if err != nil {
-		return db.SessionUpsertResult{}, err
+		return err
 	}
 	if normalized.SessionID == "" {
-		return db.SessionUpsertResult{},
-			errors.New("identity observation session id is required")
+		return errors.New("identity observation session id is required")
 	}
 	if normalized.SessionID != s.ID {
-		return db.SessionUpsertResult{}, fmt.Errorf(
+		return fmt.Errorf(
 			"identity observation session id %q does not match session id %q",
 			normalized.SessionID, s.ID,
 		)
@@ -446,12 +418,11 @@ func (store *Project) upsertSessionWithProjectIdentity(ctx context.Context,
 	defer store.Mu.Unlock()
 	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
-		return db.SessionUpsertResult{},
-			fmt.Errorf("beginning session identity upsert: %w", err)
+		return fmt.Errorf("beginning session identity upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := store.CheckArchiveSessionProvenanceTx(ctx, tx, db.SessionBatchWrite{Session: s}); err != nil {
-		return db.SessionUpsertResult{}, err
+		return err
 	}
 
 	if strings.TrimSpace(s.GitBranch) == "" {
@@ -460,42 +431,38 @@ func (store *Project) upsertSessionWithProjectIdentity(ctx context.Context,
 			fallbackBranch = strings.TrimSpace(obs.GitBranch)
 		}
 		if s.GitBranch, err = db.ResolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, fallbackBranch); err != nil {
-			return db.SessionUpsertResult{}, err
+			return err
 		}
 	}
 
-	result, err := db.UpsertSessionExec(ctx, tx,
-		s,
-		reviveSourceMissing,
-	)
+	result, err := db.UpsertSessionExec(ctx, tx, s, true)
 	if err != nil {
-		return db.SessionUpsertResult{}, err
+		return err
 	}
 	if result.StructuredPRLinksChanged && !store.UsageOnlyStorage() {
 		if err := db.RefreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
-			return result, err
+			return err
 		}
 	}
 	if store.UsageOnlyStorage() {
 		if err := db.SettleUsageOnlySessionTx(tx, s.ID); err != nil {
-			return db.SessionUpsertResult{}, err
+			return err
 		}
 	}
 	if obs.Project != "" {
 		if _, err := store.UpsertProjectIdentityObservationWithSnapshotProjectTxContext(
 			ctx, tx, obs, snapshotProject, result.Inserted, true, s.RecordedProject,
 		); err != nil {
-			return db.SessionUpsertResult{}, err
+			return err
 		}
 	}
 	if err := result.ReconcileProjectIdentityTx(ctx, tx, s, obs.Project); err != nil {
-		return db.SessionUpsertResult{}, err
+		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return db.SessionUpsertResult{},
-			fmt.Errorf("committing session identity upsert: %w", err)
+		return fmt.Errorf("committing session identity upsert: %w", err)
 	}
-	return result, nil
+	return nil
 }
 
 func (store *Project) upsertProjectIdentityObservationTxContext(
