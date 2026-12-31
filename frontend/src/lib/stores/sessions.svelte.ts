@@ -98,8 +98,8 @@ function isInvalidCursor(error: unknown): boolean {
 // A page's session IDs in list order, with the left-out ones in their places.
 function orderedIds(rows: Pick<SessionGroupInput, "id" | "omitted_runs">[]): string[] {
   const after = new Map<string, string[]>();
-  for (const row of rows) {
-    for (const [anchor, ...ids] of row.omitted_runs ?? []) after.set(anchor!, ids);
+  for (const [anchor, ...ids] of rows.flatMap((row) => row.omitted_runs ?? [])) {
+    after.set(anchor!, [...(after.get(anchor!) ?? []), ...ids]);
   }
   return rows.flatMap((row) => [row.id, ...(after.get(row.id) ?? [])]);
 }
