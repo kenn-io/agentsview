@@ -97,12 +97,21 @@ function isInvalidCursor(error: unknown): boolean {
   return error instanceof ApiError && error.status === 400 && error.message === "invalid cursor";
 }
 
-// Put a tree read's rows, in their order, where the first of them was listed.
-function spliceTree<T extends { id: string }>(rows: T[], tree: T[]): T[] {
+// Put a tree read's rows, in their order, where its conversation was listed.
+// Rows listed above that place, such as ones shared with an earlier
+// conversation, stay there.
+function spliceTree<T extends { id: string }>(rows: T[], tree: T[], rootId: string): T[] {
   const ids = new Set(tree.map((row) => row.id));
-  const at = rows.findIndex((row) => ids.has(row.id));
-  const rest = rows.filter((row) => !ids.has(row.id));
-  return [...rest.slice(0, at), ...tree, ...rest.slice(at)];
+  // Rows are newest first, so some of the conversation can precede its root.
+  let at = rows.findIndex((row) => row.id === rootId);
+  while (at > 0 && ids.has(rows[at - 1]!.id)) at--;
+  const above = rows.slice(0, at);
+  const listed = new Set(above.map((row) => row.id));
+  return [
+    ...above,
+    ...tree.filter((row) => !listed.has(row.id)),
+    ...rows.slice(at).filter((row) => !ids.has(row.id)),
+  ];
 }
 
 class SessionsStore {
@@ -529,7 +538,7 @@ class SessionsStore {
             { signal },
           );
           if (this.loadVersion !== version) return;
-          listedRows = spliceTree(listedRows, tree.sessions);
+          listedRows = spliceTree(listedRows, tree.sessions, id);
         } catch (error) {
           if (signal.aborted || isAbortError(error)) throw error;
           if (this.loadVersion !== version) return;
@@ -842,7 +851,7 @@ class SessionsStore {
   private mergeTree(rootId: string, tree: Session[]) {
     if (!this.byId.has(rootId)) return;
     for (const row of tree) this.sidebarIndexIds.add(row.id);
-    this.reconcileRows(spliceTree(this.sessions, tree));
+    this.reconcileRows(spliceTree(this.sessions, tree, rootId));
   }
 
   // Load the conversations of an open session that trimming left off the list:
@@ -1319,8 +1328,8 @@ class SessionsStore {
     }
   }
 
-  /** Step to the previous or next listed session, loading a trimmed
-   *  conversation that the step enters or leaves before choosing. */
+  /** Step to the previous or next listed session, first loading any trimmed
+   *  conversation that the step starts or ends in. */
   navigateSession(delta: number, filter?: (s: Session) => boolean) {
     const epoch = ++this.navigationEpoch;
     const from = this.activeSessionId;
@@ -1352,14 +1361,11 @@ class SessionsStore {
     return list[delta > 0 ? 0 : list.length - 1]?.id;
   }
 
-  // Trimmed conversations that a step between two sessions enters or leaves.
+  // Trimmed conversations that a step between two sessions starts or ends in.
   private trimmedTreesBetween(from: string | null, to: string | undefined): string[] {
     const left = from ? findPublicRoots(from, this.byId) : [];
     const entered = to ? findPublicRoots(to, this.byId) : [];
-    return [...left, ...entered].filter(
-      (id) =>
-        !(left.includes(id) && entered.includes(id)) && this.byId.get(id)?.omitted_descendants,
-    );
+    return [...left, ...entered].filter((id) => this.byId.get(id)?.omitted_descendants);
   }
 
   setProjectFilter(project: string) {

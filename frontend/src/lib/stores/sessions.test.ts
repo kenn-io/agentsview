@@ -977,6 +977,54 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBe("c3");
     });
 
+    it.each([
+      { key: "[", from: "c1", delta: -1 },
+      { key: "]", from: "c0", delta: 1 },
+    ])(
+      "loads the hidden rows before $key steps inside a conversation from $from",
+      async ({ from, delta }) => {
+        const [c0, c1] = [row("c0", "root"), row("c1", "root")];
+        serve(
+          [row("root", undefined, { omitted_descendants: 1 }), c0, c1],
+          [row("root"), c0, row("hidden", "root"), c1],
+        );
+        await sessions.load();
+        sessions.selectSession(from);
+
+        sessions.navigateSession(delta);
+
+        await vi.waitFor(() => expect(sessions.activeSessionId).toBe("hidden"));
+      },
+    );
+
+    it.each(["expanding", "refreshing"])(
+      "leaves a shared session in the earlier conversation after %s a later one",
+      async (action) => {
+        // Newest first within each conversation, so a root can follow its child.
+        const shared = row("shared", "a", { parent_session_ids: ["a", "b"] });
+        const b = row("b", undefined, { omitted_descendants: 1 });
+        const earlier = [row("a"), row("a1", "a"), shared, row("a2", "a")];
+        serve(
+          [...earlier, row("b1", "b"), b, row("next")],
+          [row("b1", "b"), row("b"), shared, row("b2", "b")],
+        );
+        await sessions.load();
+        await sessions.loadTree("b");
+        if (action === "refreshing") await sessions.load({ force: true });
+
+        expect(sessions.sessions.map((s) => s.id)).toEqual([
+          "a",
+          "a1",
+          "shared",
+          "a2",
+          "b1",
+          "b",
+          "b2",
+          "next",
+        ]);
+      },
+    );
+
     it.each(["list", "session"])(
       "puts an omitted session under its conversation when the %s arrives first",
       async (first) => {
