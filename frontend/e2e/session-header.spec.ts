@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { boxOf, middle } from "./helpers/boxes";
 import { SessionsPage } from "./pages/sessions-page";
 
 const activeRoutes = new WeakMap<Page, Set<Promise<void>>>();
@@ -623,12 +624,6 @@ test.describe("phone session details", () => {
     });
   });
 
-  async function boxOf(control: Locator) {
-    return (await control.boundingBox())!;
-  }
-
-  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
-
   test("tapping the model reveals its full name and effort before and after rotating the phone", async ({
     page,
   }) => {
@@ -637,21 +632,24 @@ test.describe("phone session details", () => {
     const model = header.locator("button.model-badge");
     const name = model.locator(".model-badge__model");
     await expect(name).toHaveText(longModel);
-    // Measure five characters of width, including the ellipsis.
-    const visible = await name.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const button = el.closest("button")!.getBoundingClientRect();
-      const context = document.createElement("canvas").getContext("2d")!;
-      context.font = getComputedStyle(el).font;
-      return (
-        (Math.min(box.right, button.right) - Math.max(box.left, button.left)) /
-        context.measureText("0").width
-      );
-    });
-    expect(visible).toBeGreaterThanOrEqual(4.99);
     const panel = page.getByRole("dialog", { name: "Model" });
-    for (const width of [320, 844]) {
-      if (width === 844) await page.setViewportSize({ width, height: 390 });
+    for (const width of [320, 340, 360, 390, 844]) {
+      await page.setViewportSize({ width, height: width === 844 ? 390 : 800 });
+      if (width <= 390) {
+        const button = await boxOf(model);
+        const effort = await boxOf(model.locator(".model-badge__effort"));
+        expect((await boxOf(name)).width).toBeGreaterThanOrEqual(32);
+        const inside =
+          effort.x >= button.x &&
+          effort.x + effort.width <= button.x + button.width &&
+          effort.y >= button.y &&
+          effort.y + effort.height <= button.y + button.height;
+        expect(
+          inside || (width !== 390 && effort.y >= button.y + button.height),
+          `${width}px`,
+        ).toBe(true);
+      }
+      if (width !== 320 && width !== 844) continue;
       await model.tap();
       await expect(panel).toContainText(longModel);
       await expect(panel).toContainText("medium");

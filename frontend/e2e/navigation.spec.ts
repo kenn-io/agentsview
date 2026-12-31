@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { boxOf, middle } from "./helpers/boxes";
 import { SessionsPage } from "./pages/sessions-page";
 import { measureRows } from "./helpers/row-fit";
 
@@ -318,12 +319,6 @@ test.describe("phone top bar", () => {
       header.getByRole("button", { name: /^Toggle sort order/ }),
     ];
   }
-
-  async function boxOf(control: Locator) {
-    return (await control.boundingBox())!;
-  }
-
-  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
 
   // The two ends of the phone layout.
   for (const width of [360, 640]) {

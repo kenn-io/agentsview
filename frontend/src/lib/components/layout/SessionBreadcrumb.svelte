@@ -1211,13 +1211,17 @@
     .model-badge {
       max-width: 100%;
       flex-shrink: 0;
+      box-sizing: border-box;
+      height: 24px;
+      flex-wrap: wrap;
+      row-gap: 8px;
     }
 
-    /* Short of room, the name gives way before the effort, keeping at least
-       five characters' width, ellipsis included. It may run into the button's
-       4px right padding to keep that width. */
+    /* The effort shows whole beside at least five characters' width of the
+       name, or wraps out of sight. */
     .model-badge__model {
-      min-width: min(100% + 4px, 5ch);
+      flex: 1 1 5ch;
+      max-width: max-content;
     }
 
     /* A very large cost wraps inside the row. */
