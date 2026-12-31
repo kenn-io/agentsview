@@ -66,12 +66,12 @@ configured.
 
 After startup, a listener publishes its actual bound port (including when you
 start it on port zero) and removes its record during orderly shutdown. Status
-omits listeners it can confirm have exited, even if another process has taken
-the same PID. When AgentsView can't check a PID, such as from a container,
-it keeps the listener in the list, marks the PID as `unchecked` in text
-output, and includes `"pid_unchecked": true` in JSON. Stdio sessions are not
-listening endpoints and never appear in this list. An empty JSON list means
-AgentsView found no HTTP listeners in its configured data directory.
+omits records for listeners it can confirm have exited. A listener whose PID
+AgentsView can't check, such as one on the host seen from a container, stays
+listed, marked `unchecked` in text and `"pid_unchecked": true` in JSON.
+Stdio sessions are not listening endpoints and never appear in this list.
+An empty JSON list means AgentsView found no HTTP listeners in its configured
+data directory.
 
 ## Quick Start
 

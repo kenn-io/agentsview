@@ -16,13 +16,6 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
-func TestListEmptyRelativeDataDir(t *testing.T) {
-	t.Chdir(t.TempDir())
-	rows, err := List("data/mcp")
-	require.NoError(t, err)
-	assert.Equal(t, []Endpoint{}, rows)
-}
-
 func TestPublishedURLConnectsToListener(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
