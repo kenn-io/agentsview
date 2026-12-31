@@ -78,13 +78,11 @@ var SqliteHeaderMagic = []byte("SQLite format 3\x00")
 // can contain transaction frames; read-only clients can create an empty WAL.
 const SqliteWALHeaderSize = int64(32)
 
-// SqliteDBJournalSuffixes is the sibling-file suffix list for
-// SqliteDBCompositeMtime: the database file itself plus its WAL. The "-shm"
-// index is left out on purpose. Every committed write lands in the main file
-// or the WAL, while readers, including this process's own scan connections,
-// rewrite the shared-memory file, so folding its mtime in would make every
-// scan report the container as changed and schedule the next scan.
-var SqliteDBJournalSuffixes = []string{"", "-wal"}
+// SqliteDBJournalSuffixes tracks the database, WAL, and rollback journal.
+// Recovery can remove a journal without rewriting the database, so its
+// disappearance must trigger a retry. Exclude "-shm" because readers rewrite
+// that index, which would make each scan schedule another.
+var SqliteDBJournalSuffixes = []string{"", "-wal", "-journal"}
 
 // SqliteDBCompositeMtime returns the freshest mtime across a SQLite database
 // file and the listed sibling suffixes (e.g. "-wal", "-shm").
