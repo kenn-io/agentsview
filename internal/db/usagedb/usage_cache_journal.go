@@ -370,6 +370,17 @@ func (store *Usage) captureJournaledUsageWindow(ctx context.Context, filter Usag
 			}
 			return captureUsageQueryFrom(ctx, tx, filter, kind, snapshot)
 		}
+		if !bulk && zone.revision.Int64 < snapshot.ChangeRevision {
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
+				SELECT 1 FROM usage_session_changes WHERE revision > ? AND revision <= ? LIMIT ?
+			)`, zone.revision.Int64, snapshot.ChangeRevision, usageDeferredRefreshLimit+1).Scan(&count); err != nil {
+				return err
+			}
+			if count > usageDeferredRefreshLimit {
+				return needsBulk
+			}
+		}
 		changes, err := db.LoadSessionJournalChanges(ctx, tx, "usage_session_changes", "usage", zone.revision.Int64, snapshot.ChangeRevision)
 		if err != nil {
 			return err
