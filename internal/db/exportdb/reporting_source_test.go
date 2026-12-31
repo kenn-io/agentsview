@@ -90,7 +90,7 @@ func TestReportingCheckpointBetweenGroups(t *testing.T) {
 		select {
 		case <-ch:
 		case <-ctx.Done():
-			t.Error(ctx.Err())
+			assert.Fail(t, "timed out waiting for reporting reader", "%v", ctx.Err())
 		}
 	}
 	save := func() {
@@ -99,6 +99,7 @@ func TestReportingCheckpointBetweenGroups(t *testing.T) {
 	}
 	pauseFirst := sync.OnceFunc(func() { close(between); wait(firstDone) })
 	var first, second bool
+	var firstErr, secondErr error
 	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour)}
 	opts.groups = reportingGroupOptions{size: 1, chunkSize: 2, beforeCommit: func(ids []string) {
 		if ids[0] == "b" {
@@ -117,18 +118,20 @@ func TestReportingCheckpointBetweenGroups(t *testing.T) {
 		case "c":
 			wait(between)
 			save()
-			assert.NoError(t, d.CheckpointWALTruncate(ctx))
+			firstErr = d.CheckpointWALTruncate(ctx)
 			first = true
 			close(firstDone)
 			wait(reading)
 			save()
 			close(started)
-			assert.NoError(t, d.CheckpointWALTruncate(ctx))
+			secondErr = d.CheckpointWALTruncate(ctx)
 			second = true
 		}
 	}}
 	_, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
+	require.NoError(t, firstErr)
+	require.NoError(t, secondErr)
 	assert.True(t, first && second)
 }
 

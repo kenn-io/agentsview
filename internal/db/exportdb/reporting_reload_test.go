@@ -40,6 +40,7 @@ func afterFirstSession(save func()) reportingGroupOptions {
 }
 
 func TestReportingReloadMovedUsage(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"day", "digest", "legacy"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -58,7 +59,6 @@ func TestReportingReloadMovedUsage(t *testing.T) {
 				if saveErr = d.ReplaceSessionUsageEvents(ctx, "a", nil); saveErr == nil {
 					saveErr = d.ReplaceSessionUsageEvents(ctx, "b", events)
 				}
-
 			})
 			var digest string
 			if mode == "digest" {
@@ -87,6 +87,7 @@ func TestReportingReloadMovedUsage(t *testing.T) {
 }
 
 func TestReportingReloadChangedSessions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, setup, change string }{
 		{"membership", "", `UPDATE sessions SET deleted_at='2026-07-29' WHERE id='a';
  UPDATE sessions SET ended_at='2026-07-28T12:05:00Z' WHERE id='b';
@@ -139,6 +140,7 @@ func TestReportingReloadRebuiltArchive(t *testing.T) {
 }
 
 func TestReportingReloadProject(t *testing.T) {
+	t.Parallel()
 	for _, schema := range []int{9, 10} {
 		for _, mode := range []string{"session", "touch", "replace", "subtype"} {
 			t.Run(fmt.Sprintf("v%d/%s", schema, mode), func(t *testing.T) {
@@ -209,22 +211,24 @@ func TestReportingCheckpointDuringReload(t *testing.T) {
 	d, opts := reportingReloadFixture(t)
 	ctx := t.Context()
 	var reads int
+	var firstErr, secondErr, checkpointErr error
 	opts.groups = reportingGroupOptions{size: 3, afterGroup: func([]string) {
 		reads++
 		switch reads {
 		case 2:
 			// Both sessions have already loaded. Force both to be read again.
-			_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project = project || '-changed'")
-			assert.NoError(t, err)
+			_, firstErr = d.Writer().Exec(ctx, "UPDATE sessions SET project = project || '-changed'")
 		case 3:
 			// Both sessions keep changing during the grouped reload.
-			_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project = project || '-again'")
-			assert.NoError(t, err)
-			assert.NoError(t, d.CheckpointWALTruncate(ctx))
+			_, secondErr = d.Writer().Exec(ctx, "UPDATE sessions SET project = project || '-again'")
+			checkpointErr = d.CheckpointWALTruncate(ctx)
 		}
 	}}
 	during, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
+	require.NoError(t, firstErr)
+	require.NoError(t, secondErr)
+	require.NoError(t, checkpointErr)
 	require.Equal(t, 4, reads, "finish in the final snapshot after one grouped reload")
 	opts.groups = reportingGroupOptions{}
 	after, err := d.ExportReportingDay(ctx, opts)

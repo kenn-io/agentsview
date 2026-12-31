@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -133,7 +134,7 @@ func (store *Export) loadReportingExportSource(ctx context.Context, start, end t
 			if err != nil {
 				return source, err
 			}
-			defer tx.Rollback()
+			defer func() { _ = tx.Rollback() }()
 			if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, store.ReportingMachine, &source); err != nil {
 				return source, err
 			}
@@ -165,7 +166,7 @@ func (store *Export) loadReportingExportSource(ctx context.Context, start, end t
 	if err != nil {
 		return source, err
 	}
-	defer tx.Rollback()
+	defer func(initial *sql.Tx) { _ = initial.Rollback() }(tx)
 	source.archiveScope, err = db.LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return source, err
@@ -220,7 +221,7 @@ func (store *Export) loadReportingExportSource(ctx context.Context, start, end t
 		if err != nil {
 			return source, err
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 	}
 	if afterSnapshot != nil {
 		afterSnapshot()
@@ -308,37 +309,37 @@ type reportingJournal struct {
 // subsequent changes in one snapshot so steady writes cannot starve a report.
 func (store *Export) reconcileReportingGroups(ctx context.Context, ids map[string]bool, w reportingWindow, groups reportingGroupOptions, source *reportingExportSource, databaseID string, journals []reportingJournal, folders []string) (*sql.Tx, bool, error) {
 	pending := db.SortedKeys(ids)
-	var tx *sql.Tx
-	for pass := range 2 {
+	for reload := false; ; reload = true {
 		if err := store.loadReportingGroups(ctx, pending, w, groups, source); err != nil {
 			return nil, false, err
 		}
-		var err error
-		tx, err = store.BeginReadTx(ctx)
+		tx, err := store.BeginReadTx(ctx)
 		if err != nil {
 			return nil, false, err
 		}
 		changed, err := source.reportingChanges(ctx, tx, databaseID, journals, ids, folders)
 		if err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return nil, false, err
 		}
 		if len(changed) == 0 {
-			return tx, pass != 0, nil
+			return tx, reload, nil
 		}
-		if pass == 0 {
+		if !reload {
 			if err := tx.Commit(); err != nil {
 				return nil, false, err
 			}
 		}
 		source.removeSessions(changed)
 		pending = db.SortedKeys(changed)
+		if reload {
+			if err := store.readReportingGroups(ctx, tx, pending, w, reportingGroupOptions{}, source); err != nil {
+				_ = tx.Rollback()
+				return nil, false, err
+			}
+			return tx, true, nil
+		}
 	}
-	if err := store.readReportingGroups(ctx, tx, pending, w, reportingGroupOptions{}, source); err != nil {
-		tx.Rollback()
-		return nil, false, err
-	}
-	return tx, true, nil
 }
 
 // Check all previously loaded sessions, including those from earlier passes.
@@ -349,7 +350,7 @@ func (source *reportingExportSource) reportingChanges(ctx context.Context, tx *s
 		return nil, err
 	}
 	if current != databaseID {
-		return nil, fmt.Errorf("archive rebuilt during reporting; run the export again")
+		return nil, errors.New("archive rebuilt during reporting; run the export again")
 	}
 	changed := make(map[string]bool)
 	for i, j := range journals {
@@ -523,7 +524,7 @@ func (store *Export) loadReportingChunk(ctx context.Context, ids []string, w rep
 			err = group.loadGenerations(ctx, tx, ids[:n])
 		}
 		if err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return err
 		}
 		if opts.beforeCommit != nil {
@@ -750,7 +751,7 @@ func (source *reportingExportSource) allocateReportedCosts() error {
 	return nil
 }
 
-func (src reportingExportSource) forDate(
+func (src *reportingExportSource) forDate(
 	date, end time.Time,
 ) reportingDaySource {
 	startBound, endBound := reportingRangeStringBounds(date, end)
@@ -1085,6 +1086,6 @@ func reportingTerminalTimestampsFrom(
 	return out, err
 }
 
-func (src reportingExportSource) observerStats() reportingSourceLoadStats {
+func (src *reportingExportSource) observerStats() reportingSourceLoadStats {
 	return src.loadStats
 }
