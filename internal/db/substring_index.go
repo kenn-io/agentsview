@@ -1203,7 +1203,7 @@ func candidateFilter(temp, alias, table string, n, threshold int64) SubstringFil
 
 // SessionNarrower returns nil unless every searched branch has a
 // bounded candidate set.
-func (c SubstringCandidateFilters) SessionNarrower(f ContentSearchFilter, groups [][]string, readAhead func(context.Context, MessageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]ContentSession, bool, error) {
+func (c *SubstringCandidateFilters) SessionNarrower(f ContentSearchFilter, groups [][]string, readAhead func(context.Context, MessageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]ContentSession, bool, error) {
 	var queries, idQueries []string
 	var count int64
 	branches := []struct {
@@ -1233,6 +1233,7 @@ func (c SubstringCandidateFilters) SessionNarrower(f ContentSearchFilter, groups
 		}
 	}
 	images := (HasSource(f, "tool_result") && f.ImageTextBranches()) || HasSource(f, "messages")
+	sessions := c.Sessions
 	return func(ctx context.Context, tx *sql.Tx, visited []string) ([]ContentSession, bool, error) {
 		for _, query := range idQueries {
 			readAhead(ctx, tx, query)
@@ -1263,8 +1264,8 @@ func (c SubstringCandidateFilters) SessionNarrower(f ContentSearchFilter, groups
 				conditions = append(conditions, "("+strings.Join(alternatives, " OR ")+")")
 				args = append(args, literalArgs...)
 			}
-			conditions = append(conditions, "EXISTS (SELECT 1 FROM sessions WHERE id = o.session_id AND ("+c.Sessions.where+"))")
-			args = append(args, c.Sessions.args...)
+			conditions = append(conditions, "EXISTS (SELECT 1 FROM sessions WHERE id = o.session_id AND ("+sessions.where+"))")
+			args = append(args, sessions.args...)
 			parts = append(parts, "SELECT o.session_id FROM image_text_cache c JOIN image_text_occurrences o ON o.image_hash = c.image_hash WHERE "+strings.Join(conditions, " AND "))
 		}
 		if len(parts) == 0 {
@@ -1306,8 +1307,8 @@ func (c SubstringCandidateFilters) SessionNarrower(f ContentSearchFilter, groups
 		if err != nil {
 			return nil, false, err
 		}
-		args = append([]any{string(list)}, c.Sessions.args...)
-		query := "SELECT id, message_count FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND (" + c.Sessions.where + ") ORDER BY " + contentSessionRecencyOrder
+		args = append([]any{string(list)}, sessions.args...)
+		query := "SELECT id, message_count FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND (" + sessions.where + ") ORDER BY " + contentSessionRecencyOrder
 		matched, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, false, fmt.Errorf("listing narrowed sessions: %w", err)
