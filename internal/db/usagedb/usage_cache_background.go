@@ -506,7 +506,7 @@ func (store *Usage) UsageBackfillActivity(ctx context.Context) (map[string]strin
 		SELECT session_id, MAX(activity_at) FROM (
 			SELECT m.session_id, m.timestamp AS activity_at
 			FROM messages m INDEXED BY idx_messages_usage_timestamp
-			WHERE `+usageMessageSourceEligibility+`
+			WHERE `+UsageMessageSourceEligibility+`
 			UNION ALL
 			SELECT m.session_id, m.timestamp AS activity_at
 			FROM messages m INDEXED BY idx_messages_activity_timestamp

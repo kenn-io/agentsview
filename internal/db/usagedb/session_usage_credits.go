@@ -459,7 +459,7 @@ func QuerySessionExportUsageForSessions(
 		placeholders, args := db.InPlaceholders(chunk)
 		sqlRows, err := q.QueryContext(ctx, sessionExportMessageUsageSelectSQL+`
 			WHERE m.session_id IN `+placeholders+`
-			  AND `+usageMessageSourceEligibility, args...)
+			  AND `+UsageMessageSourceEligibility, args...)
 		if err != nil {
 			return fmt.Errorf("querying session export message usage: %w", err)
 		}
@@ -503,7 +503,7 @@ func QuerySessionExportUsageForSessions(
 				END
 			FROM usage_events ue
 			WHERE ue.session_id IN `+placeholders+`
-			  AND `+usageEventSourceEligibility, args...)
+			  AND `+UsageEventSourceEligibility, args...)
 		if err != nil {
 			return fmt.Errorf("querying session export usage events: %w", err)
 		}
@@ -611,7 +611,7 @@ func sessionExportClaudeSnapshotPeers(
 			query := `
 				SELECT m.session_id, m.ordinal
 				FROM messages m
-				WHERE ` + usageMessageSourceEligibility + `
+				WHERE ` + UsageMessageSourceEligibility + `
 				  AND m.claude_message_id != ''
 				  AND (m.claude_message_id, m.claude_request_id) IN (VALUES ` +
 				strings.Join(tuples, ", ") + `)`
@@ -679,7 +679,7 @@ func sessionExportClaudeSnapshotPeers(
 				args = append(args, pk.sessionID, pk.ordinal)
 			}
 			rows, err := q.QueryContext(ctx, sessionExportMessageUsageSelectSQL+`
-				WHERE `+usageMessageSourceEligibility+`
+				WHERE `+UsageMessageSourceEligibility+`
 				  AND (m.session_id, m.ordinal) IN (VALUES `+strings.Join(tuples, ", ")+`)`,
 				args...)
 			if err != nil {

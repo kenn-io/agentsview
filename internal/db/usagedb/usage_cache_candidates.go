@@ -357,33 +357,33 @@ func usageCandidateDiscoverySQL(
 			" AND "+column+" IS NOT NULL AND "+column+" != ''\n AND "+where, branchArgs)
 	}
 	appendRangeBranch("messages AS m INDEXED BY idx_messages_usage_timestamp",
-		usageMessageSourceEligibility, "m.timestamp")
+		UsageMessageSourceEligibility, "m.timestamp")
 	appendBranch(`SELECT m.session_id
 		FROM messages AS m INDEXED BY idx_messages_usage_timestamp
 		JOIN sessions s ON s.id = m.session_id
-		WHERE `+usageMessageSourceEligibility+`
+		WHERE `+UsageMessageSourceEligibility+`
 		  AND s.deleted_at IS NULL AND m.timestamp IS NULL`, "s.started_at")
 	appendBranch(`SELECT m.session_id
 		FROM messages AS m INDEXED BY idx_messages_usage_timestamp
 		JOIN sessions s ON s.id = m.session_id
-		WHERE `+usageMessageSourceEligibility+`
+		WHERE `+UsageMessageSourceEligibility+`
 		  AND s.deleted_at IS NULL AND m.timestamp = ''`, "s.started_at")
 	// Parsed timestamps seek occurred_at_us; text that does not parse keeps
 	// the text range on its own small index.
 	if filter, filterArgs, ok := appendUsageEventMicroBounds(
-		usageEventSourceEligibility+" AND ue.occurred_at_us IS NOT NULL", bounds, nil,
+		UsageEventSourceEligibility+" AND ue.occurred_at_us IS NOT NULL", bounds, nil,
 	); ok {
 		appendFilteredBranch("usage_events AS ue INDEXED BY idx_usage_events_occurred_us",
 			filter, filterArgs)
 		appendRangeBranch("usage_events AS ue INDEXED BY idx_usage_events_occurred_unparsed",
-			usageEventSourceEligibility+" AND ue.occurred_at_us IS NULL", "ue.occurred_at")
+			UsageEventSourceEligibility+" AND ue.occurred_at_us IS NULL", "ue.occurred_at")
 	} else {
-		appendRangeBranch("usage_events AS ue", usageEventSourceEligibility, "ue.occurred_at")
+		appendRangeBranch("usage_events AS ue", UsageEventSourceEligibility, "ue.occurred_at")
 	}
 	appendBranch(`SELECT ue.session_id
 		FROM usage_events ue
 		JOIN sessions s ON s.id = ue.session_id
-		WHERE `+usageEventSourceEligibility+`
+		WHERE `+UsageEventSourceEligibility+`
 		  AND s.deleted_at IS NULL
 		  AND (ue.occurred_at IS NULL OR ue.occurred_at = '')`, "s.started_at")
 

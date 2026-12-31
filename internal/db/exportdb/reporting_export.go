@@ -31,8 +31,7 @@ type ReportingExportOptions struct {
 	Bucket        string
 	StartFolders  []string
 
-	// afterSnapshot is a deterministic test seam for proving that every source
-	// read uses the transaction established before this callback.
+	groups          reportingGroupOptions
 	afterSnapshot   func()
 	afterSourceLoad func(reportingSourceLoadStats)
 }
@@ -49,6 +48,7 @@ type ReportingDigestExportOptions struct {
 	Bucket        string
 	StartFolders  []string
 
+	groups          reportingGroupOptions
 	afterSnapshot   func()
 	afterSourceLoad func(reportingSourceLoadStats)
 }
@@ -80,59 +80,6 @@ func validateReportingExportParams(
 		return 0, 0, err
 	}
 	return schemaVersion, bucket, nil
-}
-
-func (store *Export) loadReportingExportSnapshot(
-	ctx context.Context,
-	start, end time.Time,
-	schemaVersion int,
-	byMachine bool,
-	projectKeys []string,
-	startFolders []string,
-	afterSnapshot func(),
-	afterSourceLoad func(reportingSourceLoadStats),
-) (reportingExportSource, error) {
-	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return reportingExportSource{}, fmt.Errorf("begin reporting snapshot: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
-
-	var snapshotMarker int
-	if err := tx.QueryRowContext(
-		ctx, "SELECT COUNT(*) FROM archive_metadata",
-	).Scan(&snapshotMarker); err != nil {
-		return reportingExportSource{}, fmt.Errorf("establish reporting snapshot: %w", err)
-	}
-	if afterSnapshot != nil {
-		afterSnapshot()
-	}
-
-	source, err := store.loadReportingExportSource(
-		ctx, tx, start, end, schemaVersion, projectKeys, startFolders,
-	)
-	if err != nil {
-		return reportingExportSource{}, err
-	}
-	if schemaVersion == export.ReportingAccountSchemaVersion {
-		if err := store.loadReportingAccountUsage(ctx, tx, start, end, &source); err != nil {
-			return reportingExportSource{}, err
-		}
-	}
-	if afterSourceLoad != nil {
-		afterSourceLoad(source.observerStats())
-	}
-	if byMachine {
-		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, store.ReportingMachine, &source); err != nil {
-			return reportingExportSource{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return reportingExportSource{}, fmt.Errorf("commit reporting snapshot: %w", err)
-	}
-	return source, nil
 }
 
 func buildReportingDay(
@@ -167,8 +114,8 @@ func buildReportingDay(
 	return day, nil
 }
 
-// ExportReportingDay builds an hourly reporting document from one read
-// transaction. Only closed UTC hours are included for the current date.
+// ExportReportingDay builds an hourly reporting document from complete sessions.
+// Only closed UTC hours are included for the current date.
 func (store *Export) ExportReportingDay(
 	ctx context.Context, opts ReportingExportOptions,
 ) (export.ReportingDay, error) {
@@ -183,9 +130,9 @@ func (store *Export) ExportReportingDay(
 		return export.ReportingDay{}, err
 	}
 	end := date.Add(time.Duration(hourCount) * time.Hour)
-	source, err := store.loadReportingExportSnapshot(
+	source, err := store.loadReportingExportSource(
 		ctx, date, end, schemaVersion, opts.ByMachine, opts.ProjectKeys,
-		opts.StartFolders, opts.afterSnapshot, opts.afterSourceLoad,
+		opts.StartFolders, opts.groups, opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return export.ReportingDay{}, err
@@ -196,8 +143,8 @@ func (store *Export) ExportReportingDay(
 	)
 }
 
-// ExportReportingDigest builds compact day projections from one read
-// transaction. Daily usage survivor selection and allocation still run once
+// ExportReportingDigest builds compact day projections from the same session versions.
+// Daily usage survivor selection and allocation still run once
 // for each date after its source rows are narrowed in memory.
 func (store *Export) ExportReportingDigest(
 	ctx context.Context, opts ReportingDigestExportOptions,
@@ -245,9 +192,9 @@ func (store *Export) ExportReportingDigest(
 		}
 	}
 
-	source, err := store.loadReportingExportSnapshot(
+	source, err := store.loadReportingExportSource(
 		ctx, from, unionEnd, schemaVersion, opts.ByMachine, opts.ProjectKeys,
-		opts.StartFolders, opts.afterSnapshot, opts.afterSourceLoad,
+		opts.StartFolders, opts.groups, opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return nil, err
@@ -697,61 +644,78 @@ func uncertainReportingSnapshots(
 	return uncertain
 }
 
-func (store *Export) reportingUsageSessionsFrom(
-	ctx context.Context,
-	tx *sql.Tx,
-	lowerBound, upperBound string,
-) ([]activity.SessionMeta, []string, error) {
+const reportingMessageTimeSQL = `SELECT m.session_id
+			FROM messages m INDEXED BY idx_messages_usage_timestamp
+			WHERE` + usagedb.UsageMessageSourceEligibility + `
+				AND m.timestamp >= ?1 AND m.timestamp <= ?2`
+
+func (store *Export) addReportingUsageSessions(ctx context.Context, ids map[string]bool, lowerBound, upperBound string) error {
 	// A usage row is in range when its own timestamp is, or, when it has
 	// none, its session's start is. One branch per case lets the timestamp
 	// indexes seek the range instead of reading every usage row.
 	lowerTime, lowerErr := time.Parse(time.RFC3339Nano, lowerBound)
 	upperTime, upperErr := time.Parse(time.RFC3339Nano, upperBound)
 	if err := errors.Join(lowerErr, upperErr); err != nil {
-		return nil, nil, fmt.Errorf("parsing reporting usage bounds: %w", err)
+		return fmt.Errorf("parsing reporting usage bounds: %w", err)
 	}
-	rows, err := tx.QueryContext(ctx, `
-		WITH usage_session_ids AS (
-			SELECT m.session_id
+
+	bounds := []any{lowerBound, upperBound}
+	for _, branch := range []struct {
+		query string
+		args  []any
+	}{
+		{reportingMessageTimeSQL, bounds},
+		{`SELECT m.session_id
 			FROM messages m INDEXED BY idx_messages_usage_timestamp
 			JOIN sessions s ON s.id = m.session_id
-			WHERE`+usagedb.UsageMessageEligibility+`
-				AND m.timestamp >= ?1 AND m.timestamp <= ?2
-			UNION
-			SELECT m.session_id
-			FROM messages m INDEXED BY idx_messages_usage_timestamp
-			JOIN sessions s ON s.id = m.session_id
-			WHERE`+usagedb.UsageMessageEligibility+`
+			WHERE` + usagedb.UsageMessageEligibility + `
 				AND m.timestamp IS NULL
-				AND s.started_at >= ?1 AND s.started_at <= ?2
-			UNION
-			SELECT m.session_id
+				AND s.started_at >= ?1 AND s.started_at <= ?2`, bounds},
+		{`SELECT m.session_id
 			FROM messages m INDEXED BY idx_messages_usage_timestamp
 			JOIN sessions s ON s.id = m.session_id
-			WHERE`+usagedb.UsageMessageEligibility+`
+			WHERE` + usagedb.UsageMessageEligibility + `
 				AND m.timestamp = ''
-				AND s.started_at >= ?1 AND s.started_at <= ?2
-			UNION
-			SELECT ue.session_id
+				AND s.started_at >= ?1 AND s.started_at <= ?2`, bounds},
+		{`SELECT ue.session_id
 			FROM usage_events ue INDEXED BY idx_usage_events_occurred_us
-			JOIN sessions s ON s.id = ue.session_id
-			WHERE`+usagedb.UsageEventEligibility+`
-				AND ue.occurred_at_us >= ?3 AND ue.occurred_at_us <= ?4
-			UNION
-			SELECT ue.session_id
+			WHERE` + usagedb.UsageEventSourceEligibility + `
+				AND ue.occurred_at_us >= ?1 AND ue.occurred_at_us <= ?2`, []any{lowerTime.UnixMicro(), upperTime.UnixMicro()}},
+		{`SELECT ue.session_id
 			FROM usage_events ue INDEXED BY idx_usage_events_occurred_unparsed
-			JOIN sessions s ON s.id = ue.session_id
-			WHERE`+usagedb.UsageEventEligibility+`
+			WHERE` + usagedb.UsageEventSourceEligibility + `
 				AND ue.occurred_at_us IS NULL
-				AND ue.occurred_at >= ?1 AND ue.occurred_at <= ?2
-			UNION
-			SELECT ue.session_id
+				AND ue.occurred_at >= ?1 AND ue.occurred_at <= ?2`, bounds},
+		{`SELECT ue.session_id
 			FROM usage_events ue
 			JOIN sessions s ON s.id = ue.session_id
-			WHERE`+usagedb.UsageEventEligibility+`
+			WHERE` + usagedb.UsageEventEligibility + `
 				AND ue.occurred_at IS NULL
-				AND s.started_at >= ?1 AND s.started_at <= ?2
-		)
+				AND s.started_at >= ?1 AND s.started_at <= ?2`, bounds},
+	} {
+		rows, err := store.Reader().QueryContext(ctx, branch.query, branch.args...)
+		if err != nil {
+			return fmt.Errorf("listing reporting usage sessions: %w", err)
+		}
+		part, err := db.ScanStrings(rows)
+		if err != nil {
+			return err
+		}
+		for _, id := range part {
+			if id != "" {
+				ids[id] = true
+			}
+		}
+	}
+	return nil
+}
+
+func reportingUsageSessionsFrom(ctx context.Context, tx *sql.Tx, ids []string) ([]activity.SessionMeta, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ph, args := db.InPlaceholders(ids)
+	rows, err := tx.QueryContext(ctx, `
 		SELECT
 			s.id,
 			COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''),
@@ -764,20 +728,16 @@ func (store *Export) reportingUsageSessionsFrom(
 			s.is_automated,
 			s.relationship_type = 'subagent'
 		FROM sessions s
-		WHERE s.id != '' AND s.id IN usage_session_ids
-		ORDER BY s.id`,
-		lowerBound, upperBound,
-		lowerTime.UTC().UnixMicro(), upperTime.UTC().UnixMicro(),
-	)
+		WHERE s.id != '' AND s.id IN `+ph+` ORDER BY s.id`, args...)
 	if err != nil {
-		return nil, nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"querying reporting usage sessions: %w", err,
 		)
 	}
 	defer rows.Close()
 
 	sessions := []activity.SessionMeta{}
-	ids := []string{}
+
 	for rows.Next() {
 		var session activity.SessionMeta
 		if err := rows.Scan(
@@ -791,23 +751,19 @@ func (store *Export) reportingUsageSessionsFrom(
 			&session.IsAutomated,
 			&session.IsSubagent,
 		); err != nil {
-			return nil, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"scanning reporting usage session: %w", err,
 			)
 		}
 		sessions = append(sessions, session)
-		ids = append(ids, session.SessionID)
+
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"iterating reporting usage sessions: %w", err,
 		)
 	}
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].SessionID < sessions[j].SessionID
-	})
-	sort.Strings(ids)
-	return sessions, ids, nil
+	return sessions, nil
 }
 
 type reportingAccountRow struct {

@@ -2,7 +2,7 @@ package exportdb
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json/jsontext"
 	"fmt"
 	"slices"
@@ -43,12 +43,9 @@ func TestReportingHoursMatchPerHourPairing(t *testing.T) {
 				require.NoError(t, err)
 				end := date.Add(time.Duration(hourCount) * time.Hour)
 				load := func() reportingDaySource {
-					tx, err := d.Reader().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+					source, err := d.loadReportingExportSource(t.Context(), date, end, variant.schema, false, nil, nil, reportingGroupOptions{}, nil, nil)
 					require.NoError(t, err)
-					defer func() { _ = tx.Rollback() }()
-					source, err := d.loadReportingExportSource(t.Context(), tx, date, end, variant.schema, nil, nil)
-					require.NoError(t, err)
-					require.NoError(t, tx.Commit())
+
 					return source.forDate(date, end)
 				}
 				want, err := perHourPairingReportingHoursFromSource(

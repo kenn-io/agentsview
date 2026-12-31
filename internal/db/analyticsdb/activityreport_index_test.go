@@ -67,3 +67,45 @@ func TestActivityReportTerminalLookupIndex(t *testing.T) {
 		})
 	}
 }
+
+func TestReportingSessionCandidates(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+
+	for _, id := range []string{"old", "spanning", "late", "offset", "ongoing", "later"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
+			s.StartedAt, s.EndedAt = new("2026-06-15T23:59:00Z"), new("2026-06-15T23:59:30Z")
+			switch id {
+			case "spanning":
+				s.EndedAt = new("2026-06-17T01:00:00Z")
+			case "ongoing":
+				s.EndedAt = nil
+			case "later":
+				s.StartedAt, s.EndedAt = new("2026-06-17T00:00:00Z"), new("2026-06-17T00:01:00Z")
+			}
+		})
+	}
+	coretest.TimingInsertToolResultEvent(t, d.DB, "late", 0, 0, "call", "completed", "2026-06-16T00:01:00Z", 0)
+	coretest.TimingInsertToolResultEvent(t, d.DB, "offset", 0, 0, "call", "completed", "2026-06-16T00:01:00-04:00", 0)
+	coretest.SeedMessage(t, d.DB, "ongoing", 1, "user", "2026-06-16T00:02:00Z", "")
+
+	const start, end = "2026-06-16T00:00:00", "2026-06-17T00:00:00"
+	_, want, err := d.activityReportSessions(t.Context(), db.AnalyticsFilter{}, start, end)
+	require.NoError(t, err)
+	require.Equal(t, []string{"late", "offset", "ongoing", "spanning"}, want)
+
+	ids, err := d.ReportingSessionCandidates(t.Context(), start, end)
+	require.NoError(t, err)
+	_, got, err := d.ActivityReportSessionsFrom(t.Context(), d.Reader(), db.AnalyticsFilter{}, start, end, db.SortedKeys(ids))
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	_, got, err = d.ActivityReportSessionsFrom(t.Context(), d.Reader(), db.AnalyticsFilter{}, start, end, []string{"late", "old"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"late"}, got)
+
+	for _, branch := range reportingSessionCandidates(start, end) {
+		plan := coretest.QueryPlanOf(t, d.DB, branch.query, branch.args...)
+		assert.Contains(t, plan, "COVERING INDEX")
+		assert.NotContains(t, plan, "SCAN sessions")
+	}
+}
