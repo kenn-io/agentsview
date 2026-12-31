@@ -1278,7 +1278,7 @@ func CurrentSessionTotals(ctx context.Context, conn *sql.Conn, snapshot UsageSou
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	fills, err := readUsageCachedSessions(ctx, tx, ids)
 	if err != nil {
 		return nil, err
