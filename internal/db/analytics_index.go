@@ -153,19 +153,17 @@ func statisticsTargets(ctx context.Context, q MessageRowsQuerier, table string) 
 		return nil, err
 	}
 
-	// Rewrites can drive rowids far above the row count. Use maintained
-	// totals where available, otherwise rule out growth by the rowid span
-	// before counting. Separate min and max let SQLite seek both ends.
+	// Rewrites can drive rowids far above the row count. Use the maintained
+	// message total, otherwise rule out growth by the highest rowid before
+	// counting.
 	from := " FROM " + statisticsName(table)
 	actual := "(SELECT count(*)" + from + ")"
 	withoutRowID := len(whole) != 0
 	switch {
 	case table == "messages":
 		actual = `(SELECT value FROM stats WHERE key = 'message_count')`
-	case table == "sessions":
-		actual = `(SELECT value FROM stats WHERE key = 'session_count')`
 	case !withoutRowID:
-		actual = `CASE WHEN (SELECT max(rowid)` + from + `) - (SELECT min(rowid)` + from + `) + 1 > 10 * smallest THEN ` + actual + ` ELSE 0 END`
+		actual = `CASE WHEN (SELECT max(rowid)` + from + `) > 10 * smallest THEN ` + actual + ` ELSE 0 END`
 	}
 
 	// Refresh partial indexes first so a stale full index still signals

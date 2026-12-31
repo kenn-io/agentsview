@@ -1699,10 +1699,10 @@ narrow sessions first and join `tool_call_files` through
 Writable opens and completed bulk index builds ask SQLite which tables need
 statistics with `PRAGMA optimize = 0x10013`. They also check for full indexes
 whose saved counts differ by more than 10× after an interrupted refresh.
-They analyze missing indexes and confirm growth above 10× using the session
-and message totals. For other tables, count rows only if the range of row IDs
-allows that much growth or the table has no row IDs. Shrinkage alone waits for
-a full resync.
+They analyze missing indexes and confirm growth above 10× using the message
+total. For other tables, count rows only if the highest row ID allows that
+much growth or the table has no row IDs. Shrinkage alone waits for a full
+resync.
 
 On growth, refresh partial indexes first, then full indexes more than 10×
 behind. Analyze tables without a rowid or a full index as a unit. Limit
