@@ -324,7 +324,7 @@ func writeCodexCopy(t *testing.T, sessions, id string, at time.Time, lines ...st
 }
 
 // Discovery ranks a labeled run home first, so it comes before an ordinary copy
-// of any length.
+// that is longer and ends later.
 func TestLabeledCodexCopyReplacesLongerOrdinaryCopy(t *testing.T) {
 	t.Parallel()
 	const id, ts = "0198c0de-0000-7000-8000-000000004718", "2026-01-01T00:00:00Z"
@@ -336,7 +336,7 @@ func TestLabeledCodexCopyReplacesLongerOrdinaryCopy(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	at := time.Now().Add(-time.Hour)
-	writeCodexCopy(t, ordinary, id, at, meta, testjsonl.CodexMsgJSON("user", "one", ts), testjsonl.CodexMsgJSON("user", "two", ts))
+	writeCodexCopy(t, ordinary, id, at, meta, testjsonl.CodexMsgJSON("user", "one", ts), testjsonl.CodexMsgJSON("user", "two", "2026-01-01T00:01:00Z"))
 	engine.SyncAll(t.Context(), nil)
 	writeCodexCopy(t, filepath.Join(logs, "label", ".codex-run-v1-abc", "sessions"), id, at, meta, testjsonl.CodexMsgJSON("user", "one", ts))
 	for _, run := range []func(){

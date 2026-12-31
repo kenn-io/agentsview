@@ -1,11 +1,13 @@
 package codex
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,4 +42,29 @@ func TestLaterRolloutCopyComparesLastRecords(t *testing.T) {
 	later, compared := LaterRolloutCopy(current, write("a.jsonl", late))
 	assert.True(t, compared)
 	assert.False(t, later)
+}
+
+func TestLaterRolloutCopyComparesCompressedCopies(t *testing.T) {
+	t.Parallel()
+	encoder, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, encoder.Close()) })
+	write := func(records int) string {
+		var lines strings.Builder
+		for i := range records {
+			fmt.Fprintf(&lines, `{"timestamp":"2026-01-01T00:00:%02dZ","pad":"%s"}`+"\n", i, strings.Repeat("x", rolloutTailSize/2))
+		}
+		path := filepath.Join(t.TempDir(), "a.jsonl.zst")
+		require.NoError(t, os.WriteFile(path, encoder.EncodeAll([]byte(lines.String()), nil), 0o600))
+		return path
+	}
+	older, newer := write(3), write(8)
+	later, compared := LaterRolloutCopy(newer, older)
+	assert.True(t, later)
+	assert.True(t, compared)
+	later, compared = LaterRolloutCopy(older, newer)
+	assert.False(t, later)
+	assert.True(t, compared)
+	_, compared = LaterRolloutCopy(older, write(3))
+	assert.False(t, compared, "an unchanged copy")
 }

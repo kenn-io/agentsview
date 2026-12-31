@@ -22,7 +22,12 @@ const rolloutTailSize = 256 << 10
 // backup can be touched at any time. compared is false when the copies end at
 // the same time or cannot be read.
 func LaterRolloutCopy(candidate, current string) (later, compared bool) {
-	if filepath.Base(candidate) != filepath.Base(current) || isCompressedCodexRolloutPath(candidate) {
+	if filepath.Base(candidate) != filepath.Base(current) {
+		return false, false
+	}
+	if isCompressedCodexRolloutPath(candidate) && sameFileSize(candidate, current) {
+		// A mirrored folder can hold a copy of every rollout. Do not unpack
+		// those that have not changed.
 		return false, false
 	}
 	cand, candOK := lastRolloutTime(candidate)
@@ -33,19 +38,56 @@ func LaterRolloutCopy(candidate, current string) (later, compared bool) {
 	return cand.After(curr), true
 }
 
-// lastRolloutTime returns the time of the last complete record in a rollout.
-func lastRolloutTime(path string) (time.Time, bool) {
+func sameFileSize(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return first.Size() == second.Size()
+}
+
+// rolloutTail returns the end of a rollout, unpacked.
+func rolloutTail(path string) ([]byte, error) {
+	if isCompressedCodexRolloutPath(path) {
+		lines, err := openCodexRolloutLines(path)
+		if err != nil {
+			return nil, err
+		}
+		defer lines.Close()
+		var previous, last []byte
+		for {
+			chunk, err := io.ReadAll(io.LimitReader(lines, rolloutTailSize))
+			if err != nil {
+				return nil, err
+			}
+			if len(chunk) == 0 {
+				return append(previous, last...), nil
+			}
+			previous, last = last, chunk
+		}
+	}
 	file, err := os.Open(path)
 	if err != nil {
-		return time.Time{}, false
+		return nil, err
 	}
 	defer file.Close()
-	size, err := file.Seek(0, io.SeekEnd)
+	info, err := file.Stat()
 	if err != nil {
-		return time.Time{}, false
+		return nil, err
 	}
-	tail := make([]byte, min(size, rolloutTailSize))
-	if _, err := file.ReadAt(tail, size-int64(len(tail))); err != nil {
+	tail := make([]byte, min(info.Size(), rolloutTailSize))
+	_, err = file.ReadAt(tail, info.Size()-int64(len(tail)))
+	return tail, err
+}
+
+// lastRolloutTime returns the time of the last complete record in a rollout.
+func lastRolloutTime(path string) (time.Time, bool) {
+	tail, err := rolloutTail(path)
+	if err != nil {
 		return time.Time{}, false
 	}
 	for _, line := range slices.Backward(bytes.Split(tail, []byte("\n"))) {
