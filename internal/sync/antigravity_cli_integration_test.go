@@ -636,7 +636,8 @@ func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT count(*) FROM steps").Scan(&count))
 	require.NoError(t, conn.Close())
 	require.Equal(t, 3, count)
-	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	require.NoFileExists(t, path+"-journal")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path + "-journal"}))
 	assert.Equal(t, append(archived, "Committed reply"), messages())
 }
 

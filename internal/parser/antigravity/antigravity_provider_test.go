@@ -1128,13 +1128,13 @@ func antigravitySQLiteProviderCases() map[string]antigravitySQLiteProviderCase {
 			agent:             parser.AgentAntigravity,
 			fixture:           writeAntigravityIDEProviderFixture,
 			fileInfo:          AntigravityFileInfo,
-			conversationGlobs: []string{"*.db", "*.db-wal", "*.trajectory.json"},
+			conversationGlobs: []string{"*.db", "*.db-wal", "*.db-journal", "*.trajectory.json"},
 		},
 		"cli": {
 			agent:             parser.AgentAntigravityCLI,
 			fixture:           writeAntigravityCLIProviderFixture,
 			fileInfo:          AntigravityCLIFileInfo,
-			conversationGlobs: []string{"*.db", "*.db-wal", "*.pb", "*.trajectory.json"},
+			conversationGlobs: []string{"*.db", "*.db-wal", "*.db-journal", "*.pb", "*.trajectory.json"},
 		},
 	}
 }
@@ -1174,6 +1174,7 @@ func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
 			}{
 				{path: dbPath, want: []string{dbPath}},
 				{path: dbPath + "-wal", want: []string{dbPath}},
+				{path: dbPath + "-journal", want: []string{dbPath}},
 				{path: dbPath + "-shm", want: []string{}},
 			} {
 				changed, err := provider.SourcesForChangedPath(
