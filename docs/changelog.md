@@ -5,7 +5,7 @@ description: Release history for AgentsView
 ---
 
 The latest release is
-[0.52.0](https://github.com/kenn-io/agentsview/releases/tag/v0.52.0).
+[0.53.0](https://github.com/kenn-io/agentsview/releases/tag/v0.53.0).
 
 ## Unreleased
 

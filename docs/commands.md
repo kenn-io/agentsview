@@ -3047,8 +3047,8 @@ ______________________________________________________________________
 
 ### `agentsview agent setup`
 
-Install the conversation search skill, a SessionStart hook, and the focused
-MCP profile for installed Claude Code and Codex clients:
+Install the conversation search skill, a SessionStart hook, and the full
+MCP server entry for installed Claude Code and Codex clients:
 
 ```bash
 agentsview agent setup [--agent claude|codex]... [--check] [--replace] [--force] [--mcp=false] [--print] [--format json]
