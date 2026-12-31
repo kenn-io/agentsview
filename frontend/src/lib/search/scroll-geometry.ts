@@ -127,38 +127,6 @@ export function revealInContainer(
   return moved;
 }
 
-/** The boxes between a match and the transcript that scroll on their own, innermost first. */
-function* scrollPanes(block: HTMLElement, root: HTMLElement, targetNode: Node) {
-  // Markdown/skill attachments can own an entire block with scrolling code or
-  // tables inside it. Start at the match, otherwise those descendant panes are
-  // skipped. Ignore stale or foreign nodes and retain the block fallback.
-  const start = block.contains(targetNode)
-    ? targetNode.nodeType === Node.ELEMENT_NODE
-      ? (targetNode as HTMLElement)
-      : (targetNode.parentElement ?? block)
-    : block;
-  for (let node: HTMLElement | null = start; node && node !== root; node = node.parentElement) {
-    const style = getComputedStyle(node);
-    const vertical =
-      /^(auto|scroll|overlay)$/.test(style.overflowY) && node.scrollHeight > node.clientHeight;
-    const horizontal =
-      /^(auto|scroll|overlay)$/.test(style.overflowX) && node.scrollWidth > node.clientWidth;
-    if (vertical || horizontal) yield { node, vertical, horizontal };
-  }
-}
-
-/** Whether the target shows in the transcript and in every pane that clips it. */
-export function isShownInContainer(
-  block: HTMLElement,
-  root: HTMLElement,
-  target: SearchRect,
-  targetNode: Node = block,
-): boolean {
-  for (const { node } of scrollPanes(block, root, targetNode))
-    if (!isRectVisibleIn(node, target)) return false;
-  return isRectVisibleIn(root, target);
-}
-
 /** Reveal inner panes first so their clipped text has valid outer geometry. */
 export function scrollNestedContainers(
   block: HTMLElement,
@@ -167,8 +135,23 @@ export function scrollNestedContainers(
   targetNode: Node = block,
 ): boolean {
   if (!root.contains(block)) return false;
+  // Markdown/skill attachments can own an entire block with scrolling code or
+  // tables inside it. Start at the match, otherwise those descendant panes are
+  // skipped. Ignore stale or foreign nodes and retain the block fallback.
+  const start = block.contains(targetNode)
+    ? targetNode.nodeType === Node.ELEMENT_NODE
+      ? (targetNode as HTMLElement)
+      : (targetNode.parentElement ?? block)
+    : block;
   let moved = false;
-  for (const { node, vertical, horizontal } of scrollPanes(block, root, targetNode))
-    moved = revealInContainer(node, readTarget, vertical, horizontal) || moved;
+  for (let node: HTMLElement | null = start; node && node !== root; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const vertical =
+      /^(auto|scroll|overlay)$/.test(style.overflowY) && node.scrollHeight > node.clientHeight;
+    const horizontal =
+      /^(auto|scroll|overlay)$/.test(style.overflowX) && node.scrollWidth > node.clientWidth;
+    if (vertical || horizontal)
+      moved = revealInContainer(node, readTarget, vertical, horizontal) || moved;
+  }
   return moved;
 }

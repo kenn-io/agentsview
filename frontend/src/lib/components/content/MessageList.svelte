@@ -38,9 +38,9 @@
   import LoadingState from "../shared/LoadingState.svelte";
   import { getLatestDisplayIndex, type ScrollAlign } from "./message-scroll.js";
   import { m } from "../../i18n/index.js";
-  import { settleVirtualScroll } from "./staged-scroll.js";
+  import { holdScrollTarget, settleVirtualScroll } from "./staged-scroll.js";
   import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
-  import { isMatchShown, revealMatch } from "../../search/reveal.js";
+  import { revealMatch } from "../../search/reveal.js";
   import type { Match } from "../../search/session-index.js";
   import {
     keepsAnswerBeforeTrailingTools,
@@ -124,6 +124,8 @@
 
   const pinned = new Set<number>();
   let pending: { sessionId: string | null; ordinal: number; offset: number } | null = null;
+  // The latest older rows own the held rows until their place settles.
+  let restoreRun = 0;
 
   const virtualizer = createVirtualizer(() => {
     const count = displayItemsAsc.length;
@@ -419,21 +421,9 @@
     }
   }
 
-  function currentMatchOnScreen(): boolean {
-    const match = containerRef?.querySelector<HTMLElement>('[data-search-current="true"]');
-    if (!inSessionSearch.isActive || !containerRef || !match) return false;
-    return isMatchShown(containerRef, match);
-  }
-
   $effect(() => {
     messages.beforePrepend = () => {
       capture();
-      // One restoring scroll can miss a match by screens when many rows land, so
-      // a match on screen is found again, which re-measures until it arrives.
-      if (currentMatchOnScreen()) {
-        pending = null;
-        inSessionSearch.navigationRevision++;
-      }
       // The store adds the rows right after this call, so the next tick has them.
       void tick().then(restore);
     };
@@ -450,23 +440,31 @@
     };
   });
 
-  function restore() {
+  async function restore() {
     const anchor = pending;
     pending = null;
-    pinned.clear();
-    if (
-      !anchor ||
-      messages.sessionId !== anchor.sessionId ||
-      ui.sortNewestFirst ||
-      ui.followLatest ||
-      ordinalJump !== null
-    )
-      return;
-    const v = virtualizer.instance;
+    const run = ++restoreRun;
+    // The reader's own scrolling, a jump, or find takes over from here.
+    const request = lastScrollRequest;
+    if (anchor) {
+      await holdScrollTarget({
+        getTarget: () => anchorTarget(anchor),
+        getOffset: () => virtualizer.instance?.scrollOffset ?? 0,
+        scrollTo: (offset) => virtualizer.instance?.scrollToOffset(offset),
+        isCurrent: () => run === restoreRun && requestIsCurrent(request, anchor.sessionId),
+        nextFrame: raf,
+      });
+    }
+    if (run === restoreRun) pinned.clear();
+  }
+
+  function anchorTarget(anchor: NonNullable<typeof pending>): number | undefined {
+    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
     const index = displayItemsAsc.findIndex((item) => item.ordinals.includes(anchor.ordinal));
+    const v = virtualizer.instance;
     const start = index >= 0 ? v?.getOffsetForIndex(index, "start")?.[0] : undefined;
-    if (start !== undefined)
-      v?.scrollToOffset(start + getMemberOffset(index, anchor.ordinal) - anchor.offset);
+    if (start === undefined) return;
+    return start + getMemberOffset(index, anchor.ordinal) - anchor.offset;
   }
 
   // A failed older page is asked for again only once the reader scrolls. A wheel

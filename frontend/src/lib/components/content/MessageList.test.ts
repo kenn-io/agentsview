@@ -316,7 +316,7 @@ describe("MessageList follow cancellation", () => {
   });
 
   // Opens a long transcript whose second older read fails. The first waits for release().
-  async function openFailingHistory(matchHeight = 40, matchContent = "msg 3998") {
+  async function openFailingHistory(matchHeight = 40, matchContent = "msg 3998", pageSize = 3) {
     ui.followLatest = false;
     vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue({
       id: "s1",
@@ -329,12 +329,12 @@ describe("MessageList follow cancellation", () => {
       params: { from?: number },
     ) => {
       const newest = params.from ?? 3999;
-      const rows = [newest, newest - 1, newest - 2].map((ordinal) =>
+      const rows = Array.from({ length: pageSize }, (_, index) => newest - index).map((ordinal) =>
         ordinal === 3998
           ? { ...makeMessage(ordinal), content: matchContent }
           : makeMessage(ordinal),
       );
-      const page = { messages: rows, count: 3 };
+      const page = { messages: rows, count: rows.length };
       if (params.from === undefined) return Promise.resolve(page);
       const read = olderPages++;
       if (read === 1) return Promise.reject(new Error("request timed out"));
@@ -416,7 +416,7 @@ describe("MessageList follow cancellation", () => {
     const prepend = messages.beforePrepend!;
     messages.beforePrepend = () => {
       prepend();
-      void tick().then(() => measureRow(2, 300));
+      void tick().then(() => measureRow(0, 300));
     };
     release();
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
@@ -486,6 +486,64 @@ describe("MessageList follow cancellation", () => {
     await settle();
     expect(code.scrollLeft).toBe(200);
     expect(position(3998)).toBe(50);
+  });
+
+  // The message at the top of the viewport and where its row starts.
+  function topMessage(element: HTMLElement) {
+    return [...document.querySelectorAll<HTMLElement>(".virtual-row")]
+      .map((row) => ({
+        text: row.textContent?.match(/msg \d+/)?.[0],
+        offset: Number(row.style.transform.match(/translateY\((\d+)px\)/)?.[1]) - element.scrollTop,
+      }))
+      .sort((a, b) => a.offset - b.offset)
+      .find((row) => row.offset + 100 > 0)!;
+  }
+
+  // Hundreds of older rows land at once, far more than the rows on the page.
+  it("keeps the find match on screen when a long stretch of older messages lands", async () => {
+    const { element, onScreen, release } = await openFailingHistory(40, "msg 3998", 500);
+    await find("msg 3998");
+    await settle();
+    expect(onScreen(3998)).toBe(true);
+    // The list moves a row while it settles, so it draws a different set of rows.
+    const prepend = messages.beforePrepend!;
+    messages.beforePrepend = () => {
+      prepend();
+      void tick().then(() => (element.scrollTop += 100));
+    };
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(onScreen(3998)).toBe(true);
+  });
+
+  it("keeps a reader far from the match in place when a long stretch of older messages lands", async () => {
+    const { element, instance, measureRow, release } = await openFailingHistory(
+      40,
+      "msg 3998",
+      500,
+    );
+    await find("msg 3998");
+    await settle();
+    element.scrollTop -= 4000;
+    await settle();
+    // A browser has measured the rows on screen by now.
+    for (const row of instance.getVirtualItems()) measureRow(row.index, 100);
+    await settle();
+    element.scrollTop += 1;
+    await settle();
+    const before = topMessage(element);
+    // A height above the reader changes after the first place-keeping scroll.
+    instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+    const prepend = messages.beforePrepend!;
+    messages.beforePrepend = () => {
+      prepend();
+      void tick().then(() => measureRow(0, 300));
+    };
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(topMessage(element)).toEqual(before);
   });
 
   it("returns to the find match when the view mode or block filters change", async () => {
