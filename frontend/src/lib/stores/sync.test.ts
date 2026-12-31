@@ -252,9 +252,9 @@ describe("session watch visibility", () => {
     first.dispatchEvent(new Event("session_ready"));
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
+    expect(first.close).toHaveBeenCalledOnce();
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(first.close).toHaveBeenCalledOnce();
     expect(api.watchSession).toHaveBeenCalledTimes(2);
     expect(onUpdate).toHaveBeenCalledTimes(2);
     first.dispatchEvent(new Event("session_ready"));
