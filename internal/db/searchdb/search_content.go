@@ -2006,12 +2006,11 @@ func (store *Searcher) validateHybridExpression(ctx context.Context, pattern str
 	if !explicitFTSExpression(pattern) || !store.HasFTS(ctx) {
 		return nil
 	}
-	q, err := store.prepareMessageFTSQuery(ctx, pattern)
-	if err != nil {
-		return err
-	}
+	// Validate syntax even while the language-specific index is rebuilding.
+	typed := db.PrepareFTSQuery(db.StraightSearchQuotes(strings.TrimSpace(pattern)))
+	match := messageFTSFold(ctx, store.Reader().QueryRowContext)(typed)
 	var count int
-	err = store.Reader().QueryRowContext(ctx, "SELECT count(*) FROM "+q.table+" WHERE rowid = 0 AND content MATCH ?", q.match).Scan(&count)
+	err := store.Reader().QueryRowContext(ctx, "SELECT count(*) FROM messages_fts WHERE rowid = 0 AND content MATCH ?", match).Scan(&count)
 	return classifyFTSError(err)
 }
 
