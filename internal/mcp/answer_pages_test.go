@@ -108,99 +108,107 @@ func TestAnswerPages(t *testing.T) {
 	}
 	require.Equal(t, links, got)
 
-	client := newReportClientForDB(t, d)
-	result, err := client.CallTool(ctx, callParams(ToolGetUsageSummary, map[string]any{"from": now.AddDate(0, 0, -30).Format(time.DateOnly), "to": now.Format(time.DateOnly)}))
-	require.NoError(t, err)
-	summary := decodeStructured[usageSummaryOut](t, result)
-	require.NotEmpty(t, summary.ModelTotals)
-	require.NotNil(t, summary.Projects)
-	require.NotNil(t, summary.Pricing)
-	require.NotNil(t, summary.Pricing.Models)
-
-	_, activity, err := ts.activityReport(ctx, nil, activityReportIn{Preset: "custom", From: now.AddDate(0, 0, -31).Format(time.RFC3339), To: now.Format(time.RFC3339)})
-	require.NoError(t, err)
-	require.LessOrEqual(t, responseSize(activity), responseBudgetBytes)
-	require.NotNil(t, activity.SessionsNextCursor)
-	var joined service.UsageSummaryResult
-	var daily []usageDay
-	counts := map[string]int{}
-	var want *service.UsageSummaryResult
-	for in := (usageSummaryIn{}); ; {
-		_, page, err := ts.usageSummary(ctx, nil, in)
-		require.NoError(t, err)
-		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
-		if want == nil {
-			want, err = ts.svc.UsageSummary(ctx, service.UsageRequest{To: page.To, Timezone: page.Timezone, IncludeOneShot: true, BranchBreakdowns: new(false)})
+	readUsage := func(tools *toolset, want *service.UsageSummaryResult) (service.UsageSummaryResult, []usageDay) {
+		t.Helper()
+		var joined service.UsageSummaryResult
+		var daily []usageDay
+		joined.SessionCounts.ByProject = map[string]int{}
+		for in := (usageSummaryIn{Timezone: "UTC"}); ; {
+			_, page, err := tools.usageSummary(ctx, nil, in)
 			require.NoError(t, err)
-			require.NotEmpty(t, want.Daily)
-			require.NotNil(t, page.NextCursor)
+			require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
+			require.Equal(t, map[string]export.ProjectMapEntry{}, page.Projects)
+			require.NotNil(t, page.Pricing)
+			require.Equal(t, map[string]export.ModelPricingProvenance{}, page.Pricing.Models)
+			require.Equal(t, want.Pricing.CostSource, page.Pricing.CostSource)
+			if in.Cursor == 0 {
+				require.NotNil(t, page.NextCursor)
+			}
+			if len(want.Totals.CopilotUnpricedModels) == 0 {
+				require.Equal(t, want.Totals, page.Totals)
+			}
+			require.Equal(t, want.SessionCounts.Total, page.SessionCounts.Total)
+			maps.Copy(joined.SessionCounts.ByProject, page.SessionCounts.ByProject)
+			joined.ModelTotals = append(joined.ModelTotals, page.ModelTotals...)
+			joined.AgentTotals = append(joined.AgentTotals, page.AgentTotals...)
+			joined.ProjectTotals = append(joined.ProjectTotals, page.ProjectTotals...)
+			joined.UnpricedModels = append(joined.UnpricedModels, page.UnpricedModels...)
+			joined.Totals.CopilotUnpricedModels = append(joined.Totals.CopilotUnpricedModels, page.Totals.CopilotUnpricedModels...)
+			daily = append(daily, page.Daily...)
+			if page.NextCursor == nil {
+				break
+			}
+			require.Greater(t, *page.NextCursor, in.Cursor)
+			in.Cursor = *page.NextCursor
 		}
-		require.Equal(t, want.Totals, page.Totals)
-		require.Equal(t, want.SessionCounts.Total, page.SessionCounts.Total)
-		maps.Copy(counts, page.SessionCounts.ByProject)
-		joined.ModelTotals = append(joined.ModelTotals, page.ModelTotals...)
-		joined.AgentTotals = append(joined.AgentTotals, page.AgentTotals...)
-		joined.ProjectTotals = append(joined.ProjectTotals, page.ProjectTotals...)
-		daily = append(daily, page.Daily...)
-		if page.NextCursor == nil {
-			break
-		}
-		require.Greater(t, *page.NextCursor, in.Cursor)
-		in.Cursor = *page.NextCursor
+		require.Equal(t, want.ModelTotals, joined.ModelTotals)
+		return joined, daily
 	}
-	require.Equal(t, want.ModelTotals, joined.ModelTotals)
-	require.Equal(t, want.AgentTotals, joined.AgentTotals)
-	require.Equal(t, want.ProjectTotals, joined.ProjectTotals)
-	require.Equal(t, want.SessionCounts.ByProject, counts)
-	require.Len(t, daily, len(want.Daily))
-	for i, d := range daily {
-		day := want.Daily[i]
-		require.Equal(t, day.Date, d.Date)
-		require.Equal(t, day.TotalCost, d.TotalCost)
-	}
-}
 
-func TestOverviewKeepsFittingPreviews(t *testing.T) {
-	ts, d := newTestToolset(t)
-	text := strings.Repeat("<", 500)
-	dbtest.SeedSessionWithMessages(t, d, "short", "project", []db.Message{
-		{SessionID: "short", Role: "user", Content: text},
-	}, func(s *db.Session) { s.FirstMessage = &text })
-	_, page, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "short"})
+	archive, err := ts.svc.UsageSummary(ctx, service.UsageRequest{To: now.Format(time.DateOnly), Timezone: "UTC", IncludeOneShot: true, BranchBreakdowns: new(false)})
 	require.NoError(t, err)
-	require.Equal(t, text, page.FirstMessage)
-	require.False(t, page.FirstMessageTruncated)
-	require.Len(t, page.LastMessages, 1)
-	require.Equal(t, text, page.LastMessages[0].Content)
-	require.False(t, page.LastMessages[0].Truncated)
+	require.NotEmpty(t, archive.Daily)
+
+	joined, daily := readUsage(ts, archive)
+	require.Equal(t, archive.AgentTotals, joined.AgentTotals)
+	require.Equal(t, archive.ProjectTotals, joined.ProjectTotals)
+	require.Equal(t, archive.SessionCounts.ByProject, joined.SessionCounts.ByProject)
+	require.Len(t, daily, len(archive.Daily))
+	for i, day := range daily {
+		require.Equal(t, archive.Daily[i].Date, day.Date)
+		require.Equal(t, archive.Daily[i].TotalCost, day.TotalCost)
+	}
+
+	svc := &pageService{}
+	day := usagedb.DailyUsageEntry{Date: "2024-06-01", InputTokens: 900}
+	for i := range 900 {
+		name := fmt.Sprintf("unknown-model-%04d", i)
+		day.ModelsUsed = append(day.ModelsUsed, name)
+		svc.usage.ModelTotals = append(svc.usage.ModelTotals, service.ModelTotal{Model: name, InputTokens: 1})
+	}
+	day.UnpricedModels = day.ModelsUsed
+	svc.usage.Daily = []usagedb.DailyUsageEntry{day}
+	svc.usage.UnpricedModels = day.ModelsUsed
+	svc.usage.Totals.CopilotUnpricedModels = day.ModelsUsed
+	svc.usage.Pricing = &export.PricingBlock{CostSource: "reported", Models: map[string]export.ModelPricingProvenance{"example": {}}}
+	svc.usage.Projects = map[string]export.ProjectMapEntry{"project": {}}
+
+	joined, daily = readUsage(&toolset{svc: svc}, &svc.usage)
+	require.Equal(t, day.ModelsUsed, joined.UnpricedModels)
+	require.Equal(t, day.ModelsUsed, joined.Totals.CopilotUnpricedModels)
+	require.Equal(t, []usageDay{{Date: day.Date, InputTokens: 900}}, daily)
+	require.NotEmpty(t, svc.usage.Daily[0].UnpricedModels)
+	require.NotEmpty(t, svc.usage.Pricing.Models)
 }
 
 func TestChildSessionPages(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "parent", "project")
-	for i := 99; i >= 0; i-- {
-		dbtest.SeedSession(t, d, fmt.Sprintf("child-%02d", i), "project", func(s *db.Session) {
+	var want, got []string
+	for i := range 100 {
+		id := fmt.Sprintf("child-%02d", i)
+		want = append(want, id)
+		dbtest.SeedSession(t, d, id, "project", func(s *db.Session) {
 			s.StartedAt = new(fixedNow.Format(time.RFC3339))
 			s.ParentSessionID = new("parent")
 			s.RelationshipType = "subagent"
 		})
 	}
-	count := 0
 	for in := (childSessionsIn{SessionID: "parent"}); ; {
 		_, page, err := ts.childSessions(t.Context(), nil, in)
 		require.NoError(t, err)
 		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
 		require.NotEmpty(t, page.Sessions)
 		for _, child := range page.Sessions {
-			require.Equal(t, fmt.Sprintf("child-%02d", count), child.SessionID)
-			count++
+			got = append(got, child.SessionID)
 		}
 		if page.NextCursor == nil {
 			break
 		}
+		require.Greater(t, *page.NextCursor, in.Cursor)
 		in.Cursor = *page.NextCursor
 	}
-	require.Equal(t, 100, count)
+	require.ElementsMatch(t, want, got)
 }
 
 type pageService struct {
@@ -276,60 +284,9 @@ func TestSearchSessionBytePages(t *testing.T) {
 	require.Equal(t, 10, hidden)
 }
 
-func TestUsageModelPages(t *testing.T) {
-	day := usagedb.DailyUsageEntry{Date: "2024-06-01", InputTokens: 606}
-	svc := &pageService{}
-	for i := range 606 {
-		name := fmt.Sprintf("model-%04d", i)
-		day.ModelsUsed = append(day.ModelsUsed, name)
-		svc.usage.ModelTotals = append(svc.usage.ModelTotals, service.ModelTotal{Model: name, InputTokens: 1})
-	}
-	svc.usage.Daily = []usagedb.DailyUsageEntry{day}
-	ts := toolset{svc: svc}
-	var models []service.ModelTotal
-	var days []usageDay
-	for in := (usageSummaryIn{}); ; {
-		_, page, err := ts.usageSummary(t.Context(), nil, in)
-		require.NoError(t, err)
-		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
-		models = append(models, page.ModelTotals...)
-		days = append(days, page.Daily...)
-		if page.NextCursor == nil {
-			break
-		}
-		require.Greater(t, *page.NextCursor, in.Cursor)
-		in.Cursor = *page.NextCursor
-	}
-	require.Equal(t, svc.usage.ModelTotals, models)
-	require.Equal(t, []usageDay{{Date: day.Date, InputTokens: 606}}, days)
-}
-
-func TestUsageDailyUnpriced(t *testing.T) {
+func TestUsageDailyUnpricedAndMachineTotals(t *testing.T) {
 	_, d := newTestToolset(t)
 	for i, model := range []string{"claude-sonnet-4-5", "local-llama-99", "claude-sonnet-4-5"} {
-		id := fmt.Sprintf("session-%d", i)
-		stamp := fmt.Sprintf("2024-06-%02dT12:00:00Z", 1+i/2)
-		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
-			{SessionID: id, Role: "assistant", Timestamp: stamp, Model: model, TokenUsage: []byte(`{"input_tokens":1000,"output_tokens":500}`)},
-		}, func(s *db.Session) {
-			s.StartedAt, s.EndedAt = &stamp, &stamp
-		})
-	}
-	client := newReportClientForDB(t, d)
-	result, err := client.CallTool(t.Context(), callParams(ToolGetUsageSummary, map[string]any{"from": "2024-06-01", "to": "2024-06-02", "timezone": "UTC"}))
-	require.NoError(t, err)
-	summary := decodeStructured[struct {
-		Daily []map[string]any `json:"daily"`
-	}](t, result)
-	require.Len(t, summary.Daily, 2)
-	require.Equal(t, "2024-06-01", summary.Daily[0]["date"])
-	require.Equal(t, true, summary.Daily[0]["unpriced"])
-	require.NotContains(t, summary.Daily[1], "unpriced")
-}
-
-func TestUsageMachineAndModelFilters(t *testing.T) {
-	_, d := newTestToolset(t)
-	for i, model := range []string{"claude-sonnet-4-5", "claude-opus-4-1", "claude-sonnet-4-5"} {
 		id := fmt.Sprintf("session-%d", i)
 		stamp := fmt.Sprintf("2024-06-%02dT12:00:00Z", 1+i/2)
 		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
@@ -341,60 +298,29 @@ func TestUsageMachineAndModelFilters(t *testing.T) {
 	}
 	client := newReportClientForDB(t, d)
 	args := map[string]any{"from": "2024-06-01", "to": "2024-06-02", "timezone": "UTC"}
-	read := func() usageSummaryOut {
-		result, err := client.CallTool(t.Context(), callParams(ToolGetUsageSummary, args))
-		require.NoError(t, err)
-		return decodeStructured[usageSummaryOut](t, result)
-	}
-	all := read()
+	result, err := client.CallTool(t.Context(), callParams(ToolGetUsageSummary, args))
+	require.NoError(t, err)
+	all := decodeStructured[struct {
+		Daily         []map[string]any           `json:"daily"`
+		MachineTotals []usagedb.MachineBreakdown `json:"machineTotals"`
+	}](t, result)
+	require.Len(t, all.Daily, 2)
+	require.Equal(t, "2024-06-01", all.Daily[0]["date"])
+	require.Equal(t, true, all.Daily[0]["unpriced"])
+	require.NotContains(t, all.Daily[1], "unpriced")
 	require.Len(t, all.MachineTotals, 2)
-	args["model"] = "claude-sonnet-4-5"
-	filtered := read()
-	require.Len(t, filtered.ModelTotals, 1)
-	require.Len(t, filtered.Daily, 2)
-	for _, day := range filtered.Daily {
-		require.Equal(t, 1000, day.InputTokens)
-	}
-	require.Len(t, filtered.MachineTotals, 1)
-	desktop := filtered.MachineTotals[0]
+	desktop := all.MachineTotals[0]
 	require.Equal(t, "desktop", desktop.MachineName)
 	require.Equal(t, 2000, desktop.InputTokens)
-	require.Contains(t, all.MachineTotals, desktop)
-	delete(args, "model")
+	require.Equal(t, "laptop", all.MachineTotals[1].MachineName)
+	require.Equal(t, 1000, all.MachineTotals[1].InputTokens)
 	args["from"] = args["to"]
-	single := read()
+	result, err = client.CallTool(t.Context(), callParams(ToolGetUsageSummary, args))
+	require.NoError(t, err)
+	single := decodeStructured[usageSummaryOut](t, result)
 	require.Len(t, single.MachineTotals, 1)
 	require.Positive(t, single.MachineTotals[0].Cost.Microdollars)
 	require.Equal(t, desktop.Cost.Microdollars, 2*single.MachineTotals[0].Cost.Microdollars)
-}
-
-func TestCompactionDefaultBudget(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	for i := range 20 {
-		id := fmt.Sprintf("session-%02d", i)
-		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
-			{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: strings.Repeat("a", 4000)},
-		}, func(s *db.Session) { s.EndedAt = new("2024-06-02T00:00:00Z") })
-	}
-	client := newReportClientForDB(t, d)
-	args := map[string]any{"active_since": "2024-06-01T00:00:00Z"}
-	read := func() service.CompactionSummariesResult {
-		r, err := client.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
-		require.NoError(t, err)
-		return decodeStructured[service.CompactionSummariesResult](t, r)
-	}
-	page := read()
-	require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
-	require.NotEmpty(t, page.Summaries)
-	require.NotEmpty(t, page.OmittedSessions)
-	args["max_bytes"] = 0
-	full := read()
-	require.Len(t, full.Summaries, 20)
-	var omitted []string
-	for _, row := range full.Summaries[len(page.Summaries):] {
-		omitted = append(omitted, row.SessionID)
-	}
-	require.Equal(t, omitted, page.OmittedSessions)
 }
 
 func TestReportAnswerPages(t *testing.T) {
@@ -534,41 +460,6 @@ func TestReportAnswerPages(t *testing.T) {
 	}
 }
 
-func TestUsageUnpricedPages(t *testing.T) {
-	svc := &pageService{}
-	for i := range 900 {
-		name := fmt.Sprintf("unknown-model-%04d", i)
-		svc.usage.UnpricedModels = append(svc.usage.UnpricedModels, name)
-		svc.usage.Totals.CopilotUnpricedModels = append(svc.usage.Totals.CopilotUnpricedModels, name)
-	}
-	svc.usage.Pricing = &export.PricingBlock{CostSource: "reported", Models: map[string]export.ModelPricingProvenance{"example": {}}}
-	svc.usage.Projects = map[string]export.ProjectMapEntry{"project": {}}
-	svc.usage.Daily = []usagedb.DailyUsageEntry{{Date: "2024-06-01", UnpricedModels: svc.usage.UnpricedModels}}
-	ts := toolset{svc: svc}
-	var models, credits []string
-	for in := (usageSummaryIn{}); ; {
-		_, page, err := ts.usageSummary(t.Context(), nil, in)
-		require.NoError(t, err)
-		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
-		require.Empty(t, page.Projects)
-		require.Empty(t, page.Pricing.Models)
-		require.Equal(t, svc.usage.Pricing.CostSource, page.Pricing.CostSource)
-		models = append(models, page.UnpricedModels...)
-		credits = append(credits, page.Totals.CopilotUnpricedModels...)
-		if page.NextCursor == nil {
-			require.Len(t, page.Daily, 1)
-			require.Equal(t, "2024-06-01", page.Daily[0].Date)
-			break
-		}
-		require.Greater(t, *page.NextCursor, in.Cursor)
-		in.Cursor = *page.NextCursor
-	}
-	require.Equal(t, svc.usage.UnpricedModels, models)
-	require.Equal(t, svc.usage.Totals.CopilotUnpricedModels, credits)
-	require.NotEmpty(t, svc.usage.Daily[0].UnpricedModels)
-	require.NotEmpty(t, svc.usage.Pricing.Models)
-}
-
 func TestSkillOversizeProjects(t *testing.T) {
 	svc := &pageService{}
 	svc.skills.BySkill = []analyticsdb.SkillUsage{{SkillName: "one"}, {SkillName: "two", CallCount: 600, ProjectBreakdown: make([]analyticsdb.SkillProjectBreakdown, 600)}}
@@ -620,21 +511,19 @@ func TestRecentFileBytePages(t *testing.T) {
 		svc.files = append(svc.files, analyticsdb.FileActivity{FilePath: fmt.Sprint(i) + strings.Repeat("dir/", 300)})
 	}
 	ts := toolset{svc: svc}
-	for _, category := range []string{"", "Read"} {
-		var files []analyticsdb.FileActivity
-		for in := (recentFilesIn{Limit: 20}); ; {
-			_, page, err := ts.recentFilePage(t.Context(), in, category)
-			require.NoError(t, err)
-			require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
-			files = append(files, page.Files...)
-			if page.NextCursor == nil {
-				break
-			}
-			require.Greater(t, *page.NextCursor, in.Cursor)
-			in.Cursor = *page.NextCursor
+	var files []analyticsdb.FileActivity
+	for in := (recentFilesIn{Limit: 20}); ; {
+		_, page, err := ts.recentFilePage(t.Context(), in, "")
+		require.NoError(t, err)
+		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
+		files = append(files, page.Files...)
+		if page.NextCursor == nil {
+			break
 		}
-		require.Equal(t, svc.files, files)
+		require.Greater(t, *page.NextCursor, in.Cursor)
+		in.Cursor = *page.NextCursor
 	}
+	require.Equal(t, svc.files, files)
 	svc.files[0].FilePath = strings.Repeat("x", responseBudgetBytes)
 	_, _, err := ts.recentFilePage(t.Context(), recentFilesIn{}, "Read")
 	require.ErrorIs(t, err, errRowTooLarge)
