@@ -97,6 +97,14 @@ function isInvalidCursor(error: unknown): boolean {
   return error instanceof ApiError && error.status === 400 && error.message === "invalid cursor";
 }
 
+// Put a tree read's rows, in their order, where the first of them was listed.
+function spliceTree<T extends { id: string }>(rows: T[], tree: T[]): T[] {
+  const ids = new Set(tree.map((row) => row.id));
+  const at = rows.findIndex((row) => ids.has(row.id));
+  const rest = rows.filter((row) => !ids.has(row.id));
+  return [...rest.slice(0, at), ...tree, ...rest.slice(at)];
+}
+
 class SessionsStore {
   sessions: Session[] = $state.raw([]);
   details = new SvelteMap<string, Session>();
@@ -512,6 +520,7 @@ class SessionsStore {
       // grow while this loop runs.
       const { limit: _limit, max_descendants: _max, ...treeParams } = params;
       let treeError: string | null = null;
+      let listedRows = Array.from(listed.values());
       for (const id of this.openedTrees) {
         if (!listed.get(id)?.omitted_descendants) continue;
         try {
@@ -520,7 +529,7 @@ class SessionsStore {
             { signal },
           );
           if (this.loadVersion !== version) return;
-          for (const row of tree.sessions) listed.set(row.id, row);
+          listedRows = spliceTree(listedRows, tree.sessions);
         } catch (error) {
           if (signal.aborted || isAbortError(error)) throw error;
           if (this.loadVersion !== version) return;
@@ -533,10 +542,8 @@ class SessionsStore {
       this.hydratedSessionsByVersion.set(indexVersion, new Map());
       this.sidebarHydrationEpochByVersion.set(indexVersion, 0);
       this.pruneSidebarHydrationVersions(indexVersion);
-      const rows = Array.from(listed.values(), (row) =>
-        this.sidebarRowWithRenames(row, renamedDuringLoad),
-      );
-      this.sidebarIndexIds = new Set(listed.keys());
+      const rows = listedRows.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad));
+      this.sidebarIndexIds = new Set(rows.map((row) => row.id));
       this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
       const kept = activeId ? this.byId.get(activeId) : undefined;
@@ -832,18 +839,10 @@ class SessionsStore {
     }
   }
 
-  // Update listed rows in place and add the rest after the conversation's row.
   private mergeTree(rootId: string, tree: Session[]) {
     if (!this.byId.has(rootId)) return;
-    const added = new Map(tree.map((row) => [row.id, row]));
-    for (const id of added.keys()) this.sidebarIndexIds.add(id);
-    const rows = this.sessions.map((row) => {
-      const fresh = added.get(row.id);
-      added.delete(row.id);
-      return fresh ?? row;
-    });
-    const at = rows.findIndex((row) => row.id === rootId) + 1;
-    this.reconcileRows([...rows.slice(0, at), ...added.values(), ...rows.slice(at)]);
+    for (const row of tree) this.sidebarIndexIds.add(row.id);
+    this.reconcileRows(spliceTree(this.sessions, tree));
   }
 
   // Load the conversations of an open session that trimming left off the list:

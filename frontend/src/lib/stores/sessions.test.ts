@@ -921,6 +921,24 @@ describe("SessionsStore", () => {
       expect(sessions.sidebarLoadError).toContain("busy");
     });
 
+    it.each(["expanding", "refreshing"])(
+      "keeps the tree's order and place after %s, so ] and [ follow it",
+      async (action) => {
+        serve([...trimmed, row("next")]);
+        await sessions.load();
+        await sessions.loadTree("root");
+        if (action === "refreshing") await sessions.load({ force: true });
+
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["root", "new", "mid", "old", "next"]);
+        sessions.selectSession("root");
+        sessions.navigateSession(1);
+        expect(sessions.activeSessionId).toBe("new");
+        sessions.selectSession("old");
+        sessions.navigateSession(1);
+        expect(sessions.activeSessionId).toBe("next");
+      },
+    );
+
     it.each(["list", "session"])(
       "puts an omitted session under its conversation when the %s arrives first",
       async (first) => {
