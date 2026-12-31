@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 func newBackupCommand() *cobra.Command {
@@ -179,14 +180,16 @@ func newBackupRestoreCommand() *cobra.Command {
 
 func newBackupForgetCommand() *cobra.Command {
 	return &cobra.Command{
-		Use: "forget REPOSITORY SNAPSHOT...", Short: "Delete snapshots and free the storage only they used", Args: cobra.MinimumNArgs(2),
+		Use: "forget REPOSITORY [SNAPSHOT...]", Short: "Delete snapshots and free the storage only they used", Args: cobra.MinimumNArgs(1),
+		Long: "Delete snapshots and free the storage only they used.\n\n" +
+			"Without a snapshot, only free storage. Use that to finish an interrupted run.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			result, err := archivebackup.Forget(cmd.Context(), args[0], args[1:], backupProgress(cmd.ErrOrStderr(), time.Now))
+			forgotten, result, err := archivebackup.Forget(cmd.Context(), args[0], args[1:], backupProgress(cmd.ErrOrStderr(), time.Now))
 			if err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted %d snapshot(s) and freed %s.\n",
-				len(args)-1, cli.FormatBytes(max(0, result.BytesRemoved-result.BytesWritten)))
+				forgotten, cli.FormatBytes(max(0, result.BytesRemoved-result.BytesWritten)))
 			return err
 		},
 	}
@@ -198,6 +201,10 @@ func backupProgress(out io.Writer, now func() time.Time) func(backup.ProgressEve
 	last := started
 	return func(event backup.ProgressEvent) {
 		at := now()
+		if event.Stage == backup.ProgressStageFreeze && !event.Final {
+			fmt.Fprintln(out, "Waiting for AgentsView to pause saving")
+			return
+		}
 		if !event.Final && at.Sub(last) < 15*time.Second {
 			return
 		}
@@ -261,7 +268,11 @@ func freezeArchive(ctx context.Context, cfg config.Config) (func(), error) {
 		return nil, err
 	}
 	release := func() { _ = lock.Close() }
-	if err := daemonctl.RequireNoPendingCompaction(cfg.DBPath); err != nil {
+	pending, err := rebuilddb.CompactRecoveryPending(cfg.DBPath)
+	if err == nil && pending {
+		err = errors.New("archive compaction did not finish; start agentsview to recover the archive, then back up again")
+	}
+	if err != nil {
 		release()
 		return nil, err
 	}
@@ -278,6 +289,10 @@ func freezeDaemonArchive(ctx context.Context, tr daemonctl.Transport, authToken 
 	response, err := api.PostAPIV1DataBackupFreezeStreamWithResponse(ctx)
 	if err != nil {
 		cancel()
+		var refusal apiclient.APIErrorResponse
+		if response != nil && json.Unmarshal(response.Body, &refusal) == nil && refusal.ErrorData != "" {
+			err = errors.New(refusal.ErrorData)
+		}
 		return nil, fmt.Errorf("pausing the running AgentsView: %w", err)
 	}
 	stream := response.Stream200

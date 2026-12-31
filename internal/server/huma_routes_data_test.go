@@ -917,3 +917,37 @@ func TestDataMigrateImagesRemoteBackend(t *testing.T) {
 		assertStatus(t, w, http.StatusNotImplemented)
 	}
 }
+
+func TestDataBackupFreezeEndpointOnlyServesTheSameComputer(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, remote, forwarded string
+	}{
+		{name: "another computer", remote: "203.0.113.10:4242"},
+		{name: "reverse proxy", remote: "127.0.0.1:4242", forwarded: "203.0.113.10"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			te := setupWithServerOpts(t, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/backup-freeze", nil)
+			req.Header.Set("Origin", "http://127.0.0.1:0")
+			if tt.forwarded != "" {
+				req.Header.Set("X-Forwarded-For", tt.forwarded)
+			}
+			req.RemoteAddr = tt.remote
+			w := httptest.NewRecorder()
+			te.srv.Handler().ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusForbidden)
+		})
+	}
+}
+
+func TestDataBackupFreezeEndpointRefusesAnUnfinishedCompaction(t *testing.T) {
+	t.Parallel()
+	te := setupWithServerOpts(t, nil)
+	manifest := filepath.Join(filepath.Dir(te.db.Path()), "compact-recovery.json")
+	require.NoError(t, os.WriteFile(manifest, []byte("{}"), 0o600))
+	w := te.post(t, "/api/v1/data/backup-freeze", "")
+	assertStatus(t, w, http.StatusConflict)
+	assert.Contains(t, w.Body.String(), "restart agentsview")
+}

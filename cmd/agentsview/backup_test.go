@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -54,6 +55,16 @@ func runBackup(t *testing.T, args ...string) string {
 	return out
 }
 
+// createBackup runs in its own process, as it does for users. SQLite's locks
+// belong to a process, so the test daemon and the backup must not share one.
+func createBackup(t *testing.T, repository string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "backup", "create", repository)
+	cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_REAL_CLI=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
 func TestBackupOfARunningArchiveRestoresEachSnapshot(t *testing.T) {
 	dataDir, database := startBackupTestDaemon(t)
 	for i := range 200 {
@@ -64,9 +75,9 @@ func TestBackupOfARunningArchiveRestoresEachSnapshot(t *testing.T) {
 	clitest.WriteTestFile(t, filepath.Join(dataDir, "config.toml"), []byte("auth_token = \"secret\"\n"))
 	repository := filepath.Join(t.TempDir(), "repository")
 
-	runBackup(t, "create", repository)
+	createBackup(t, repository)
 	saveBackupTestSession(t, database, "second", "saved after the first backup")
-	runBackup(t, "create", repository)
+	createBackup(t, repository)
 
 	snapshots := clitest.DecodeCLIJSON[[]backupSnapshot](t, runBackup(t, "list", repository, "--json"))
 	require.Len(t, snapshots, 2)
@@ -97,7 +108,7 @@ func TestBackupOfARunningArchiveRestoresEachSnapshot(t *testing.T) {
 func TestBackupWithoutADaemonReleasesTheWriteLock(t *testing.T) {
 	dataDir := backupTestDataDir(t)
 	clitest.SeedSessionArchiveRows(t, dataDir, clitest.SessionSeed{ID: "one", Project: "project"})
-	runBackup(t, "create", filepath.Join(t.TempDir(), "repository"))
+	createBackup(t, filepath.Join(t.TempDir(), "repository"))
 	runtimetest.RequireWriteOwnerLockReleased(t, dataDir, "the backup must release the write lock")
 }
 
@@ -113,15 +124,16 @@ func TestBackupForgetKeepsTheRemainingSnapshotRestorable(t *testing.T) {
 	_, database := startBackupTestDaemon(t)
 	saveBackupTestSession(t, database, "one", "first")
 	repository := filepath.Join(t.TempDir(), "repository")
-	runBackup(t, "create", repository)
+	createBackup(t, repository)
 	saveBackupTestSession(t, database, "two", "second")
-	runBackup(t, "create", repository)
+	createBackup(t, repository)
 	snapshots := clitest.DecodeCLIJSON[[]backupSnapshot](t, runBackup(t, "list", repository, "--json"))
 	require.Len(t, snapshots, 2)
 
 	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "forget", repository, snapshots[0].ID)
 	require.Error(t, err, "the second snapshot still needs the first")
 	runBackup(t, "forget", repository, snapshots[1].ID)
+	assert.Contains(t, runBackup(t, "forget", repository), "Deleted 0 snapshot(s)", "must finish an interrupted run")
 	runBackup(t, "restore", repository, filepath.Join(t.TempDir(), "restored"))
 }
 
@@ -166,10 +178,10 @@ func TestBackupProtectsTheLastWorkingSnapshotOfADamagedRepository(t *testing.T) 
 	_, database := startBackupTestDaemon(t)
 	saveBackupTestSession(t, database, "one", "first")
 	repository := filepath.Join(t.TempDir(), "repository")
-	runBackup(t, "create", repository)
+	createBackup(t, repository)
 	packs := backupPacks(t, repository)
 	saveBackupTestSession(t, database, "two", "second")
-	runBackup(t, "create", repository)
+	createBackup(t, repository)
 	snapshots := clitest.DecodeCLIJSON[[]backupSnapshot](t, runBackup(t, "list", repository, "--json"))
 	removeNewestPacks(t, repository, packs)
 
@@ -195,7 +207,7 @@ func TestRestoreLeavesAnArchiveThatAppearedMeanwhile(t *testing.T) {
 	_, database := startBackupTestDaemon(t)
 	saveBackupTestSession(t, database, "one", "first")
 	repository := filepath.Join(t.TempDir(), "repository")
-	runBackup(t, "create", repository)
+	createBackup(t, repository)
 	target := filepath.Join(t.TempDir(), "restored")
 	created := false
 	_, err := archivebackup.Restore(t.Context(), repository, "", target, false, func(backup.ProgressEvent) {

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/backup"
@@ -46,7 +47,7 @@ type rowQuerier interface {
 func readStats(ctx context.Context, q rowQuerier) ([]byte, error) {
 	var stats Stats
 	err := q.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sessions),
-		(SELECT value FROM stats WHERE key = 'message_count')`).Scan(&stats.Sessions, &stats.Messages)
+		COALESCE((SELECT value FROM stats WHERE key = 'message_count'), 0)`).Scan(&stats.Sessions, &stats.Messages)
 	if err != nil {
 		return nil, fmt.Errorf("counting archived sessions: %w", err)
 	}
@@ -125,8 +126,7 @@ func Create(ctx context.Context, path string, opts CreateOptions) (*backup.Manif
 	if overlap {
 		return nil, errors.New("the backup repository must be outside the AgentsView data directory")
 	}
-	identity := filepath.Join(opts.DataDir, "telemetry-install-id")
-	id, err := os.ReadFile(identity)
+	id, err := os.ReadFile(filepath.Join(opts.DataDir, identityName))
 	if err == nil {
 		err = config.ValidateInstallationID(strings.TrimSpace(string(id)))
 	}
@@ -140,23 +140,112 @@ func Create(ctx context.Context, path string, opts CreateOptions) (*backup.Manif
 	if err := checkLatest(ctx, repo); err != nil {
 		return nil, err
 	}
-	extras := backup.ExtrasSpec{
-		Dirs: []backup.ExtrasDirSpec{{Name: "assets"}},
-		// Without its identity, a restored archive treats its own sessions as another computer's.
-		Files: []backup.ExtrasFileSpec{{Path: identity, RecordAs: "telemetry-install-id"}},
+	cache := filepath.Join(opts.DataDir, "backup-cache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		return nil, err
 	}
-	for _, name := range []string{"telemetry-install-created", "telemetry-setup-finished"} {
-		extras.Globs = append(extras.Globs, backup.ExtrasGlobSpec{Pattern: name})
+	removeOldFileSets(cache)
+	files, err := os.MkdirTemp(cache, fileSetPrefix)
+	if err != nil {
+		return nil, err
 	}
+	defer os.RemoveAll(files)
 	return backup.Create(ctx, repo, app{}, backup.CreateOptions{
 		DBPath:       opts.DBPath,
 		SQLiteOpener: backup.SQLiteOpenFunc(openSQLite),
-		DataDir:      opts.DataDir,
-		Extras:       extras,
-		CacheDir:     filepath.Join(opts.DataDir, "backup-cache"),
-		Freezer:      &freezer{freeze: opts.Freeze, dbPath: opts.DBPath},
-		Progress:     opts.Progress,
+		DataDir:      files,
+		// The files beside the database are collected in one directory by collectFiles.
+		Extras: backup.ExtrasSpec{
+			Dirs:  []backup.ExtrasDirSpec{{Name: "assets"}},
+			Files: []backup.ExtrasFileSpec{{Path: filepath.Join(files, identityName), RecordAs: identityName}},
+			Globs: []backup.ExtrasGlobSpec{{Pattern: "telemetry-install-created"}, {Pattern: "telemetry-setup-finished"}},
+		},
+		CacheDir: cache,
+		Freezer: &freezer{freeze: opts.Freeze, dbPath: opts.DBPath, frozen: func() error {
+			return collectFiles(opts.DataDir, files)
+		}},
+		Progress: opts.Progress,
 	})
+}
+
+const (
+	identityName  = "telemetry-install-id"
+	fileSetPrefix = "files-"
+)
+
+// collectFiles links the files that belong to the pinned database into one
+// directory. AgentsView can remove an image, or be writing one, while the
+// backup reads the database for minutes.
+func collectFiles(dataDir, files string) error {
+	// The engine pins the database again if its file was replaced meanwhile.
+	if err := os.RemoveAll(files); err != nil {
+		return err
+	}
+	if err := os.Mkdir(files, 0o700); err != nil {
+		return err
+	}
+	for _, name := range []string{identityName, "telemetry-install-created", "telemetry-setup-finished"} {
+		if err := linkOrCopy(filepath.Join(dataDir, name), filepath.Join(files, name)); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(dataDir, "assets"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(filepath.Join(files, "assets"), 0o700); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		// An image has a .tmp- name until all of it is written.
+		if !entry.Type().IsRegular() || strings.Contains(entry.Name(), ".tmp-") {
+			continue
+		}
+		if err := linkOrCopy(filepath.Join(dataDir, "assets", entry.Name()), filepath.Join(files, "assets", entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// linkOrCopy skips a source that no longer exists. Some external drives have no
+// hard links.
+func linkOrCopy(source, target string) error {
+	if err := os.Link(source, target); err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	data, err := os.ReadFile(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Never write to an existing target. It could be a link to the live file.
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
+}
+
+// removeOldFileSets clears what a killed backup left. Its links would keep the
+// space of removed images in use.
+func removeOldFileSets(cache string) {
+	entries, err := os.ReadDir(cache)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err == nil && strings.HasPrefix(entry.Name(), fileSetPrefix) && time.Since(info.ModTime()) > 48*time.Hour {
+			_ = os.RemoveAll(filepath.Join(cache, entry.Name()))
+		}
+	}
 }
 
 // markerName tells an AgentsView repository from one that another application
@@ -211,6 +300,7 @@ func checkLatest(ctx context.Context, repo *backup.Repo) error {
 type freezer struct {
 	freeze  func(context.Context) (func(), error)
 	dbPath  string
+	frozen  func() error // runs once the database view is pinned
 	release func()
 }
 
@@ -224,7 +314,15 @@ func (f *freezer) Begin(ctx context.Context) error {
 // backup reads the database file alone, so such a write would be missing from
 // it. This also catches a freeze that ended early.
 func (f *freezer) End(context.Context) error {
-	defer f.release()
+	err := f.checkUnchanged()
+	f.release()
+	if err != nil {
+		return err
+	}
+	return f.frozen()
+}
+
+func (f *freezer) checkUnchanged() error {
 	// SQLite follows a symlink to the database and keeps the WAL beside the target.
 	path, err := filepath.EvalSymlinks(f.dbPath)
 	if err != nil {
@@ -317,22 +415,36 @@ func checkDataVersion(ctx context.Context, path string) error {
 
 // Forget removes the named snapshots and the storage only they used. First it
 // reads back the newest snapshot that stays, so that it cannot remove the last
-// one that works.
-func Forget(ctx context.Context, path string, snapshots []string, progress func(backup.ProgressEvent)) (*backup.PruneResult, error) {
+// one that works. Without snapshots it only frees storage, which finishes an
+// interrupted call.
+func Forget(ctx context.Context, path string, snapshots []string, progress func(backup.ProgressEvent)) (forgotten int, _ *backup.PruneResult, _ error) {
 	repo, err := open(path)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
+	if len(snapshots) > 0 {
+		if forgotten, err = forget(ctx, repo, snapshots, progress); err != nil {
+			return forgotten, nil, err
+		}
+	}
+	pruned, err := backup.Prune(ctx, repo, app{}, backup.PruneOptions{Progress: progress})
+	if err != nil {
+		return forgotten, nil, fmt.Errorf("deleted %d snapshot(s), but did not free all their storage; run agentsview backup forget with only the repository to finish: %w", forgotten, err)
+	}
+	return forgotten, pruned, nil
+}
+
+func forget(ctx context.Context, repo *backup.Repo, snapshots []string, progress func(backup.ProgressEvent)) (int, error) {
 	kept, err := newestKept(repo, snapshots)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	verified, err := backup.Verify(ctx, repo, app{}, backup.VerifyOptions{SnapshotID: kept, Progress: progress})
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if len(verified.Problems) > 0 {
-		return nil, fmt.Errorf("nothing was deleted: snapshot %s, which would stay, is damaged (%s)", kept, verified.Problems[0].Detail)
+		return 0, fmt.Errorf("nothing was deleted: snapshot %s, which would stay, is damaged (%s)", kept, verified.Problems[0].Detail)
 	}
 	result, err := backup.Forget(ctx, repo, backup.ForgetOptions{
 		SnapshotIDs: snapshots,
@@ -344,15 +456,11 @@ func Forget(ctx context.Context, path string, snapshots []string, progress func(
 	})
 	if err != nil {
 		if result != nil && len(result.Forgotten) > 0 {
-			return nil, fmt.Errorf("deleted only %s: %w", strings.Join(result.Forgotten, ", "), err)
+			return 0, fmt.Errorf("deleted only %s: %w", strings.Join(result.Forgotten, ", "), err)
 		}
-		return nil, err
+		return 0, err
 	}
-	pruned, err := backup.Prune(ctx, repo, app{}, backup.PruneOptions{Progress: progress})
-	if err != nil {
-		return nil, fmt.Errorf("deleted %d snapshot(s), but could not free all their storage: %w", len(result.Forgotten), err)
-	}
-	return pruned, nil
+	return len(result.Forgotten), nil
 }
 
 func newestKept(repo *backup.Repo, forget []string) (string, error) {

@@ -538,6 +538,9 @@ sessions. Two things wait until the backup has read the database:
 - Changes collect in `sessions.db-wal`, so leave free disk space for them.
 - `agentsview db compact` and a full rebuild can fail. Run them again later.
 
+`create` keeps a cache in `backup-cache` in the data directory. You can delete
+it; the next backup is then slower.
+
 !!! warning
 
     The repository is not encrypted. It contains your full transcripts, including
@@ -547,7 +550,6 @@ A snapshot holds `sessions.db`, saved images, and the installation identity. It
 leaves out:
 
 - `config.toml`, which holds credentials. Keep a copy of it yourself.
-- Images that AgentsView removed to stay under `assets_max_mb`.
 - `vectors.db`. Build the semantic search index again after you restore.
 - The original files that your agents wrote. See
   [Hosted Raw Sync](/docs/hosted-raw-sync/) or
@@ -571,7 +573,9 @@ snapshot that stays, and deletes nothing if that one is damaged. It also
 refuses to delete a snapshot that a later one builds on, and names the later
 one. In `list --json`, `earlier_snapshots_needed` counts how many snapshots
 before it each one needs. It returns to 0 at least every 30 snapshots, and
-everything before that point can go. `create` and `list` accept `--json`.
+everything before that point can go. If `forget` stops early, run it with only
+the repository to free the remaining storage. `create` and `list` accept
+`--json`.
 
 For an archive that [`agentsview archive`](#agentsview-archive) created, use
 `agentsview archive backup`, which also keeps the original files.

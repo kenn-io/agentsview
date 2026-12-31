@@ -34,6 +34,10 @@ func (db *DB) FreezeForBackup(ctx context.Context) (release func(), err error) {
 	if db.readOnly {
 		return nil, ErrReadOnly
 	}
+	// A sync worker can hold the writer for minutes. Wait before anything is paused.
+	if err := db.WaitForWriter(ctx); err != nil {
+		return nil, err
+	}
 	if !db.CompactMu.TryLock() {
 		return nil, ErrMaintenanceRunning
 	}
@@ -93,6 +97,8 @@ func (db *DB) drainForBackup(ctx context.Context) (_ func(), err error) {
 	// between keeps those writes out as well.
 	resumeReads := db.PauseReadsLocked()
 	thaw = func() { resumeReads(); db.Mu.Unlock() }
+	// Reads whose request already ended would only prolong the pause.
+	db.cancelHeldFills()
 	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint before backup: %w", err)

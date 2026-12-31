@@ -70,6 +70,9 @@ func TestFreezeForBackupGivesUpOnARunningReadAndServesAgain(t *testing.T) {
 	var n int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sessions").Scan(&n))
 	assert.Equal(t, 3, n)
+	var busyTimeout int
+	require.NoError(t, d.Writer().QueryRow(t.Context(), "PRAGMA busy_timeout").Scan(&busyTimeout))
+	assert.Equal(t, 5000, busyTimeout, "a failed freeze must not leave writes without their wait")
 	require.NoError(t, rows.Close())
 	release, err := d.FreezeForBackup(t.Context())
 	require.NoError(t, err)
