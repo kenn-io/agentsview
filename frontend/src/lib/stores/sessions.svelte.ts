@@ -1,4 +1,4 @@
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { showFlash } from "@kenn-io/kit-ui";
 import { m } from "../i18n/index.js";
 import { failureMessage } from "../utils/failure.js";
@@ -38,10 +38,8 @@ import {
   type Filters,
 } from "./sessionFilters.js";
 import {
-  findPublicRoots,
   groupSessions,
   orderSessionGroups,
-  parentIds,
   statusTiers,
   type SessionGroupInput,
 } from "./sessionGroups.js";
@@ -81,7 +79,7 @@ type MachineResolution = {
 };
 
 const SESSION_PAGE_SIZE = 500;
-// Descendants listed under each conversation until its tree is opened.
+// Descendants sent under each conversation until it is opened.
 const SIDEBAR_MAX_DESCENDANTS = 50;
 const LIVE_REFRESH_DEBOUNCE_MS = 300;
 const SAFETY_NET_REFRESH_MS = 5 * 60 * 1000;
@@ -97,21 +95,13 @@ function isInvalidCursor(error: unknown): boolean {
   return error instanceof ApiError && error.status === 400 && error.message === "invalid cursor";
 }
 
-// Put a tree read's rows, in their order, where its conversation was listed.
-// Rows listed above that place, such as ones shared with an earlier
-// conversation, stay there.
-function spliceTree<T extends { id: string }>(rows: T[], tree: T[], rootId: string): T[] {
-  const ids = new Set(tree.map((row) => row.id));
-  // Rows are newest first, so some of the conversation can precede its root.
-  let at = rows.findIndex((row) => row.id === rootId);
-  while (at > 0 && ids.has(rows[at - 1]!.id)) at--;
-  const above = rows.slice(0, at);
-  const listed = new Set(above.map((row) => row.id));
-  return [
-    ...above,
-    ...tree.filter((row) => !listed.has(row.id)),
-    ...rows.slice(at).filter((row) => !ids.has(row.id)),
-  ];
+// A page's session IDs in list order, with the left-out ones in their places.
+function orderedIds(rows: Pick<SessionGroupInput, "id" | "omitted_runs">[]): string[] {
+  const after = new Map<string, string[]>();
+  for (const row of rows) {
+    for (const [anchor, ...ids] of row.omitted_runs ?? []) after.set(anchor!, ids);
+  }
+  return rows.flatMap((row) => [row.id, ...(after.get(row.id) ?? [])]);
 }
 
 class SessionsStore {
@@ -145,12 +135,8 @@ class SessionsStore {
   private listedPages = 0;
   // Counts a page still loading, so a refresh that overtakes it reads it.
   private requestedPages = 0;
-  // Conversations to read whole on every list load.
-  private openedTrees = new Set<string>();
-  private treeRequests = new Map<string, { generation: number; promise: Promise<void> }>();
-  // Changes when a list load starts, which outdates tree reads begun before it.
-  private listGeneration = 0;
-  private treeReads = $state(0);
+  // Conversations whose left-out sessions are being read.
+  private treeReads = new SvelteSet<string>();
   #savedFilters = loadSavedFilters();
   private filterPersistenceHeld = false;
   filters: Filters = $state(this.#savedFilters.filters);
@@ -493,7 +479,6 @@ class SessionsStore {
 
   private async loadSidebarPage(params: SidebarIndexParams, signal: AbortSignal, retry = false) {
     const version = ++this.loadVersion;
-    this.listGeneration++;
     const indexVersion = this.sidebarIndexVersion + 1;
     const renamedDuringLoad = new Map<string, string | undefined>();
     // active_since follows the clock, so only whether it is set names the list.
@@ -525,34 +510,18 @@ class SessionsStore {
         if (this.loadVersion !== version) return;
         for (const row of index.sessions) listed.set(row.id, row);
       }
-      // Reread opened trees too, so a refresh never shrinks one. The set can
-      // grow while this loop runs.
-      const { limit: _limit, max_descendants: _max, ...treeParams } = params;
-      let treeError: string | null = null;
-      let listedRows = Array.from(listed.values());
-      for (const id of this.openedTrees) {
-        if (!listed.get(id)?.omitted_descendants) continue;
-        try {
-          const tree = await SessionsService.getApiV1SessionsSidebarIndex(
-            { ...treeParams, session_id: id },
-            { signal },
-          );
-          if (this.loadVersion !== version) return;
-          listedRows = spliceTree(listedRows, tree.sessions, id);
-        } catch (error) {
-          if (signal.aborted || isAbortError(error)) throw error;
-          if (this.loadVersion !== version) return;
-          // The list still publishes, with this conversation trimmed.
-          treeError = failureMessage(error);
-        }
-      }
 
       this.sidebarIndexVersion = indexVersion;
       this.hydratedSessionsByVersion.set(indexVersion, new Map());
       this.sidebarHydrationEpochByVersion.set(indexVersion, 0);
       this.pruneSidebarHydrationVersions(indexVersion);
-      const rows = listedRows.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad));
-      this.sidebarIndexIds = new Set(rows.map((row) => row.id));
+      const rows = Array.from(listed.values(), (row) =>
+        this.sidebarRowWithRenames(row, renamedDuringLoad),
+      );
+      const order = new Set(orderedIds(Array.from(listed.values())));
+      // Rows added for opened conversations stay while the list still names them.
+      rows.push(...this.sessions.filter((s) => order.has(s.id) && !listed.has(s.id)));
+      this.sidebarIndexIds = order;
       this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
       const kept = activeId ? this.byId.get(activeId) : undefined;
@@ -567,9 +536,8 @@ class SessionsStore {
       this.listedPages = pages;
       this.requestedPages = 0;
       void this.refreshArchiveEmpty(version);
-      this.sidebarLoadError = treeError;
+      this.sidebarLoadError = null;
       this.sidebarPageFailed = false;
-      void this.revealActiveTree();
     } catch (error) {
       if (this.loadVersion !== version) return;
       this.sidebarPageFailed = false;
@@ -605,7 +573,8 @@ class SessionsStore {
   }
 
   sidebarIndexVersion: number = $state(0);
-  // Session ids supplied by the loaded sidebar index pages; rows in
+  // Session ids in list order from the loaded sidebar index pages, including
+  // left-out ones; rows in
   // this.sessions outside this set were appended out of position
   // (see loadSidebarPage / loadMore).
   private sidebarIndexIds: Set<string> = new Set();
@@ -743,8 +712,10 @@ class SessionsStore {
       // they stay at the tail until pagination reaches their real
       // position, then move to the position supplied by the index.
       const pageIds = new Set(index.sessions.map((row) => row.id));
-      for (const row of index.sessions) {
-        this.sidebarIndexIds.add(row.id);
+      // A repeated ID moves to the later page, as its row does.
+      for (const id of orderedIds(index.sessions)) {
+        this.sidebarIndexIds.delete(id);
+        this.sidebarIndexIds.add(id);
       }
       const paged = this.sessions.filter(
         (s) => this.sidebarIndexIds.has(s.id) && !pageIds.has(s.id),
@@ -762,11 +733,6 @@ class SessionsStore {
         this.sidebarLoadError = null;
         this.sidebarPageFailed = false;
       }
-      // An opened conversation can arrive trimmed on a later page.
-      for (const row of index.sessions) {
-        if (row.omitted_descendants && this.openedTrees.has(row.id)) void this.loadTree(row.id);
-      }
-      void this.revealActiveTree();
     } catch (error) {
       if (signal.aborted || isAbortError(error) || this.loadVersion !== version) return;
       this.requestedPages = 0;
@@ -800,103 +766,45 @@ class SessionsStore {
   }
 
   get treeLoading(): boolean {
-    return this.treeReads > 0;
+    return this.treeReads.size > 0;
   }
 
-  /** List a conversation's whole tree, and keep it whole until closeTree. */
-  loadTree(id: string): Promise<void> {
-    this.openedTrees.add(id);
-    if (!this.byId.get(id)?.omitted_descendants) return Promise.resolve();
-    const pending = this.treeRequests.get(id);
-    if (pending?.generation === this.listGeneration) return pending.promise;
-    const request = { generation: this.listGeneration, promise: Promise.resolve() };
-    this.treeRequests.set(id, request);
-    request.promise = this.readTree(id).finally(() => {
-      if (this.treeRequests.get(id) === request) this.treeRequests.delete(id);
-    });
-    return request.promise;
-  }
-
-  closeTree(id: string) {
-    this.openedTrees.delete(id);
-  }
-
-  private async readTree(id: string) {
-    const generation = this.listGeneration;
+  /** Add rows for the sessions the list left out of a conversation. */
+  async loadTree(id: string): Promise<void> {
+    if (this.treeReads.has(id)) return;
+    const runs = this.byId.get(id)?.omitted_runs;
+    if (!runs?.some(([, ...omitted]) => omitted.some((other) => !this.byId.has(other)))) return;
+    const filters = this.listedFilters;
     const signal = this.routeSignal();
     const renamedDuringLoad = new Map<string, string | undefined>();
-    this.treeReads++;
+    this.treeReads.add(id);
     this.inFlightLoadRenames.add(renamedDuringLoad);
     try {
       const tree = await SessionsService.getApiV1SessionsSidebarIndex(
         { ...this.apiParams, session_id: id },
         { signal },
       );
-      if (this.listGeneration !== generation) return;
-      this.mergeTree(
-        id,
-        tree.sessions.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad)),
+      const added = tree.sessions.filter(
+        (row) => this.sidebarIndexIds.has(row.id) && !this.byId.has(row.id),
       );
+      // Assigning an unchanged list would ask for the same read again.
+      if (this.listedFilters === filters && added.length) {
+        this.reconcileRows([
+          ...this.sessions,
+          ...added.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad)),
+        ]);
+      }
     } catch (error) {
-      if (signal.aborted || isAbortError(error) || this.listGeneration !== generation) return;
-      // Retry reloads the list, which rereads the opened trees.
-      this.sidebarLoadError = failureMessage(error);
-      this.sidebarPageFailed = false;
+      if (signal.aborted || isAbortError(error)) return;
+      if (this.listedFilters === filters) {
+        this.sidebarLoadError = failureMessage(error);
+        this.sidebarPageFailed = false;
+      }
     } finally {
       this.inFlightLoadRenames.delete(renamedDuringLoad);
-      this.treeReads--;
+      this.treeReads.delete(id);
     }
-  }
-
-  private mergeTree(rootId: string, tree: Session[]) {
-    if (!this.byId.has(rootId)) return;
-    for (const row of tree) this.sidebarIndexIds.add(row.id);
-    this.reconcileRows(spliceTree(this.sessions, tree, rootId));
-  }
-
-  // Load the conversations of an open session that trimming left off the list:
-  // climb every parent path to a listed session, then read the trees above it.
-  private async revealActiveTree() {
-    const id = this.activeSessionId;
-    if (!id || this.sidebarIndexIds.has(id) || !this.byId.has(id)) return;
-    if (!this.sessions.some((row) => row.omitted_descendants)) return;
-    const generation = this.listGeneration;
-    const signal = this.routeSignal();
-    const isCurrent = () =>
-      !signal.aborted && this.listGeneration === generation && this.activeSessionId === id;
-    this.treeReads++;
-    try {
-      const pending = [id];
-      const visited = new Set<string>();
-      const roots = new Set<string>();
-      while (pending.length) {
-        const current = pending.pop()!;
-        if (visited.has(current)) continue;
-        visited.add(current);
-        if (this.sidebarIndexIds.has(current)) {
-          for (const root of findPublicRoots(current, this.byId)) roots.add(root);
-          continue;
-        }
-        let session = this.byId.get(current) ?? this.details.get(current);
-        if (!session) {
-          try {
-            session = await SessionsService.getApiV1SessionsById({ id: current }, { signal });
-          } catch (error) {
-            if (isNotFoundError(error)) continue;
-            throw error;
-          }
-          if (!isCurrent()) return;
-        }
-        pending.push(...parentIds(session));
-      }
-      await Promise.all(Array.from(roots, (root) => this.loadTree(root)));
-    } catch (error) {
-      if (!isCurrent() || isAbortError(error)) return;
-      this.sidebarLoadError = failureMessage(error);
-      this.sidebarPageFailed = false;
-    } finally {
-      this.treeReads--;
-    }
+    if (!signal.aborted && this.listedFilters !== filters) await this.loadTree(id);
   }
 
   /**
@@ -1102,7 +1010,6 @@ class SessionsStore {
     this.setActiveSession(id);
     const existing = this.byId.get(id);
     if (existing) {
-      void this.revealActiveTree();
       await this.hydrateSelectedIndexOnlySession(id);
       return;
     }
@@ -1119,7 +1026,6 @@ class SessionsStore {
             this.updateActiveIndex(session);
           }
           this.markActiveSessionFound(id);
-          void this.revealActiveTree();
         }
       } catch (err) {
         if (isNotFoundError(err) && isRawLookupInput(id)) {
@@ -1328,44 +1234,25 @@ class SessionsStore {
     }
   }
 
-  /** Step to the previous or next listed session, first loading any trimmed
-   *  conversation that the step starts or ends in. */
   navigateSession(delta: number, filter?: (s: Session) => boolean) {
-    const epoch = ++this.navigationEpoch;
-    const from = this.activeSessionId;
-    const to = this.stepTarget(delta, filter);
-    const trees = this.trimmedTreesBetween(from, to);
-    if (!trees.length) {
-      if (to !== undefined) this.selectSession(to);
-      return;
-    }
-    void Promise.all(trees.map((id) => this.loadTree(id))).then(() => {
-      if (this.navigationEpoch !== epoch || this.activeSessionId !== from) return;
-      // A tree that failed to load, or lost to a newer list load, stays trimmed.
-      if (trees.some((id) => this.byId.get(id)?.omitted_descendants)) return;
-      const next = this.stepTarget(delta, filter);
-      if (next !== undefined) this.selectSession(next);
-    });
-  }
-
-  // The listed session one step from the open one, if any.
-  private stepTarget(delta: number, filter?: (s: Session) => boolean): string | undefined {
-    const list = filter ? this.sessions.filter(filter) : this.sessions;
-    const idx = list.findIndex((s) => s.id === this.activeSessionId);
-    if (idx !== -1) return list[idx + delta]?.id;
+    this.navigationEpoch++;
+    // The starred filter's list is never shortened, so its rows are the order.
+    // Otherwise step through the server's order, then rows outside it.
+    const ids = filter
+      ? this.sessions.filter(filter).map((s) => s.id)
+      : [
+          ...this.sidebarIndexIds,
+          ...this.sessions.filter((s) => !this.sidebarIndexIds.has(s.id)).map((s) => s.id),
+        ];
+    const active = this.activeSessionId;
     // No active session at all — do nothing (preserve no-op behavior).
-    if (this.activeSessionId === null) return undefined;
+    if (active === null) return;
+    const idx = ids.indexOf(active);
     // Active session exists but isn't in the filtered list (e.g. viewing
     // an unstarred session while starred-only filter is on) — jump to
     // an edge so the keyboard shortcut doesn't silently fail.
-    return list[delta > 0 ? 0 : list.length - 1]?.id;
-  }
-
-  // Trimmed conversations that a step between two sessions starts or ends in.
-  private trimmedTreesBetween(from: string | null, to: string | undefined): string[] {
-    const left = from ? findPublicRoots(from, this.byId) : [];
-    const entered = to ? findPublicRoots(to, this.byId) : [];
-    return [...left, ...entered].filter((id) => this.byId.get(id)?.omitted_descendants);
+    const id = idx === -1 ? ids[delta > 0 ? 0 : ids.length - 1] : ids[idx + delta];
+    if (id !== undefined) void this.navigateToSession(id);
   }
 
   setProjectFilter(project: string) {
@@ -2017,7 +1904,6 @@ class SessionsStore {
     this.refreshRead.cancel();
     this.childSessionsRead.cancel();
     this.loadVersion++;
-    this.listGeneration++;
     this.refreshVersion++;
     this.childSessionsVersion++;
     this.loading = false;
@@ -2049,7 +1935,6 @@ class SessionsStore {
       this.safetyNetTimer = null;
     }
     this.cancelRouteReads();
-    this.openedTrees.clear();
     this.liveRefreshStarted = false;
   }
 }

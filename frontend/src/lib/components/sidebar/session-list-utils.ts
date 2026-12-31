@@ -90,7 +90,11 @@ export function groupPrimary(g: SessionGroup): SessionGroupInput | undefined {
 
 /** Sessions in a group, counting those the list left out. */
 export function groupSessionCount(g: SessionGroup): number {
-  return g.sessions.reduce((n, s) => n + (s.omitted_descendants ?? 0), g.sessions.length);
+  const ids = new Set(g.sessions.map((s) => s.id));
+  for (const s of g.sessions) {
+    for (const [, ...omitted] of s.omitted_runs ?? []) for (const id of omitted) ids.add(id);
+  }
+  return ids.size;
 }
 
 /**

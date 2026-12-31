@@ -372,7 +372,8 @@ test("a conversation over the descendant limit opens whole when asked", async ({
     }
     const tree = url.searchParams.has("session_id");
     if (!tree) listReads += 1;
-    const sessions = tree ? whole : [{ ...root!, omitted_descendants: 2 }, newest!];
+    const listed = [{ ...root!, omitted_runs: [["tree-new", "tree-mid", "tree-old"]] }, newest!];
+    const sessions = tree ? whole : listed;
     await route.fulfill({ json: { sessions, total: 1 } });
   });
 

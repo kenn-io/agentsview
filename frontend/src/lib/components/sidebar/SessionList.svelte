@@ -5,7 +5,6 @@
   import { desktopSetting } from "../../api/desktopPreferences.js";
   import { m } from "../../i18n/index.js";
   import { sessions } from "../../stores/sessions.svelte.js";
-  import { parentIds, type SessionGroup } from "../../stores/sessionGroups.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { starred } from "../../stores/starred.svelte.js";
   import SessionItem from "./SessionItem.svelte";
@@ -205,21 +204,6 @@
     expandedGroups = next;
   }
 
-  // A group can hold several top sessions, each with its own tree.
-  function openTrees(group: SessionGroup) {
-    const ids = new Set(group.sessions.map((s) => s.id));
-    for (const s of group.sessions) {
-      if (!parentIds(s).some((parent) => ids.has(parent))) void sessions.loadTree(s.id);
-    }
-  }
-
-  function toggleConversation(group: SessionGroup) {
-    const opening = !expandedGroups.has(group.key);
-    toggleChainExpand(group.key);
-    if (opening) openTrees(group);
-    else for (const s of group.sessions) sessions.closeTree(s.id);
-  }
-
   function sessionForItem(item: DisplayItem) {
     if (item.type !== "session") return undefined;
     if (item.isChild) return item.session;
@@ -267,6 +251,24 @@
     });
     ro.observe(containerRef);
     return () => ro.disconnect();
+  });
+
+  // Read a shortened conversation once it is open or holds the selected session.
+  // Declared before the reveal effect, which waits for the read.
+  $effect(() => {
+    // Retry can publish identical rows, so follow the list version too.
+    void sessions.sidebarIndexVersion;
+    const activeId = sessions.activeSessionId;
+    for (const group of groups) {
+      const open = expandedGroups.has(group.key);
+      for (const s of group.sessions) {
+        const runs = s.omitted_runs;
+        if (!runs) continue;
+        if (open || (activeId && runs.some((run) => run.indexOf(activeId) > 0))) {
+          untrack(() => void sessions.loadTree(s.id));
+        }
+      }
+    }
   });
 
   // Scroll to the active session when it changes (e.g. from
@@ -339,7 +341,6 @@
         const keys = [g.key, `subagent:${g.key}`, `team:${g.key}`];
         if (keys.some((key) => !expandedGroups.has(key))) {
           expandedGroups = new Set([...expandedGroups, ...keys]);
-          untrack(() => openTrees(g));
         }
         return;
       }
@@ -766,7 +767,9 @@
                 hideProject={groupMode === "project"}
                 expanded={expandedGroups.has(item.group.key)}
                 onToggleExpand={
-                  item.group.sessions.length > 1 ? () => toggleConversation(item.group!) : undefined
+                  item.group.sessions.length > 1
+                    ? () => toggleChainExpand(item.group!.key)
+                    : undefined
                 }
                 depth={0}
                 hasSubagents={groupHasSubagents}

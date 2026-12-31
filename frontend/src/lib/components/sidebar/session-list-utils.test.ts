@@ -1001,14 +1001,17 @@ describe("trimmed conversations", () => {
       sub("old-2", "root", "2025-01-01T03:00:00Z"),
     ];
 
-    expect(summary([other, { ...root, omitted_descendants: 2 }, newest])).toEqual(
-      summary([other, root, newest, ...old]),
-    );
+    expect(
+      summary([other, { ...root, omitted_runs: [["new", "old-2", "old-1"]] }, newest]),
+    ).toEqual(summary([other, root, newest, ...old]));
   });
 
   it("adds omitted sessions to the row's total and not to its child headers", () => {
     const [group] = buildSessionGroups([
-      makeSession({ id: "root", omitted_descendants: 10 }),
+      makeSession({
+        id: "root",
+        omitted_runs: [["kept", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]],
+      }),
       sub("kept", "root", "2025-01-01T02:00:00Z"),
     ]);
     const items = buildDisplayItems(
@@ -1025,9 +1028,9 @@ describe("trimmed conversations", () => {
 
   it("adds the omitted sessions of an adopted teammate", () => {
     const groups = buildSessionGroups([
-      makeSession({ id: "root", omitted_descendants: 3 }),
+      makeSession({ id: "root", omitted_runs: [["kept", "a", "b", "c"]] }),
       sub("kept", "root", "2025-01-01T02:00:00Z"),
-      makeSession({ id: "mate", is_teammate: true, omitted_descendants: 2 }),
+      makeSession({ id: "mate", is_teammate: true, omitted_runs: [["mate-kept", "d", "e"]] }),
       sub("mate-kept", "mate", "2025-01-01T02:00:00Z"),
     ]);
 

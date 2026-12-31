@@ -50,7 +50,7 @@ export function indexFields(row: SessionGroupInput) {
     transcript_revision: row.transcript_revision,
     is_automated: row.is_automated ?? false,
     is_teammate: row.is_teammate,
-    omitted_descendants: row.omitted_descendants,
+    omitted_runs: row.omitted_runs,
     created_at: row.created_at,
   };
 }
@@ -75,7 +75,7 @@ export function sameField(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (i in a && a[i] !== b[i]) return false;
+    if (i in a && !sameField(a[i], b[i])) return false;
   }
   return true;
 }
