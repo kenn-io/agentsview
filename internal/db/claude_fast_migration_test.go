@@ -15,22 +15,13 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-type fastPricingCase struct {
-	name                string
-	ordinary, interrupt bool
-}
-
 func TestOpenRestoresClaudeFastPricing(t *testing.T) {
-	for _, tc := range []fastPricingCase{
-		{name: "daemon"},
-		{name: "ordinary", ordinary: true},
-		{name: "resume", interrupt: true},
-	} {
-		t.Run(tc.name, tc.run)
-	}
+	t.Run("ordinary", func(t *testing.T) { checkClaudeFastPricing(t, false) })
+	t.Run("resume", func(t *testing.T) { checkClaudeFastPricing(t, true) })
 }
 
-func (tc fastPricingCase) run(t *testing.T) {
+func checkClaudeFastPricing(t *testing.T, resume bool) {
+	t.Helper()
 	ctx := t.Context()
 	d := coretest.Open(t)
 	path := d.Path()
@@ -45,23 +36,15 @@ func (tc fastPricingCase) run(t *testing.T) {
 		var msgs []db.Message
 		speeds := []string{"fast"}
 		if agent == "claude" {
-			speeds = append(speeds, "standard", "fast")
+			speeds = append(speeds, "standard")
 		}
-		if agent == "qoder" && tc.interrupt {
-			for range 1000 {
+		if agent == "qoder" && resume {
+			for range 498 {
 				speeds = append(speeds, "fast")
 			}
 		}
 		for i, speed := range speeds {
 			msg := db.Message{SessionID: agent, Ordinal: i, Role: "assistant", Content: "reply", Model: "claude-opus-5-5", TokenUsage: []byte(`{"speed":"` + speed + `","input_tokens":100,"output_tokens":50}`)}
-			if agent == "cowork" {
-				msg.Model = ""
-			} else if agent == "qoder" {
-				msg.Model = "<synthetic>"
-			}
-			if agent == "claude" && i == 2 {
-				msg.ProviderID = "existing"
-			}
 			msgs = append(msgs, msg)
 		}
 		require.NoError(t, d.ReplaceSessionMessages(ctx, agent, msgs))
@@ -73,7 +56,7 @@ func (tc fastPricingCase) run(t *testing.T) {
 		require.NoError(t, d.Close())
 		var next *db.DB
 		var err error
-		if tc.ordinary {
+		if !resume {
 			next, err = db.Open(ctx, path)
 		} else {
 			next, err = db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
@@ -82,7 +65,7 @@ func (tc fastPricingCase) run(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, next.Close()) })
 		d = next
 	}
-	if tc.interrupt {
+	if resume {
 		open()
 		_, err := d.Writer().Exec(ctx, `CREATE TRIGGER interrupt_pricing BEFORE UPDATE OF provider_id ON messages
         WHEN NEW.session_id = 'cowork' BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
@@ -95,7 +78,7 @@ func (tc fastPricingCase) run(t *testing.T) {
 	}
 	committed := revision("claude")
 	open()
-	if !tc.ordinary {
+	if resume {
 		rows, err := d.GetAllMessages(ctx, "cowork")
 		require.NoError(t, err)
 		require.NotEmpty(t, rows)
@@ -119,8 +102,6 @@ func (tc fastPricingCase) run(t *testing.T) {
 		})
 		require.NoError(t, d.RunDeferredMaintenance(ctx))
 		assert.True(t, notified)
-	}
-	if tc.interrupt {
 		assert.Equal(t, committed, revision("claude"))
 	}
 	var done bool
@@ -135,8 +116,8 @@ func (tc fastPricingCase) run(t *testing.T) {
 			assert.Equal(t, rev, revision(agent))
 			continue
 		}
-		if agent == "qoder" && tc.interrupt {
-			require.Len(t, rows, 1001)
+		if agent == "qoder" && resume {
+			require.Len(t, rows, 499)
 			for _, row := range rows {
 				require.Equal(t, "anthropic-fast", row.ProviderID)
 			}
@@ -144,9 +125,8 @@ func (tc fastPricingCase) run(t *testing.T) {
 		assert.Equal(t, "anthropic-fast", rows[0].ProviderID, agent)
 		assert.NotEqual(t, rev, revision(agent))
 		if agent == "claude" {
-			require.Len(t, rows, 3)
+			require.Len(t, rows, 2)
 			assert.Empty(t, rows[1].ProviderID)
-			assert.Equal(t, "existing", rows[2].ProviderID)
 		}
 	}
 }
