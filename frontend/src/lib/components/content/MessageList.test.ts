@@ -336,7 +336,7 @@ describe("MessageList follow cancellation", () => {
       return read === 0 ? older.promise.then(() => page) : Promise.resolve(page);
     }) as unknown as typeof SessionsService.getApiV1SessionsByIdMessages);
     messages.clear();
-    const { element } = realJumpScroll();
+    const { element, instance, measureRow } = realJumpScroll();
     component = mount(MessageList, { target: document.body });
     await messages.loadSession("s1");
     await flushScrollUpdates();
@@ -344,6 +344,7 @@ describe("MessageList follow cancellation", () => {
     const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
     Object.defineProperty(list, "scrollTop", { get: () => element.scrollTop });
     Object.defineProperty(list, "clientHeight", { value: 100 });
+    Object.defineProperty(list, "clientWidth", { value: 100 });
     Object.defineProperty(list, "scrollHeight", { get: () => element.scrollHeight });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
       this: HTMLElement,
@@ -361,7 +362,8 @@ describe("MessageList follow cancellation", () => {
       return Number(row?.style.transform.match(/translateY\((\d+)px\)/)?.[1]) - element.scrollTop;
     };
     const onScreen = (ordinal: number) => position(ordinal) >= 0 && position(ordinal) < 100;
-    return { element, list, position, onScreen, release: () => older.resolve() };
+    const release = () => older.resolve();
+    return { element, instance, measureRow, list, position, onScreen, release };
   }
 
   async function find(query: string) {
@@ -373,7 +375,7 @@ describe("MessageList follow cancellation", () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
   it("keeps the reader's place as find fails and they scroll for more", async () => {
-    const { element, list, position, release } = await openFailingHistory();
+    const { element, list, position, onScreen, release } = await openFailingHistory();
     await find("msg 3998");
     await settle();
     element.scrollTop = 100;
@@ -382,7 +384,8 @@ describe("MessageList follow cancellation", () => {
     release();
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
     await settle();
-    expect(position(3998)).toBe(0);
+    // The match was on screen, so find shows it again.
+    expect(onScreen(3998)).toBe(true);
 
     element.scrollTop = 0;
     await flushScrollUpdates();
@@ -391,6 +394,28 @@ describe("MessageList follow cancellation", () => {
     await vi.waitFor(() => expect(messages.messages[0]!.ordinal).toBe(3993));
     await settle();
     expect(position(3995)).toBe(0);
+  });
+
+  it("keeps the find match on screen when older rows settle at other heights", async () => {
+    const { element, instance, measureRow, position, onScreen, release } =
+      await openFailingHistory();
+    await find("msg 3998");
+    await settle();
+    // The message above the match is the top one on screen.
+    element.scrollTop = 50;
+    await flushScrollUpdates();
+    expect(position(3998)).toBe(50);
+    // As in a long transcript, heights change after the single place-keeping scroll.
+    instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+    const prepend = messages.beforePrepend!;
+    messages.beforePrepend = () => {
+      prepend();
+      void tick().then(() => measureRow(2, 300));
+    };
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(onScreen(3998)).toBe(true);
   });
 
   it("returns to the find match when the view mode or block filters change", async () => {

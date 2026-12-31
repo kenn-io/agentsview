@@ -41,6 +41,7 @@
   import { settleVirtualScroll } from "./staged-scroll.js";
   import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
   import { revealMatch } from "../../search/reveal.js";
+  import { isRectVisibleIn } from "../../search/scroll-geometry.js";
   import type { Match } from "../../search/session-index.js";
   import {
     keepsAnswerBeforeTrailingTools,
@@ -419,9 +420,21 @@
     }
   }
 
+  function currentMatchOnScreen(): boolean {
+    const match = containerRef?.querySelector('[data-search-current="true"]');
+    if (!inSessionSearch.isActive || !containerRef || !match) return false;
+    return isRectVisibleIn(containerRef, match.getBoundingClientRect());
+  }
+
   $effect(() => {
     messages.beforePrepend = () => {
       capture();
+      // One restoring scroll can miss a match by screens when many rows land, so
+      // a match on screen is found again, which re-measures until it arrives.
+      if (currentMatchOnScreen()) {
+        pending = null;
+        inSessionSearch.navigationRevision++;
+      }
       // The store adds the rows right after this call, so the next tick has them.
       void tick().then(restore);
     };
@@ -1000,7 +1013,7 @@
     if (!inSessionSearch.isActive || !key || !sessionId || !containerRef) return;
     void request;
     void newestFirst;
-    // A view or filter change moves the match; added rows do not, as the reader's place is kept.
+    // A view or filter change moves the match. Added rows alone do not re-run this.
     void ui.transcriptMode;
     void ui.visibleBlocks;
     return untrack(() => {
