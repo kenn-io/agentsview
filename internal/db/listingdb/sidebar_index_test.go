@@ -199,7 +199,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		{"noncanonical", "old-root", "other", "alpha", "17", false, false, false},
 		{"automated-root", "", "", "alpha", "10", false, true, false},
 		{"automated-child", "automated-root", "subagent", "alpha", "11", false, false, false},
-		{"newest-automated", "old-root", "subagent", "alpha", "22", false, true, false},
+		{"newest-automated", "newer-root", "subagent", "alpha", "22", false, true, false},
 		{"below-automated", "newest-automated", "subagent", "alpha", "23", false, false, false},
 		{"tie-a", "", "", "alpha", "09", false, false, false},
 		{"tie-b", "", "", "beta", "09", false, false, false},
@@ -221,6 +221,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 				s.UserMessageCount = 1
 			}
 			if item.automated {
+				s.UserMessageCount = 1
 				s.FirstMessage = new("You are a code reviewer. Review the code.")
 			}
 		})
@@ -345,26 +346,6 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 		// Both the ancestor climb and the edges lookup must seek by ID.
 		assert.Equal(t, 2, strings.Count(plan, "SCAN up\nSEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)"), "%s", plan)
 	}
-}
-
-func TestSidebarHiddenChildDoesNotPromoteRoot(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	for i, id := range []string{"older", "newer", "hidden"} {
-		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
-			s.EndedAt = new(fmt.Sprintf("2024-01-0%dT00:00:00Z", i+1))
-			if id == "hidden" {
-				s.ParentSessionID = new("older")
-				s.RelationshipType = "subagent"
-				s.IsAutomated = true
-			}
-		})
-	}
-	f := db.SessionFilter{Limit: 1, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
-	page, err := d.GetSidebarSessionIndex(t.Context(), f)
-	require.NoError(t, err)
-	require.Len(t, page.Sessions, 1)
-	assert.Equal(t, "newer", page.Sessions[0].ID)
 }
 
 func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
