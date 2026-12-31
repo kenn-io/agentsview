@@ -90,12 +90,14 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 			if tc.ToolUseID == "" {
 				continue
 			}
-			_, _, err := stagedSink.ResolveSummary(
-				t.Context(), stagedSink.Scratch, tc.ToolUseID,
-			)
+			key := db.StagedToolCallKey(tc.ToolUseID, 0)
+			_, _, err := stagedSink.ResolveSummary(t.Context(), stagedSink.Scratch, key)
 			require.NoError(t, err)
 		}
 	}
+	verdict, ok := stagedSink.ContentFailures()[db.StagedToolCallKey("call_a", 0)]
+	require.True(t, ok)
+	assert.False(t, verdict.Failure)
 	stagedUpdate, _ := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 		db.Session{ID: stagedSess.ID}, stagedDBMsgs,
 		stagedSink.ContentFailures(),
