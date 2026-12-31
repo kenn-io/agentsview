@@ -169,7 +169,7 @@ func TestInstallChecksStartupBeforeReplacement(t *testing.T) {
 			info, err := client.Check(t.Context(), selfupdate.CheckOptions{})
 			require.NoError(t, err)
 			require.NotNil(t, info)
-			err = install(t.Context(), client, info, selfupdate.InstallOptions{DestinationPath: dst})
+			err = client.Install(t.Context(), info, selfupdate.InstallOptions{DestinationPath: dst})
 			want := tt.program
 			if tt.wantFailure {
 				require.ErrorContains(t, err, "new binary failed to run")

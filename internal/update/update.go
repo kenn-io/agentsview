@@ -39,13 +39,9 @@ func CheckForUpdate(ctx context.Context, currentVersion string, forceCheck bool,
 
 // PerformUpdate downloads and installs the update.
 func PerformUpdate(ctx context.Context, info *UpdateInfo, progressFn func(downloaded, total int64)) error {
-	return install(ctx, releaseClient(), info, selfupdate.InstallOptions{Progress: progressFn})
-}
-
-func install(ctx context.Context, client selfupdate.Client, info *UpdateInfo, opts selfupdate.InstallOptions) error {
 	fmt.Printf("Downloading %s...\n", info.AssetName)
-	err := client.Install(ctx, info, opts)
-	if opts.Progress != nil {
+	err := releaseClient().Install(ctx, info, selfupdate.InstallOptions{Progress: progressFn})
+	if progressFn != nil {
 		fmt.Println()
 	}
 	if err != nil {
