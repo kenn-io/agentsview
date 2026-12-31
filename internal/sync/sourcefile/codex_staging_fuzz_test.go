@@ -138,7 +138,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 
-	// Prior content via the collecting path (the complete old version).
+	// Use the collecting path for the expected transcript and the prior version.
 	database := dbtest.OpenTestDB(t)
 	legacySink := codex.NewCodexCollectingSink(0)
 	legacySess, legacyMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), syncfixture.NewCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
@@ -156,12 +156,17 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 	dbMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
 		Sess: *legacySess, Msgs: legacyMsgs,
 	}, nil)
-	update, findings := sessionwrite.ComputeSignalsAndSecrets(row, dbMsgs)
-	require.NoError(t, database.ReplaceSessionContent(t.Context(),
-		row.ID, dbMsgs, update, findings,
-	))
-	before, err := database.GetAllMessages(t.Context(), row.ID)
-	require.NoError(t, err)
+	store := func(msgs []db.Message) []db.Message {
+		t.Helper()
+		update, findings := sessionwrite.ComputeSignalsAndSecrets(row, msgs)
+		require.NoError(t, database.ReplaceSessionContent(t.Context(), row.ID, msgs, update, findings))
+		stored, err := database.GetAllMessages(t.Context(), row.ID)
+		require.NoError(t, err)
+		return stored
+	}
+	full := store(dbMsgs)
+	// A shorter transcript makes both failures occur after the delete.
+	before := store(dbMsgs[:len(dbMsgs)-1])
 	require.NotEmpty(t, before)
 
 	// A failed staged publish must leave the prior rows untouched. The
@@ -210,8 +215,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 					return update, combined, nil
 				},
 			)
-			require.Error(t, err,
-				"the injected failure must abort the publish")
+			require.ErrorContains(t, err, "injected "+tc.name)
 			after, err := database.GetAllMessages(
 				t.Context(), row.ID,
 			)
@@ -254,7 +258,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 	))
 	after, err := database.GetAllMessages(t.Context(), row.ID)
 	require.NoError(t, err)
-	require.Equal(t, before, after,
+	require.Equal(t, full, after,
 		"successful staged publish after aborts must match the legacy projection")
 }
 

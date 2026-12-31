@@ -93,6 +93,8 @@ func TestStagedPublishCancellationPreservesTranscript(t *testing.T) {
 				ToolCalls: []db.ToolCall{{
 					ToolUseID: "call", ToolName: "exec_command", Category: "Bash",
 				}},
+			}, {
+				SessionID: "s1", Ordinal: 1, Role: "user", Content: "continue",
 			}}
 			err := d.ReplaceSessionContentStaged(ctx, "s1", msgs, staged, nil, func(map[string]db.StagedToolVerdict) (db.SessionSignalUpdate, []db.SecretFinding, error) {
 				return db.SessionSignalUpdate{}, nil, nil

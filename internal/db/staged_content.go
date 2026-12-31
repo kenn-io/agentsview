@@ -663,16 +663,7 @@ func proposedStagedContentDigestTx(
 	if err := comparisonSchema.insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	digest, err := comparisonSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
-	if err != nil {
-		return digest, err
-	}
-	_, err = tx.ExecContext(ctx, `
-		DROP TABLE codex_staging.tool_result_events;
-		DROP TABLE codex_staging.tool_calls;
-		DROP TABLE codex_staging.messages;
-	`)
-	return digest, err
+	return comparisonSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
 }
 
 // replaceSessionMessagesTxStaged mirrors replaceSessionMessagesTx with the

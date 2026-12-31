@@ -237,10 +237,6 @@ func TestStagedForkComparison(t *testing.T) {
 		require.NoError(t, sink.Err())
 		require.NoError(t, database.WriteSessionBatchStaged(ctx, write, sink, blocked, nil))
 		require.Equal(t, 1, sink.ValidationStats().ControlCharsStripped)
-		var leftovers int
-		require.NoError(t, sink.Scratch.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master
-			WHERE name IN ('messages', 'tool_calls', 'tool_result_events')`).Scan(&leftovers))
-		require.Zero(t, leftovers)
 	}
 	publish("first")
 	// Leave SQLite's temporary database no room for comparison tables.
