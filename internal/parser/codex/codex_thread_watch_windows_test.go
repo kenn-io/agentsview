@@ -63,6 +63,7 @@ func TestCodexThreadWatchFindsChangesWithUnchangedDirectoryTimes(t *testing.T) {
 	paths, err := cache.find(t.Context(), root, revertThread)
 	require.NoError(t, err)
 	require.Empty(t, paths)
+	state := cache.roots[root].Value.(*codexThreadDirectory).watch.state
 
 	path, err := windows.UTF16PtrFromString(root)
 	require.NoError(t, err)
@@ -85,6 +86,16 @@ func TestCodexThreadWatchFindsChangesWithUnchangedDirectoryTimes(t *testing.T) {
 		// of the filesystem's timestamp update timing.
 		require.NoError(t, windows.SetFileInformationByHandle(handle, windows.FileBasicInfo,
 			(*byte)(unsafe.Pointer(&before)), uint32(unsafe.Sizeof(before))))
+		// Closing the writer does not wait for the asynchronous directory
+		// read to reach the completion port. Wait for that real notification
+		// before testing the cache lookup; do not consume its changed flag.
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			codexThreadWatches.mu.Lock()
+			defer codexThreadWatches.mu.Unlock()
+			assert.NoError(c, drainCodexThreadWatches())
+			assert.NoError(c, state.err)
+			assert.True(c, state.changed)
+		}, 5*time.Second, 10*time.Millisecond)
 		paths, err = cache.find(t.Context(), root, revertThread)
 		require.NoError(t, err)
 		assert.Contains(t, paths, file)
