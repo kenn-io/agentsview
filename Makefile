@@ -71,12 +71,6 @@ CGO_CFLAGS := $(strip $(SQLITE_CGO_CFLAGS) $(CGO_CFLAGS))
 endif
 export CGO_CFLAGS
 
-GOPATH_FIRST := $(shell $(GO_SHELL_PATH) go env GOPATH | cut -d: -f1)
-AIR_BIN := $(shell $(GO_SHELL_PATH) if command -v air >/dev/null 2>&1; then command -v air; \
-	elif [ -n "$$(go env GOBIN)" ] && [ -x "$$(go env GOBIN)/air" ]; then printf "%s" "$$(go env GOBIN)/air"; \
-	elif [ -x "$(GOPATH_FIRST)/bin/air" ]; then printf "%s" "$(GOPATH_FIRST)/bin/air"; \
-	fi)
-
 # Compile without absolute source paths so every checkout and worktree shares
 # one Go build cache instead of each compiling its own copy of every package.
 # Read `go env` first so flags saved with `go env -w GOFLAGS=...` survive the
@@ -90,7 +84,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci lint-golangci-windows nilaway nilaway-golangci-build tidy clean install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci lint-golangci-windows nilaway nilaway-golangci-build tidy clean install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -271,21 +265,10 @@ dev-snapshot: build
 	fi
 	AGENTSVIEW_DATA_DIR="$(SNAPSHOT_ABS)" ./agentsview serve --port 0
 
-# Ensure air is installed for backend live reload
-check-air:
-	@if [ -z "$(AIR_BIN)" ]; then \
-		echo "air not found. Install with: make air-install" >&2; \
-		exit 1; \
-	fi
-
-# Install air for backend live reload
-air-install:
-	go install github.com/air-verse/air@latest
-
 # Run Go server in dev mode with live reload (use with frontend-dev).
 # Edits to .go files trigger a rebuild + restart via air.
-dev: pricing-snapshot ensure-embed-dir check-air
-	"$(AIR_BIN)" -c .air.toml -- $(ARGS)
+dev: pricing-snapshot ensure-embed-dir
+	mise run air -- $(ARGS)
 
 # Run the Tauri desktop wrapper in development mode
 desktop-dev: pricing-snapshot
@@ -767,7 +750,6 @@ help:
 	@echo ""
 	@echo "  dev            - Run Go server with live reload via air (use with frontend-dev)"
 	@echo "  dev-snapshot   - Run agentsview against a fresh snapshot of prod sessions.db"
-	@echo "  air-install    - Install air for backend live reload"
 	@echo "  frontend       - Build frontend SPA"
 	@echo "  frontend-dev   - Run Vite+ dev server"
 	@echo "  desktop-dev    - Run Tauri desktop wrapper in dev mode"

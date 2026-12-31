@@ -2,6 +2,47 @@
 
 lockfile_version = 5
 
+[[tools.air]]
+version = "1.68.0"
+backend = "aqua:air-verse/air"
+specifiers = ["1.68.0"]
+
+[tools.air."platforms.linux-arm64"]
+checksum = "sha256:e80e0b8ae990d9ecc99b257f5f1d114b69b7f0544e0e453ba077259f81a0aa70"
+checksum_source = "mise-versions"
+url = "https://github.com/air-verse/air/releases/download/v1.68.0/air_1.68.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/air-verse/air/releases/assets/900105669"
+
+[tools.air."platforms.linux-x64"]
+checksum = "sha256:48e08ed1e485a28d0769c4711e2d9db48c2bc64fea9fff4be8c2b6ef99112e31"
+checksum_source = "mise-versions"
+url = "https://github.com/air-verse/air/releases/download/v1.68.0/air_1.68.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/air-verse/air/releases/assets/900105667"
+
+[tools.air."platforms.macos-arm64"]
+checksum = "sha256:1570469e8b5ec9f9b5a3540f793bae2689f819d3f6c6780c3578fee34a688560"
+checksum_source = "mise-versions"
+url = "https://github.com/air-verse/air/releases/download/v1.68.0/air_1.68.0_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/air-verse/air/releases/assets/900105916"
+
+[tools.air."platforms.macos-x64"]
+checksum = "sha256:b4f183db9db17038c4ac7b83c5205e283b4c8ee6048edbd3d07df7dbd12e3855"
+checksum_source = "mise-versions"
+url = "https://github.com/air-verse/air/releases/download/v1.68.0/air_1.68.0_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/air-verse/air/releases/assets/900105939"
+
+[tools.air."platforms.windows-arm64"]
+checksum = "sha256:cf9dc75f4c293b1dd0236facac6e36a27eb599ac834b44a8ed40a85dd6f4cdb1"
+checksum_source = "mise-versions"
+url = "https://github.com/air-verse/air/releases/download/v1.68.0/air_1.68.0_windows_arm64.tar.gz"
+url_api = "https://api.github.com/repos/air-verse/air/releases/assets/900105738"
+
+[tools.air."platforms.windows-x64"]
+checksum = "sha256:f5b4a645b9c5a7656474fa7455dde62964861583616485f74cd00a4f2417eb19"
+checksum_source = "mise-versions"
+url = "https://github.com/air-verse/air/releases/download/v1.68.0/air_1.68.0_windows_amd64.tar.gz"
+url_api = "https://api.github.com/repos/air-verse/air/releases/assets/900105668"
+
 [[tools."go:go.kenn.io/fastgcl"]]
 version = "0.0.6"
 backend = "go:go.kenn.io/fastgcl"
@@ -19,7 +60,7 @@ with = '["mdformat-frontmatter","mdformat-mkdocs","mdformat-tables"]'
 [[tools.python]]
 version = "3.15.3"
 backend = "core:python"
-specifiers = ["latest"]
+specifiers = ["3.15.3"]
 
 [tools.python."platforms.linux-arm64"]
 checksum = "sha256:f3cc37a6c2bc9e6e7b1dbae6c4b831a9c40721e06030b8421d0dc1669057e46d"
@@ -54,7 +95,7 @@ provenance = "github-attestations"
 [[tools.uv]]
 version = "0.14.0"
 backend = "aqua:astral-sh/uv"
-specifiers = ["latest"]
+specifiers = ["0.14.0"]
 
 [tools.uv."platforms.linux-arm64"]
 checksum = "sha256:8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
