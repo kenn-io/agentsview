@@ -49,6 +49,7 @@ it("shows the claimed notice until it is dismissed", async () => {
 it.each([
   ["the notice was already seen", async () => new Response(null, { status: 204 })],
   ["the server has no such route", async () => new Response("not found", { status: 404 })],
+  ["the reply has no link", async () => Response.json({ text: "Join the beta:" })],
   ["the request fails", () => Promise.reject(new TypeError("offline"))],
 ])("shows nothing when %s", async (_name, respond) => {
   await render(respond);
