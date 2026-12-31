@@ -117,6 +117,8 @@ func TestSyncPathsShelleyRetriesAfterJournalRecovery(t *testing.T) {
 	committed := time.Now().Add(-time.Minute)
 	require.NoError(t, os.Chtimes(path, committed, committed))
 	require.NoError(t, os.WriteFile(path+"-journal", []byte{0xd9, 0xd5, 0x05, 0xf9}, 0o600))
+	// A coarse filesystem can give both files the same timestamp.
+	require.NoError(t, os.Chtimes(path+"-journal", committed, committed))
 	engine.SyncPaths([]string{path})
 	failures, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)

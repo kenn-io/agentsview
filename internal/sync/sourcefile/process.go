@@ -470,20 +470,18 @@ func (fp *Processor) SourceFailureCacheIdentity(
 		id.Fingerprint += fmt.Sprint(state)
 		return id, true
 	}
-	if !fp.ShouldCacheSkip(file) && fingerprint.Hash == "" {
-		return id, false
-	}
 	factory := fp.Writer.Sources().ProviderFactories[file.Agent]
-	if factory == nil {
+	if factory == nil || (fingerprint.Hash == "" && !fp.ShouldCacheSkip(file)) {
 		return id, false
 	}
-	caps := factory.Capabilities()
-	if (caps.Source.CompositeFingerprint == parser.CapabilitySupported ||
-		caps.Source.MultiFileStatHash == parser.CapabilitySupported) && fingerprint.Hash == "" &&
-		!sessionwrite.IsCodexFormatAgent(file.Agent) {
-		return id, false
+	// Shelley hashes only the database. Recovery can remove a journal with the same mtime.
+	if file.Agent == parser.AgentShelley && parser.IsRegularFile(file.Path+"-journal") {
+		id.Fingerprint += ":journal"
 	}
-	return id, true
+	caps := factory.Capabilities().Source
+	composite := caps.CompositeFingerprint == parser.CapabilitySupported ||
+		caps.MultiFileStatHash == parser.CapabilitySupported
+	return id, fingerprint.Hash != "" || !composite || sessionwrite.IsCodexFormatAgent(file.Agent)
 }
 
 func (fp *Processor) SourcePathMissing(file parser.DiscoveredFile) bool {
