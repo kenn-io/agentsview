@@ -644,70 +644,23 @@ func uncertainReportingSnapshots(
 	return uncertain
 }
 
-const reportingMessageTimeSQL = `SELECT m.session_id
-			FROM messages m INDEXED BY idx_messages_usage_timestamp
-			WHERE` + usagedb.UsageMessageSourceEligibility + `
-				AND m.timestamp >= ?1 AND m.timestamp <= ?2`
-
 func (store *Export) addReportingUsageSessions(ctx context.Context, q db.SessionExportQuerier, ids map[string]bool, lowerBound, upperBound string) error {
-	// A usage row is in range when its own timestamp is, or, when it has
-	// none, its session's start is. One branch per case lets the timestamp
-	// indexes seek the range instead of reading every usage row.
-	lowerTime, lowerErr := time.Parse(time.RFC3339Nano, lowerBound)
-	upperTime, upperErr := time.Parse(time.RFC3339Nano, upperBound)
-	if err := errors.Join(lowerErr, upperErr); err != nil {
-		return fmt.Errorf("parsing reporting usage bounds: %w", err)
+	query, args := usagedb.ReportingUsageCandidateSQL(lowerBound, upperBound)
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("listing reporting usage sessions: %w", err)
 	}
-
-	bounds := []any{lowerBound, upperBound}
-	for _, branch := range []struct {
-		query string
-		args  []any
-	}{
-		{reportingMessageTimeSQL, bounds},
-		{`SELECT m.session_id
-			FROM messages m INDEXED BY idx_messages_usage_timestamp
-			JOIN sessions s ON s.id = m.session_id
-			WHERE` + usagedb.UsageMessageEligibility + `
-				AND m.timestamp IS NULL
-				AND s.started_at >= ?1 AND s.started_at <= ?2`, bounds},
-		{`SELECT m.session_id
-			FROM messages m INDEXED BY idx_messages_usage_timestamp
-			JOIN sessions s ON s.id = m.session_id
-			WHERE` + usagedb.UsageMessageEligibility + `
-				AND m.timestamp = ''
-				AND s.started_at >= ?1 AND s.started_at <= ?2`, bounds},
-		{`SELECT ue.session_id
-			FROM usage_events ue INDEXED BY idx_usage_events_occurred_us
-			WHERE` + usagedb.UsageEventSourceEligibility + `
-				AND ue.occurred_at_us >= ?1 AND ue.occurred_at_us <= ?2`, []any{lowerTime.UnixMicro(), upperTime.UnixMicro()}},
-		{`SELECT ue.session_id
-			FROM usage_events ue INDEXED BY idx_usage_events_occurred_unparsed
-			WHERE` + usagedb.UsageEventSourceEligibility + `
-				AND ue.occurred_at_us IS NULL
-				AND ue.occurred_at >= ?1 AND ue.occurred_at <= ?2`, bounds},
-		{`SELECT ue.session_id
-			FROM usage_events ue
-			JOIN sessions s ON s.id = ue.session_id
-			WHERE` + usagedb.UsageEventEligibility + `
-				AND ue.occurred_at IS NULL
-				AND s.started_at >= ?1 AND s.started_at <= ?2`, bounds},
-	} {
-		rows, err := q.QueryContext(ctx, branch.query, branch.args...)
-		if err != nil {
-			return fmt.Errorf("listing reporting usage sessions: %w", err)
-		}
-		part, err := db.ScanStrings(rows)
-		if err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return err
 		}
-		for _, id := range part {
-			if id != "" {
-				ids[id] = true
-			}
+		if id != "" {
+			ids[id] = true
 		}
 	}
-	return nil
+	return rows.Err()
 }
 
 func reportingUsageSessionsFrom(ctx context.Context, tx *sql.Tx, ids []string) ([]activity.SessionMeta, error) {

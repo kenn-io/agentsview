@@ -641,11 +641,12 @@ document's identity.
 ## Snapshot and digest guarantees
 
 The exporter reads sessions in groups so SQLite can empty its write log
-during a long report. If a sync changes more than one group of sessions,
-the exporter reloads them in groups and checks again. Frequent changes can
-delay the report. The final read covers at most one group of session
-histories and shared data such as pricing and project names. All dates and machines
-in one export reflect that same moment, even during a sync.
+during a long report. It reloads changed sessions in groups once. If more
+changes arrive during that pass, the exporter reads them together with
+pricing and project names in a final transaction. This lets the report
+finish even while sessions keep changing. A second large sync can delay
+emptying the log until that transaction ends. All dates and machines in
+one export reflect the same moment.
 
 Until this version of AgentsView opens an archive for writing, the exporter
 reads it in one transaction. The report still reflects one moment, but

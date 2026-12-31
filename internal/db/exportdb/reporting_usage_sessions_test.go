@@ -84,6 +84,11 @@ func TestReportingUsageSessionsFromMatchesUsageTimestamps(t *testing.T) {
 		`UPDATE sessions SET deleted_at = ? WHERE id = 'msg-deleted'`, inRange)
 	require.NoError(t, err)
 
+	// Timestamp scans defer deletion checks to the group read. An empty
+	// event timestamp, unlike NULL, does not fall back to session start.
+	candidates := map[string]bool{}
+	require.NoError(t, d.addReportingUsageSessions(t.Context(), d.Reader(), candidates, "2026-06-10T00:00:00Z", "2026-06-10T23:59:59Z"))
+	assert.Equal(t, []string{"event-in", "event-null", "msg-deleted", "msg-empty", "msg-in", "msg-null"}, db.SortedKeys(candidates))
 	metas, ids := reportingUsageFixture(t, d)
 	assert.Equal(t, []string{"event-in", "event-null", "msg-empty", "msg-in", "msg-null"}, ids)
 	require.Len(t, metas, len(ids))
@@ -137,6 +142,7 @@ func reportingUsageFixture(t *testing.T, d *Export) ([]activity.SessionMeta, []s
 func TestReportingMessageTimeIndex(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	plan := coretest.QueryPlanOf(t, d.DB, reportingMessageTimeSQL, "2026-06-10", "2026-06-11")
+	query, args := usagedb.ReportingUsageCandidateSQL("2026-06-10T00:00:00Z", "2026-06-11T00:00:00Z")
+	plan := coretest.QueryPlanOf(t, d.DB, query, args...)
 	assert.Contains(t, plan, "COVERING INDEX idx_messages_usage_timestamp")
 }

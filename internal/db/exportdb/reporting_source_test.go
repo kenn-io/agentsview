@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,6 +97,7 @@ func TestReportingCheckpointBetweenGroups(t *testing.T) {
 		_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project=project||'x' WHERE id='a'")
 		assert.NoError(t, err)
 	}
+	pauseFirst := sync.OnceFunc(func() { close(between); wait(firstDone) })
 	var first, second bool
 	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour)}
 	opts.groups = reportingGroupOptions{size: 1, chunkSize: 2, beforeCommit: func(ids []string) {
@@ -111,8 +113,7 @@ func TestReportingCheckpointBetweenGroups(t *testing.T) {
 	}, afterGroup: func(ids []string) {
 		switch ids[0] {
 		case "a":
-			close(between)
-			wait(firstDone)
+			pauseFirst()
 		case "c":
 			wait(between)
 			save()

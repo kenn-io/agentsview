@@ -209,7 +209,7 @@ func TestReportingCheckpointDuringReload(t *testing.T) {
 	d, opts := reportingReloadFixture(t)
 	ctx := t.Context()
 	var reads int
-	opts.groups = reportingGroupOptions{size: 3, afterGroup: func(ids []string) {
+	opts.groups = reportingGroupOptions{size: 3, afterGroup: func([]string) {
 		reads++
 		switch reads {
 		case 2:
@@ -217,15 +217,15 @@ func TestReportingCheckpointDuringReload(t *testing.T) {
 			_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project = project || '-changed'")
 			assert.NoError(t, err)
 		case 3:
-			// Change the first session again between the two reloads.
-			_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project = 'final' WHERE id = ?", ids[0])
+			// Both sessions keep changing during the grouped reload.
+			_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project = project || '-again'")
 			assert.NoError(t, err)
 			assert.NoError(t, d.CheckpointWALTruncate(ctx))
 		}
 	}}
 	during, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, reads, 4, "expected a checkpoint opportunity between reloads")
+	require.Equal(t, 4, reads, "finish in the final snapshot after one grouped reload")
 	opts.groups = reportingGroupOptions{}
 	after, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)

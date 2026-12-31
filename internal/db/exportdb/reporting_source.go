@@ -111,8 +111,6 @@ type reportingCodexCloudRepeats struct {
 	usageOwner map[string]string
 }
 
-const reportingGroupSize = 500
-
 type reportingGroupOptions struct {
 	chunkSize    int
 	beforeCommit func([]string)
@@ -306,16 +304,17 @@ type reportingJournal struct {
 	revision   int64
 }
 
-// Only keep a snapshot open for the shared data and at most one group
-// of changed sessions. Larger changes go through the normal group reads.
+// Reload once in groups so a large sync can release the log. Finish any
+// subsequent changes in one snapshot so steady writes cannot starve a report.
 func (store *Export) reconcileReportingGroups(ctx context.Context, ids map[string]bool, w reportingWindow, groups reportingGroupOptions, source *reportingExportSource, databaseID string, journals []reportingJournal, folders []string) (*sql.Tx, bool, error) {
 	pending := db.SortedKeys(ids)
-	reordered := false
-	for {
+	var tx *sql.Tx
+	for pass := range 2 {
 		if err := store.loadReportingGroups(ctx, pending, w, groups, source); err != nil {
 			return nil, false, err
 		}
-		tx, err := store.BeginReadTx(ctx)
+		var err error
+		tx, err = store.BeginReadTx(ctx)
 		if err != nil {
 			return nil, false, err
 		}
@@ -325,31 +324,21 @@ func (store *Export) reconcileReportingGroups(ctx context.Context, ids map[strin
 			return nil, false, err
 		}
 		if len(changed) == 0 {
-			return tx, reordered, nil
+			return tx, pass != 0, nil
 		}
-		pending = db.SortedKeys(changed)
-		fits, err := groups.fitsOneRead(ctx, tx, pending)
-		if err != nil {
-			tx.Rollback()
-			return nil, false, err
-		}
-		if !fits {
+		if pass == 0 {
 			if err := tx.Commit(); err != nil {
 				return nil, false, err
 			}
 		}
 		source.removeSessions(changed)
-		reordered = true
-		if fits {
-			group, err := store.loadReportingSessionGroup(ctx, tx, pending, w, source.archiveScope)
-			if err != nil {
-				tx.Rollback()
-				return nil, false, err
-			}
-			source.appendGroup(group)
-			return tx, true, nil
-		}
+		pending = db.SortedKeys(changed)
 	}
+	if err := store.readReportingGroups(ctx, tx, pending, w, reportingGroupOptions{}, source); err != nil {
+		tx.Rollback()
+		return nil, false, err
+	}
+	return tx, true, nil
 }
 
 // Check all previously loaded sessions, including those from earlier passes.
@@ -381,24 +370,6 @@ func (source *reportingExportSource) reportingChanges(ctx context.Context, tx *s
 		}
 	}
 	return changed, source.checkReportingSessions(ctx, tx, db.SortedKeys(ids), changed, folders, true)
-}
-
-// Finish under the final snapshot only when the remaining histories fit
-// the same budget as one group. A single session always stays together.
-func (opts reportingGroupOptions) fitsOneRead(ctx context.Context, tx *sql.Tx, ids []string) (bool, error) {
-	if len(ids) <= 1 {
-		return true, nil
-	}
-	limit := cmp.Or(opts.size, reportingGroupSize)
-	if len(ids) > min(limit, db.MaxSQLVars) {
-		return false, nil
-	}
-	ph, args := db.InPlaceholders(ids)
-	var messages int
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(message_count),0) FROM sessions WHERE id IN "+ph, args...).Scan(&messages); err != nil {
-		return false, err
-	}
-	return len(ids)+messages <= limit, nil
 }
 
 func (source *reportingExportSource) appendGroup(group reportingExportSource) {
@@ -536,7 +507,7 @@ func (store *Export) loadReportingChunk(ctx context.Context, ids []string, w rep
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	limit := cmp.Or(opts.size, reportingGroupSize)
+	limit := cmp.Or(opts.size, 500)
 	for len(ids) > 0 {
 		n, size := 0, 0
 		for n < len(ids) && (n == 0 || size+1+counts[ids[n]] <= limit) {

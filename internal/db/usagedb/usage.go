@@ -254,7 +254,7 @@ func (f UsageFilter) appendUsageMatchingActivityClauses(
 	)
 	var eventArgs []any
 	eventWhere, eventArgs := f.appendUsageSourceFilterClauses(
-		UsageEventSourceEligibility, eventArgs, "ue.model",
+		usageEventSourceEligibility, eventArgs, "ue.model",
 	)
 
 	where += `
@@ -319,7 +319,7 @@ const UsageMessageEligibility = `
     AND m.model != '<synthetic>'
     AND s.deleted_at IS NULL`
 
-const UsageMessageSourceEligibility = `
+const usageMessageSourceEligibility = `
     m.token_usage != ''
     AND m.model != ''
     AND m.model != '<synthetic>'`
@@ -347,7 +347,7 @@ const UsageEventEligibility = `
     ue.model != ''
     AND s.deleted_at IS NULL`
 
-const UsageEventSourceEligibility = `
+const usageEventSourceEligibility = `
     ue.model != ''`
 
 const usageSessionEligibility = `s.deleted_at IS NULL`
@@ -1004,7 +1004,7 @@ func usageRowsSQLForBounds(
 	}
 
 	return usageBoundedRowsSQL(
-		f, b, UsageMessageSourceEligibility, UsageMessageEligibility)
+		f, b, usageMessageSourceEligibility, UsageMessageEligibility)
 }
 
 // usageBoundedRowsSQL builds the bounded-branch CTE row source shared by
@@ -1027,7 +1027,7 @@ func usageBoundedRowsSQL(
 	messageTimestampJoinWhere, messageTimestampJoinArgs := f.appendUsageSessionFilterClauses(
 		usageSessionEligibility, messageTimestampJoinArgs)
 
-	eventTimestampSourceWhere := UsageEventSourceEligibility +
+	eventTimestampSourceWhere := usageEventSourceEligibility +
 		"\n\tAND ue.occurred_at IS NOT NULL"
 	var eventTimestampArgs []any
 	eventTimestampSourceWhere, eventTimestampArgs = f.appendUsageSourceFilterClauses(
@@ -1373,7 +1373,7 @@ func usageSnapshotWindowWhere(f UsageFilter) (string, []any) {
 
 // usageSnapshotClaudeIdentity selects the message rows that carry a Claude
 // message ID and could enter the usage row source.
-const usageSnapshotClaudeIdentity = UsageMessageSourceEligibility + `
+const usageSnapshotClaudeIdentity = usageMessageSourceEligibility + `
 	AND m.claude_message_id != ''`
 
 // usageSnapshotDuplicateRequestsSQL lists the Claude requests that appear on
