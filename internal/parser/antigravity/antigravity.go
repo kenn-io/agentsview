@@ -62,6 +62,7 @@ func antigravityIDECompanionPaths(path string) []string {
 		// so including it made every parse schedule the next one.
 		// Committed writes land in the main file or the -wal.
 		path + "-wal",
+		path + "-journal",
 		filepath.Join(root, "annotations", id+".pbtxt"),
 		// The agy-reader trajectory sidecar is a transcript source for
 		// IDE sessions too (see parseSession), so a sidecar write must

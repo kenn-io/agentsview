@@ -599,6 +599,22 @@ func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T
 
 func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
 	t.Parallel()
+	t.Run("dirty pages", func(t *testing.T) {
+		t.Parallel()
+		testAntigravityCLIRecovery(t, interruptAntigravityCLIWrite)
+	})
+	t.Run("partial journal header", func(t *testing.T) {
+		t.Parallel()
+		testAntigravityCLIRecovery(t, func(t *testing.T, path string) {
+			t.Helper()
+			// Recovery removes this incomplete header without rewriting the database.
+			require.NoError(t, os.WriteFile(path+"-journal", []byte{0xd9, 0xd5, 0x05, 0xf9}, 0o600))
+		})
+	})
+}
+
+func testAntigravityCLIRecovery(t *testing.T, interrupt func(*testing.T, string)) {
+	t.Helper()
 	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const sessionID = "antigravity-cli:" + uuid
@@ -619,7 +635,7 @@ func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
 	conn = openAntigravityCLITestDB(t, path)
 	insertAntigravityCLIStep(t, conn, 2, 15, "Committed reply")
 	require.NoError(t, conn.Close())
-	interruptAntigravityCLIWrite(t, path)
+	interrupt(t, path)
 
 	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, first.Failed)

@@ -508,9 +508,9 @@ func SourceParseFailureCacheable(err error, paths ...string) bool {
 	if _, ok := errors.AsType[*os.PathError](err); ok {
 		return false
 	}
-	// A read-only connection can't replay a hot journal. Recovery by the
-	// writer changes the database and invalidates the cached failure.
-	if cause, ok := errors.AsType[sqlite3.Error](err); ok && cause.ExtendedCode == sqlite3.ErrReadonlyRollback {
+	// SQLite may need to write during recovery even for a read-only query.
+	// Retry when the source changes or a resync clears the failure.
+	if cause, ok := errors.AsType[sqlite3.Error](err); ok && cause.Code == sqlite3.ErrReadonly {
 		return true
 	}
 	if _, ok := errors.AsType[*jsontext.SyntacticError](err); ok {

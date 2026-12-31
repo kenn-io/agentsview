@@ -1445,6 +1445,7 @@ func antigravityCLICompanionPaths(path string) []string {
 		companions := []string{
 			historyPath,
 			path + "-wal",
+			path + "-journal",
 			base + ".trajectory.json",
 			antigravityBrainTranscriptPath(root, id),
 		}
