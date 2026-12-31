@@ -1609,6 +1609,32 @@ describe("MessagesStore", () => {
       expect(messages.historyComplete).toBe(true);
     });
 
+    it("refreshes an edit inside the older pages that find added during a live update", async () => {
+      const server = transcript(4001);
+      await messages.loadSession("s1");
+      const lastPage = createDeferred<void>();
+      const refreshPage = createDeferred<void>();
+      api.changes.mockImplementation(async (_, body, query) => {
+        const page = server.read(query, body.known);
+        if (query.direction === "desc" && query.from === 4) await lastPage.promise;
+        if (query.direction === "asc" && query.from === 3001) await refreshPage.promise;
+        return page;
+      });
+      const find = messages.ensureHistoryLoaded();
+      await vi.waitFor(() => expect(api.changes.mock.calls.at(-1)?.[2].from).toBe(4));
+      server.rows[1]!.content = "corrected";
+      server.revision++;
+      const refresh = messages.reload();
+      await vi.waitFor(() => expect(api.changes.mock.calls.at(-1)?.[2].direction).toBe("asc"));
+      lastPage.resolve();
+      await find;
+      expect(messages.messages[1]!.content).toBe("msg 1");
+      refreshPage.resolve();
+      await refresh;
+      expect(messages.messages[1]!.content).toBe("corrected");
+      expect(messages.historyComplete).toBe(true);
+    });
+
     it.each(["older first", "refresh first", "rewritten join"])(
       "keeps older rows across a concurrent refresh: %s",
       async (order) => {
@@ -1630,7 +1656,7 @@ describe("MessagesStore", () => {
         waiting.resolve(server.read(query, body.known));
         await pending;
         expect(messages.messages).toEqual(server.rows.slice(3001));
-        expect(api.getSession).toHaveBeenCalledTimes(order === "rewritten join" ? 3 : 2);
+        expect(api.getSession).toHaveBeenCalledTimes(olderFirst ? 3 : 2);
       },
     );
 

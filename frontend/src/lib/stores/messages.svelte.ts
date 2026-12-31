@@ -404,15 +404,14 @@ export class MessagesStore {
     if (page.revision !== this.loadedRevision && ticket < this.windowTicket) return false;
     clearContentCaches();
     if (page.revision !== this.loadedRevision) {
-      // Keep pages prepended while this refresh was in flight, unless the join changed.
-      const prefix = this.messages.filter((row) => row.ordinal < from);
-      if (prefix.length && !sameRow(this.messages[prefix.length]!, page.messages[0])) {
+      // A refresh cannot verify edits in pages prepended while it was in flight.
+      if (this.messages[0] && this.messages[0].ordinal < from) {
         this.pendingReload = true;
         return false;
       }
       this.windowTicket = ticket;
-      this.messages = prefix.length ? [...prefix, ...page.messages] : page.messages;
-      if (!prefix.length) this.hasOlder = from > 0;
+      this.messages = page.messages;
+      this.hasOlder = from > 0;
       this.messageCount = Math.max(this.messageCount, page.messages.at(-1)!.ordinal + 1);
     } else {
       const updates = new Map(page.messages.map((m) => [m.ordinal, m]));
