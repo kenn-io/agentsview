@@ -316,7 +316,7 @@ describe("MessageList follow cancellation", () => {
   });
 
   // Opens a long transcript whose second older read fails. The first waits for release().
-  async function openFailingHistory() {
+  async function openFailingHistory(matchHeight = 40) {
     ui.followLatest = false;
     vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue({
       id: "s1",
@@ -352,7 +352,8 @@ describe("MessageList follow cancellation", () => {
       const row = this.closest<HTMLElement>(".virtual-row");
       const start = Number(row?.style.transform.match(/translateY\((\d+)px\)/)?.[1]);
       const top = row ? start - element.scrollTop : 0;
-      return new DOMRect(0, top, 100, row ? 40 : 100);
+      const height = row?.textContent?.includes("msg 3998") ? matchHeight : 40;
+      return new DOMRect(0, top, 100, row ? height : 100);
     });
     // Where a message sits below the top of the viewport, or above it when negative.
     const position = (ordinal: number) => {
@@ -416,6 +417,31 @@ describe("MessageList follow cancellation", () => {
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
     await settle();
     expect(onScreen(3998)).toBe(true);
+  });
+
+  it("keeps the reader's place when they have scrolled past the match in a tall message", async () => {
+    // jsdom has no text geometry: the matched word is the message's first line.
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        const block = this.startContainer.parentElement!;
+        return new DOMRect(0, block.getBoundingClientRect().top, 100, 10);
+      },
+    });
+    onTestFinished(() => {
+      delete (Range.prototype as Partial<Range>).getBoundingClientRect;
+    });
+    const { element, measureRow, position, release } = await openFailingHistory(1000);
+    measureRow(1, 1000);
+    await find("msg 3998");
+    await settle();
+    element.scrollTop = 300;
+    await flushScrollUpdates();
+    expect(position(3998)).toBe(-200);
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(position(3998)).toBe(-200);
   });
 
   it("returns to the find match when the view mode or block filters change", async () => {

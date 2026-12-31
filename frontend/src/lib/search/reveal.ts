@@ -27,7 +27,7 @@ export function findSearchBlock(root: HTMLElement, key: string): HTMLElement | u
   );
 }
 
-function targetRect(block: HTMLElement): SearchRect {
+export function targetRect(block: HTMLElement): SearchRect {
   const range = currentRangeForBlock(block);
   if (range && typeof range.getBoundingClientRect === "function") {
     const rect = range.getBoundingClientRect();

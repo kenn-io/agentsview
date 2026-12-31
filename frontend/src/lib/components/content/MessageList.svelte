@@ -40,7 +40,7 @@
   import { m } from "../../i18n/index.js";
   import { settleVirtualScroll } from "./staged-scroll.js";
   import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
-  import { revealMatch } from "../../search/reveal.js";
+  import { revealMatch, targetRect } from "../../search/reveal.js";
   import { isRectVisibleIn } from "../../search/scroll-geometry.js";
   import type { Match } from "../../search/session-index.js";
   import {
@@ -421,9 +421,9 @@
   }
 
   function currentMatchOnScreen(): boolean {
-    const match = containerRef?.querySelector('[data-search-current="true"]');
+    const match = containerRef?.querySelector<HTMLElement>('[data-search-current="true"]');
     if (!inSessionSearch.isActive || !containerRef || !match) return false;
-    return isRectVisibleIn(containerRef, match.getBoundingClientRect());
+    return isRectVisibleIn(containerRef, targetRect(match));
   }
 
   $effect(() => {
