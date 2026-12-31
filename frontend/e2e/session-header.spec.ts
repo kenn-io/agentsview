@@ -395,6 +395,7 @@ for (const width of [320, 360, 400]) {
 }
 
 const PHONE_SESSION = "test-session-duration-showcase";
+const PHONE_OUTPUT_TOKENS = { total_output_tokens: 1234567, has_total_output_tokens: true };
 const PHONE_LOCALES = ["en", "zh-CN", "zh-TW", "ko", "fr", "ja", "az", "es"];
 
 for (const width of [320, 390]) {
@@ -411,8 +412,7 @@ for (const width of [320, 390]) {
           parser_malformed_lines: 12,
           decode_confidence: "low",
           health_grade: "A",
-          total_output_tokens: 1234567,
-          has_total_output_tokens: true,
+          ...PHONE_OUTPUT_TOKENS,
           peak_context_tokens: 765432,
           has_peak_context_tokens: true,
         },
@@ -457,8 +457,7 @@ test("usage figures stay clear of the health grade on a phone", async ({ page })
       json: {
         ...body,
         health_grade: "A",
-        total_output_tokens: 1234567,
-        has_total_output_tokens: true,
+        ...PHONE_OUTPUT_TOKENS,
         peak_context_tokens: 765432,
         has_peak_context_tokens: true,
       },
@@ -617,8 +616,7 @@ test.describe("phone session details", () => {
           ...(await response.json()),
           parser_malformed_lines: 12,
           health_grade: "B",
-          total_output_tokens: 1234567,
-          has_total_output_tokens: true,
+          ...PHONE_OUTPUT_TOKENS,
         },
       });
     });
@@ -704,9 +702,7 @@ for (const locale of PHONE_LOCALES) {
     let savedName: string | undefined;
     await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
       const response = await route.fetch();
-      const detail = await response.json();
-      detail.total_output_tokens = 1234567;
-      detail.has_total_output_tokens = true;
+      const detail = { ...(await response.json()), ...PHONE_OUTPUT_TOKENS };
       await route.fulfill({
         response,
         json: savedName ? { ...detail, display_name: savedName } : detail,
@@ -823,11 +819,7 @@ test("the phone header stays reachable at 125% zoom", async ({ page }) => {
     const response = await route.fetch();
     await route.fulfill({
       response,
-      json: {
-        ...(await response.json()),
-        total_output_tokens: 1234567,
-        has_total_output_tokens: true,
-      },
+      json: { ...(await response.json()), ...PHONE_OUTPUT_TOKENS },
     });
   });
   await trackRoute(page, "**/api/v1/sessions/*/usage**", async (route) => {
