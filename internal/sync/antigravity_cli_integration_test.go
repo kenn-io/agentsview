@@ -621,6 +621,7 @@ func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
 	require.NoError(t, conn.Close())
 	// Recovery removes this incomplete header without rewriting the database.
 	require.NoError(t, os.WriteFile(path+"-journal", []byte{0xd9, 0xd5, 0x05, 0xf9}, 0o600))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), sessionID, db.CurrentDataVersion()-1))
 
 	first := env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, first.Failed)

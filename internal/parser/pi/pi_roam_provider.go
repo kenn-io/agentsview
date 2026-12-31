@@ -142,7 +142,6 @@ func piRoamParseFile(
 
 func piRoamProviderCapabilities() parser.Capabilities {
 	source := sourceset.JSONLFileProviderSourceCapabilities()
-	source.CompositeFingerprint = parser.CapabilityUnsupported
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.MultiSessionSource = parser.CapabilitySupported
 	return parser.Capabilities{

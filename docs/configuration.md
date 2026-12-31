@@ -2903,9 +2903,8 @@ when that metadata shows a parse may be needed.
 
 Files that produce no session, such as ones with no interactive content, are
 cached in `skipped_files`. Source files that are missing or have malformed
-content, and databases that return a SQLite read-only error, are cached in
-`source_failures`, even when the sync pass that found them did not complete.
-An unchanged cached failure counts as a skip so watcher
+content are cached in `source_failures`, even when the sync pass that found them
+did not complete. An unchanged cached failure counts as a skip so watcher
 retries can finish. Failure identities include the provider's pre-parse
 fingerprint (including content hashes and companion files where available), and
 SQLite schema failures also track database and WAL changes so repairing a schema
@@ -2913,9 +2912,8 @@ retries the source even if its session timestamps stay the same. Missing files
 are retried when they appear. A full resync retries cached failures so a parser
 upgrade can reach a source that never produced a session, and if that rebuild is
 discarded, incremental catch-up still retries them. Transient failures that can
-clear up on their own, such as timeouts or file permission errors, are not
-cached and retry on every pass. If fixing permissions clears a SQLite read-only
-error without changing the database, run a full resync to retry it.
+clear up on their own, such as timeouts or permission errors, are not cached and
+retry on every pass.
 
 Sync summaries include a `Parser anomalies (this run)` section whenever the run
 sees parser or sanitizer anomalies. It can report malformed-line counts,

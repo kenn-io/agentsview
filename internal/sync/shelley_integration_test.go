@@ -106,38 +106,6 @@ func TestSyncSingleSessionShelleyForceRewritesUnchangedSession(t *testing.T) {
 		database.GetSessionFilePath(t.Context(), "shelley:cMAIN1"), "stored file path")
 }
 
-func TestSyncPathsShelleyRetriesAfterJournalRecovery(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := createShelleyMainDB(t, dir)
-	engine, database := newShelleyEngine(t, dir)
-
-	// The writer started a journal after committing the conversation but
-	// stopped before writing any pages. Recovery only removes the journal.
-	committed := time.Now().Add(-time.Minute)
-	require.NoError(t, os.Chtimes(path, committed, committed))
-	require.NoError(t, os.WriteFile(path+"-journal", []byte{0xd9, 0xd5, 0x05, 0xf9}, 0o600))
-	// A coarse filesystem can give both files the same timestamp.
-	require.NoError(t, os.Chtimes(path+"-journal", committed, committed))
-	engine.SyncPaths([]string{path})
-	failures, err := database.LoadSourceFailures(t.Context())
-	require.NoError(t, err)
-	require.Len(t, failures, 1)
-
-	conn, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "SELECT * FROM conversations")
-	require.NoError(t, conn.Close())
-	require.NoError(t, err)
-	require.NoFileExists(t, path+"-journal")
-
-	engine.SyncPaths([]string{path})
-	session, err := database.GetSession(t.Context(), "shelley:cMAIN1")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Equal(t, 2, session.MessageCount)
-}
-
 func TestSyncPathsShelleyDeletedPhysicalDBPreservesSessions(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

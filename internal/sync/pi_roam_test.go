@@ -70,32 +70,6 @@ func TestSyncPiRoamReadsWALOfRunningPi(t *testing.T) {
 	assert.Equal(t, "Not reported", msgs[len(msgs)-1].Content)
 }
 
-func TestSyncPiRoamSkipsUnchangedReadOnlyFailure(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	corpus := filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi-roam")
-	require.NoError(t, os.CopyFS(root, os.DirFS(corpus)))
-	path := filepath.Join(root, "default", "workers", "01a2a8b5-9759-7720-8710-bd6a984e29f6", "store.sqlite")
-	// A writer left a partial rollback journal after the last commit.
-	committed := time.Now().Add(-time.Minute)
-	require.NoError(t, os.Chtimes(path, committed, committed))
-	require.NoError(t, os.WriteFile(path+"-journal", []byte{0xd9, 0xd5, 0x05, 0xf9}, 0o600))
-
-	engine := sync.NewEngine(t.Context(), dbtest.OpenTestDB(t), sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentPiRoam: {root}}, Machine: "test",
-	})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Failed)
-	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentPiRoam, []string{root}))
-
-	store, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(), "SELECT count(*) FROM sqlite_schema")
-	require.NoError(t, store.Close())
-	require.NoError(t, err)
-	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
-}
-
 // Entry IDs start over in every store, so two sessions repeat them.
 func TestSyncPiRoamCountsUsageOfEverySession(t *testing.T) {
 	t.Parallel()

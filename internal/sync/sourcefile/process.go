@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
@@ -470,18 +469,20 @@ func (fp *Processor) SourceFailureCacheIdentity(
 		id.Fingerprint += fmt.Sprint(state)
 		return id, true
 	}
-	factory := fp.Writer.Sources().ProviderFactories[file.Agent]
-	if factory == nil || (fingerprint.Hash == "" && !fp.ShouldCacheSkip(file)) {
+	if !fp.ShouldCacheSkip(file) && fingerprint.Hash == "" {
 		return id, false
 	}
-	// Shelley hashes only the database. Recovery can remove a journal with the same mtime.
-	if file.Agent == parser.AgentShelley && parser.IsRegularFile(file.Path+"-journal") {
-		id.Fingerprint += ":journal"
+	factory := fp.Writer.Sources().ProviderFactories[file.Agent]
+	if factory == nil {
+		return id, false
 	}
-	caps := factory.Capabilities().Source
-	composite := caps.CompositeFingerprint == parser.CapabilitySupported ||
-		caps.MultiFileStatHash == parser.CapabilitySupported
-	return id, fingerprint.Hash != "" || !composite || sessionwrite.IsCodexFormatAgent(file.Agent)
+	caps := factory.Capabilities()
+	if (caps.Source.CompositeFingerprint == parser.CapabilitySupported ||
+		caps.Source.MultiFileStatHash == parser.CapabilitySupported) && fingerprint.Hash == "" &&
+		!sessionwrite.IsCodexFormatAgent(file.Agent) {
+		return id, false
+	}
+	return id, true
 }
 
 func (fp *Processor) SourcePathMissing(file parser.DiscoveredFile) bool {
@@ -505,11 +506,6 @@ func SourceParseFailureCacheable(err error, paths ...string) bool {
 	// companion paths as well as the primary source path.
 	if _, ok := errors.AsType[*os.PathError](err); ok {
 		return false
-	}
-	// SQLite may need to write during recovery even for a read-only query.
-	// Retry when the source changes or a resync clears the failure.
-	if cause, ok := errors.AsType[sqlite3.Error](err); ok && cause.Code == sqlite3.ErrReadonly {
-		return true
 	}
 	if _, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
 		return true
@@ -561,13 +557,13 @@ func markSourceFailure(
 }
 
 func (fp *Processor) CachedSourceFailure(
-	file parser.DiscoveredFile, id failurecache.Identity,
+	ctx context.Context, file parser.DiscoveredFile, id failurecache.Identity,
 ) (Result, bool) {
 	key := sessionwrite.ProviderAgentSkipCacheKey(file.Path, file.Agent)
 	if !fp.Failures.Check(key, id) {
 		return Result{}, false
 	}
-	if fp.ForceParseBypassesCache(file) {
+	if fp.ForceParseBypassesCache(file) || fp.pathNeedsProjectReparse(ctx, file.Agent, file.Path) {
 		fp.Failures.Clear(key)
 		return Result{}, false
 	}
@@ -618,7 +614,7 @@ func (fp *Processor) ProcessProviderFile(
 			fp.Failures.Clear(failureKey)
 		} else if id.Missing {
 			if fp.SourcePathMissing(file) {
-				if cached, ok := fp.CachedSourceFailure(file, id); ok {
+				if cached, ok := fp.CachedSourceFailure(ctx, file, id); ok {
 					return cached, true
 				}
 			} else {
@@ -1321,7 +1317,7 @@ func (fp *Processor) ProcessProviderFile(
 		}
 		if forceFailureRefresh || codexForceFullParse || codexAuditDeepVerify {
 			fp.Failures.Clear(failureKey)
-		} else if cached, ok := fp.CachedSourceFailure(cacheFile, failureIdentity); ok {
+		} else if cached, ok := fp.CachedSourceFailure(ctx, cacheFile, failureIdentity); ok {
 			return cached, true
 		}
 	}

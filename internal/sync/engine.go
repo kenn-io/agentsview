@@ -7784,7 +7784,7 @@ func (e *Engine) syncProviderDBBacked(
 		file := parser.DiscoveredFile{Path: sourcefile.ProviderDiscoveredPath(source), Agent: agent}
 		failureIdentity, failureIdentityOK := e.files.SourceFailureCacheIdentity(file, fingerprint)
 		if failureIdentityOK {
-			if _, cached := e.files.CachedSourceFailure(file, failureIdentity); cached {
+			if _, cached := e.files.CachedSourceFailure(ctx, file, failureIdentity); cached {
 				return nil
 			}
 		}
