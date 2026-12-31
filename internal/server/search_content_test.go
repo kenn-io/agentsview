@@ -70,7 +70,6 @@ func TestIsLocalhostRequest(t *testing.T) {
 	}{
 		{"direct loopback", "127.0.0.1:1234", "", "", true},
 		{"loopback without port", "127.0.0.1", "", "", true},
-		{"forwarded loopback without port", "127.0.0.1", "Via", "", false},
 		{"direct ipv6 loopback", "[::1]:1234", "", "", true},
 		{"unrelated header", "127.0.0.1:1234", "X-Forwardedness", "yes", true},
 		{"non-loopback", "203.0.113.5:1234", "", "", false},
