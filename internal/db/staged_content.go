@@ -22,6 +22,8 @@ import (
 // memory, so neither the event contents nor the summaries ever live as one
 // full in-memory session slice.
 type StagedToolResults interface {
+	// PublishToolResultImages runs under the archive writer lock before ATTACH.
+	PublishToolResultImages(ctx context.Context) error
 	// ResolveSummary returns the stored result summary and its length for
 	// one tool call. A summary identical to its sole event is omitted,
 	// while its length and the content-failure verdict retain the full text.
@@ -422,16 +424,26 @@ func (db *DB) replaceSessionContentStaged(
 		)
 	}
 
-	cutoff := db.ToolPayloadWriteCutoff(ctx)
-	msgs = db.ProjectToolPayloads(msgs, cutoff)
-	assetsDir := db.AssetsDir()
-	if db.ToolResultImages() == config.ToolResultImagesDrop {
-		assetsDir = ""
-	}
-	msgs = PublishUserImages(msgs, assetsDir)
-
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
+
+	// Cleanup checks committed references under Mu. Keep the inline bytes
+	// until we own that lock, then hold it through the reference commit.
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
+	if write != nil {
+		*write = db.storageSessionBatchWrite(*write, cutoff)
+		msgs = write.Messages
+	} else {
+		msgs = db.ProjectToolPayloads(msgs, cutoff)
+		assetsDir := db.AssetsDir()
+		if db.ToolResultImages() == config.ToolResultImagesDrop {
+			assetsDir = ""
+		}
+		msgs = PublishUserImages(msgs, assetsDir)
+	}
+	if err := staged.PublishToolResultImages(ctx); err != nil {
+		return err
+	}
 
 	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
@@ -800,9 +812,8 @@ func (db *DB) WriteSessionBatchStaged(ctx context.Context, write SessionBatchWri
 		return err
 	}
 	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
-	write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
-	if err := db.replaceSessionContentStaged(ctx, write.Session.ID, write.Messages, staged, blocked, signals,
-		write.Checkpoint, write.CheckpointBlobs, &write); err != nil {
+	if err := db.replaceSessionContentStaged(ctx, sanitized.Session.ID, sanitized.Messages, staged, blocked, signals,
+		sanitized.Checkpoint, sanitized.CheckpointBlobs, &sanitized); err != nil {
 		return err
 	}
 	db.NotifyUsageSessions([]string{write.Session.ID})

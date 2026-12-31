@@ -75,11 +75,7 @@ func (w *Writer) writeStagedFullParse(
 		}
 		positions = sourcePositions
 	}
-	if pw.Staged != nil {
-		if err := pw.Staged.PublishToolResultImages(ctx, positions); err != nil {
-			return err
-		}
-	}
+	pw.Staged.RetainedCalls = positions
 	imagePolicy := w.ToolResultImages
 	if write != nil {
 		imagePolicy = *write.ToolResultImages

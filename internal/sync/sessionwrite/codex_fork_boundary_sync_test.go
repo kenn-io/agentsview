@@ -162,6 +162,34 @@ func TestCodexForkReplayCannotClaimIdlessChild(t *testing.T) {
 	}
 }
 
+func TestCodexForkExpiredStandaloneResults(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []int64{1, 1 << 30} {
+		t.Run(fmt.Sprintf("stage=%d", stage), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			e, d, child, _, meta := syncenv.NewCodexFork(t, stage, parser.AgentCodex)
+			const id = "codex:" + syncenv.CodexForkChild
+			const ts = syncenv.CodexForkTime
+			result := func(agent string) string {
+				return testjsonl.CodexMsgJSON("user", `<subagent_notification>{"agent_id":"`+agent+`","status":{"completed":"done"}}</subagent_notification>`, ts)
+			}
+			body := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", ts),
+				result("first"), testjsonl.CodexMsgJSON("user", "done", ts), result("second"))
+			require.NoError(t, os.WriteFile(child, []byte(body), 0o600))
+			d.ToolPayloadRetentionDays = 30
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Deferred)
+			for range 2 {
+				require.Equal(t, []string{"", "done", ""}, syncfixture.MessageContents(t, d, id))
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
+			}
+			d.ToolPayloadRetentionDays = 0
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(ctx, id))
+			require.Equal(t, []string{"done", "done", "done"}, syncfixture.MessageContents(t, d, id))
+		})
+	}
+}
+
 func TestCodexForkRecoveryAfterToolPayloadExpiry(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{"shortened", "usage only", "disabled", "lost usage after recovery", "usage only after recovery"} {

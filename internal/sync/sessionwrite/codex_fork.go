@@ -293,7 +293,22 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			continue
 		}
 		for _, index := range byOrigin[old.Origin] {
-			if !reserved[index] && key == contentKeys[index] && old.TurnContext == incoming[index].provenance.TurnContext {
+			if reserved[index] || old.TurnContext != incoming[index].provenance.TurnContext {
+				continue
+			}
+			currentKey := contentKeys[index]
+			// Only the same source occurrence can stand in for cleared output.
+			// Keep the actual source bytes for the current storage policy.
+			current := incoming[index].message
+			if m.Content == "" && m.SourceSubtype == parser.SourceSubtypeToolResult &&
+				current.SourceSubtype == m.SourceSubtype && old.Imported == incoming[index].provenance.Imported {
+				current.Content = ""
+				currentKey, err = w.codexForkComparisonKey(current)
+				if err != nil {
+					return c, nil, nil, err
+				}
+			}
+			if key == currentKey {
 				reserved[index] = true
 				priorMatches[i] = index
 				break

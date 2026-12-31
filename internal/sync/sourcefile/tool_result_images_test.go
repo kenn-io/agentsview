@@ -107,8 +107,8 @@ func TestToolResultImagesStagedRoute(t *testing.T) {
 				entries, err := os.ReadDir(database.AssetsDir())
 				require.NoError(t, err)
 				assert.Empty(t, entries)
-				positions := map[string]db.StagedToolCallPosition{db.StagedToolCallKey("call", 0): {}}
-				require.NoError(t, sink.PublishToolResultImages(t.Context(), positions))
+				sink.RetainedCalls = map[string]db.StagedToolCallPosition{db.StagedToolCallKey("call", 0): {}}
+				require.NoError(t, sink.PublishToolResultImages(t.Context()))
 				var content string
 				var length int
 				require.NoError(t, sink.Scratch.QueryRowContext(t.Context(), "SELECT content, content_length FROM stage_events LIMIT 1").Scan(&content, &length))
