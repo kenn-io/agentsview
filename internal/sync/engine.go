@@ -1326,8 +1326,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 	stats := e.collectAndBatchWithOptions(
 		processingCtx, results, len(prepared.files), len(prepared.files), nil,
 		sessionwrite.ModeDefault, collectAndBatchOptions{
-			progressDetail: syncingChangedPaths,
-			observeResult:  func(job FileResult) { affectedSessionIDs.observe(job, e.writer.IDPrefix) },
+			observeResult: func(job FileResult) { affectedSessionIDs.observe(job, e.writer.IDPrefix) },
 		},
 	)
 	inventoryErr := e.finishCodexParentInventoryBatch(processingCtx, &stats)
@@ -8158,7 +8157,6 @@ func (e *Engine) pendingBatchLimit(ctx context.Context) int {
 }
 
 type collectAndBatchOptions struct {
-	progressDetail      string
 	observeResult       func(FileResult)
 	afterWrite          func()
 	flushOnNoWrite      bool
@@ -8182,7 +8180,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	if progressTotal == 0 {
 		progressTotal = total
 	}
-	progress := Progress{Phase: PhaseSyncing, Detail: options.progressDetail, SessionsTotal: progressTotal}
+	progress := Progress{Phase: PhaseSyncing, SessionsTotal: progressTotal}
 
 	var pending []sessionwrite.PendingWrite
 	scannedSinceFlush := 0

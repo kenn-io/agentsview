@@ -626,7 +626,7 @@ func TestChangedPathSavePrecedesSearchRepair(t *testing.T) {
 		progress, ok := engine.CurrentProgress()
 		require.True(t, ok)
 		require.Equal(t, 1, progress.SessionsDone)
-		assert.Equal(t, "Syncing changed session paths", progress.Detail)
+		assert.Empty(t, progress.Detail, "let the status bar translate the progress count")
 	})
 }
 
@@ -676,19 +676,4 @@ func TestChangedPathProgressDuringRepair(t *testing.T) {
 			assert.False(t, d.SearchRepairWriting())
 		}
 	})
-}
-
-func TestChangedPathProgressKeepsDetailAfterEmptyFile(t *testing.T) {
-	t.Parallel()
-	_, engine, _, _, path := newChangedPathOutcomeEngine(t, "watch-progress", func(string) parser.ParseOutcome {
-		return parser.ParseOutcome{ResultSetComplete: true}
-	})
-	engine.syncMu.Lock()
-	_, _, err := engine.syncChangedPathsLocked(t.Context(), []string{path})
-	engine.syncMu.Unlock()
-	require.NoError(t, err)
-	p, ok := engine.CurrentProgress()
-	require.True(t, ok)
-	require.Equal(t, 1, p.SessionsDone)
-	assert.Equal(t, "Syncing changed session paths", p.Detail)
 }
