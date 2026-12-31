@@ -3253,6 +3253,7 @@ func TestSearchContent_BudgetOversized(t *testing.T) {
 		{name: "empty result", currentSession: strings.Repeat("x", 12000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ts := &toolset{svc: &pagedContentSearchService{matches: tc.matches}, now: func() time.Time { return fixedNow }}
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: tc.currentSession, IncludeActive: true, Context: 10})
 			require.NoError(t, err)
