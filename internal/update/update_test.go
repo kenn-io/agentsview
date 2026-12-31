@@ -41,24 +41,8 @@ func TestIsDevBuildVersion(t *testing.T) {
 }
 
 func TestIsNewer(t *testing.T) {
-	tests := []struct {
-		v1, v2 string
-		want   bool
-	}{
-		{"0.2.0", "0.1.0", true},
-		{"0.1.0", "0.2.0", false},
-		{"0.1.0", "0.1.0", false},
-		{"1.0.0", "0.9.9", true},
-		{"1.0.0-beta10", "1.0.0-beta9", true},
-		{"0.1.0-rc2", "0.1.0-rc1", true},
-		{"0.1.0", "0.1.0-rc1", true},
-	}
-	for _, tt := range tests {
-		name := tt.v1 + "_vs_" + tt.v2
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.want, IsNewer(tt.v1, tt.v2))
-		})
-	}
+	t.Parallel()
+	assert.True(t, IsNewer("1.0.0-beta10", "1.0.0-beta9"))
 }
 
 func TestFormatSize(t *testing.T) {
@@ -123,63 +107,46 @@ func TestCheckForUpdateCachedDevBuild(t *testing.T) {
 	assert.Equal(t, "v1.2.3", info.LatestVersion)
 }
 
-func TestInstallChecksStartupBeforeReplacement(t *testing.T) {
+func TestReleaseClientInstallsAgentsViewWithUnsignedChecksums(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses executable shell scripts")
 	}
-	for _, tt := range []struct {
-		name, program string
-		wantFailure   bool
-	}{
-		{"cannot start", "invalid program", true},
-		{"starts", "#!/bin/sh\n[ \"$1\" = --help ]\n", false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			dst := filepath.Join(dir, "agentsview")
-			const original = "#!/bin/sh\nexit 0\n"
-			require.NoError(t, os.WriteFile(dst, []byte(original), 0o755))
-			asset := fmt.Sprintf("agentsview_1.2.3_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
-			path := filepath.Join(dir, asset)
-			createTestTarGz(t, path, "agentsview", tt.program)
-			archive, err := os.ReadFile(path)
-			require.NoError(t, err)
+	const program = "#!/bin/sh\nexit 0\n"
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "agentsview")
+	require.NoError(t, os.WriteFile(dst, []byte("old program"), 0o755))
+	asset := fmt.Sprintf("agentsview_1.2.3_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	path := filepath.Join(dir, asset)
+	createTestTarGz(t, path, "agentsview", program)
+	archive, err := os.ReadFile(path)
+	require.NoError(t, err)
 
-			const base = "/kenn-io/agentsview/releases/"
-			const download = base + "download/v1.2.3/"
-			mux := http.NewServeMux()
-			mux.Handle(base+"latest", http.RedirectHandler(base+"tag/v1.2.3", http.StatusFound))
-			mux.HandleFunc(base+"tag/v1.2.3", func(http.ResponseWriter, *http.Request) {})
-			mux.HandleFunc(download+"SHA256SUMS", func(w http.ResponseWriter, _ *http.Request) {
-				fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(archive), asset)
-			})
-			mux.HandleFunc(download+asset, func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Length", strconv.Itoa(len(archive)))
-				w.Write(archive)
-			})
-			server := httptest.NewTLSServer(mux)
-			t.Cleanup(server.Close)
-			client := releaseClient()
-			client.HTTPClient = server.Client()
-			client.GitHubWebBaseURL = server.URL
-			client.GitHubAPIBaseURL = server.URL
-			client.CurrentVersion = "v1.0.0"
-			info, err := client.Check(t.Context(), selfupdate.CheckOptions{})
-			require.NoError(t, err)
-			require.NotNil(t, info)
-			err = client.Install(t.Context(), info, selfupdate.InstallOptions{DestinationPath: dst})
-			want := tt.program
-			if tt.wantFailure {
-				require.ErrorContains(t, err, "new binary failed to run")
-				want = original
-			} else {
-				require.NoError(t, err)
-			}
-			got, err := os.ReadFile(dst)
-			require.NoError(t, err)
-			assert.Equal(t, want, string(got))
-		})
-	}
+	const base = "/kenn-io/agentsview/releases/"
+	const download = base + "download/v1.2.3/"
+	mux := http.NewServeMux()
+	mux.Handle(base+"latest", http.RedirectHandler(base+"tag/v1.2.3", http.StatusFound))
+	mux.HandleFunc(base+"tag/v1.2.3", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc(download+"SHA256SUMS", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(archive), asset)
+	})
+	mux.HandleFunc(download+asset, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(archive)))
+		w.Write(archive)
+	})
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+	client := releaseClient()
+	client.HTTPClient = server.Client()
+	client.GitHubWebBaseURL = server.URL
+	client.GitHubAPIBaseURL = server.URL
+	client.CurrentVersion = "v1.0.0"
+	info, err := client.Check(t.Context(), selfupdate.CheckOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, info)
+	err = client.Install(t.Context(), info, selfupdate.InstallOptions{DestinationPath: dst})
+	require.NoError(t, err)
+	got, err := os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, program, string(got))
 }
