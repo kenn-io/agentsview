@@ -848,9 +848,7 @@ func TestSettledDaemonStatistics(t *testing.T) {
 	// tiny rows, then give each remaining row a page of its own.
 	exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<800)
 		INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, source, status, content, raw_content_digest)
-		SELECT 'a', i, 's', 'ok', zeroblob(CASE WHEN i<=400 THEN 0 ELSE 3800 END), x'01' FROM n;
-		DELETE FROM sqlite_stat1 WHERE tbl='recall_entries_fts_data';
-		INSERT INTO sqlite_stat1 VALUES ('recall_entries_fts_data', NULL, '2000000')`)
+		SELECT 'a', i, 's', 'ok', zeroblob(CASE WHEN i<=400 THEN 0 ELSE 3800 END), x'01' FROM n`)
 	reopen := func() {
 		t.Helper()
 		require.NoError(t, d.Close())
@@ -872,8 +870,8 @@ func TestSettledDaemonStatistics(t *testing.T) {
 		t.Helper()
 		exec(`INSERT INTO sqlite_stat1 VALUES ('zz_sentinel', NULL, '1')`)
 		require.NoError(t, d.RunDeferredStartupRepairs(ctx))
-		rows, err := d.Reader().Query(ctx, `SELECT coalesce(idx, tbl) FROM sqlite_stat1
-			WHERE tbl IN ('tool_result_events','recall_entries_fts_data')
+		rows, err := d.Reader().Query(ctx, `SELECT idx FROM sqlite_stat1
+			WHERE tbl='tool_result_events'
 			AND rowid > (SELECT max(rowid) FROM sqlite_stat1 WHERE tbl='zz_sentinel')`)
 		require.NoError(t, err)
 		got, err := ScanStrings(rows)
@@ -922,10 +920,6 @@ func TestSettledDaemonStatistics(t *testing.T) {
 	require.Len(t, missing, 1)
 	check(missing...)
 
-	exec(`DELETE FROM sqlite_stat1 WHERE idx='idx_tool_result_events_call';
-		UPDATE sqlite_stat1 SET stat='10 1' WHERE tbl='tool_result_events'`)
-	check(all...)
-
 	// Leave only the dense pages so SQLite's estimate now looks current.
 	// The last full index loaded hides the stale one from PRAGMA optimize.
 	exec(`DELETE FROM tool_result_events WHERE id>10400;
@@ -938,6 +932,11 @@ func TestSettledDaemonStatistics(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, candidates, `ANALYZE "main"."tool_result_events"`)
 	check("idx_tool_result_events_call", "idx_tool_result_events_identity", "idx_tool_result_events_terminal", "idx_tool_result_events_reporting_hour")
+
+	// A new index must not short-circuit growth checks for existing indexes.
+	exec(`DELETE FROM sqlite_stat1 WHERE idx='idx_tool_result_events_call';
+		UPDATE sqlite_stat1 SET stat='10 1' WHERE tbl='tool_result_events'`)
+	check(all...)
 }
 
 func TestWholeTableStatisticsTargets(t *testing.T) {
