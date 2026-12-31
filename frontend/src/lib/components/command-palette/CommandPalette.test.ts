@@ -33,6 +33,10 @@ const {
     } | null,
     mode: "fulltext" as "fulltext" | "semantic" | "hybrid",
     sort: "relevance" as "relevance" | "recency",
+    sortForced: false,
+    get effectiveSort(): "relevance" | "recency" {
+      return this.sortForced ? "recency" : this.sort;
+    },
     search: vi.fn(),
     clear: vi.fn(),
     resetSort: vi.fn(),
@@ -242,6 +246,7 @@ describe("CommandPalette", () => {
     mockSearchStore.note = null;
     mockSearchStore.mode = "fulltext";
     mockSearchStore.sort = "relevance";
+    mockSearchStore.sortForced = false;
     mockSearchStore.range = { mode: "relative", days: 0 };
     mockSync.serverVersion = null;
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockReset();
@@ -1234,6 +1239,21 @@ describe("CommandPalette", () => {
     await enterSearchQuery();
     expect(document.querySelector(".palette-sort")).toBeNull();
     unmount(semantic);
+  });
+
+  it("shows newest-first and locks relevance while the order is forced", async () => {
+    mockSearchStore.sortForced = true;
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("db");
+
+    const [relevance, recency] =
+      document.querySelectorAll<HTMLButtonElement>(".palette-sort button");
+    expect(relevance!.disabled).toBe(true);
+    expect(relevance!.getAttribute("aria-pressed")).toBe("false");
+    expect(recency!.getAttribute("aria-pressed")).toBe("true");
+
+    unmount(component);
   });
 
   it("announces searching through a status region that is already mounted", async () => {

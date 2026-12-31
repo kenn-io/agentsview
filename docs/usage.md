@@ -1139,7 +1139,9 @@ overlay.
 ### Recent sessions
 
 When the query is empty, the palette lists up to 10 recent sessions from the
-sidebar's current list. Typing anything searches the whole archive.
+sidebar's current list. Typing anything searches the whole archive. A query of
+one or two characters lists the newest matches first; in Chinese, Japanese,
+Thai, and similar text, only a single character does.
 
 ### Search modes
 

@@ -50,6 +50,16 @@ const SEARCH_DEBOUNCE_MS = 300;
 const PALETTE_RESULT_LIMIT = 30;
 const CONTENT_SEARCH_LIMIT = 120;
 const SEARCH_MODES: readonly SearchMode[] = ["fulltext", "semantic", "hybrid"];
+// Two characters can form a whole word in unspaced text, such as 消融 or ดี.
+const UNSPACED_TEXT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+// A short query matches so much of an archive that ranking it is slow.
+function isShortQuery(query: string): boolean {
+  const trimmed = query.trim();
+  const length = Array.from(trimmed).length;
+  return length > 0 && length <= (UNSPACED_TEXT.test(trimmed) ? 1 : 2);
+}
 
 function normalizeFullText(results: SearchResult[]): PaletteSearchResult[] {
   return results.map((result) => ({
@@ -131,6 +141,7 @@ async function searchFullText(params: GetApiV1SearchParams, signal: AbortSignal)
 export class SearchStore {
   query: string = $state("");
   project: string = $state("");
+  // The chosen order. effectiveSort is what a search sends.
   sort: SearchSort = $state("relevance");
   mode: SearchMode = $state("fulltext");
   range: RangeSelection = $state({ mode: "relative", days: 0 });
@@ -170,6 +181,15 @@ export class SearchStore {
 
   constructor() {
     this.mode = this.modeSetting.value;
+  }
+
+  /** Short queries list the newest matches first, whatever the chosen order. */
+  get sortForced(): boolean {
+    return isShortQuery(this.query);
+  }
+
+  get effectiveSort(): SearchSort {
+    return this.sortForced ? "recency" : this.sort;
   }
 
   search(query: string, project?: string) {
@@ -377,7 +397,7 @@ export class SearchStore {
           q: query,
           project: project || undefined,
           limit: PALETTE_RESULT_LIMIT,
-          sort: this.sort,
+          sort: this.effectiveSort,
           ...dates,
         };
         const server = getServerUrl();

@@ -267,6 +267,28 @@ describe("SearchStore", () => {
     ]);
   });
 
+  it.each([
+    { query: "a", sent: "recency" },
+    { query: " db ", sent: "recency" },
+    { query: "abc", sent: "relevance" },
+    { query: "消", sent: "recency" },
+    { query: "消融", sent: "relevance" },
+    { query: "ดี", sent: "relevance" },
+  ])("sends '$query' sorted by $sent", async ({ query, sent }) => {
+    vi.mocked(SearchService.getApiV1Search).mockResolvedValue(fullTextResponse(query));
+    const store = createSearchStore(memoryStorage());
+
+    store.search(query);
+    expect(store.effectiveSort).toBe(sent);
+    await runDebounce();
+
+    expect(SearchService.getApiV1Search).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: sent }),
+      expect.anything(),
+    );
+    expect(store.sort).toBe("relevance");
+  });
+
   it("appends match 31 with the original full-text filters even after midnight", async () => {
     vi.setSystemTime(new Date("2026-07-07T23:59:00"));
     const store = createSearchStore(memoryStorage());

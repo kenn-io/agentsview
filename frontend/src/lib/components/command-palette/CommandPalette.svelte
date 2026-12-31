@@ -462,8 +462,9 @@
           <button
             type="button"
             class="sort-btn"
-            class:active={searchStore.sort === "relevance"}
-            aria-pressed={searchStore.sort === "relevance"}
+            class:active={searchStore.effectiveSort === "relevance"}
+            aria-pressed={searchStore.effectiveSort === "relevance"}
+            disabled={searchStore.sortForced}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
             onclick={() => {
               searchStore.setSort("relevance");
@@ -476,8 +477,8 @@
           <button
             type="button"
             class="sort-btn"
-            class:active={searchStore.sort === "recency"}
-            aria-pressed={searchStore.sort === "recency"}
+            class:active={searchStore.effectiveSort === "recency"}
+            aria-pressed={searchStore.effectiveSort === "recency"}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
             onclick={() => {
               searchStore.setSort("recency");
@@ -1102,7 +1103,12 @@
     font-weight: 500;
   }
 
-  .sort-btn:hover:not(.active) {
+  .sort-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .sort-btn:hover:not(.active, :disabled) {
     color: var(--text-secondary);
   }
 
