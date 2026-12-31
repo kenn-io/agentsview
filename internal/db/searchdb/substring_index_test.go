@@ -1480,17 +1480,17 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 	assert.Greater(t, len(page.Matches), len(got))
 }
 
-func seedToolCandidateFixture(t *testing.T, d *Searcher, rows, count int) {
+func seedToolCandidateFixture(t *testing.T, d *Searcher, id, project, text string, rows, count int) {
 	t.Helper()
 	ctx := t.Context()
-	coretest.SeedSearchSession(t, d.DB, "tools", "proj", [][2]string{{"assistant", "running"}})
+	coretest.SeedSearchSession(t, d.DB, id, project, [][2]string{{"assistant", "running"}})
 	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
-SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,CASE WHEN i<=? THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, rows, count, count)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN ? ELSE 'other' END,CASE WHEN i<=? THEN ? ELSE 'other' END FROM messages m,n WHERE m.session_id=?`, rows, count, text, count, text, id)
 	require.NoError(t, err)
 	_, err = d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
-SELECT 'tools',0,'','stdout','success',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,12,i FROM n`, rows, count)
+SELECT ?,0,'','stdout','success',CASE WHEN i<=? THEN ? ELSE 'other' END,?,i FROM n`, rows, id, count, text, len(text))
 	require.NoError(t, err)
 }
 
@@ -1502,7 +1502,7 @@ func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			seedToolCandidateFixture(t, d, 40, count)
+			seedToolCandidateFixture(t, d, "tools", "proj", "review agent", 40, count)
 			for _, id := range []string{"a", "b", "c"} {
 				coretest.SeedSearchSession(t, d.DB, id, "proj", [][2]string{{"user", "other"}})
 			}
@@ -1736,4 +1736,121 @@ func TestSubstringInlineImages(t *testing.T) {
 	var stored string
 	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT content FROM messages WHERE session_id='tools'").Scan(&stored))
 	require.Equal(t, body, stored)
+}
+
+func TestToolSubstringScopedCandidates(t *testing.T) {
+	oldBatch := substringWalkFirstBatch
+	substringWalkFirstBatch = 1
+	t.Cleanup(func() { substringWalkFirstBatch = oldBatch })
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		seedToolCandidateFixture(t, d, id, "proj", "review agent", 20, 1)
+	}
+	seedToolCandidateFixture(t, d, "outside", "other", "review agent outsideonly other", 300, 300)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET started_at = '2026-05-20T12:00:00Z', ended_at = '2026-05-20T12:00:00Z' WHERE project = 'proj';
+UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T12:00:00Z' WHERE id = 'outside'`)
+	require.NoError(t, err)
+	project := db.ContentSearchFilter{Pattern: "review", Project: "proj", Sources: []string{"tool_input", "tool_result"}, Limit: 4}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	tx := snapshot.Tx
+	got, err := d.SubstringCandidates(ctx, tx, project, [][]string{{project.Pattern}}, db.SubstringMaterializeLimit, db.ToolSubstringCandidateLimit, db.ToolSubstringInitialLimit)
+	require.NoError(t, err)
+	require.NoError(t, walkContentSessions(ctx, tx, &got, func(string, []any) (bool, error) { return false, nil }))
+	for _, field := range []struct {
+		filter       db.SubstringFilter
+		table, alias string
+	}{
+		{got.ToolInput, "tool_calls", "tc"},
+		{got.ToolResult, "tool_calls", "tc"},
+		{got.ToolEvent, "tool_result_events", "tre"},
+	} {
+		require.NotEmpty(t, field.filter.SQL)
+		var total, local int
+		require.NoError(t, snapshot.Tx.QueryRowContext(ctx, "SELECT count(*), sum(session_id!='outside') FROM "+field.table+" "+field.alias+" WHERE 1"+field.filter.SQL).Scan(&total, &local))
+		assert.Equal(t, 3, total)
+		assert.Equal(t, total, local)
+	}
+
+	changes := func() int {
+		var n int
+		require.NoError(t, tx.QueryRowContext(ctx, "SELECT total_changes()").Scan(&n))
+		return n
+	}
+	full := project
+	full.Limit = 2
+	all := project
+	all.Project = ""
+	for _, tc := range []struct {
+		name    string
+		f       db.ContentSearchFilter
+		initial int64
+		retry   bool
+	}{
+		{"full first batch", full, 8, false},
+		{"all without count", all, 8, false},
+		{"all with partial count", all, 1, false},
+		{"project without count", project, 8, true},
+		{"project with partial count", project, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Growing the fill to eight stops the count at 36 of 60 rows.
+			c, err := d.SubstringCandidates(ctx, tx, tc.f, [][]string{{tc.f.Pattern}}, 2, 8, tc.initial)
+			require.NoError(t, err)
+			before := changes()
+			indexed, total, err := exactContentRows(ctx, tx, tc.f, c, 1)
+			require.NoError(t, err)
+			assert.Equal(t, tc.retry, changes() > before)
+			scanned, scanTotal, err := exactContentRows(ctx, tx, tc.f, db.SubstringCandidateFilters{Sessions: c.Sessions}, 1)
+			require.NoError(t, err)
+			require.NotEmpty(t, scanned)
+			assert.Equal(t, scanned, indexed)
+			assert.Equal(t, scanTotal, total)
+		})
+	}
+	dense := project
+	dense.Pattern, dense.Sources = "other", []string{"tool_input"}
+	common, err := d.SubstringCandidates(ctx, tx, dense, [][]string{{dense.Pattern}}, 2, 100, 2)
+	require.NoError(t, err)
+	require.NoError(t, walkContentSessions(ctx, tx, &common, func(string, []any) (bool, error) { return false, nil }))
+	assert.Empty(t, common.ToolInput.SQL)
+	assert.False(t, common.ToolInput.Empty)
+	var staged int
+	require.NoError(t, tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_ti").Scan(&staged))
+	assert.Equal(t, 16, staged)
+	require.NoError(t, snapshot.Close())
+
+	// Keep the high IDs but leave the project over a quarter of live rows.
+	_, err = d.Writer().ExecContext(ctx, `DELETE FROM tool_result_events WHERE session_id='outside' AND id <= 310;
+DELETE FROM tool_calls WHERE session_id='outside' AND id <= 310`)
+	require.NoError(t, err)
+	dates := project
+	dates.Project, dates.DateFrom, dates.DateTo = "", "2026-05-15", "2026-05-25"
+	absent := dates
+	absent.Pattern = "outsideonly"
+	literal := dates
+	literal.Mode = "literal"
+	regex := dates
+	regex.Mode, regex.Pattern = "regex", "review|outsideonly"
+	var filters []db.ContentSearchFilter
+	var indexed []db.ContentSearchPage
+	for _, filter := range []db.ContentSearchFilter{dates, project, absent, literal, regex} {
+		for _, cursor := range []int{0, 4} {
+			filter.Cursor = cursor
+			page, err := d.SearchContent(ctx, filter)
+			require.NoError(t, err)
+			assert.Equal(t, filter.Pattern == "outsideonly", len(page.Matches) == 0)
+			filters = append(filters, filter)
+			indexed = append(indexed, page)
+		}
+	}
+	_, err = d.Writer().ExecContext(ctx, "DELETE FROM stats WHERE key=?", db.ToolSubstringStateKey)
+	require.NoError(t, err)
+	for i, filter := range filters {
+		scanned, err := d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		assert.Equal(t, scanned, indexed[i], "%+v", filter)
+	}
 }

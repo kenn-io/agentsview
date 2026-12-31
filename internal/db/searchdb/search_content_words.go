@@ -2049,7 +2049,7 @@ func (store *Searcher) literalWordRows(ctx context.Context, tx *sql.Tx, f db.Con
 		LIMIT ?`
 	args = append([]any{q.wordCount()}, args...)
 	args = append(args, filter.args...)
-	err := walkContentSessions(ctx, tx, db.SubstringCandidateFilters{Sessions: sessions}, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(ctx, tx, &db.SubstringCandidateFilters{Sessions: sessions}, func(scope string, scopeArgs []any) (bool, error) {
 		batchArgs := args
 		batchArgs = append(batchArgs, scopeArgs...)
 		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(body, _ string) string {
@@ -2073,7 +2073,7 @@ func exactContentRows(
 	var out []db.ContentMatch
 	total := 0
 	want := f.Cursor + f.Limit + 1
-	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(ctx, tx, &candidates, func(scope string, scopeArgs []any) (bool, error) {
 		union, args := substringUnion(f, scope, scopeArgs, candidates)
 		if union == "" {
 			return true, nil
