@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,6 +109,25 @@ func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 	stats := reader.Stats()
 	assert.Equal(t, readerMaxOpenConns-ReadAheadSlots, stats.Idle)
 	assert.EqualValues(t, ReadAheadSlots, stats.MaxIdleClosed)
+}
+
+func TestShortReadPrefersBulkSlot(t *testing.T) {
+	t.Parallel()
+	database := &DB{}
+	release, err := database.AcquireBulkRead(WithShortRead(t.Context()))
+	require.NoError(t, err)
+	defer release()
+	assert.Len(t, database.BulkReads.Slots, 1)
+	assert.Empty(t, database.ShortReads.Slots)
+	for range BulkReadSlots - 1 {
+		release, ok := database.TryAcquireBulkRead()
+		require.True(t, ok)
+		defer release()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err = database.AcquireBulkRead(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestAcquireBulkReadHonorsContext(t *testing.T) {

@@ -21,6 +21,9 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 		acquire func(context.Context) (func(), error)
 	}{
 		{db.BulkReadSlots, database.AcquireBulkRead},
+		{db.ShortReadSlots, func(ctx context.Context) (func(), error) {
+			return database.AcquireBulkRead(db.WithShortRead(ctx))
+		}},
 		{db.FTSSearchSlots, database.AcquireFTSLane},
 		{db.ContentScanSlots, database.AcquireContentScanLane},
 	} {
@@ -33,13 +36,21 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 			defer conn.Close()
 		}
 	}
+	// Pin every read-ahead connection and one of the two quick readers.
+	for range db.ReadAheadSlots + 1 {
+		conn, err := reader.Conn(t.Context())
+		require.NoError(t, err)
+		defer conn.Close()
+	}
 	quickCtx, quickCancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer quickCancel()
 	sessions, err := database.ListSessions(quickCtx, db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, sessions.Sessions, 1)
 	assert.Equal(t, "summary", sessions.Sessions[0].ID)
-	messages, err := database.GetMessagesWindow(quickCtx, "summary", db.MessageWindow{Limit: 10, Asc: true})
+	messageCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	messages, err := database.GetMessagesWindow(messageCtx, "summary", db.MessageWindow{Limit: 10, Asc: true})
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "needle", messages[0].Content)

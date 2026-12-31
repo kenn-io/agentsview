@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -43,16 +42,17 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	defer snapshot.Close()
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	q, err := activity.ResolveQuery(activity.QueryInput{
-		Preset: "day", Date: "2026-08-10", Timezone: "UTC",
-	}, time.Now())
-	require.NoError(t, err)
 	if blocked {
 		for range db.BulkReadSlots {
 			release, err := database.AcquireBulkRead(t.Context())
 			require.NoError(t, err)
 			defer release()
 		}
+	} else {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		_, err := database.RecentFileActivity(ctx, RecentFileActivityParams{})
+		require.NoError(t, err)
 	}
 	for _, tc := range []struct {
 		name        string
@@ -142,18 +142,10 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			}
 			return err
 		}, nil, false},
-		{"recent file activity", func(ctx context.Context) error {
-			_, err := database.RecentFileActivity(ctx, RecentFileActivityParams{})
-			return err
-		}, nil, false},
 		{"trends", func(ctx context.Context) error {
 			_, err := database.GetTrendsTerms(ctx, filter, []TrendTermInput{{Term: "test"}}, "week")
 			return err
 		}, nil, false},
-		{"activity artifacts", func(ctx context.Context) error {
-			_, err := database.BuildActivityReportArtifacts(ctx, filter, q, nil)
-			return err
-		}, nil, true},
 		{"usage capture", func(ctx context.Context) error {
 			captured, err := database.CaptureUsageQuery(ctx, usagedb.UsageFilter{}, usagedb.UsageQueryKindToken)
 			if err != nil {
@@ -279,4 +271,52 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 		require.NoError(t, ctx.Err())
 		assert.Zero(t, database.RawReader().Stats().InUse)
 	})
+}
+
+func TestShortReadsWhileBulkLaneBusy(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const day = "2026-06-14"
+	coretest.KeptActivitySession(t, d.DB, "past", "project", day)
+	message := coretest.AsstMsgAt("past", 2, "edit", day+"T10:02:00Z")
+	message.HasToolUse = true
+	message.ToolCalls = []db.ToolCall{{SessionID: "past", ToolName: "Edit", Category: "Edit", FilePath: "example.go"}}
+	coretest.InsertMessages(t, d.DB, message)
+
+	// Save usage without building a report that would skip the later reads.
+	q := coretest.DayQuery(t, day, "UTC")
+	lower := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upper := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	window, err := d.prepareActivityUsageWindow(t.Context(), lower, upper)
+	require.NoError(t, err)
+	require.Contains(t, window.sessions, "past")
+	for range db.BulkReadSlots {
+		release, ok := d.TryAcquireBulkRead()
+		require.True(t, ok)
+		defer release()
+	}
+
+	filter := db.AnalyticsFilter{Timezone: "UTC"}
+	short, ok := d.ShortReads.TryAcquire(db.ShortReadSlots)
+	require.True(t, ok)
+	blocked, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err = d.RecentFileActivity(blocked, RecentFileActivityParams{})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	blockedReport, cancelReport := context.WithTimeout(t.Context(), time.Second)
+	defer cancelReport()
+	_, err = d.BuildActivityReportArtifacts(blockedReport, filter, q, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	short()
+
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	edits, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, edits.Files, 1)
+	assert.Equal(t, "example.go", edits.Files[0].FilePath)
+	report, err := d.BuildActivityReportArtifacts(ctx, filter, q, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Sessions, 1)
+	assert.Equal(t, "past", report.Sessions[0].SessionID)
 }

@@ -81,11 +81,12 @@ const (
 	WalCheckpointRetryDelay = 250 * time.Millisecond
 	SQLiteCacheSizeKiB      = -8 * 1024
 	BulkReadSlots           = 3
+	ShortReadSlots          = 1
 	quickReadReserve        = 2
 	FTSSearchSlots          = 3
 	ContentScanSlots        = 3
 	ReadAheadSlots          = 16
-	readerMaxOpenConns      = BulkReadSlots + FTSSearchSlots + ContentScanSlots + quickReadReserve + ReadAheadSlots
+	readerMaxOpenConns      = BulkReadSlots + ShortReadSlots + FTSSearchSlots + ContentScanSlots + quickReadReserve + ReadAheadSlots
 	UsageCacheReaderConns   = 4
 	readerConnMaxIdleTime   = 5 * time.Minute
 )
@@ -418,6 +419,7 @@ type DB struct {
 	cjkFTSUnavailableLog sync.Once
 
 	BulkReads    ReaderLane
+	ShortReads   ReaderLane
 	FTSSearches  ReaderLane
 	ContentScans ReaderLane
 	ReadAheads   ReaderLane
@@ -945,7 +947,23 @@ func (db *DB) TryAcquireBulkRead() (func(), bool) {
 	return db.BulkReads.TryAcquire(BulkReadSlots)
 }
 
+type shortReadKey struct{}
+
+// WithShortRead lets a request use the short read lane when all bulk slots are busy.
+func WithShortRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, shortReadKey{}, true)
+}
+
 func (db *DB) AcquireBulkRead(ctx context.Context) (func(), error) {
+	if ctx.Value(shortReadKey{}) == true {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if release, ok := db.TryAcquireBulkRead(); ok {
+			return release, nil
+		}
+		return db.ShortReads.acquire(ctx, ShortReadSlots, true)
+	}
 	return db.BulkReads.acquire(ctx, BulkReadSlots, true)
 }
 
