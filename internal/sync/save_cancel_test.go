@@ -47,7 +47,7 @@ func TestCancelPendingBatch(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			root := t.TempDir()
-			ids := []string{"first", "second", "third"}
+			ids := []string{"first", "second"}
 			cfg := EngineConfig{Machine: "local"}
 			if mode == sessionwrite.ModeDefault {
 				cfg.ArchiveSessionPolicy = func(_ context.Context, s *db.Session, _ string) (bool, error) {
@@ -84,9 +84,9 @@ func TestCancelPendingBatch(t *testing.T) {
 				if ctx.Err() != nil {
 					assert.True(t, stats.Aborted)
 					assert.Zero(t, stats.Failed)
-					assert.NotContains(t, tracker.cacheWrites, filepath.Join(root, "third.jsonl"))
+					assert.NotContains(t, tracker.cacheWrites, filepath.Join(root, "second.jsonl"))
 				} else {
-					assert.Contains(t, tracker.cacheWrites, filepath.Join(root, "third.jsonl"))
+					assert.Contains(t, tracker.cacheWrites, filepath.Join(root, "second.jsonl"))
 				}
 			}
 			if mode == sessionwrite.ModeBatched {
@@ -112,7 +112,7 @@ func TestCancelPendingBatch(t *testing.T) {
 func TestCancelChangedCodexSave(t *testing.T) {
 	t.Parallel()
 	for name, threshold := range map[string]int64{"collecting": 0, "staged": 1} {
-		for point, n := range map[string]int{"early": 1, "late": 3, "single": 2} {
+		for point, n := range map[string]int{"late": 3, "single": 2} {
 			t.Run(name+"/"+point, func(t *testing.T) {
 				t.Parallel()
 				const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"

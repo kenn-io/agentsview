@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -60,15 +59,15 @@ func TestFullParseKeepsFoundCheckout(t *testing.T) {
 			cwd, err := filepath.EvalSymlinks(tc.setup(t))
 			require.NoError(t, err)
 			archive := dbtest.OpenTestDB(t)
-			e := &Writer{DB: archive, Machine: "machine"}
-			started := time.Now().UTC().Format(time.RFC3339)
-			s := db.Session{ID: "historical", Project: "project", Machine: "machine", Agent: tc.agent, Cwd: cwd, StartedAt: &started, MessageCount: 1}
-			pw := PendingWrite{Sess: parser.ParsedSession{Project: "project", Cwd: cwd, StartCwd: cwd, GitRemote: tc.recordedRemote}}
-			err = e.upsertSessionForPathEvidence(t.Context(), pw, s)
-			require.NoError(t, err)
+			e := newTestWriter(t, archive, &Writer{Machine: "machine"})
+			pw := PendingWrite{Sess: parser.ParsedSession{
+				ID: "historical", Agent: parser.AgentType(tc.agent), Machine: "machine", Project: "project",
+				Cwd: cwd, StartCwd: cwd, GitRemote: tc.recordedRemote, StartedAt: time.Now().UTC(), MessageCount: 1,
+			}}
+			require.NoError(t, e.writeSessionFull(pw))
 			var exact bool
 			var remote string
-			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact, COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact, &remote))
+			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact, COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, pw.Sess.ID).Scan(&exact, &remote))
 			assert.Equal(t, tc.pathExact, exact)
 			assert.Equal(t, tc.remote, remote)
 		})

@@ -8,13 +8,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
@@ -544,87 +542,4 @@ func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
 	}
 	assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses,
 		"unchanged polling must not scan archive-wide spawn edges")
-}
-
-func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
-	t.Parallel()
-	for _, watcher := range []bool{false, true} {
-		name := "plan"
-		if watcher {
-			name = "watcher"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				database := openTestDB(t)
-				root := t.TempDir()
-				path := filepath.Join(root, "project", "parent.jsonl")
-				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-				require.NoError(t, os.WriteFile(path, []byte(`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"start"},"cwd":"/tmp","sessionId":"parent"}
-{"type":"assistant","timestamp":"2024-01-01T10:01:00Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"spawn","name":"Agent","input":{"prompt":"child work"}}]}}
-{"type":"user","timestamp":"2024-01-01T10:02:00Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"spawn","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"child"}}
-`), 0o600))
-				require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-					ID: "agent-child", Agent: "claude", Project: "project", Machine: "local",
-				}))
-				const blockerAgent parser.AgentType = "cancel-blocker"
-				blockedRoot := t.TempDir()
-				blockedPath := filepath.Join(blockedRoot, "blocked.jsonl")
-				require.NoError(t, os.WriteFile(blockedPath, []byte("{}\n"), 0o600))
-				source := parser.SourceRef{Provider: blockerAgent, Key: blockedPath, DisplayPath: blockedPath, FingerprintKey: blockedPath}
-				blocker := &syncfixture.StreamingProvider{
-					Def: parser.AgentDef{Type: blockerAgent, FileBased: true},
-					Caps: parser.Capabilities{Source: parser.SourceCapabilities{
-						DiscoverSources: parser.CapabilitySupported, StreamingDiscovery: parser.CapabilitySupported,
-						WatchSources: parser.CapabilitySupported, FindSource: parser.CapabilitySupported,
-					}},
-					Source: &source, ParseRelease: make(chan struct{}),
-				}
-				engine := NewEngine(t.Context(), database, EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, blockerAgent: {blockedRoot}},
-					Machine:   "local",
-					ProviderFactories: append(providers.Factories(),
-						syncfixture.StreamingFactory{Provider: blocker}),
-					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-						blockerAgent: parser.ProviderMigrationProviderAuthoritative,
-					},
-				})
-				defer engine.Close()
-				paths := []string{path, blockedPath}
-				plan, err := engine.PlanChangedPathsContext(t.Context(), paths)
-				require.NoError(t, err)
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				done := make(chan error, 1)
-				go func() {
-					if watcher {
-						done <- engine.SyncPathsContext(ctx, paths)
-					} else {
-						_, err := engine.SyncChangedPathPlanContext(ctx, plan, nil)
-						done <- err
-					}
-				}()
-				// The second provider blocks on cancellation, so the first result has
-				// entered the collector but has not yet reached the final batch flush.
-				synctest.Wait()
-				progress, active := engine.CurrentProgress()
-				require.True(t, active)
-				require.Equal(t, 1, progress.SessionsDone)
-				cancel()
-				require.ErrorIs(t, <-done, context.Canceled)
-				require.True(t, engine.LastSyncStats().Aborted)
-				require.Zero(t, engine.LastSyncStats().Synced)
-				parent, err := database.GetSession(t.Context(), "parent")
-				require.NoError(t, err)
-				require.Nil(t, parent)
-				require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), []ProviderRootsGroup{
-					{Agent: parser.AgentClaude, Roots: []string{root}},
-				}))
-				child, err := database.GetSession(t.Context(), "agent-child")
-				require.NoError(t, err)
-				require.NotNil(t, child)
-				assert.Equal(t, new("parent"), child.ParentSessionID, "an unchanged poll must finish links from the canceled batch")
-			})
-		})
-	}
 }

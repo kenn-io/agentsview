@@ -1,7 +1,6 @@
 package sessionwrite
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,7 +15,7 @@ import (
 func TestPendingContentPathEvidence(t *testing.T) {
 	t.Parallel()
 	archive := dbtest.OpenTestDB(t)
-	e := &Writer{DB: archive, Machine: "machine"}
+	e := newTestWriter(t, archive, &Writer{Machine: "machine"})
 	cwd := t.TempDir()
 	for _, tc := range []struct {
 		id        string
@@ -28,17 +27,19 @@ func TestPendingContentPathEvidence(t *testing.T) {
 	}{
 		{id: "recorded", agent: "claude", parsedCwd: cwd, storedCwd: cwd, want: true},
 		{id: "relocated", agent: "claude", parsedCwd: cwd, storedCwd: cwd, resolved: parser.SourceCwdResolution{State: parser.SourceCwdResolved, Path: "/elsewhere"}, want: false},
-		{id: "stored", agent: "claude", storedCwd: cwd, want: false},
+		{id: "stored", agent: "claude", storedCwd: cwd, resolved: parser.SourceCwdResolution{State: parser.SourceCwdUnavailable}, want: false},
 		{id: "unavailable", agent: "claude", parsedCwd: cwd, storedCwd: cwd, resolved: parser.SourceCwdResolution{State: parser.SourceCwdUnavailable}, want: false},
 		{id: "guessed from history", agent: string(parser.AgentAntigravityCLI), parsedCwd: cwd, storedCwd: cwd, want: false},
 	} {
-		s := db.Session{ID: tc.id, Project: "project", Machine: "machine", Agent: tc.agent, Cwd: tc.storedCwd}
 		pw := PendingWrite{
-			Sess:                parser.ParsedSession{Project: "project", Cwd: tc.parsedCwd, StartCwd: tc.parsedCwd},
+			Sess: parser.ParsedSession{
+				ID: tc.id, Agent: parser.AgentType(tc.agent), Machine: "machine", Project: "project",
+				Cwd: tc.parsedCwd, StartCwd: tc.parsedCwd,
+			},
 			SourceCwdResolution: tc.resolved,
+			SourceCwdStored:     tc.storedCwd, SourceCwdStoredOK: tc.storedCwd != "",
 		}
-		err := e.upsertSessionForPathEvidence(t.Context(), pw, s)
-		require.NoError(t, err)
+		require.NoError(t, e.writeSessionFull(pw), tc.id)
 		var exact bool
 		require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&exact))
 		require.Equal(t, tc.want, exact, tc.id)
@@ -71,17 +72,4 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 			require.True(t, obs.PathExact, "%s nested=%v", agent, nested)
 		}
 	}
-}
-
-func (w *Writer) upsertSessionForPathEvidence(ctx context.Context,
-	pw PendingWrite,
-	s db.Session,
-) error {
-	obs, ok := w.projectIdentityObservationForFullParse(ctx, pw, s)
-	if !ok {
-		return w.DB.UpsertSession(ctx, s)
-	}
-	return w.DB.UpsertSessionWithProjectIdentity(ctx,
-		s, obs, w.snapshotProjectForWrite(ctx, pw, s),
-	)
 }
