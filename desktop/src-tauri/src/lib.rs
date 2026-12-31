@@ -356,6 +356,7 @@ enum BackendStatusProbe {
 #[derive(Debug, PartialEq, Eq)]
 enum BackendRecoveryAction {
     None,
+    Reload,
     Redirect(BackendEndpoint),
     Relaunch,
 }
@@ -4367,10 +4368,9 @@ fn backend_recovery_action(
     endpoint_ready: impl FnOnce(BackendEndpoint) -> bool,
 ) -> BackendRecoveryAction {
     match status {
-        BackendStatusProbe::Ready(endpoint)
-            if *endpoint != stale_endpoint && endpoint_ready(*endpoint) =>
-        {
-            BackendRecoveryAction::Redirect(*endpoint)
+        BackendStatusProbe::Ready(at) if *at == stale_endpoint => BackendRecoveryAction::Reload,
+        BackendStatusProbe::Ready(at) if endpoint_ready(*at) => {
+            BackendRecoveryAction::Redirect(*at)
         }
         BackendStatusProbe::NotRunning(_) => BackendRecoveryAction::Relaunch,
         _ => BackendRecoveryAction::None,
@@ -4392,14 +4392,14 @@ fn recover_backend_after_failed_probe(
     let log_sender = spawn_sidecar_log_writer(handle.clone());
     let status =
         tauri::async_runtime::block_on(probe_backend_status(handle, &log_sender, generation));
-    let action = backend_recovery_action(stale_endpoint, &status, |endpoint| {
-        matches!(
-            backend_liveness_ready_at(endpoint),
-            BackendProbe::Answered(_)
-        )
-    });
+    let action = backend_recovery_action(stale_endpoint, &status, backend_answers);
     match action {
         BackendRecoveryAction::None => {}
+        BackendRecoveryAction::Reload => {
+            if let probe @ BackendProbe::Answered(_) = backend_liveness_ready_at(stale_endpoint) {
+                observe_current_backend(window, handle, stale_endpoint, probe);
+            }
+        }
         BackendRecoveryAction::Redirect(endpoint) => {
             let _ = act_if_current_backend(&state, generation, stale_endpoint, || {
                 let port = endpoint.port;
@@ -4442,33 +4442,43 @@ fn spawn_backend_probe(window: WebviewWindow, handle: AppHandle) {
     thread::spawn(move || {
         loop {
             if let Some(endpoint) = current_backend_endpoint(&handle) {
-                let port = endpoint.port;
                 let probe = backend_liveness_ready_at(endpoint);
-                let deep_link_state = handle.state::<DeepLinkState>();
-                let mut should_recover = false;
-                if let Ok(mut dispatch) = deep_link_state.dispatch.lock() {
-                    // Recheck after HTTP: startup may have published a new port.
-                    // Hold dispatch through the asynchronous reload request so
-                    // a new deep link or startup redirect always follows it.
-                    if current_backend_endpoint(&handle) == Some(endpoint) {
-                        should_recover = !matches!(probe, BackendProbe::Answered(_));
-                        if dispatch.observe_backend(port, probe) {
-                            eprintln!(
-                                "[agentsview] backend returned on port {port}, reloading window"
-                            );
-                            if let Err(err) = window.reload() {
-                                eprintln!("[agentsview] backend recovery reload failed: {err}");
-                            }
-                        }
-                    }
-                };
-                if should_recover {
+                let failed = !matches!(probe, BackendProbe::Answered(_));
+                if observe_current_backend(&window, &handle, endpoint, probe) && failed {
                     recover_backend_after_failed_probe(&window, &handle, endpoint);
                 }
             }
             thread::sleep(BACKEND_PROBE_INTERVAL);
         }
     });
+}
+
+/// Reloads the window if `probe` shows the server came back or changed.
+/// Returns false if `endpoint` is no longer the current one.
+fn observe_current_backend(
+    window: &WebviewWindow,
+    handle: &AppHandle,
+    endpoint: BackendEndpoint,
+    probe: BackendProbe,
+) -> bool {
+    let port = endpoint.port;
+    let deep_link_state = handle.state::<DeepLinkState>();
+    let Ok(mut dispatch) = deep_link_state.dispatch.lock() else {
+        return false;
+    };
+    // Recheck after HTTP: startup may have published a new port.
+    // Hold dispatch through the asynchronous reload request so
+    // a new deep link or startup redirect always follows it.
+    if current_backend_endpoint(handle) != Some(endpoint) {
+        return false;
+    }
+    if dispatch.observe_backend(port, probe) {
+        eprintln!("[agentsview] backend returned on port {port}, reloading window");
+        if let Err(err) = window.reload() {
+            eprintln!("[agentsview] backend recovery reload failed: {err}");
+        }
+    }
+    true
 }
 
 fn wait_for_server_at(endpoint: BackendEndpoint, timeout: Duration) -> bool {
@@ -4532,6 +4542,13 @@ fn backend_liveness_ready(port: u16) -> bool {
 
 fn backend_liveness_ready_at(endpoint: BackendEndpoint) -> BackendProbe {
     backend_liveness_on(endpoint.host, endpoint.port)
+}
+
+fn backend_answers(endpoint: BackendEndpoint) -> bool {
+    matches!(
+        backend_liveness_ready_at(endpoint),
+        BackendProbe::Answered(_)
+    )
 }
 
 fn backend_liveness_on(host: BackendHost, port: u16) -> BackendProbe {
@@ -7563,12 +7580,33 @@ agentsview running at http://127.0.0.1:18082
     }
 
     #[test]
-    fn backend_recovery_leaves_the_same_endpoint_to_the_next_probe() {
-        let endpoint = ipv4_endpoint(35035);
-        assert_eq!(
-            backend_recovery_action(endpoint, &BackendStatusProbe::Ready(endpoint), |_| true),
-            BackendRecoveryAction::None
+    fn backend_recovery_checks_a_server_that_returned_on_the_same_port() {
+        let closed = TcpListener::bind((HOST, 0)).expect("bind server");
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let endpoint = ipv4_endpoint(port);
+        let mut state = BackendProbeState::default();
+        assert!(!state.observe(port, BackendProbe::Answered(Some("a".into()))));
+        assert!(!state.observe(port, backend_liveness_ready_at(endpoint)));
+
+        let status = classify_backend_status_output(
+            &format!("agentsview running at http://{HOST}:{port}\n"),
+            "",
         );
+        assert_eq!(status, BackendStatusProbe::Ready(endpoint));
+        assert_eq!(
+            backend_recovery_action(endpoint, &status, |_| true),
+            BackendRecoveryAction::Reload
+        );
+
+        // A replaced server reloads at once, and the next check does not repeat it.
+        let (port_b, request) = spawn_response_server(
+            b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"service\":\"agentsview\",\"instance_id\":\"b\"}",
+        );
+        let answer = backend_liveness_ready_at(ipv4_endpoint(port_b));
+        request.join().expect("response server should finish");
+        assert!(state.observe(port, answer.clone()));
+        assert!(!state.observe(port, answer));
     }
 
     #[test]
