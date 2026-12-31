@@ -28,18 +28,18 @@ func refreshDialogueFTS(ctx context.Context, w *WriteHandle) (bool, error) {
 	if err == nil {
 		stored, parseErr := strconv.Atoi(version)
 		current, _ := strconv.Atoi(SearchCorpusVersion)
-		if parseErr == nil && stored > current {
-			return false, nil
-		}
-		if parseErr == nil && stored == current {
-			// Upgrade trigger behavior without rebuilding an already-current index.
+		if parseErr == nil && stored >= current {
+			query := discardMessageBuild
+			if stored == current {
+				query += "DROP TRIGGER IF EXISTS messages_au; DROP VIEW IF EXISTS message_search_content;" + schemaFTS
+			}
 			tx, err := w.BeginTx(ctx, nil)
 			if err != nil {
 				return false, err
 			}
 			defer func() { _ = tx.Rollback() }()
-			if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS messages_au; DROP VIEW IF EXISTS message_search_content;"+schemaFTS); err != nil {
-				return false, fmt.Errorf("refreshing message update FTS trigger: %w", err)
+			if _, err := tx.ExecContext(ctx, query); err != nil {
+				return false, fmt.Errorf("refreshing message FTS: %w", err)
 			}
 			return false, tx.Commit()
 		}
@@ -78,8 +78,6 @@ var messageFTSTriggerDrops = []string{
 	"DROP TRIGGER IF EXISTS image_text_ai", "DROP TRIGGER IF EXISTS image_text_ad", "DROP TRIGGER IF EXISTS image_text_au",
 }
 
-const dropRetiredMessageFTS = "DROP TABLE IF EXISTS messages_fts_retired_data"
-
 const messageFTSBuildKey = "message_fts_build_" + SearchCorpusVersion
 
 var messageBuildNames = strings.NewReplacer("messages_fts", "messages_fts_build", "messages_a", "messages_build_a", "image_text_a", "image_text_build_a")
@@ -98,7 +96,10 @@ var messageFTSBuildSchema = func() string {
 
 var dropMessageBuild = messageBuildNames.Replace(strings.Join(messageFTSTriggerDrops, ";")) + "; DELETE FROM stats WHERE key GLOB 'message_fts_build_*';"
 
-var messageFTSDrops = slices.Concat(messageFTSTriggerDrops, []string{"DROP TABLE IF EXISTS messages_fts", dropRetiredMessageFTS, dropMessageBuild, "DROP TABLE IF EXISTS messages_fts_build"})
+// Another release may have finished the index beside an interrupted build.
+var discardMessageBuild = dropMessageBuild + "DROP TABLE IF EXISTS messages_fts_build; DROP TABLE IF EXISTS messages_fts_retired_data;"
+
+var messageFTSDrops = slices.Concat(messageFTSTriggerDrops, []string{"DROP TABLE IF EXISTS messages_fts", discardMessageBuild})
 
 func PrepareMessageFTSRepair(ctx context.Context, w *WriteHandle) error {
 	tx, err := w.BeginTx(ctx, nil)

@@ -361,6 +361,39 @@ func TestPromptImageFTSUpgrade(t *testing.T) {
 	assert.NotContains(t, page.Results[0].Snippet, "asset://")
 }
 
+func TestDaemonOpenDiscardsBuildBesideCompleteMessageFTS(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := coretest.OpenAt(t, path)
+	coretest.SeedSearchSession(t, d, "old", "project", [][2]string{{"user", "needle"}})
+	var ddl string
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT sql FROM sqlite_master WHERE name='messages_fts'").Scan(&ddl))
+	_, err := d.Writer().Exec(ctx, "DROP TABLE messages_fts")
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	d = coretest.OpenDaemonArchive(t, path)
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	d.SetRepairBatchHookForTest(cancel)
+	require.ErrorIs(t, d.RepairMessageFTS(run), context.Canceled)
+	require.NotEmpty(t, coretest.ArchiveSchema(t, d)["table messages_fts_build"])
+	// A release without batched builds restores the index without touching the build.
+	_, err = d.Writer().Exec(ctx, ddl+"; INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	d = coretest.OpenDaemonArchive(t, path)
+	require.True(t, d.HasFTS(ctx))
+	for name := range coretest.ArchiveSchema(t, d) {
+		require.NotContains(t, name, "_build")
+	}
+	var keys int
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM stats WHERE key GLOB 'message_fts_build_*'").Scan(&keys))
+	require.Zero(t, keys)
+}
+
 func TestMessageFTSBuildSurvivesChangesBetweenBatches(t *testing.T) {
 	t.Cleanup(db.SetToolSubstringBatchRowsForTest(6))
 	for _, mode := range []string{"restart", "older corpus"} {
