@@ -28,15 +28,7 @@ func newMCPStatusCommand() *cobra.Command {
 				return err
 			}
 			if cli.OutputFormat(command) == "json" {
-				type listenerStatus struct {
-					mcpdiscovery.Endpoint
-					PIDUnchecked bool `json:"pid_unchecked,omitzero"`
-				}
-				rows := make([]listenerStatus, len(endpoints))
-				for i, endpoint := range endpoints {
-					rows[i] = listenerStatus{Endpoint: endpoint, PIDUnchecked: endpoint.PIDUnchecked}
-				}
-				return json.MarshalWrite(command.OutOrStdout(), rows)
+				return json.MarshalWrite(command.OutOrStdout(), endpoints)
 			}
 			if len(endpoints) == 0 {
 				_, err := fmt.Fprintln(command.OutOrStdout(), "No HTTP MCP listeners are running.")
