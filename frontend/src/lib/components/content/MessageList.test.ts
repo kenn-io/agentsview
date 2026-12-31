@@ -290,6 +290,103 @@ describe("MessageList follow cancellation", () => {
     expect(loadOlder).toHaveBeenCalledOnce();
   });
 
+  it("asks for a failed older page again only once the reader scrolls", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    messages.loadError = "request timed out";
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+
+    list.dispatchEvent(new Event("scroll"));
+    await flushScrollUpdates();
+    expect(loadOlder).not.toHaveBeenCalled();
+
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+    list.dispatchEvent(new Event("scroll"));
+    await flushScrollUpdates();
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+
+  it("retries when the wheel's own movement is what reaches the older edge", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    messages.loadError = "request timed out";
+    virtualizerMock.getVirtualItems.mockReturnValue([
+      { index: 40, key: "row-40", start: 4000, end: 4100 },
+    ]);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).not.toHaveBeenCalled();
+    setVirtualRows(1);
+    list.dispatchEvent(new Event("scroll"));
+    await flushScrollUpdates();
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    // Without a match the reader's message stays put, two older rows further down.
+    ["no match", "absent", 100, 300],
+    // With one, find returns to it from wherever the view was, to near its row at 300.
+    ["a match", "msg 3998", 0, 270],
+  ])("keeps the place when find fails partway with %s", async (_, query, scrolledTo, expected) => {
+    ui.followLatest = false;
+    vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue({
+      id: "s1",
+      message_count: 4000,
+    } as Awaited<ReturnType<typeof SessionsService.getApiV1SessionsById>>);
+    const older = deferred<void>();
+    let olderPages = 0;
+    vi.spyOn(SessionsService, "getApiV1SessionsByIdMessages").mockImplementation(((
+      _path: unknown,
+      params: { from?: number },
+    ) => {
+      const newest = params.from ?? 3999;
+      const page = {
+        messages: [newest, newest - 1, newest - 2].map(makeMessage),
+        count: 3,
+      };
+      if (params.from === undefined) return Promise.resolve(page);
+      if (olderPages++ > 0) return Promise.reject(new Error("request timed out"));
+      return older.promise.then(() => page);
+    }) as unknown as typeof SessionsService.getApiV1SessionsByIdMessages);
+    messages.clear();
+    const { element } = realJumpScroll();
+    component = mount(MessageList, { target: document.body });
+    await messages.loadSession("s1");
+    await flushScrollUpdates();
+    // The fixture owns geometry; give find the viewport and row positions to aim by.
+    const container = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    Object.defineProperty(container, "scrollTop", { get: () => element.scrollTop });
+    Object.defineProperty(container, "clientHeight", { value: 100 });
+    Object.defineProperty(container, "scrollHeight", { get: () => element.scrollHeight });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const row = this.closest<HTMLElement>(".virtual-row");
+      const start = Number(row?.style.transform.match(/translateY\((\d+)px\)/)?.[1]);
+      const top = row ? start - element.scrollTop : 0;
+      return new DOMRect(0, top, 100, row ? 40 : 100);
+    });
+
+    inSessionSearch.query = query;
+    inSessionSearch.open();
+    await vi.waitFor(() => expect(inSessionSearch.isActive).toBe(true));
+    // Let find finish revealing its match before the reader moves.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    element.scrollTop = scrolledTo;
+    await flushScrollUpdates();
+    older.resolve();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await vi.waitFor(() => expect(element.scrollTop).toBe(expected));
+    expect(messages.messages.map((message) => message.ordinal)).toEqual([
+      3995, 3996, 3997, 3998, 3999,
+    ]);
+  });
+
   it("keeps the visible row in place after an older page lands", async () => {
     ui.followLatest = false;
     virtualizerMock.scrollOffset = 25;

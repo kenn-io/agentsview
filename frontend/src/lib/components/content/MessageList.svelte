@@ -399,7 +399,8 @@
         setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
       }
     }
-    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
+    // Find returns to its current match itself, so there is no other place to keep.
+    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null || searchRevealKey) return;
     const scrollOffset = v.scrollOffset ?? 0;
     const visible = rows.find((row) => row.end > scrollOffset);
     const item = visible && itemAt(visible.index, false);
@@ -420,7 +421,11 @@
   }
 
   $effect(() => {
-    messages.beforePrepend = capture;
+    messages.beforePrepend = () => {
+      capture();
+      // The store adds the rows right after this call, so the next tick has them.
+      void tick().then(restore);
+    };
     return () => {
       messages.beforePrepend = null;
     };
@@ -437,6 +442,7 @@
   function restore() {
     const anchor = pending;
     pending = null;
+    pinned.clear();
     if (
       !anchor ||
       messages.sessionId !== anchor.sessionId ||
@@ -452,27 +458,23 @@
       v?.scrollToOffset(start + getMemberOffset(index, anchor.ordinal) - anchor.offset);
   }
 
-  async function keepPlace(load: () => Promise<void | boolean>) {
-    try {
-      await load();
-      await tick();
-      restore();
-    } finally {
-      pinned.clear();
-    }
-  }
+  // A failed older page is asked for again only once the reader scrolls. A wheel
+  // or drag arrives before the movement it causes, so remember it until then.
+  let readerScrolled = false;
 
-  async function maybeLoadOlder() {
+  function maybeLoadOlder() {
     const v = virtualizer.instance;
     const items = v?.getVirtualItems() ?? [];
-    if (!v || messages.loadError !== null || !messages.hasOlder || messages.loadingOlder) return;
+    if (!v || !messages.hasOlder || messages.loadingOlder) return;
+    if (messages.loadError !== null && !readerScrolled) return;
     const firstVisible = items[0]?.index;
     const lastVisible = items[items.length - 1]?.index;
     if (
       items.length === 0 ||
       (ui.sortNewestFirst ? lastVisible! >= displayItemsAsc.length - 30 : firstVisible! <= 30)
     ) {
-      await keepPlace(() => messages.loadOlder());
+      readerScrolled = false;
+      void messages.loadOlder();
     }
   }
 
@@ -503,6 +505,7 @@
 
   function handleManualScrollIntent() {
     endManualScrollOwnership();
+    readerScrolled = true;
     maybeLoadOlder();
   }
 
@@ -971,15 +974,17 @@
     return match ? `${match.ordinal}:${match.blockKey}:${match.occurrence}` : "";
   });
 
-  // Row of the current match in ascending display order. The reveal effect
-  // re-runs when the match moves within the rendered rows (filters, mode,
-  // history loading in front of it), not when a live refresh adds rows: that
-  // must leave the user's scroll position alone. A $derived is needed so the
-  // effect sees the number, not the rebuilt items array.
-  let searchMatchRow = $derived.by(() => {
+  // Row of the current match in ascending display order, and that row's first
+  // message. The reveal effect re-runs when the match moves within the rendered
+  // rows (filters, mode, history loading in front of it or into its group), not
+  // when a live refresh adds rows: that must leave the user's scroll position
+  // alone. A $derived is needed so the effect sees the string, not the rebuilt
+  // items array.
+  let searchMatchPlace = $derived.by(() => {
     const ordinal = inSessionSearch.resolvedCurrent?.ordinal;
-    if (ordinal === undefined) return -1;
-    return displayItemsAsc.findIndex((item) => item.ordinals.includes(ordinal));
+    if (ordinal === undefined) return "";
+    const row = displayItemsAsc.findIndex((item) => item.ordinals.includes(ordinal));
+    return `${row}:${displayItemsAsc[row]?.ordinals[0]}`;
   });
 
   async function revealSearchMatch(
@@ -1005,11 +1010,11 @@
     const request = inSessionSearch.navigationRevision;
     const key = searchRevealKey;
     const sessionId = messages.sessionId;
-    const matchRow = searchMatchRow;
+    const matchPlace = searchMatchPlace;
     const newestFirst = ui.sortNewestFirst;
     if (!inSessionSearch.isActive || !key || !sessionId || !containerRef) return;
     void request;
-    void matchRow;
+    void matchPlace;
     void newestFirst;
     return untrack(() => {
       const match = inSessionSearch.resolvedCurrent;
@@ -1115,7 +1120,7 @@
   <LoadError
     class="message-list-error"
     message={messages.loadError}
-    onRetry={() => void keepPlace(() => messages.retryLoad())}
+    onRetry={() => void messages.retryLoad()}
     telemetry="session"
   />
 {:else}
@@ -1123,7 +1128,7 @@
     <LoadError
       class="message-list-error"
       message={messages.loadError}
-      onRetry={() => void keepPlace(() => messages.retryLoad())}
+      onRetry={() => void messages.retryLoad()}
       telemetry="session"
     />
   {/if}
