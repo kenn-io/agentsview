@@ -389,12 +389,14 @@ func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
 
 func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 	for _, tt := range []struct {
-		name       string
-		otherCount int
-		fallback   bool
+		name           string
+		otherCount     int
+		firstFallback  bool
+		cursorFallback bool
 	}{
-		{"widened", 10, false},
-		{"fallback", 129, true},
+		{"widened", 10, false, false},
+		{"third probe only on first page", 40, false, true},
+		{"fallback", 129, true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
@@ -415,7 +417,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			filter := db.SessionFilter{Limit: 1, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
 			roots, err := d.sidebarFirstRootPage(t.Context(), filter, db.SessionCursor{}, buildSidebarPredicates(filter), 4*(filter.Limit+1))
 			require.NoError(t, err)
-			if tt.fallback {
+			if tt.firstFallback {
 				assert.Nil(t, roots)
 			} else {
 				require.Len(t, roots, 2)
@@ -428,7 +430,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			require.NoError(t, err)
 			roots, err = d.sidebarFirstRootPage(t.Context(), filter, cur, buildSidebarPredicates(filter), 4*(filter.Limit+1))
 			require.NoError(t, err)
-			if tt.fallback {
+			if tt.cursorFallback {
 				assert.Nil(t, roots)
 			} else {
 				require.Len(t, roots, 2)
