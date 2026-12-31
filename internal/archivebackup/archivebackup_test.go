@@ -2,6 +2,9 @@ package archivebackup
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,12 +23,18 @@ func TestFreezerRefusesASnapshotThatMissesAWrite(t *testing.T) {
 		}
 		return func() {}, err
 	}
-	f := &freezer{freeze: endedEarly, wal: d.Path() + "-wal"}
+	link := filepath.Join(t.TempDir(), "sessions.db")
+	if err := os.Symlink(d.Path(), link); err != nil {
+		t.Logf("not testing a symlinked database: %v", err)
+		link = d.Path()
+	}
+	for i, path := range []string{d.Path(), link} {
+		f := &freezer{freeze: endedEarly, dbPath: path}
+		require.NoError(t, f.Begin(t.Context()))
+		require.NoError(t, f.End(t.Context()))
 
-	require.NoError(t, f.Begin(t.Context()))
-	require.NoError(t, f.End(t.Context()))
-
-	require.NoError(t, f.Begin(t.Context()))
-	coretest.InsertSession(t, d, "during", "project")
-	require.ErrorContains(t, f.End(t.Context()), "the archive changed")
+		require.NoError(t, f.Begin(t.Context()))
+		coretest.InsertSession(t, d, fmt.Sprintf("during-%d", i), "project")
+		require.ErrorContains(t, f.End(t.Context()), "the archive changed")
+	}
 }

@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/backup"
 
+	"go.kenn.io/agentsview/internal/archivebackup"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -18,9 +22,16 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
+func backupTestDataDir(t *testing.T) string {
+	t.Helper()
+	dataDir := clitest.DataDir(t)
+	clitest.WriteTestFile(t, filepath.Join(dataDir, "telemetry-install-id"), []byte(strings.Repeat("a", 32)))
+	return dataDir
+}
+
 func startBackupTestDaemon(t *testing.T) (dataDir string, database *archivedb.DB) {
 	t.Helper()
-	dataDir = clitest.DataDir(t)
+	dataDir = backupTestDataDir(t)
 	path := clitest.SessionsDBPath(dataDir)
 	coretest.EnsureAt(t, path)
 	database, err := archivedb.Wrap(db.Open(t.Context(), path))
@@ -78,19 +89,20 @@ func TestBackupOfARunningArchiveRestoresEachSnapshot(t *testing.T) {
 		assert.Equal(t, "question 7", messages[0].Content)
 		require.NoError(t, restored.Close())
 		assert.FileExists(t, filepath.Join(target, "assets", "image.png"))
+		assert.FileExists(t, filepath.Join(target, "telemetry-install-id"))
 		assert.NoFileExists(t, filepath.Join(target, "config.toml"), "credentials must not reach the backup")
 	}
 }
 
 func TestBackupWithoutADaemonReleasesTheWriteLock(t *testing.T) {
-	dataDir := clitest.DataDir(t)
+	dataDir := backupTestDataDir(t)
 	clitest.SeedSessionArchiveRows(t, dataDir, clitest.SessionSeed{ID: "one", Project: "project"})
 	runBackup(t, "create", filepath.Join(t.TempDir(), "repository"))
 	runtimetest.RequireWriteOwnerLockReleased(t, dataDir, "the backup must release the write lock")
 }
 
 func TestBackupRefusesARepositoryInsideTheDataDirectory(t *testing.T) {
-	dataDir := clitest.DataDir(t)
+	dataDir := backupTestDataDir(t)
 	clitest.SeedSessionArchiveRows(t, dataDir)
 	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "create", filepath.Join(dataDir, "backups"))
 	require.ErrorContains(t, err, "outside the AgentsView data directory")
@@ -128,4 +140,91 @@ func TestDaemonResumesSavingWhenABackupClientDisappears(t *testing.T) {
 	}()
 	disconnect()
 	require.NoError(t, <-saved)
+}
+
+// removeNewestPacks loses the storage that the newest snapshot added.
+func removeNewestPacks(t *testing.T, repository string, before []string) {
+	t.Helper()
+	removed := 0
+	for _, pack := range backupPacks(t, repository) {
+		if !slices.Contains(before, pack) {
+			require.NoError(t, os.Remove(pack))
+			removed++
+		}
+	}
+	require.Positive(t, removed)
+}
+
+func backupPacks(t *testing.T, repository string) []string {
+	t.Helper()
+	packs, err := filepath.Glob(filepath.Join(repository, "packs", "*", "*.avpack"))
+	require.NoError(t, err)
+	return packs
+}
+
+func TestBackupProtectsTheLastWorkingSnapshotOfADamagedRepository(t *testing.T) {
+	_, database := startBackupTestDaemon(t)
+	saveBackupTestSession(t, database, "one", "first")
+	repository := filepath.Join(t.TempDir(), "repository")
+	runBackup(t, "create", repository)
+	packs := backupPacks(t, repository)
+	saveBackupTestSession(t, database, "two", "second")
+	runBackup(t, "create", repository)
+	snapshots := clitest.DecodeCLIJSON[[]backupSnapshot](t, runBackup(t, "list", repository, "--json"))
+	removeNewestPacks(t, repository, packs)
+
+	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "create", repository)
+	require.ErrorContains(t, err, "is damaged", "a new snapshot would share the missing storage")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "backup", "forget", repository, snapshots[0].ID)
+	require.ErrorContains(t, err, "nothing was deleted")
+	runBackup(t, "restore", repository, filepath.Join(t.TempDir(), "restored"), "--snapshot", snapshots[0].ID)
+}
+
+func TestBackupRefusesARepositoryOfAnotherApplication(t *testing.T) {
+	backupTestDataDir(t)
+	foreign := filepath.Join(t.TempDir(), "foreign")
+	_, err := backup.Init(foreign)
+	require.NoError(t, err)
+	for _, args := range [][]string{{"create", foreign}, {"list", foreign}, {"forget", foreign, "snapshot"}} {
+		_, err := clitest.ExecuteCommand(newRootCommand(), append([]string{"backup"}, args...)...)
+		require.ErrorContains(t, err, "not a repository that agentsview backup created", args[0])
+	}
+}
+
+func TestRestoreLeavesAnArchiveThatAppearedMeanwhile(t *testing.T) {
+	_, database := startBackupTestDaemon(t)
+	saveBackupTestSession(t, database, "one", "first")
+	repository := filepath.Join(t.TempDir(), "repository")
+	runBackup(t, "create", repository)
+	target := filepath.Join(t.TempDir(), "restored")
+	created := false
+	_, err := archivebackup.Restore(t.Context(), repository, "", target, false, func(backup.ProgressEvent) {
+		if !created {
+			created = true
+			require.NoError(t, os.Mkdir(target, 0o700))
+			clitest.WriteTestFile(t, filepath.Join(target, "sessions.db"), []byte("someone else's archive"))
+		}
+	})
+	require.Error(t, err)
+	content, err := os.ReadFile(filepath.Join(target, "sessions.db"))
+	require.NoError(t, err)
+	assert.Equal(t, "someone else's archive", string(content))
+	entries, err := os.ReadDir(filepath.Dir(target))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "the partial restore must be removed")
+}
+
+func TestRestoreRefusesASnapshotOfANewerArchive(t *testing.T) {
+	dataDir, database := startBackupTestDaemon(t)
+	repository := filepath.Join(t.TempDir(), "repository")
+	_, err := database.Writer().ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()+1))
+	require.NoError(t, err)
+	_, err = archivebackup.Create(t.Context(), repository, archivebackup.CreateOptions{
+		DataDir: dataDir, DBPath: database.Path(), Freeze: database.FreezeForBackup,
+	})
+	require.NoError(t, err)
+	target := filepath.Join(t.TempDir(), "restored")
+	_, err = clitest.ExecuteCommand(newRootCommand(), "backup", "restore", repository, target)
+	require.ErrorContains(t, err, "newer AgentsView")
+	assert.NoDirExists(t, target)
 }

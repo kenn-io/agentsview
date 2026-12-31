@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log"
@@ -13,8 +15,8 @@ var (
 	// ErrMaintenanceRunning means compaction or another backup holds the archive.
 	ErrMaintenanceRunning = errors.New("another archive maintenance operation is already running")
 
-	backupDrainTimeout    = 10 * time.Second
-	backupDrainRetryDelay = 5 * time.Second
+	backupDrainTimeout    = 5 * time.Second
+	backupDrainRetryDelay = 10 * time.Second
 )
 
 const (
@@ -80,48 +82,61 @@ func (db *DB) drainForBackup(ctx context.Context) (_ func(), err error) {
 			thaw()
 		}
 	}()
+	// Copy most of the WAL while reads continue, so the pause stays short.
+	if _, err := db.Writer().ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
+		return nil, fmt.Errorf("checkpoint before backup: %w", err)
+	}
+
+	// Some writes skip db.Mu and wait for the only writer connection with
+	// ConnMu held. Pausing and resuming reads need ConnMu too, so take the
+	// connection after the pause and return it before the resume. Holding it in
+	// between keeps those writes out as well.
+	resumeReads := db.PauseReadsLocked()
+	thaw = func() { resumeReads(); db.Mu.Unlock() }
 	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint before backup: %w", err)
 	}
-	defer conn.Close()
-	// Copy most of the WAL while reads continue, so the pause stays short.
-	if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
-		return nil, fmt.Errorf("checkpoint before backup: %w", err)
+	thaw = func() { _ = conn.Close(); resumeReads(); db.Mu.Unlock() }
+	if err := checkpointWithoutBusyWait(ctx, conn); err != nil {
+		return nil, err
 	}
-	// SQLite ignores cancellation while it waits for a busy reader, so poll.
+	return thaw, nil
+}
+
+// checkpointWithoutBusyWait polls, because SQLite ignores cancellation while it
+// waits for a busy reader.
+func checkpointWithoutBusyWait(ctx context.Context, conn *sql.Conn) error {
 	var busyTimeout int
 	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
-		return nil, fmt.Errorf("checkpoint before backup: %w", err)
-	}
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
-		return nil, fmt.Errorf("checkpoint before backup: %w", err)
+		return fmt.Errorf("checkpoint before backup: %w", err)
 	}
 	defer func() {
 		restore := fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeout)
-		if _, restoreErr := conn.ExecContext(context.WithoutCancel(ctx), restore); restoreErr != nil {
-			log.Printf("backup: restoring the writer's busy timeout: %v", restoreErr)
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), restore); err != nil {
+			log.Printf("backup: replacing the writer connection: %v", err)
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
-
-	resumeReads := db.PauseReadsLocked()
-	thaw = func() { resumeReads(); db.Mu.Unlock() }
+	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+		return fmt.Errorf("checkpoint before backup: %w", err)
+	}
 	timeout := time.NewTimer(backupDrainTimeout)
 	defer timeout.Stop()
 	for {
 		var busy, logPages, checkpointedPages int
 		if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").
 			Scan(&busy, &logPages, &checkpointedPages); err != nil {
-			return nil, fmt.Errorf("checkpoint before backup: %w", err)
+			return fmt.Errorf("checkpoint before backup: %w", err)
 		}
 		if busy == 0 {
-			return thaw, nil
+			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-timeout.C:
-			return nil, fmt.Errorf("a running read did not finish within %s: %w", backupDrainTimeout, ErrWALCheckpointBusy)
+			return fmt.Errorf("a running read did not finish within %s: %w", backupDrainTimeout, ErrWALCheckpointBusy)
 		case <-time.After(backupDrainPollInterval):
 		}
 	}

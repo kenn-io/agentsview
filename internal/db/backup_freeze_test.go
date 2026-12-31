@@ -1,7 +1,10 @@
 package db_test
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,4 +74,55 @@ func TestFreezeForBackupGivesUpOnARunningReadAndServesAgain(t *testing.T) {
 	release, err := d.FreezeForBackup(t.Context())
 	require.NoError(t, err)
 	release()
+}
+
+// Freshness writes skip the archive's write lock and wait for the writer
+// connection, so they can meet the freeze at any point.
+func TestFreezeForBackupKeepsOutWritesThatSkipTheWriteLock(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	release, err := d.FreezeForBackup(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(release)
+	wrote := make(chan error, 1)
+	go func() { wrote <- d.UpsertProviderStatHash(t.Context(), "claude", "/a", 1) }()
+	//nolint:kennlint // deadlinetest: the timer shows that the write does not return while the freeze holds
+	select {
+	case <-wrote:
+		require.FailNow(t, "a write finished during the freeze")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	require.NoError(t, <-wrote)
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var writers sync.WaitGroup
+	for i := range 4 {
+		writers.Go(func() {
+			for n := uint64(0); ctx.Err() == nil; n++ {
+				_ = d.UpsertProviderStatHash(ctx, "claude", fmt.Sprintf("/%d", i), n)
+			}
+		})
+	}
+	frozen := make(chan error, 1)
+	go func() {
+		for range 50 {
+			release, err := d.FreezeForBackup(t.Context())
+			if err != nil {
+				frozen <- err
+				return
+			}
+			release()
+		}
+		frozen <- nil
+	}()
+	select {
+	case err := <-frozen:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "the freeze and a write wait for each other")
+	}
+	stop()
+	writers.Wait()
 }

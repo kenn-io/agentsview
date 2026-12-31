@@ -528,10 +528,15 @@ agentsview backup forget /media/backup/agentsview SNAPSHOT_ID
 
 `create` makes the repository on first use. It must be outside the AgentsView
 data directory. At the start, `create` waits for running reads to finish and
-holds back saving and new reads. If a read runs for longer than 10 seconds, it
-lets AgentsView continue and tries again, up to six times. AgentsView then
-works normally for the rest of the backup. If AgentsView is not running, the
-command does not start it.
+holds back saving and new reads. If a read runs for longer than 5 seconds, it
+lets AgentsView continue for 10 seconds and tries again, up to six times. If
+AgentsView is not running, the command does not start it.
+
+During the rest of the backup you can use AgentsView, and it saves new
+sessions. Two things wait until the backup has read the database:
+
+- Changes collect in `sessions.db-wal`, so leave free disk space for them.
+- `agentsview db compact` and a full rebuild can fail. Run them again later.
 
 !!! warning
 
@@ -542,6 +547,7 @@ A snapshot holds `sessions.db`, saved images, and the installation identity. It
 leaves out:
 
 - `config.toml`, which holds credentials. Keep a copy of it yourself.
+- Images that AgentsView removed to stay under `assets_max_mb`.
 - `vectors.db`. Build the semantic search index again after you restore.
 - The original files that your agents wrote. See
   [Hosted Raw Sync](/docs/hosted-raw-sync/) or
@@ -549,16 +555,23 @@ leaves out:
 - The local artifact repository of
   [Artifact Folder Sync](/docs/artifact-sync/).
 
-`restore` needs a new or empty directory. It checks each part of the database
-against the snapshot. Add `--integrity-check` to also run SQLite's own check,
+`restore` needs a directory that does not exist yet. It checks each part of the
+database against the snapshot. Add `--integrity-check` to also run SQLite's own check,
 which can take an hour or more on a large archive. Set `AGENTSVIEW_DATA_DIR` to the restored
 directory to use it. It has the identity of the original installation, so do not
 run both.
 
 `verify` reads back every stored part of the latest snapshot. `verify` and
-`restore` take `--snapshot ID` to select an older one. `forget` deletes snapshots
-and frees storage. A snapshot stays until no later snapshot builds on it, and
-`forget` names the ones that do. `create` and `list` accept `--json`.
+`restore` take `--snapshot ID` to select an older one. `create` checks that the
+storage of the latest snapshot is present, but only `verify` reads it all, so
+run `verify` regularly.
+
+`forget` deletes snapshots and frees storage. First it reads back the newest
+snapshot that stays, and deletes nothing if that one is damaged. It also
+refuses to delete a snapshot that a later one builds on, and names the later
+one. In `list --json`, `earlier_snapshots_needed` counts how many snapshots
+before it each one needs. It returns to 0 at least every 30 snapshots, and
+everything before that point can go. `create` and `list` accept `--json`.
 
 For an archive that [`agentsview archive`](#agentsview-archive) created, use
 `agentsview archive backup`, which also keeps the original files.

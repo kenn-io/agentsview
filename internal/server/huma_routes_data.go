@@ -350,7 +350,7 @@ func (s *Server) humaDataCompact(
 
 // backupFreezeLimit bounds a freeze whose client stalls. The client only opens
 // a read transaction during the freeze.
-var backupFreezeLimit = 30 * time.Second
+var backupFreezeLimit = 10 * time.Second
 
 // humaDataBackupFreeze holds back archive writes and new reads until the client
 // disconnects, so a backup process that crashes cannot leave saving paused. The

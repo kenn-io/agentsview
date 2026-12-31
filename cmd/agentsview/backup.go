@@ -46,6 +46,8 @@ type backupSnapshot struct {
 	DatabaseBytes   int64               `json:"database_bytes"`
 	BytesAdded      int64               `json:"bytes_added"`
 	DurationSeconds float64             `json:"duration_seconds"`
+	// EarlierNeeded counts the snapshots just before this one that it builds on.
+	EarlierNeeded int `json:"earlier_snapshots_needed"`
 }
 
 func describeSnapshot(m *backup.Manifest) (backupSnapshot, error) {
@@ -57,6 +59,7 @@ func describeSnapshot(m *backup.Manifest) (backupSnapshot, error) {
 		ID: m.SnapshotID, CreatedAt: m.CreatedAt, Stats: stats,
 		DatabaseBytes: int64(m.DB.PageCount) * int64(m.DB.PageSize),
 		BytesAdded:    m.BytesAdded, DurationSeconds: m.DurationSeconds,
+		EarlierNeeded: m.DB.MapChainDepth,
 	}, nil
 }
 
@@ -70,7 +73,7 @@ func newBackupCreateCommand() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
@@ -156,7 +159,7 @@ func newBackupRestoreCommand() *cobra.Command {
 	var integrityCheck bool
 	cmd := &cobra.Command{
 		Use: "restore REPOSITORY DESTINATION", Short: "Restore a snapshot into a new data directory", Args: cobra.ExactArgs(2),
-		Long: "Restore a snapshot into a new or empty directory, and check it against the snapshot.\n\n" +
+		Long: "Restore a snapshot into a new directory, and check it against the snapshot.\n\n" +
 			"The result is a working data directory with the identity of the original. Stop the original\n" +
 			"for good before you start AgentsView on the restored copy.",
 		RunE: func(cmd *cobra.Command, args []string) error {
