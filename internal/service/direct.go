@@ -1541,7 +1541,7 @@ func (b *directBackend) SearchContent(
 		return nil, err
 	}
 	if page.KeywordLate {
-		effectiveMode, note = "hybrid_semantic", "Word matches aren't available right now. Showing matches by meaning only, so messages with your exact words may be missing."
+		effectiveMode, note = "hybrid_semantic", "Search by words is unavailable: it took too long or its index is rebuilding. Showing matches by meaning only, so messages with your exact words may be missing. Try again in a few minutes."
 	}
 	for i := range page.Matches {
 		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {
