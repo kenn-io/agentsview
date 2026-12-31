@@ -3796,10 +3796,13 @@ components:
         message_count:
           format: int64
           type: integer
-        omitted_descendants:
-          description: Number of descendants left out of this root's tree.
-          format: int64
-          type: integer
+        omitted_runs:
+          description: Each run starts with a retained row ID followed by the IDs omitted immediately after it, in sidebar order.
+          items:
+            items:
+              type: string
+            type: array
+          type: array
         parent_session_id:
           type: string
         parent_session_ids:
@@ -23950,21 +23953,21 @@ paths:
           schema:
             description: Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
             type: boolean
-        - description: Keep this many newest descendants per root, plus their ancestors, the newest subagent, and shared branches. Zero keeps all descendants.
+        - description: Keep this many newest descendants per root, plus their ancestors, the newest subagent and teammate, and shared branches. Zero keeps all descendants.
           explode: false
           in: query
           name: max_descendants
           schema:
-            description: Keep this many newest descendants per root, plus their ancestors, the newest subagent, and shared branches. Zero keeps all descendants.
+            description: Keep this many newest descendants per root, plus their ancestors, the newest subagent and teammate, and shared branches. Zero keeps all descendants.
             format: int64
             minimum: 0
             type: integer
-        - description: Return one root's tree under the current filters. Ignores limit and cannot be combined with cursor.
+        - description: Return one root's tree under the current filters. Ignores limit and cursor.
           explode: false
           in: query
           name: session_id
           schema:
-            description: Return one root's tree under the current filters. Ignores limit and cannot be combined with cursor.
+            description: Return one root's tree under the current filters. Ignores limit and cursor.
             type: string
       responses:
         "200":

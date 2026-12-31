@@ -151,7 +151,9 @@ func TestHostedSidebarTreeByPublicID(t *testing.T) {
 		assert.Contains(t, ids, child.ID)
 		for _, row := range page.Sessions {
 			if row.ID == id {
-				assert.Equal(t, 1, row.OmittedDescendants)
+				require.Len(t, row.OmittedRuns, 1)
+				require.Len(t, row.OmittedRuns[0], 2)
+				assert.Contains(t, ids, row.OmittedRuns[0][1])
 			}
 			delete(ids, row.ID)
 		}

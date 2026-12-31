@@ -15,8 +15,8 @@ export interface DbSidebarSessionIndexRow {
   is_teammate: boolean;
   machine: string;
   message_count: number;
-  /** Number of descendants left out of this root's tree. */
-  omitted_descendants?: number;
+  /** Each run starts with a retained row ID followed by the IDs omitted immediately after it, in sidebar order. */
+  omitted_runs?: string[][];
   parent_session_id?: string;
   parent_session_ids?: string[];
   project: string;

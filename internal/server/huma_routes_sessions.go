@@ -384,8 +384,8 @@ func (s *Server) humaListSessions(
 
 type sidebarSessionIndexInput struct {
 	SessionListFilters
-	MaxDescendants int    `query:"max_descendants" minimum:"0" doc:"Keep this many newest descendants per root, plus their ancestors, the newest subagent, and shared branches. Zero keeps all descendants."`
-	SessionID      string `query:"session_id" doc:"Return one root's tree under the current filters. Ignores limit and cannot be combined with cursor."`
+	MaxDescendants int    `query:"max_descendants" minimum:"0" doc:"Keep this many newest descendants per root, plus their ancestors, the newest subagent and teammate, and shared branches. Zero keeps all descendants."`
+	SessionID      string `query:"session_id" doc:"Return one root's tree under the current filters. Ignores limit and cursor."`
 }
 
 func (s *Server) humaSidebarSessionIndex(
@@ -401,9 +401,7 @@ func (s *Server) humaSidebarSessionIndex(
 		return nil, serverError(err)
 	}
 	if in.SessionID != "" {
-		if filter.Cursor != "" {
-			return nil, apiError(http.StatusBadRequest, "session_id cannot be combined with cursor")
-		}
+		filter.Cursor = ""
 		filter.SessionID = in.SessionID
 		filter.Limit = 0
 	}

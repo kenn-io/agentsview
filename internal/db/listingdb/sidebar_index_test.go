@@ -476,21 +476,35 @@ func TestTrimDescendantsSharedBranches(t *testing.T) {
 		{ID: "left"},
 		{ID: "right-new", ParentSessionIDs: []string{"right"}},
 		{ID: "right-old", ParentSessionID: new("right")},
+		{ID: "left-anchor", ParentSessionID: new("left")},
+		{ID: "left-older", ParentSessionID: new("left")},
+		{ID: "left-oldest", ParentSessionID: new("left")},
 		{ID: "right-parent", ParentSessionID: new("right")},
 		{ID: "right"},
 	}}
-	TrimDescendants(&index, 1)
-	var ids []string
+	var original []string
 	for _, row := range index.Sessions {
-		ids = append(ids, row.ID)
-		if row.ID == "left" || row.ID == "right" {
-			assert.Equal(t, 1, row.OmittedDescendants)
+		original = append(original, row.ID)
+	}
+	TrimDescendants(&index, 1)
+	after := make(map[string][]string)
+	for _, row := range index.Sessions {
+		for _, run := range row.OmittedRuns {
+			require.GreaterOrEqual(t, len(run), 2)
+			after[run[0]] = run[1:]
 		}
 	}
-	assert.Equal(t, []string{"below", "shared", "left-new", "left-parent", "left", "right-new", "right-parent", "right"}, ids)
+	var ids, restored []string
+	for _, row := range index.Sessions {
+		ids = append(ids, row.ID)
+		restored = append(restored, row.ID)
+		restored = append(restored, after[row.ID]...)
+	}
+	assert.Equal(t, original, restored)
+	assert.Equal(t, []string{"below", "shared", "left-new", "left-parent", "left", "right-new", "left-anchor", "right-parent", "right"}, ids)
 }
 
-func TestTrimDescendantsKeepsNewestSubagent(t *testing.T) {
+func TestTrimDescendantsKeepsNewestSubagentAndTeammate(t *testing.T) {
 	t.Parallel()
 	var index SidebarSessionIndex
 	for i := range 51 {
@@ -501,12 +515,15 @@ func TestTrimDescendantsKeepsNewestSubagent(t *testing.T) {
 	index.Sessions = append(index.Sessions,
 		SidebarSessionIndexRow{ID: "sub", ParentSessionID: new("parent"), RelationshipType: "subagent"},
 		SidebarSessionIndexRow{ID: "older", ParentSessionID: new("parent"), RelationshipType: "subagent"},
+		SidebarSessionIndexRow{ID: "team", ParentSessionID: new("root"), IsTeammate: true},
+		SidebarSessionIndexRow{ID: "old-team", ParentSessionID: new("root"), IsTeammate: true},
 		SidebarSessionIndexRow{ID: "parent", ParentSessionID: new("root"), RelationshipType: "continuation"},
 		SidebarSessionIndexRow{ID: "root"},
 	)
 	TrimDescendants(&index, 50)
-	require.Len(t, index.Sessions, 53)
+	require.Len(t, index.Sessions, 54)
 	assert.Equal(t, "sub", index.Sessions[50].ID)
-	assert.Equal(t, "parent", index.Sessions[51].ID)
-	assert.Equal(t, 2, index.Sessions[52].OmittedDescendants)
+	assert.Equal(t, "team", index.Sessions[51].ID)
+	assert.Equal(t, "parent", index.Sessions[52].ID)
+	assert.Equal(t, [][]string{{"49", "50"}, {"sub", "older"}, {"team", "old-team"}}, index.Sessions[53].OmittedRuns)
 }

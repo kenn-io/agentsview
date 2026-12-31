@@ -118,7 +118,8 @@ type SessionPage struct {
 }
 
 type SidebarSessionIndexRow struct {
-	OmittedDescendants int      `json:"omitted_descendants,omitzero" doc:"Number of descendants left out of this root's tree."`
+	OmittedRuns [][]string `json:"omitted_runs,omitempty" doc:"Each run starts with a retained row ID followed by the IDs omitted immediately after it, in sidebar order."`
+
 	ParentSessionIDs   []string `json:"parent_session_ids,omitempty"`
 	ID                 string   `json:"id"`
 	ParentSessionID    *string  `json:"parent_session_id,omitempty"`
@@ -164,10 +165,10 @@ func TrimDescendants(index *SidebarSessionIndex, limit int) {
 		return
 	}
 	type node struct {
-		row                        *SidebarSessionIndexRow
-		root                       *node
-		visited, keep, hasSubagent bool
-		selected                   int
+		row                                     *SidebarSessionIndexRow
+		root                                    *node
+		visited, keep, hasSubagent, hasTeammate bool
+		selected                                int
 	}
 	nodes := make([]node, len(index.Sessions))
 	byID := make(map[string]*node, len(nodes))
@@ -177,7 +178,7 @@ func TrimDescendants(index *SidebarSessionIndex, limit int) {
 	}
 
 	// A shared branch can appear in multiple tree reads. Keep it whole so
-	// loading one tree never changes another's omitted count. A nil root
+	// loading one tree never changes another's omitted IDs. A nil root
 	// marks these branches, including cycles encountered during the walk.
 	var rootOf func(*node) *node
 	rootOf = func(n *node) *node {
@@ -214,16 +215,32 @@ func TrimDescendants(index *SidebarSessionIndex, limit int) {
 			continue
 		}
 		subagent := n.row.RelationshipType == "subagent"
-		if root.selected < limit || subagent && !root.hasSubagent {
+		if root.selected < limit || subagent && !root.hasSubagent || n.row.IsTeammate && !root.hasTeammate {
 			keep(n)
 		}
 		root.selected++
 		root.hasSubagent = root.hasSubagent || subagent
+		root.hasTeammate = root.hasTeammate || n.row.IsTeammate
 	}
-	for i := range nodes {
-		if !nodes[i].keep {
-			nodes[i].root.row.OmittedDescendants++
+	// Unpaged responses can interleave trees. Give each run a unique
+	// retained anchor even when two trees would omit adjacent rows.
+	for i := 1; i < len(nodes); i++ {
+		if !nodes[i-1].keep && nodes[i-1].root != nodes[i].root {
+			keep(&nodes[i])
 		}
+	}
+	for i := 1; i < len(nodes); {
+		if nodes[i].keep {
+			i++
+			continue
+		}
+		root := nodes[i].root.row
+		run := []string{nodes[i-1].row.ID}
+		for i < len(nodes) && !nodes[i].keep {
+			run = append(run, nodes[i].row.ID)
+			i++
+		}
+		root.OmittedRuns = append(root.OmittedRuns, run)
 	}
 	rows := index.Sessions[:0]
 	for i := range nodes {

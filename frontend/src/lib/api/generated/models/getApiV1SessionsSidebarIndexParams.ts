@@ -125,12 +125,12 @@ export type GetApiV1SessionsSidebarIndexParams = {
    */
   descending?: boolean;
   /**
-   * Keep this many newest descendants per root, plus their ancestors, the newest subagent, and shared branches. Zero keeps all descendants.
+   * Keep this many newest descendants per root, plus their ancestors, the newest subagent and teammate, and shared branches. Zero keeps all descendants.
    * @minimum 0
    */
   max_descendants?: number;
   /**
-   * Return one root's tree under the current filters. Ignores limit and cannot be combined with cursor.
+   * Return one root's tree under the current filters. Ignores limit and cursor.
    */
   session_id?: string;
 };

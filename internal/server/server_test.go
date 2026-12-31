@@ -1788,7 +1788,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index")
 	assertStatus(t, w, http.StatusOK)
-	assert.NotContains(t, w.Body.String(), `"omitted_descendants"`)
+	assert.NotContains(t, w.Body.String(), `"omitted_runs"`)
 	resp := decode[listingdb.SidebarSessionIndex](t, w)
 	rows := sidebarIndexRowsByID(resp.Sessions)
 
@@ -7281,7 +7281,7 @@ func TestSidebarIndexTrimAndLoadTree(t *testing.T) {
 		assert.Equal(t, full.Total, trimmed.Total)
 		assert.Equal(t, full.NextCursor, trimmed.NextCursor)
 		assert.ElementsMatch(t, []string{root, root + "parent", root + "new"}, sidebarIndexRowIDs(trimmed.Sessions))
-		assert.Equal(t, 1, sidebarIndexRowsByID(trimmed.Sessions)[root].OmittedDescendants)
+		assert.Equal(t, [][]string{{root + "new", root + "old"}}, sidebarIndexRowsByID(trimmed.Sessions)[root].OmittedRuns)
 		tree := get("&session_id=" + root)
 		assert.Equal(t, 1, tree.Total)
 		assert.Empty(t, tree.NextCursor)
@@ -7289,7 +7289,7 @@ func TestSidebarIndexTrimAndLoadTree(t *testing.T) {
 		if root == "a" {
 			require.NotEmpty(t, full.NextCursor)
 			query = "&cursor=" + url.QueryEscape(full.NextCursor)
-			assertStatus(t, te.get(t, path+query+"&session_id=a"), http.StatusBadRequest)
+			assert.Equal(t, tree, get(query+"&session_id=a"))
 		} else {
 			assert.Empty(t, full.NextCursor)
 		}
